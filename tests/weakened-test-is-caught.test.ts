@@ -18,6 +18,7 @@ import type { Engine } from '../src/engine.js';
 import type { Store } from '../src/store.js';
 import type { Services } from '../src/server/routes.js';
 import type { Work } from '../src/model/work.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 let store: Store, engine: Engine;
 useTestStore('weakened-test-is-caught', { repository: process.env.GITHUB_REPOSITORY ?? '' }, ctx => { ({ store, engine } = ctx); });
@@ -203,26 +204,7 @@ test('e2e:weakened-test-is-caught — loosened assertion is classed sensitive, h
 test('e2e:weakened-test-is-caught — merge trial uses base commit scripts/ci-tests.mjs and timing baseline unless approved, and still runs candidate new tests', async () => {
   const { root, baseSha } = await initRepo('trial-base-selector', {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: {} }, null, 2) + '\n',
-    'graphyard.json': JSON.stringify({
-      delivery: {
-        mergeGate: {
-          preMerge: [
-            {
-              check: 'test',
-              command: 'node tests/helpers/run-tests.mjs',
-              source: 'script',
-              reason: 'Run selected tests',
-              selection: {
-                command: 'node scripts/ci-tests.mjs affected',
-                pattern: '^tests/[\\w./-]+\\.test\\.mjs$',
-                durations: 'tests/helpers/timing-baseline.json',
-              },
-            },
-          ],
-          perCandidate: [],
-        },
-      },
-    }, null, 2) + '\n',
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.mjs', reason: 'Run selected tests', selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.mjs$', durations: 'tests/helpers/timing-baseline.json' } }]),
     'tests/helpers/run-tests.mjs': String.raw`import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const args = process.argv.slice(2);

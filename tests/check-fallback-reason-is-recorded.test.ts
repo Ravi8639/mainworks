@@ -12,6 +12,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3704: a check with services that falls back from a compute host to this machine records why in
 // the run's steps.jsonl, and master status shows the host's last fallback beside its load line until
@@ -21,8 +22,7 @@ const target = 'gy-compute@box', stderr = 'gy-compute@box: Permission denied (pu
 
 test('unit:check-fallback-reason-is-recorded — a host whose SSH fails leaves its reason in steps.jsonl and in master status beside its load line', { timeout: 240_000 }, async () => {
   const repository = await shardRepository('fallback-reason-repo', [], {
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'db', command: 'node scripts/db.mjs', source: 'script', reason: 'fixture',
-      services: [{ file: 'compose.json', service: 'postgres', port: 5432 }] }] } } }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/db.mjs', services: [{ file: 'compose.json', service: 'postgres', port: 5432 }] }]),
     'compose.json': JSON.stringify({ services: { postgres: { image: 'postgres:16' } } }),
     'scripts/db.mjs': 'process.exit(0)\n',
   });

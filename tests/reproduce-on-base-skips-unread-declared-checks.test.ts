@@ -6,6 +6,7 @@ import { runMergeTrial, trialFailureReason } from '../src/merge-writer/executor.
 import { trialMerge } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3921: the reproduce-on-base round proves the item's own proofs fail on the base tip. A declared
 // preMerge check none of them names is started in the first round only; a check: proof's check runs in both.
@@ -16,12 +17,9 @@ const homeCase = { id: 'home-served', title: 'The home page answers', target: 'a
 async function fixture(extra: { check: string; command: string; source: string; reason: string }[] = []) {
   const { root, head: baseTip } = await gitRepo({ label: 'reproduce-checks', files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
-    'graphyard.json': JSON.stringify({
-      e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } },
-      delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null }, mergeGate: { perCandidate: [], preMerge: [
-        { check: 'lint', command: 'node checks/lint.mjs', source: 'script', reason: 'fixture' },
-        { check: 'parity', command: 'node checks/parity.mjs', source: 'script', reason: 'fixture' }, ...extra,
-      ] } },
+    'graphyard.json': mergeGateConfigFixture([{ check: 'lint', command: 'node checks/lint.mjs' }, { check: 'parity', command: 'node checks/parity.mjs' }, ...extra], {
+      top: { e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } },
+      delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } },
     }),
     'tests/fix.test.ts': '// unit:fix\n',
   } });

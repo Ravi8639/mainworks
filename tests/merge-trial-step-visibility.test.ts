@@ -18,6 +18,7 @@ import { defaultChildRun } from '../src/child-runner.js';
 import { until } from './helpers/until.js';
 import { firstParentHolds, runTrial, trialCheckoutPrefix, trialMerge } from '../src/merge-writer/trial.js';
 import type { MergeRecordEvent } from '../src/merge-writer/executor.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model/work.js';
 import { mergeTrialRunFixture, base, cycleConfig, iso, mergePortsFixture, mergeWriterReadsFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
@@ -288,8 +289,7 @@ test('integration:trial-step-timings — parallel test shards report their own d
   const repo = await fixtureRepo();
   await mkdir(join(repo.root, 'scripts'));
   await writeFile(join(repo.root, 'scripts/ci-tests.mjs'), '// fixture selection\n');
-  await writeFile(join(repo.root, 'graphyard.json'), JSON.stringify({ delivery: { mergeGate: { preMerge: [{ check: 'test', command: 'node tests/helpers/run-tests.ts', source: 'script', reason: 'fixture',
-    selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }], perCandidate: [] } } }));
+  await writeFile(join(repo.root, 'graphyard.json'), mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.ts', selection: { command: 'node scripts/ci-tests.mjs affected' } }]));
   gitIn(repo.root, 'add', 'scripts/ci-tests.mjs', 'graphyard.json');
   gitIn(repo.root, 'commit', '-q', '-m', 'test selector');
   const mergeSha = gitIn(repo.root, 'rev-parse', 'HEAD');

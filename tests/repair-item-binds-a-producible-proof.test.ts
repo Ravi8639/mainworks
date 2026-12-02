@@ -14,7 +14,7 @@ import { requiredProofFailure, runMergeTrial } from '../src/merge-writer/executo
 import type { Work } from '../src/model.js';
 import { mainworksRepository } from '../src/scenarios.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeGateConfigFixture, mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 
@@ -28,19 +28,10 @@ test('unit:repair-item-binds-a-producible-proof — a project with only declared
   const coordinator = join(base, 'coordinator');
   const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: {
     'go.mod': 'module example.com/hwd-backend\n',
-    'graphyard.json': JSON.stringify({
-    e2e: { serve: { command: 'true', url: 'http://127.0.0.1:8080/healthz', readySeconds: 10 } },
-    gate: { core: ['graphyard-feature-map'] },
-    delivery: {
-      mode: 'local',
-      mergeGate: {
-        preMerge: [{ check: 'verify', command: 'make verify', source: 'script', reason: 'Go verification suite' }],
-        perCandidate: [],
-      },
-      candidateSchedule: null,
-      deploy: { adapter: 'command', uat: null, production: null },
-    },
-  }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'verify', command: 'make verify', reason: 'Go verification suite' }], {
+      top: { e2e: { serve: { command: 'true', url: 'http://127.0.0.1:8080/healthz', readySeconds: 10 } }, gate: { core: ['graphyard-feature-map'] } },
+      delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } },
+    }),
     'e2e/cases/x05h.json': JSON.stringify({ id: 'x05h', title: 'x05h', target: 'any', required: false, steps: [] }),
     'e2e/cases/graphyard-feature-map.json': JSON.stringify({ id: 'graphyard-feature-map', title: 'Feature map', target: 'any', required: false, steps: [] }),
   } });
@@ -132,17 +123,8 @@ test('unit:repair-item-binds-a-producible-proof — existing open repair items a
 
 test('unit:repair-item-binds-a-producible-proof — check:NAME proof is produced by the merge trial and accepted by landability', async () => {
   const trials = await temporaryDirectory('repair-check-trials');
-  const { root: repo, head: base } = await gitRepo({ label: 'repair-check-trial', files: { 'graphyard.json': JSON.stringify({
-    delivery: {
-      mode: 'local',
-      mergeGate: {
-        preMerge: [{ check: 'verify', command: 'node --eval 0', source: 'script', reason: 'verify check' }],
-        perCandidate: [],
-      },
-      candidateSchedule: null,
-      deploy: { adapter: 'command', uat: null, production: null },
-    },
-  }) } });
+  const { root: repo, head: base } = await gitRepo({ label: 'repair-check-trial', files: { 'graphyard.json': mergeGateConfigFixture([{ check: 'verify', command: 'node --eval 0', reason: 'verify check' }],
+    { delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } } }) } });
   await writeFile(join(repo, 'change.txt'), 'fixed\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-q', '-m', 'head');

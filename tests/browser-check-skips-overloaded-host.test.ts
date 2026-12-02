@@ -8,6 +8,7 @@ import { cgroupBrowserWorkers } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-4529: In the burst trials after GY-4482 (GY-4496 seq 4612138, GY-4503 seq 4613102 and 4615838,
 // plus GY-4482 seq 4594852 and GY-4495), browser-tests/ ran on omarchypc-compute (32 cores) via a
@@ -32,29 +33,10 @@ async function seedDynamicHostLoad(root: string, name: string, cores: number, in
 }
 
 function browserCheckRepoConfig() {
-  return JSON.stringify({
-    delivery: {
-      mergeGate: {
-        perCandidate: [],
-        preMerge: [
-          {
-            check: 'browser-tests/',
-            command: 'node scripts/browser-check.mjs',
-            source: 'script',
-            reason: 'Dashboard changes run the browser suite',
-            paths: ['web/'],
-          },
-          {
-            check: 'test',
-            command: 'node scripts/tests.mjs',
-            source: 'script',
-            reason: 'fixture',
-            selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' },
-          },
-        ],
-      },
-    },
-  });
+  return mergeGateConfigFixture([
+    { check: 'browser-tests/', command: 'node scripts/browser-check.mjs', reason: 'Dashboard changes run the browser suite', paths: ['web/'] },
+    { check: 'test', command: 'node scripts/tests.mjs', selection: { command: 'node scripts/select.mjs' } },
+  ]);
 }
 
 test('integration:browser-check-skips-overloaded-host — browser-tests/ avoids a remote trial host whose load exceeds its cores after checkout, and runs there when healthy', { timeout: 120_000 }, async () => {

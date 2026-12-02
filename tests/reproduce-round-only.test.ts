@@ -10,6 +10,7 @@ import { runMergeTrial, trialFailureReason } from '../src/merge-writer/executor.
 import { trialMerge } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3921 AC-3: only the reproduce-on-base round skips unread declared preMerge checks.
 // The item trial's first round and the batch gate's verified-commit probe still run and report them.
@@ -22,11 +23,9 @@ const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { dep
 async function fixture() {
   const { root, head: baseTip } = await gitRepo({ label: 'reproduce-round-only', files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
-    'graphyard.json': JSON.stringify({
-      e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } },
-      delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null }, mergeGate: { perCandidate: [], preMerge: [
-        { check: 'lint', command: 'node checks/lint.mjs', source: 'script', reason: 'fixture' },
-      ] } },
+    'graphyard.json': mergeGateConfigFixture([{ check: 'lint', command: 'node checks/lint.mjs' }], {
+      top: { e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } },
+      delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } },
     }),
     'e2e/cases/home-served.json': JSON.stringify(homeCase),
   } });

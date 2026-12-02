@@ -9,6 +9,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { makeWork as sharedMakeWork, plannerMasterConfig, plannerMasterStatus } from './helpers/planner-fixture.js';
+import { daemonActionFixture } from './helpers/loop-fixture.js';
 
 const proof = 'integration:planner-waits-on-own-drafts';
 const start = Date.parse('2026-11-30T15:00:00Z');
@@ -41,18 +42,7 @@ function runPlannerStep(config: MasterConfig, work: Work[], options: { alarmMinu
   const clock = options.clock ?? start;
   const state = emptyDaemonState(config);
   if (options.alarmMinutes !== undefined) {
-    state.actions[stallAlarmKey] = {
-      kind: 'attention',
-      work: null,
-      principal: null,
-      state: 'failed',
-      detail: 'Stall: empty board',
-      attempts: 1,
-      epoch: null,
-      cycle: 1,
-      at: new Date(clock - options.alarmMinutes * minute).toISOString(),
-      since: new Date(clock - options.alarmMinutes * minute).toISOString(),
-    };
+    state.actions[stallAlarmKey] = daemonActionFixture({ detail: 'Stall: empty board', at: new Date(clock - options.alarmMinutes * minute).toISOString(), since: new Date(clock - options.alarmMinutes * minute).toISOString() });
   }
   let launches = 0;
   const tasks: Promise<void>[] = [];

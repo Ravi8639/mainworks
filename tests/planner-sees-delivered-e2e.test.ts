@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { emptyDaemonState, daemonStatePath, type DaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { loopEffects } from './helpers/loop-fixture.js';
+import { daemonActionFixture, loopEffects } from './helpers/loop-fixture.js';
 import { stallAlarmKey } from '../src/daemon/stall-alarm.js';
 import type { PlannerInput } from '../src/daemon/planner.js';
 import { runPlanner } from '../src/master/planner.js';
@@ -54,18 +54,7 @@ test('e2e:planner-sees-delivered — on a running test install the planner promp
       why: 'seed',
       history: [],
     };
-    state.actions[stallAlarmKey] = {
-      kind: 'attention',
-      work: null,
-      principal: null,
-      state: 'failed',
-      detail: `Stall: 4 free builder slot(s) and no ready, released or releasable work since ${new Date(now - 50 * 60_000).toISOString()}. Cause: the line has no work to build (4 free builder slot(s)).`,
-      attempts: 1,
-      epoch: null,
-      cycle: 1,
-      at: new Date(now - 31 * 60_000).toISOString(),
-      since: new Date(now - 31 * 60_000).toISOString(),
-    };
+    state.actions[stallAlarmKey] = daemonActionFixture({ detail: `Stall: 4 free builder slot(s) and no ready, released or releasable work since ${new Date(now - 50 * 60_000).toISOString()}. Cause: the line has no work to build (4 free builder slot(s)).`, at: new Date(now - 31 * 60_000).toISOString(), since: new Date(now - 31 * 60_000).toISOString() });
 
     const operatorAgentToken = `planner-operator-agent-${'z'.repeat(32)}`;
     await apiOk(world.url, adminToken, 'operator-agents', {

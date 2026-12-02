@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -30,15 +31,7 @@ test('integration:passed-trial-requeued-after-acceptance — a head whose trial 
         itemPreviews: undefined,
         trial: async (_mergeSha, files, candidate) => {
           if (candidate.key === slowKey) await slowGate;
-          return {
-            build: 'pass',
-            tests: { passed: 1, failed: [], files: 1 },
-            e2e: [{ proof: 'e2e:fixture', case: 'fixture', executed: 1, failed: 0 }],
-            proofs: { 'unit:declared': { executed: 1, failed: 0 }, 'e2e:fixture': { executed: 1, failed: 0 } },
-            files: [...files],
-            durationMs: 1,
-            logTail: '',
-          };
+          return mergeTrialRunFixture({ e2e: [{ proof: 'e2e:fixture', case: 'fixture', executed: 1, failed: 0 }], proofs: { 'unit:declared': { executed: 1, failed: 0 }, 'e2e:fixture': { executed: 1, failed: 0 } }, files: [...files] });
         },
       }),
     });

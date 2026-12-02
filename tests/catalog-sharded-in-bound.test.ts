@@ -4,7 +4,7 @@ import { gateLimitMs, gateSummary, runDiagnostics, bootstrapGate } from '../src/
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { HostReading } from '../src/merge-writer/remote-shards.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3874: the whole catalog took about 55 minutes in one trial on this machine, so GY-3816 raised its
 // bound to 90 minutes and it still timed out. The daily run now splits the catalog's cases into shards
@@ -24,8 +24,7 @@ test('integration:catalog-sharded-in-bound — the diagnostics split the catalog
     trial: async (_commit, files, item, ...rest) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       if (proofs.length) local.push({ cases: proofs, timeout: rest[6] as number | undefined });
-      return { build: 'pass', tests: { passed: 1, failed: [], files: files.length }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: files.length }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     gate: {
       root: '/nowhere', repository: 'o/r',
@@ -70,8 +69,7 @@ test('integration:catalog-sharded-in-bound — with no host added, this machine 
     trial: async (_commit, files, item, ...rest) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       if (proofs.length) { timeout = rest[6] as number | undefined; cases = proofs; }
-      return { build: 'pass', tests: { passed: 1, failed: [], files: files.length }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: files.length }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
   });
   const result = await batchGatePorts({ ...reads, git: reads.git! }, []).diagnose('b'.repeat(40));
@@ -88,8 +86,7 @@ test('integration:catalog-sharded-in-bound — a Compose-bound case stays on thi
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       local.push(...proofs);
-      return { build: 'pass', tests: { passed: 1, failed: [], files: files.length }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: files.length }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     gate: {
       root: '/nowhere', repository: 'o/r',

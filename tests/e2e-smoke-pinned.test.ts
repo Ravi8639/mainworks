@@ -16,7 +16,7 @@ import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { imageLock, withHostLock } from '../src/host-lock.js';
 import { startCluster, type LocalPaths } from '../src/install/local-runtime.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 
@@ -75,10 +75,7 @@ test('unit:e2e-smoke-pinned — startCluster resolves when Postgres readiness sp
 test('unit:e2e-smoke-pinned — shardedCatalog lists .d files in one ls-tree and reads cases concurrently under git latency', { timeout: 15_000 }, async () => {
   const count = 80;
   const ids = Array.from({ length: count }, (_, index) => `case-${index}`);
-  const passing = (proofs: readonly string[]) => ({
-    build: 'pass', tests: { passed: 1, failed: [], files: 0 }, durationMs: 1, logTail: '', files: [], proofs: {},
-    e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })),
-  }) as unknown as MergeTrialRun;
+  const passing = (proofs: readonly string[]) => (mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: 0 }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) })) as unknown as MergeTrialRun;
   let inFlight = 0, maxConcurrent = 0, extraLsTreeCalls = 0;
   const ran: { host: string; cases: string[] }[] = [];
   const reads = mergeWriterReadsFixture({

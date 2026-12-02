@@ -13,7 +13,7 @@ import { batchGateFlights } from '../src/daemon/trial-slots.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { TrialRunnerError } from '../src/merge-writer/trial.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { slotsDirectoryVariable } from '../src/master/verification-slots.js';
 import type { Observation, Work } from '../src/model/work.js';
 import { git, gitRepo } from './helpers/git-repo.js';
@@ -105,11 +105,7 @@ test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on 
         return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: ['tests/a.test.ts'], proofs: {}, e2e: [] };
       }
       trialled.push(item.key);
-      return {
-        build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: ['tests/a.test.ts'],
-        proofs: Object.fromEntries(item.criteria.flatMap(c => c.proofs).map(p => [p, { executed: 1, failed: 0 }])),
-        e2e: [],
-      };
+      return mergeTrialRunFixture({ durationMs: 10, files: ['tests/a.test.ts'], proofs: Object.fromEntries(item.criteria.flatMap(c => c.proofs).map(p => [p, { executed: 1, failed: 0 }])), e2e: [] });
     },
     push: async (_mergeSha, _baseTip) => {
       await world.pushCommit(`Merge repair onto main`);

@@ -10,7 +10,7 @@ import type { Cycle } from '../src/daemon/cycle.js';
 import { trialRefusalHeld } from '../src/model/merge-queue.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { cycleConfig, mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, cycleConfig, mergePortsFixture } from './helpers/merge-writer-cycle.js';
 import { withDatabase } from './helpers/postgres.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
@@ -75,8 +75,7 @@ async function trialWithHeat(heat: string, cycles: number, stdout = testTimeout)
         const merged = await trialMerge(async args => git(root, ...args), { head: sha, baseTip: base });
         assert.ok('mergeSha' in merged); return { mergeSha: merged.mergeSha, files: ['build.mjs'] };
       },
-      trial: async mergeSha => ({ ...await runTrial({ root, base: scratch, mergeSha, baseTip: base, changedFiles: ['build.mjs'], timeoutMs: 120_000,
-        run, cores: 8, cpu: cpu.read, environment: { PATH: process.env.PATH! }, onAttempt: () => { attempts++; } }), files: ['tests/one.test.ts'], proofs: {} }),
+      trial: async mergeSha => (mergeTrialRunFixture({ ...await runTrial({ root, base: scratch, mergeSha, baseTip: base, changedFiles: ['build.mjs'], timeoutMs: 120_000, run, cores: 8, cpu: cpu.read, environment: { PATH: process.env.PATH! }, onAttempt: () => { attempts++; } }), files: ['tests/one.test.ts'], proofs: {} })),
       push: async () => { throw new Error('a failed trial never pushes'); },
       record: async (item, event) => {
         await apiOk(url, token, `work/${item.id}/merge-record`, { body: event });

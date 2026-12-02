@@ -14,7 +14,7 @@ import { trialStartOrder } from '../src/merge-writer/trial-load.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
-import { cycleConfig, iso, mergeWriterReadsFixture, sha, testStageItem } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, cycleConfig, iso, mergeWriterReadsFixture, sha, testStageItem } from './helpers/merge-writer-cycle.js';
 
 // GY-4166: while a release check runs, merge trials keep at least half of the trial slots and start
 // within one cycle when a slot in that half is free; no limit is raised, and the release check still
@@ -177,15 +177,7 @@ test('integration:merge-trials-run-beside-release-check — a release check tryi
         mergeStartedBeforeGateEnd = !gateEnded;
         mergeStarted();
       }
-      return {
-        build: 'pass',
-        tests: { passed: 1, failed: [], files: 1 },
-        durationMs: 10,
-        logTail: '',
-        files: ['tests/item.test.ts'],
-        proofs: { 'unit:works': { executed: 1, failed: 0 } },
-        e2e: (item.criteria?.flatMap(c => c.proofs) ?? []).filter(p => p.startsWith('e2e:')).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0, missing: false })),
-      };
+      return mergeTrialRunFixture({ durationMs: 10, files: ['tests/item.test.ts'], proofs: { 'unit:works': { executed: 1, failed: 0 } }, e2e: (item.criteria?.flatMap(c => c.proofs) ?? []).filter(p => p.startsWith('e2e:')).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0, missing: false })) });
     },
   });
 

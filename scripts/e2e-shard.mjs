@@ -23,10 +23,12 @@ writeFileSync(written, '');
 // GY-4105, GY-4111: the checkout sits in the shard's run directory beside the clone on the host's disk:
 // the container's /tmp (and HOME=/tmp) is a tmpfs, where Mainworks refuses a managed worktree root (GY-88).
 const checkout = process.cwd(), scratch = mkdtempSync(join(dirname(checkout), 'e2e-shard-')), worktree = join(scratch, 'checkout');
+let shortRoot;
 const git = args => execFileSync('git', args, { stdio: 'pipe' });
 /** The shard ends with its checkout, as a trial does, leaving the clone as the shim made it. */
 const finish = code => {
-  try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+  for (const directory of [scratch, shortRoot].filter(Boolean))
+    try { rmSync(directory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
   process.exit(code);
 };
 /** Every case of the shard fails with one step when its worktree or build fails, so the day's filing names why. */
@@ -63,7 +65,10 @@ if (build) {
   try { execFileSync(build[0], build.slice(1), { stdio: 'pipe', maxBuffer: 64 << 20 }); }
   catch (error) { refuse(`the build step ${build.join(' ')}`, error); }
 }
-const home = join(scratch, 'home'), tmp = join(scratch, 'tmp');
+// Keep Unix socket names short while their files stay on the shard's durable disk.
+shortRoot = mkdtempSync('/tmp/gy-e2e-');
+symlinkSync(scratch, join(shortRoot, 'disk'));
+const home = join(scratch, 'home'), tmp = join(shortRoot, 'disk', 'tmp');
 mkdirSync(home, { recursive: true });
 mkdirSync(tmp, { recursive: true });
 const env = {

@@ -6,6 +6,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3914 AC-1: The loop never writes inside the candidate's tree during selection: the base
 // selector script is written to and run from the trial's temporary directory. With the selector
@@ -20,25 +21,7 @@ after(async () => {
 
 const baseFixtureFiles = {
   'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: {} }, null, 2) + '\n',
-  'graphyard.json': JSON.stringify({
-    delivery: {
-      mergeGate: {
-        preMerge: [
-          {
-            check: 'test',
-            command: 'node tests/helpers/run-tests.mjs',
-            source: 'script',
-            reason: 'Run selected tests',
-            selection: {
-              command: 'node scripts/ci-tests.mjs affected',
-              pattern: '^tests/[\\w./-]+\\.test\\.mjs$',
-            },
-          },
-        ],
-        perCandidate: [],
-      },
-    },
-  }, null, 2) + '\n',
+  'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.mjs', reason: 'Run selected tests', selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.mjs$' } }]),
   'tests/helpers/run-tests.mjs': String.raw`import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const args = process.argv.slice(2);

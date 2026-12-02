@@ -13,6 +13,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { commitFile, dockerCalls, dockerCount, dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { freePort } from './helpers/http-server.js';
 import { patchEnv } from './helpers/env.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3825 AC-1 & AC-2: a declared preMerge check whose Compose file names an image built locally on
 // the coordinator (never pushed) runs on a compute host: the image is sent once by image id before
@@ -42,20 +43,7 @@ before(async () => {
   port = await freePort();
   ran = join(hosts.root, 'ran.jsonl');
   repository = await shardRepository('declared-check-local-image-repo', [], {
-    'graphyard.json': JSON.stringify({
-      delivery: {
-        mergeGate: {
-          perCandidate: [],
-          preMerge: [{
-            check: 'compare',
-            command: 'node scripts/check-oracle.mjs',
-            source: 'script',
-            reason: 'fixture',
-            services: [{ file: 'compose.json', service: 'oracle', port }],
-          }],
-        },
-      },
-    }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'compare', command: 'node scripts/check-oracle.mjs', services: [{ file: 'compose.json', service: 'oracle', port }] }]),
     'compose.json': JSON.stringify({ services: { oracle: { image: privateImage, expose: [port] } } }),
     'scripts/check-oracle.mjs': `import { connect } from 'node:net';
 import { appendFileSync } from 'node:fs';

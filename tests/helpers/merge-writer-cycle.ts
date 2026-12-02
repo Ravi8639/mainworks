@@ -15,6 +15,7 @@ import { trialStartOrder, type TrialLoad } from '../../src/merge-writer/trial-lo
 import type { TrialRunRequest } from '../../src/merge-writer/trial-run.js';
 import { trialMerge } from '../../src/merge-writer/trial.js';
 import { foldMergeLedger } from '../../src/model-boundary/merge-ledger.js';
+import type { GateCheck } from '../../src/model/delivery-policy.js';
 import type { Observation, Work } from '../../src/model/work.js';
 import { apiOk } from './api.js';
 import { git, gitRepo } from './git-repo.js';
@@ -150,6 +151,22 @@ export const trialPolicy = {
   candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null },
 };
 
+export type MergeGateCheckInput = Omit<GateCheck, 'source' | 'reason' | 'selection'> & {
+  source?: string; reason?: string; selection?: { command: string; pattern?: string; durations?: string };
+};
+
+/** Serialized `graphyard.json` declaring `delivery.mergeGate.preMerge` (defaulting `source: 'script'`, `reason: 'fixture'`, `perCandidate: []`, and `selection.pattern`). */
+export function mergeGateConfigFixture(
+  preMerge: readonly MergeGateCheckInput[],
+  options: { delivery?: Record<string, unknown>; perCandidate?: readonly MergeGateCheckInput[]; top?: Record<string, unknown> } = {},
+): string {
+  const check = (entry: MergeGateCheckInput) => ({
+    source: 'script', reason: 'fixture', ...entry,
+    ...(entry.selection ? { selection: { pattern: '^tests/[\\w./-]+\\.test\\.ts$', ...entry.selection } } : {}),
+  });
+  return JSON.stringify({ ...options.top, delivery: { ...options.delivery, mergeGate: { perCandidate: (options.perCandidate ?? []).map(check), preMerge: preMerge.map(check) } } });
+}
+
 export const gitIdentity = {
   GIT_AUTHOR_NAME: 'Someone', GIT_AUTHOR_EMAIL: 'someone@example.com',
   GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_EMAIL: 'someone@example.com',
@@ -222,10 +239,7 @@ export async function timingsFixtureRepo(label: string, testFiles: readonly stri
     '.gitignore': 'node_modules\n.graphyard\n',
     'package.json': JSON.stringify({ name: `${label}-fixture`, scripts: { build: 'node -e ""' } }),
     'package-lock.json': '{"lockfileVersion":3}\n',
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{
-      check: 'test', command: 'node scripts/run-tests.mjs', source: 'script', reason: 'fixture',
-      selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' },
-    }] } } }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
     'scripts/select.mjs': options.selectScript ?? 'console.log("tests/alpha.test.ts");\n',
     'scripts/run-tests.mjs': `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';

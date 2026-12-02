@@ -29,11 +29,13 @@ const dockerDiskShare = 0.02;
 
 /** Resolve exact warm tags for every local install, not every image made from the same base digest. */
 async function diskReclaimRoots(root: string, baseBranch: string, run: ChildRun): Promise<ReclaimRoots> {
-  const repositories = new Map([[root, baseBranch]]);
+  const repositories = new Map<string, string | undefined>([[root, baseBranch]]);
   for (const checkout of hostInstallCheckouts()) {
     if (!repositories.has(checkout)) {
-      const config = JSON.parse(await readFile(join(stateDirectory(checkout), 'master.json'), 'utf8')) as Pick<MasterConfig, 'baseBranch'>;
-      repositories.set(checkout, config.baseBranch ?? 'main');
+      try {
+        const config = JSON.parse(await readFile(join(stateDirectory(checkout), 'master.json'), 'utf8')) as Pick<MasterConfig, 'baseBranch'>;
+        repositories.set(checkout, config.baseBranch ?? 'main');
+      } catch { repositories.set(checkout, undefined); } // Stale unit or unreadable settings: retain readable tips below.
     }
   }
   const protectedImages: string[] = [];
@@ -42,9 +44,13 @@ async function diskReclaimRoots(root: string, baseBranch: string, run: ChildRun)
     if (!digest.trim()) continue;
     for (const [checkout, branch] of repositories) {
       const git = async (args: string[]) => String(await run('git', ['-C', checkout, ...args], { timeoutMs: 20_000 })).trim();
-      const tip = await git(['rev-parse', `refs/remotes/origin/${branch}`]).catch(() => git(['rev-parse', `refs/heads/${branch}`]));
+      const head = () => git(['rev-parse', '--verify', 'HEAD']).catch(() => '');
+      // Without settings, protect every readable branch tip; a detached install still has HEAD.
+      const tips = branch
+        ? [await git(['rev-parse', '--verify', `refs/remotes/origin/${branch}`]).catch(() => git(['rev-parse', '--verify', `refs/heads/${branch}`])).catch(head)]
+        : [(await git(['for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/remotes']).catch(() => '')), await head()];
       const verified = readGateRecord(gateRecordPath(checkout))?.verified;
-      for (const commit of new Set([tip, ...(verified ? [verified] : [])])) {
+      for (const commit of new Set([...tips.flatMap(tip => tip.split('\n')).filter(Boolean), ...(verified ? [verified] : [])])) {
         const lock = await Promise.resolve(run('git', ['-C', checkout, 'show', `${commit}:package-lock.json`], { timeoutMs: 20_000 })).then(String, () => null);
         const hash = lock === null ? 'none' : warmLockHash(lock);
         protectedImages.push(warmImageTag(digest.trim(), hash, commit), warmImageTag(digest.trim(), hash));
@@ -386,17 +392,19 @@ async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages?:
     const usedIds = new Set(containers.length ? await docker(['inspect', '--format', '{{.Image}}', ...containers]) : []);
     for (const repository of warmOnly ? ['graphyard-warm'] : ['mainworks-trial', 'graphyard-trial', 'graphyard-warm']) {
       const images = (await docker(['images', repository, '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
-        .sort().map(line => line.split('\t').at(-1)!);
+        .sort().map(line => line.split('\t').at(-1)!).filter(image => image.startsWith(`${repository}:`) && !image.endsWith(':<none>'));
       const sizes = new Map<string, number>();
       if (repository === 'graphyard-warm' && budget !== undefined) for (const image of images) {
-        sizes.set(image, Number((await docker(['image', 'inspect', '--format', '{{.Size}}', image]))[0]));
+        try { sizes.set(image, Number((await docker(['image', 'inspect', '--format', '{{.Size}}', image]))[0])); } catch { /* the tag disappeared after listing */ }
       }
       let bytes = [...sizes.values()].reduce((sum, size) => sum + size, 0);
       for (const image of images) {
         if (repository === 'graphyard-warm' && budget !== undefined && bytes <= budget) break;
-        if (protectedBaseNames.has(image) || inUse.has(image) || !image.startsWith(`${repository}:`) || image.endsWith(':<none>')) continue;
+        if (protectedBaseNames.has(image) || inUse.has(image)) continue;
+        if (repository === 'graphyard-warm' && budget !== undefined && !sizes.has(image)) continue;
         if (repository === 'graphyard-warm' && protectedImages === undefined && [...protectedDigests].some(digest => image.startsWith(`graphyard-warm:${digest}-`))) continue;
-        const id = (await docker(['image', 'inspect', '--format', '{{.Id}}', image]))[0];
+        let id: string | undefined;
+        try { id = (await docker(['image', 'inspect', '--format', '{{.Id}}', image]))[0]; } catch { continue; }
         if (id && (usedIds.has(id) || protectedIds.has(id) || [...inUse].some(warm => warm.startsWith(`graphyard-warm:${id.replace(/^sha256:/, '').slice(0, 12)}-`)))) continue;
         try { await docker(['image', 'rm', image]); removed.push(`image ${image}`); bytes -= sizes.get(image) ?? 0; } catch { /* in use, or already gone */ }
       }

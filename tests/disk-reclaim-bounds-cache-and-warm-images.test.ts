@@ -39,6 +39,8 @@ if (a[0] === 'build') { const cached = s.cache.find(i => i.id === a.at(-1)); if 
 else if (a[0] === 'commit') { s.images[a.at(-1)] = { id: 'sha256:' + require('node:crypto').createHash('sha256').update(a.at(-1)).digest('hex'), size: +flag('--size'), created: s.clock }; }
 else if (a[0] === 'run') { s.containers[flag('--name')] = a.at(-1); }
 else if (a[0] === 'rm') { delete s.containers[a.at(-1)]; }
+else if (a[0] === 'untag') { s.images['graphyard-warm:<none>'] = s.images[a[1]]; delete s.images[a[1]]; }
+else if (a[0] === 'vanish-on-inspect') { s.vanish = a[1]; s.vanishFormat = a[2]; }
 else if (a[0] === 'clock') { s.clock += +a[1]; }
 else if (a[0] === 'release-cache') { s.cache.forEach(i => i.used = false); }
 else if (a[0] === 'refuse') { s.refused = a.slice(1); }
@@ -47,7 +49,8 @@ else if (a[0] === 'ps' && a.includes('--quiet')) out = Object.keys(s.containers)
 else if (a[0] === 'inspect') out = a.slice(3).map(c => s.images[s.containers[c]].id).join('\\n');
 else if (a[0] === 'images') out = Object.entries(s.images).filter(([n]) => n.startsWith(a[1] + ':')).map(([n, i]) => flag('--format').replace('{{.CreatedAt}}', String(i.created).padStart(12, '0')).replace('{{.Repository}}', n.split(':')[0]).replace('{{.Tag}}', n.split(':')[1]).replace('{{.Size}}', i.size + 'B')).join('\\n');
 else if (a[0] === 'image' && a[1] === 'inspect') {
- const i = s.images[a.at(-1)]; if (!i) { save(); process.exit(1); }
+ if (a.at(-1) === s.vanish && flag('--format') === s.vanishFormat) delete s.images[a.at(-1)];
+ const i = a.at(-1).endsWith(':<none>') ? undefined : s.images[a.at(-1)]; if (!i) { save(); process.exit(1); }
  out = flag('--format').replace('{{.Id}}', i.id).replace('{{.Size}}', i.size);
 }
 else if (a[0] === 'image' && a[1] === 'rm') {
@@ -163,4 +166,69 @@ save(); console.log(out);
   await docker('refuse');
   await pass();
   assert.ok(!(await inventory()).cache.some(i => i.id === 'retry-cache'), 'the next scheduled pass retries a failed cache prune');
+  for (const failure of ['dangling', 'vanished-size', 'vanished-id', 'missing-config', 'invalid-config', 'unreadable-config', 'missing-refs', 'detached']) {
+    await t.test(failure, async () => {
+      const obsolete = warmImageTag(digest, warmLockHash(failure), 'f'.repeat(40));
+      await docker('commit', '--size', String(large), obsolete);
+      await docker('build', '--builder', 'default', '--size', String(large), failure);
+      await docker('clock', '48');
+      let unit: string | undefined, peerCurrent: string | undefined;
+      if (failure === 'dangling') {
+        await docker('commit', '--size', '1', 'graphyard-warm:untag-me');
+        await docker('untag', 'graphyard-warm:untag-me');
+      } else if (failure.startsWith('vanished-')) {
+        // A listed tag disappears during size or ID inspection; later tags still reclaim.
+        await docker('commit', '--size', String(large), 'graphyard-warm:000-vanishing');
+        await docker('vanish-on-inspect', 'graphyard-warm:000-vanishing', failure === 'vanished-size' ? '{{.Size}}' : '{{.Id}}');
+        await docker('commit', '--size', String(large), obsolete);
+      } else {
+        const peer = await gitRepo({ label: failure, ...(failure !== 'missing-refs' ? { files: { 'package-lock.json': '{}' } } : {}) });
+        await mkdir(stateDirectory(peer.root), { recursive: true });
+        const settings = join(stateDirectory(peer.root), 'master.json');
+        if (failure === 'invalid-config') await writeFile(settings, '{');
+        if (failure === 'unreadable-config') await mkdir(settings);
+        if (failure === 'missing-refs' || failure === 'detached') await atomicPrivateWrite(settings, otherConfig);
+        if (failure === 'detached') {
+          peer.git('checkout', '--detach'); peer.git('branch', '-D', 'main');
+        }
+        let protectedTip = peer.head;
+        if (failure === 'missing-config') {
+          peer.git('checkout', '-b', 'release'); peer.git('commit', '--allow-empty', '-m', 'release tip');
+          protectedTip = peer.git('rev-parse', 'HEAD'); peer.git('checkout', 'main');
+        }
+        if (protectedTip) {
+          peerCurrent = warmImageTag(digest, warmLockHash('{}'), protectedTip);
+          await docker('commit', '--size', String(small), peerCurrent);
+        }
+        unit = join(userUnitDirectory(), 'mainworks-master-stale.service');
+        await writeFile(unit, loopUnitText({ root: peer.root, repository: otherConfig.repository, cliPath: otherConfig.cliPath, intervalSeconds: 30 }));
+      }
+      try {
+        await pass();
+        let remaining = await inventory();
+        assert.equal(remaining.images[obsolete], undefined, failure + ': scheduled reclaim continues');
+        assert.ok(!remaining.cache.some(i => i.id === failure), failure + ': scheduled cache prune continues');
+        assert.ok(remaining.images[otherCurrent], 'the valid peer base remains protected');
+        if (peerCurrent) assert.ok(remaining.images[peerCurrent], 'a peer keeps its readable current tip despite broken settings/refs');
+        // Repeat the workload through the low-disk entrypoint with the same stale peer/listing.
+        await docker('commit', '--size', String(large), obsolete);
+        await docker('build', '--builder', 'default', '--size', String(large), failure);
+        await docker('clock', '48');
+        if (failure.startsWith('vanished-')) {
+          await docker('commit', '--size', String(large), 'graphyard-warm:000-vanishing');
+          await docker('commit', '--size', String(large), obsolete);
+        }
+        await pass(true);
+        remaining = await inventory();
+        assert.equal(remaining.images[obsolete], undefined, failure + ': low-disk reclaim continues');
+        assert.ok(!remaining.cache.some(i => i.id === failure), failure + ': low-disk cache prune continues');
+        if (peerCurrent) assert.ok(remaining.images[peerCurrent], 'low-disk reclaim keeps the readable peer tip');
+        if (failure === 'dangling') assert.ok(!remaining.calls.some(a => a[1] === 'inspect' && a.at(-1) === 'graphyard-warm:<none>'), 'never inspect an unaddressable dangling tag');
+      } finally {
+        if (unit) await rm(unit);
+        if (failure === 'dangling') await docker('image', 'rm', 'graphyard-warm:<none>');
+      }
+    });
+  }
+
 });

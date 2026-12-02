@@ -108,7 +108,7 @@ test('unit:repeated-failure-is-one-incident — removes item keys, hashes, temp 
   const conflict = (key: string, sha: string) => workFixture({ id: key, key, stageEnteredAt: ago(5 * minute), updatedAt: ago(5 * minute),
     lastRework: { reason: `${key}: GitHub reports that candidate ${sha} conflicts with base branch tip 9f8e7d6c. The base moved: run sync ${key}, resolve, then complete ${key} EPOCH --head NEWSHA.`, binding: null, at: ago(5 * minute) },
     reworkHistory: [{ reason: `${key}: GitHub reports that candidate ${sha} conflicts with base branch tip 9f8e7d6c. The base moved: run sync ${key}, resolve, then complete ${key} EPOCH --head NEWSHA.`, at: ago(4 * minute) }] } as never);
-  assert.deepEqual(repeatedFailureGroups([conflict('GY-7', 'a1b2c3d4'), conflict('GY-8', 'b2c3d4e5'), conflict('GY-9', 'c3d4e5f6')], baseNow), []);
+  assert.deepEqual(repeatedFailureGroups([conflict('GY-7', 'a1b2c3d4'), conflict('GY-8', 'b2c3d4e5'), conflict('GY-9', 'c3d4e5f6')] as unknown as Work[], baseNow), []);
 
   // Ledger refusals that are not trial failures of the current head are no incident: a trial that passed ahead of review,
   // a requeued intent, a base-moved conflict, a refusal of an older head, and a refusal with neither trial step nor intent

@@ -2,15 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs.js';
+import { withEnv } from '../tests/helpers/env.js';
 import { gitRepo } from '../tests/helpers/git-repo.js';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 test('remote shards keep real install-move sockets short and clean scratch after passing and failing cases', { timeout: 120_000 }, async () => {
-  const scratch = await temporaryDirectory('shard-socket-path');
+  const disk = await temporaryDirectory('shard-socket-disk'), links = await temporaryDirectory('shard-socket-links');
+  const alias = join(links, 'disk');
+  await symlink(disk, alias);
+  const scratch = await withEnv({ TMPDIR: alias }, () => temporaryDirectory('shard-socket-path'));
   const observed = join(scratch, 'observed.json');
   const { root } = await gitRepo({ root: join(scratch, 'long-remote-trial-allocation', 'repo'), files: {
     'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { socket: 'site', failure: 'site' } } }),
@@ -30,7 +34,7 @@ test('remote shards keep real install-move sockets short and clean scratch after
     const records = await readFile(join(root, 'records'), 'utf8');
     assert.equal(status, name === 'socket' ? 0 : 1, records);
     const paths = JSON.parse(await readFile(observed, 'utf8'));
-    assert.ok(paths.real.startsWith(scratch), 'temporary files stay on the allocation disk');
+    assert.ok(paths.real.startsWith(`${await realpath(scratch)}/`), 'temporary files stay on the allocation disk');
     assert.equal(existsSync(paths.cwd), false, 'shard checkout is removed');
     assert.equal(existsSync(dirname(dirname(paths.tmp))), false, 'short temporary alias directory is removed');
   }

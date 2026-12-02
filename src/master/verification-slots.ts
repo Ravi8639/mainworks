@@ -175,9 +175,17 @@ export const heavyDrainLine = (drain: HeavyDrain) => `Heavy work is drained sinc
 // the short-lived utility exits. The kernel releases it on death, across PID namespaces.
 const identity = randomUUID();
 const slotPath = (directory: string, slot: number) => join(directory, `slot-${slot}`);
+const inferSlotStep = (label: string): string =>
+  /^test merge /.test(label) ? 'merge trial'
+    : /^worker verification /.test(label) ? 'worker verification'
+      : /^preview build /.test(label) ? 'preview build'
+        : /^deploy build /.test(label) ? 'deploy build'
+          : /^deploy restart /.test(label) ? 'deploy restart'
+            : /^deploy /.test(label) ? 'deploy'
+              : label;
 const makeOwner = (label: string, { project, step, stepSince, ...extra }: Partial<SlotOwner> = {}): SlotOwner => {
   const at = new Date().toISOString();
-  return { identity, locked: true, pid: process.pid, label, cwd: process.cwd(), at, ...extra, ...(project ? { project } : {}), ...(step ? { step, stepSince: stepSince ?? at } : {}) };
+  return { identity, locked: true, pid: process.pid, label, cwd: process.cwd(), at, ...extra, ...(project ? { project } : {}), step: step || inferSlotStep(label), stepSince: stepSince ?? at };
 };
 const isOwnOwner = (owner: SlotOwner | null | undefined, pid = process.pid) => owner?.identity === identity && owner.pid === pid;
 async function lock(fd: number): Promise<boolean> {
@@ -584,8 +592,8 @@ const prependVerificationBin = (path: string | undefined) => [verificationBin, p
 /** The heavy jobs holding slots now (this machine and whole trials on build machines), for master status. */
 export const slotHolders = (directory: string, held = heldSlots(directory)) => held.filter(entry => entry.slot < declarationSlot || (entry.slot >= hostTrialSlot && entry.slot < hostSlot))
   .map(entry => entry.owner
-    ? { label: entry.owner.label, project: entry.owner.project ?? null, host: entry.owner.host ? machineName(entry.owner.host) : 'this machine', step: entry.owner.step ?? null, stepSince: entry.owner.stepSince ?? null, pid: entry.owner.pid, since: entry.owner.at }
-    : { label: `slot-${entry.slot}`, project: null, host: 'this machine', step: null, stepSince: null, pid: null, since: null });
+    ? { label: entry.owner.label, project: entry.owner.project ?? null, host: entry.owner.host ? machineName(entry.owner.host) : 'this machine', step: entry.owner.step || inferSlotStep(entry.owner.label), stepSince: entry.owner.stepSince ?? entry.owner.at, pid: entry.owner.pid, since: entry.owner.at }
+    : { label: `slot-${entry.slot}`, project: null, host: 'this machine', step: `slot-${entry.slot}`, stepSince: null, pid: null, since: null });
 
 /** GY-4176: one line per running merge trial naming where it runs (`test merge GY-N on host` or `on this machine`). */
 export const trialPlacementLines = (directory: string, held = heldSlots(directory)) =>

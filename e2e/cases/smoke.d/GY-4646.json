@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "scheduled Docker reclaim bounds cache and warm images past dangling tags and stale installs while preserving current tips and live uses (GY-4646)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/disk-reclaim-bounds-cache-and-warm-images.test.ts tests/smoke-installed-masters-compiled-pinned.test.ts",
+  "timeoutSeconds": 120
+}

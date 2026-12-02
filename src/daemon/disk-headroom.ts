@@ -1,7 +1,7 @@
 // Concern: disk headroom (GY-3122) — the close step measures the volumes Mainworks writes; below the
-// floor it reclaims only its own leftovers, and while still below it no new merge trial or worker starts.
+// floor it reclaims its leftovers and unused build cache, and while still below it no new merge trial or worker starts.
 import { existsSync } from 'node:fs';
-import { stat, statfs } from 'node:fs/promises';
+import { readFile, stat, statfs } from 'node:fs/promises';
 import type { ChildRun } from '../child-runner.js';
 import type { MasterConfig } from '../master/profiles.js';
 import { freeBytes } from '../master/worktrees.js';
@@ -15,10 +15,52 @@ import { workerVerificationPrefix, workerVerificationRoot, workerVerificationTim
 import { trialBuilder } from '../install/trial-image.js';
 import { whileNoHeavyJob } from '../master/verification-slots.js';
 import { imageLock, withHostLock } from '../host-lock.js';
-import { warmImagesInUse, warmInUseDirectory } from '../merge-writer/remote-shards.js';
+import { warmImagesInUse, warmInUseDirectory, warmImageTag, warmLockHash } from '../merge-writer/remote-shards.js';
 import { composeProjectPrefix, pruneComposePreviewImages, sweepComposePreviews } from '../compose-preview.js';
 import { trialShareAllowance } from './cycle-merge-writer.js';
 import { defaultMergeWriterParallel } from '../master/merge-writer-settings.js';
+import { hostInstallCheckouts } from '../install/units.js';
+import { join } from 'node:path';
+import { stateDirectory } from '../install/layout.js';
+import { readGateRecord, gateRecordPath } from '../batch-gate.js';
+
+/** Each kind may retain 2% of Docker's disk; active uses and cache used within a day win over the target. */
+const dockerDiskShare = 0.02;
+
+/** Resolve exact warm tags for every local install, not every image made from the same base digest. */
+async function diskReclaimRoots(root: string, baseBranch: string, run: ChildRun): Promise<ReclaimRoots> {
+  const repositories = new Map<string, string | undefined>([[root, baseBranch]]);
+  for (const checkout of hostInstallCheckouts()) {
+    if (!repositories.has(checkout)) {
+      try {
+        const config = JSON.parse(await readFile(join(stateDirectory(checkout), 'master.json'), 'utf8')) as Pick<MasterConfig, 'baseBranch'>;
+        repositories.set(checkout, config.baseBranch ?? 'main');
+      } catch { repositories.set(checkout, undefined); } // Stale unit or unreadable settings: retain readable tips below.
+    }
+  }
+  const protectedImages: string[] = [];
+  for (const image of new Set([trialImage(), trialContainerImage])) {
+    const digest = await Promise.resolve(run('docker', ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 20_000 })).then(String, () => '');
+    if (!digest.trim()) continue;
+    for (const [checkout, branch] of repositories) {
+      const git = async (args: string[]) => String(await run('git', ['-C', checkout, ...args], { timeoutMs: 20_000 })).trim();
+      const head = () => git(['rev-parse', '--verify', 'HEAD']).catch(() => '');
+      // Without settings, protect every readable branch tip; a detached install still has HEAD.
+      const tips = branch
+        ? [await git(['rev-parse', '--verify', `refs/remotes/origin/${branch}`]).catch(() => git(['rev-parse', '--verify', `refs/heads/${branch}`])).catch(head)]
+        : [(await git(['for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/remotes']).catch(() => '')), await head()];
+      const verified = readGateRecord(gateRecordPath(checkout))?.verified;
+      for (const commit of new Set([...tips.flatMap(tip => tip.split('\n')).filter(Boolean), ...(verified ? [verified] : [])])) {
+        const lock = await Promise.resolve(run('git', ['-C', checkout, 'show', `${commit}:package-lock.json`], { timeoutMs: 20_000 })).then(String, () => null);
+        const hash = lock === null ? 'none' : warmLockHash(lock);
+        protectedImages.push(warmImageTag(digest.trim(), hash, commit), warmImageTag(digest.trim(), hash));
+      }
+    }
+  }
+  const volume = (await mainworksVolumes([], run)).find(volume => volume.docker);
+  return { protectedImages, ...(volume?.totalBytes ? { imageBudgetBytes: Math.floor(volume.totalBytes * dockerDiskShare) } : {}) };
+}
+
 
 /** The cursor key of the shortage: a failed `attention` row the master is woken by while it stands. */
 export const diskHeadroomKey = 'disk-headroom';
@@ -92,7 +134,7 @@ export function diskHeadroomSummary(shortage: DaemonState['diskHeadroom'], use: 
 /**
  * One cycle's headroom check. Records free bytes and the five largest kinds of Mainworks disk use
  * at most once an hour (keeping the last 48 readings). Above the floor it holds nothing. Below it,
- * Mainworks's own leftovers are reclaimed and the volumes measured again; a shortage that remains
+ * Mainworks's leftovers and unused build cache are reclaimed and the volumes measured again; a shortage that remains
  * is kept on the cursor (`state.diskHeadroom`, which dispatch, the merge writer and master status
  * read) and as the failed `disk-headroom` attention row that wakes the master. The row names the
  * volumes and the floor, never the free bytes, so a shortage that only moves wakes the master once.
@@ -135,8 +177,8 @@ export async function diskHeadroomStep(cycle: { config: Pick<MasterConfig, 'run'
     }
     const at = new Date(now()).toISOString();
     state.diskHeadroom = { at, floorBytes: floor, volumes: currentLow.map(volume => ({ path: volume.path, freeBytes: volume.freeBytes })),
-      shortage: `${currentLow.map(volume => `${volume.path} has ${gb(volume.freeBytes)} free`).join('; ')}, below the ${gb(floor)} floor after reclaiming Mainworks's own leftovers: no new merge trial or worker starts until space is freed` };
-    const detail = `Disk headroom: ${currentLow.map(volume => volume.path).join(', ')} below the ${gb(floor)} free-space floor after reclaiming Mainworks's own leftovers; no new merge trial or worker starts. Free space outside Mainworks (or raise the volume) — Mainworks never deletes what it did not create`;
+      shortage: `${currentLow.map(volume => `${volume.path} has ${gb(volume.freeBytes)} free`).join('; ')}, below the ${gb(floor)} floor after reclaiming unused images and build cache: no new merge trial or worker starts until space is freed` };
+    const detail = `Disk headroom: ${currentLow.map(volume => volume.path).join(', ')} below the ${gb(floor)} free-space floor after reclaiming unused images and build cache; no new merge trial or worker starts. Free space outside Mainworks (or raise the volume) — active images and cache are kept`;
     const standing = state.actions[diskHeadroomKey];
     if (standing?.state === 'failed' && standing.detail === detail) { standing.at = at; return; }
     sink.push(await record(state, diskHeadroomKey, { kind: 'attention', work: null, principal: null, state: 'failed', attempts: (standing?.attempts ?? 0) + 1, cycle: state.cycle, detail }, now(), effects.persist));
@@ -218,19 +260,20 @@ const trialNetworkPrefix = `${composeProjectPrefix}trial-`;
  * checkout directories and worker verification allocations whose owner marker names a process
  * that is gone (a running one's are kept), stopped `mainworks-trial-` containers with their
  * anonymous volumes, preview and trial Compose projects whose owner is gone, trial networks no container uses, and Mainworks's own
- * trial-image build cache older than a day (its dedicated builder only). What was removed, by name.
+ * build cache older than a day, split between the default and dedicated trial builders. What was removed, by name.
  */
 export async function reclaimJobLeftovers(run: ChildRun, roots: ReclaimRoots = {}): Promise<Reclaimed> {
   const removed = await leftoversBesideImages(run, roots);
   return withImageReclaim(removed, roots.slots, async () => {
+    if (roots.repository) roots = { ...roots, ...await diskReclaimRoots(roots.repository.root, roots.repository.baseBranch, run) };
     await pruneComposePreviewImages({ docker: async (args, options) => String(await run('docker', args, options)) });
-    return [...await pruneWarmImages(run, roots.warmInUse, roots.protectedImages), ...await pruneTrialBuildCache(run)];
+    return [...await (roots.protectedImages ? unusedImages(run, roots.warmInUse, roots.protectedImages, roots.imageBudgetBytes, true) : pruneWarmImages(run, roots.warmInUse)), ...await pruneTrialBuildCache(run, roots.imageBudgetBytes)];
   });
 }
 
 /** What a reclaim removed, by name; `skipped` says why its image and build-cache part did not run. */
 export type Reclaimed = string[] & { skipped?: string };
-export interface ReclaimRoots { temporary?: string[]; checkouts?: string[]; verification?: string[]; warmInUse?: string; /** GY-4160: warm or base images named by running or queued trials that reclaim must keep. */ protectedImages?: readonly string[]; /** The host heavy-job slots; absent, the joined budget's. */ slots?: string }
+export interface ReclaimRoots { repository?: { root: string; baseBranch: string }; imageBudgetBytes?: number; temporary?: string[]; checkouts?: string[]; verification?: string[]; warmInUse?: string; /** GY-4160: warm or base images named by running or queued trials that reclaim must keep. */ protectedImages?: readonly string[]; /** The host heavy-job slots; absent, the joined budget's. */ slots?: string }
 
 /**
  * GY-4026/GY-4151: images and build cache are removed only while no heavy job (deploy build, merge trial,
@@ -242,12 +285,21 @@ async function withImageReclaim(removed: string[], slots: string | undefined, im
   return Object.assign(removed, { skipped: `The image and build-cache reclaim skipped: ${pass.heldBy.join(', ')} ${pass.heldBy.length > 1 ? 'hold heavy-job slots' : 'holds a heavy-job slot'}; it runs when none is held` });
 }
 
-async function pruneTrialBuildCache(run: ChildRun): Promise<string[]> {
-  try {
-    const pruned = String(await run('docker', ['buildx', 'prune', '--builder', trialBuilder, '--filter', 'until=24h', '--force'], { timeoutMs: 60_000 })).split('\n').map(line => line.trim()).find(line => /^Total:/i.test(line));
-    if (pruned && !/:\s*0\s*B?$/i.test(pruned)) return [`trial build cache older than a day (${pruned.replace(/^Total:\s*/i, '')})`];
-  } catch { /* no trial builder on this host yet */ }
-  return [];
+async function pruneTrialBuildCache(run: ChildRun, budget?: number): Promise<string[]> {
+  const removed: string[] = [];
+  // The default builder holds deploy builds; the dedicated builder holds trial builds.
+  const keep = budget === undefined ? [] : ['--keep-storage', String(Math.floor(budget / 2))];
+  const builders = [
+    { args: ['buildx', 'prune', '--builder', trialBuilder, ...(budget === undefined ? [] : ['--all'])], label: 'trial build cache' },
+    ...(budget === undefined ? [] : [{ args: ['builder', 'prune', '--all'], label: 'Docker build cache' }]),
+  ];
+  for (const builder of builders) try {
+    const output = String(await run('docker', [...builder.args, '--filter', 'until=24h', ...keep, '--force'], { timeoutMs: 60_000 }));
+    const total = output.split('\n').map(line => line.trim()).find(line => /^Total(?: reclaimed space)?:/i.test(line));
+    const size = total?.replace(/^Total(?: reclaimed space)?:\s*/i, '');
+    if (size && dockerBytes(size) > 0) removed.push(`${builder.label} older than a day (${size})`);
+  } catch { /* absent builder or failed prune: never report it removed; retry on the next sweep */ }
+  return removed;
 }
 
 async function leftoversBesideImages(run: ChildRun, roots: ReclaimRoots): Promise<string[]> {
@@ -311,14 +363,15 @@ export async function pruneWarmImages(run: ChildRun, inUseDirectory = warmInUseD
 export async function reclaimMainworksLeftovers(run: ChildRun, roots: ReclaimRoots = {}): Promise<Reclaimed> {
   const removed = await leftoversBesideImages(run, roots);
   return withImageReclaim(removed, roots.slots, async () => {
+    if (roots.repository) roots = { ...roots, ...await diskReclaimRoots(roots.repository.root, roots.repository.baseBranch, run) };
     await pruneComposePreviewImages({ docker: async (args, options) => String(await run('docker', args, options)) });
-    return [...await pruneTrialBuildCache(run), ...await unusedImages(run, roots.warmInUse, roots.protectedImages)];
+    return [...await pruneTrialBuildCache(run, roots.imageBudgetBytes), ...await unusedImages(run, roots.warmInUse, roots.protectedImages, roots.imageBudgetBytes)];
   });
 }
 
-async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages: readonly string[] = []): Promise<string[]> {
+async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages?: readonly string[], budget?: number, warmOnly = false): Promise<string[]> {
   const removed: string[] = [];
-  const inUse = new Set([...await warmImagesInUse(warmInUse), ...protectedImages]);
+  const inUse = new Set([...await warmImagesInUse(warmInUse), ...(protectedImages ?? [])]);
   const docker = async (args: string[]) => String(await run('docker', args, { timeoutMs: 20_000 })).split('\n').map(line => line.trim()).filter(Boolean);
   try {
     // GY-4160: never remove the current trial base image (trialImage() or mainworks-trial:local), any tag sharing its ID,
@@ -337,13 +390,23 @@ async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages: 
     // another tag of that image belongs to a container (including a stopped container).
     const containers = await docker(['ps', '--all', '--quiet']);
     const usedIds = new Set(containers.length ? await docker(['inspect', '--format', '{{.Image}}', ...containers]) : []);
-    for (const repository of ['mainworks-trial', 'graphyard-trial', 'graphyard-warm']) {
-      for (const image of await docker(['images', repository, '--format', '{{.Repository}}:{{.Tag}}'])) {
-        if (protectedBaseNames.has(image) || inUse.has(image) || !image.startsWith(`${repository}:`) || image.endsWith(':<none>')) continue;
-        if (repository === 'graphyard-warm' && [...protectedDigests].some(digest => image.startsWith(`graphyard-warm:${digest}-`))) continue;
-        const id = (await docker(['image', 'inspect', '--format', '{{.Id}}', image]))[0];
+    for (const repository of warmOnly ? ['graphyard-warm'] : ['mainworks-trial', 'graphyard-trial', 'graphyard-warm']) {
+      const images = (await docker(['images', repository, '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
+        .sort().map(line => line.split('\t').at(-1)!).filter(image => image.startsWith(`${repository}:`) && !image.endsWith(':<none>'));
+      const sizes = new Map<string, number>();
+      if (repository === 'graphyard-warm' && budget !== undefined) for (const image of images) {
+        try { sizes.set(image, Number((await docker(['image', 'inspect', '--format', '{{.Size}}', image]))[0])); } catch { /* the tag disappeared after listing */ }
+      }
+      let bytes = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+      for (const image of images) {
+        if (repository === 'graphyard-warm' && budget !== undefined && bytes <= budget) break;
+        if (protectedBaseNames.has(image) || inUse.has(image)) continue;
+        if (repository === 'graphyard-warm' && budget !== undefined && !sizes.has(image)) continue;
+        if (repository === 'graphyard-warm' && protectedImages === undefined && [...protectedDigests].some(digest => image.startsWith(`graphyard-warm:${digest}-`))) continue;
+        let id: string | undefined;
+        try { id = (await docker(['image', 'inspect', '--format', '{{.Id}}', image]))[0]; } catch { continue; }
         if (id && (usedIds.has(id) || protectedIds.has(id) || [...inUse].some(warm => warm.startsWith(`graphyard-warm:${id.replace(/^sha256:/, '').slice(0, 12)}-`)))) continue;
-        try { await docker(['image', 'rm', image]); removed.push(`image ${image}`); } catch { /* in use, or already gone */ }
+        try { await docker(['image', 'rm', image]); removed.push(`image ${image}`); bytes -= sizes.get(image) ?? 0; } catch { /* in use, or already gone */ }
       }
     }
   } catch { /* no Docker on this host */ }

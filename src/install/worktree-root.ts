@@ -115,12 +115,12 @@ export async function allocateSessionCheckout(base: string, kind: CheckoutKind, 
   const checkout = sessionCheckout(base, kind, key, sha, id);
   assertManaged(base, checkout.directory);
   for (;;) {
-    await mkdir(base, { recursive: true, mode: 0o700 });
     try {
+      await mkdir(base, { recursive: true, mode: 0o700 });
       await mkdir(checkout.directory, { mode: 0o700 });
       return checkout;
     } catch (error) {
-      // Cleanup can remove an empty root between these two mkdir calls.
+      // Cleanup can remove an empty root during either mkdir call.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }

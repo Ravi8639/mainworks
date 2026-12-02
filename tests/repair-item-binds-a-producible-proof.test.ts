@@ -16,6 +16,7 @@ import { mainworksRepository } from '../src/scenarios.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } as NodeJS.ProcessEnv;
 
@@ -108,16 +109,10 @@ test('unit:repair-item-binds-a-producible-proof — a Node project with a failin
 });
 
 test('unit:repair-item-binds-a-producible-proof — existing open repair items are not rewritten when the same fault recurs', async () => {
-  const existing = {
-    id: 'w-143',
-    key: 'GY-143',
-    faultKey: 'flake:e2e:x05h',
-    stage: 'build',
-    criteria: [
-      { id: 'AC-1', text: 'Old pinning text', proofs: ['unit:e2e-x05h-pinned'] },
-      { id: 'AC-2', text: 'The batch gate passes again', proofs: ['manual:batch-gate-repaired', 'e2e:x05h'] },
-    ],
-  } as unknown as Work;
+  const existing = workFixture({ id: 'w-143', key: 'GY-143', faultKey: 'flake:e2e:x05h', stage: 'build', criteria: [
+    { id: 'AC-1', text: 'Old pinning text', proofs: ['unit:e2e-x05h-pinned'] },
+    { id: 'AC-2', text: 'The batch gate passes again', proofs: ['manual:batch-gate-repaired', 'e2e:x05h'] },
+  ] });
   const originalCriteria = structuredClone(existing.criteria);
   const notes: string[] = [];
   let created = 0;
@@ -184,21 +179,13 @@ test('unit:repair-item-binds-a-producible-proof — check:NAME proof is produced
   assert.deepEqual(trial.proofs['check:verify'], { executed: 1, failed: 0 }, trial.logTail);
   const criteria = [{ id: 'AC-1', text: 'verify passes', proofs: ['check:verify'] }] as Work['criteria'];
   assert.equal(requiredProofFailure({ criteria }, trial), null);
-  const work = {
-    id: 'w-check',
-    key: 'GY-200',
-    stage: 'test',
-    policyRevision: 1,
-    candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-200-1', author: 'worker' },
-    submission: { epoch: 1, head },
+  const work = workFixture({
+    id: 'w-check', key: 'GY-200', stage: 'test', criteria, policy: { checks: ['verify'], review: true },
+    candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-200-1', author: 'worker' }, submission: { epoch: 1, head },
     observation: { source: 'control-plane', candidate: { sha: head, baseSha: base }, files: ['change.txt'], checks: [], reviews: [] },
     mergeLedger: { state: 'intent', head, mergeSha: head, baseTip: base, events: 2, trial: { head, mergeSha: head, passedBaseTip: base, proofs: trial.proofs } },
-    criteria,
-    evidence: [],
-    policy: { checks: ['verify'], review: true },
     workspaces: [{ host: 'h', path: '/w', epoch: 1, owner: 'worker', branch: 'main' }],
-    dependencies: [],
-  } as unknown as Work;
+  } as never);
   const verdict = evaluateLandability(work, [work], new Date());
   const acceptanceReasons = verdict.verdict === 'refused' ? verdict.reasons.filter(r => r.gate === 'acceptance') : [];
   assert.deepEqual(acceptanceReasons, [], `check:verify should satisfy control-plane acceptance: ${JSON.stringify(acceptanceReasons)}`);

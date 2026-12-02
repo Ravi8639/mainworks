@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { fleetView, type AgentRegistry } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { claudeAccount, codexAccount } from '../src/master/environment-quota.js';
 import { parseZaiUsage } from '../src/model/provider-usage.js';
 import { accountAllowances, allowanceAttention } from '../src/cli/master-status.js';
@@ -40,11 +40,10 @@ async function providerWindows() {
 
 /** A fleet of the four accounts, each with the windows given; `busy` names those running a live session. */
 function fleet(usage: Record<string, AgentRegistry['accounts'][number]['quota']['usage']>, busy: string[]): AgentRegistry {
-  let registry = emptyRegistry();
   const names = Object.keys(usage);
-  registry = applyRegistryMutation(registry, 'apply', { runtimes: [proposedRuntimes.find(entry => entry.name === 'claude')!], models: [{ name: 'opus', id: 'claude-opus-5' }],
+  const registry = registryDocFixture({ runtimes: ['claude'], models: [{ name: 'opus', id: 'claude-opus-5' }],
     accounts: names.map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: HOST, home: `/agents/${name}` } })),
-    roles: [{ name: 'worker', accounts: names, concurrency: 4 }], reason: 'fixture' }, { actor: 'operator', at }).registry;
+    roles: [{ name: 'worker', accounts: names, concurrency: 4 }], at });
   for (const account of registry.accounts) account.quota = { ...account.quota, loggedIn: true, state: 'available', usage: usage[account.name]! };
   registry.sessions = busy.map(account => ({ id: `session-${account}`, role: 'worker', account, runtime: 'claude', model: 'opus', host: HOST, work: 'GY-1', principal: null,
     selectedAt: at, selectedBy: 'loop', reason: 'fixture', skipped: [], endedAt: null, endReason: null }));

@@ -14,6 +14,7 @@ import { groupRepeatedFailures, incidentsFromStatus, normaliseFailureLine, repea
 import { HomeStatus } from '../web/components/home.js';
 import type { Principal, Work } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3626: the same failure in three sessions within 30 minutes is one incident,
 // found from session results without any agent reporting it.
@@ -92,31 +93,29 @@ test('unit:repeated-failure-is-one-incident — removes item keys, hashes, temp 
   // Sources on Work: failed session exits and trial failures combine across distinct items,
   // while benign session closures are ignored.
   const work = [
-    { id: '1', key: 'GY-1', title: 'One', stage: 'build', stageEnteredAt: ago(10 * minute), updatedAt: ago(10 * minute), lease: null, dependencies: [],
-      sessions: [
-        { id: 's1', kind: 'implementation', state: 'finished', endedAt: ago(5 * minute), updatedAt: ago(5 * minute), outcome: 'trial failed: Free usage limit reached' },
-        { id: 's2', kind: 'implementation', state: 'finished', endedAt: ago(4 * minute), updatedAt: ago(4 * minute), outcome: 'ended: delivered' },
-      ] },
-    { id: '2', key: 'GY-2', title: 'Two', stage: 'test', stageEnteredAt: ago(10 * minute), updatedAt: ago(6 * minute), lease: null, dependencies: [],
-      candidate: { sha: 'abc123def456' },
-      mergeLedger: { state: 'refused', head: 'abc123def456', refusal: { kind: 'merge', reason: 'trial failed: Free usage limit reached\ndetails', cause: 'trial-failed' }, trialStep: { step: 'tests', at: ago(6 * minute) } } },
-    { id: '3', key: 'GY-3', title: 'Three', stage: 'ready', stageEnteredAt: ago(10 * minute), updatedAt: ago(7 * minute), lease: null, dependencies: [],
-      sessions: [{ id: 's3', kind: 'review', state: 'finished', endedAt: ago(7 * minute), updatedAt: ago(7 * minute), outcome: 'trial failed: Free usage limit reached' }] },
-  ] as unknown as Work[];
+    workFixture({ id: '1', key: 'GY-1', title: 'One', stage: 'build', stageEnteredAt: ago(10 * minute), updatedAt: ago(10 * minute), sessions: [
+      { id: 's1', kind: 'implementation', state: 'finished', endedAt: ago(5 * minute), updatedAt: ago(5 * minute), outcome: 'trial failed: Free usage limit reached' },
+      { id: 's2', kind: 'implementation', state: 'finished', endedAt: ago(4 * minute), updatedAt: ago(4 * minute), outcome: 'ended: delivered' },
+    ] } as never),
+    workFixture({ id: '2', key: 'GY-2', title: 'Two', stage: 'test', stageEnteredAt: ago(10 * minute), updatedAt: ago(6 * minute), candidate: { sha: 'abc123def456' },
+      mergeLedger: { state: 'refused', head: 'abc123def456', refusal: { kind: 'merge', reason: 'trial failed: Free usage limit reached\ndetails', cause: 'trial-failed' }, trialStep: { step: 'tests', at: ago(6 * minute) } } } as never),
+    workFixture({ id: '3', key: 'GY-3', title: 'Three', stageEnteredAt: ago(10 * minute), updatedAt: ago(7 * minute),
+      sessions: [{ id: 's3', kind: 'review', state: 'finished', endedAt: ago(7 * minute), updatedAt: ago(7 * minute), outcome: 'trial failed: Free usage limit reached' }] } as never),
+  ];
   const groups = repeatedFailureGroups(work, baseNow);
 
   // Rework reasons are instructions to workers, not failures: three items sent back after main moved are no incident.
-  const conflict = (key: string, sha: string) => ({ id: key, key, title: key, stage: 'ready', stageEnteredAt: ago(5 * minute), updatedAt: ago(5 * minute), lease: null, dependencies: [],
+  const conflict = (key: string, sha: string) => workFixture({ id: key, key, stageEnteredAt: ago(5 * minute), updatedAt: ago(5 * minute),
     lastRework: { reason: `${key}: GitHub reports that candidate ${sha} conflicts with base branch tip 9f8e7d6c. The base moved: run sync ${key}, resolve, then complete ${key} EPOCH --head NEWSHA.`, binding: null, at: ago(5 * minute) },
-    reworkHistory: [{ reason: `${key}: GitHub reports that candidate ${sha} conflicts with base branch tip 9f8e7d6c. The base moved: run sync ${key}, resolve, then complete ${key} EPOCH --head NEWSHA.`, at: ago(4 * minute) }] });
+    reworkHistory: [{ reason: `${key}: GitHub reports that candidate ${sha} conflicts with base branch tip 9f8e7d6c. The base moved: run sync ${key}, resolve, then complete ${key} EPOCH --head NEWSHA.`, at: ago(4 * minute) }] } as never);
   assert.deepEqual(repeatedFailureGroups([conflict('GY-7', 'a1b2c3d4'), conflict('GY-8', 'b2c3d4e5'), conflict('GY-9', 'c3d4e5f6')] as unknown as Work[], baseNow), []);
 
   // Ledger refusals that are not trial failures of the current head are no incident: a trial that passed ahead of review,
   // a requeued intent, a base-moved conflict, a refusal of an older head, and a refusal with neither trial step nor intent
   // (an old refusal must not take the item's fresh updatedAt).
-  const refused = (key: string, reason: string, cause: string, extra: Record<string, unknown> = {}) => ({ id: key, key, title: key, stage: 'test', stageEnteredAt: ago(5 * minute), updatedAt: ago(0), lease: null, dependencies: [],
-    candidate: { sha: 'feedface0001' }, mergeLedger: { state: 'refused', head: 'feedface0001', refusal: { kind: 'merge', reason, cause }, trialStep: { step: 'tests', at: ago(5 * minute) }, ...extra } });
-  const three = (reason: string, cause: string, extra?: Record<string, unknown>) => repeatedFailureGroups(['GY-7', 'GY-8', 'GY-9'].map(key => refused(key, reason.replace('KEY', key), cause, extra)) as unknown as Work[], baseNow);
+  const refused = (key: string, reason: string, cause: string, extra: Record<string, unknown> = {}) => workFixture({ id: key, key, stage: 'test', stageEnteredAt: ago(5 * minute), updatedAt: ago(0),
+    candidate: { sha: 'feedface0001' }, mergeLedger: { state: 'refused', head: 'feedface0001', refusal: { kind: 'merge', reason, cause }, trialStep: { step: 'tests', at: ago(5 * minute) }, ...extra } } as never);
+  const three = (reason: string, cause: string, extra?: Record<string, unknown>) => repeatedFailureGroups(['GY-7', 'GY-8', 'GY-9'].map(key => refused(key, reason.replace('KEY', key), cause, extra)), baseNow);
   assert.deepEqual(three("trial passed ahead of review: KEY's review gate has not passed for this head", 'ahead-of-review'), []);
   assert.deepEqual(three('intent superseded: KEY was never pushed', 'stale'), []);
   assert.deepEqual(three('trial failed: the merge conflicts in src/guide.ts', 'conflict'), []);

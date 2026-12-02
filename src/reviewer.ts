@@ -697,7 +697,10 @@ export async function launchReview(root: string, work: Work, profileName: string
       const on = { current: selected }, delivery: RequestDelivery = 'request';
       const activeAccount = () => on.current.account?.name ?? profileAccount(profile.name);
       const accountFields = () => ({ ...(registrySessionOf(on.current) ? { session: registrySessionOf(on.current) } : {}), ...(on.current.account?.name ? { account: on.current.account.name } : {}) });
-      let answered: Promise<Awaited<ReturnType<typeof postReview>>> | null = null, transcript: string | null = null, headlessContext: HeadlessReviewContext | null = null;
+      let transcript: string | null = null, headlessContext: HeadlessReviewContext | null = null;
+      let finishLedger!: (ok: boolean) => void;
+      const ledgerWritten = new Promise<boolean>(resolve => { finishLedger = resolve; });
+      const settle = (outcome: Awaited<ReturnType<typeof postReview>> | string) => settleHeadlessReview(root, headlessContext!, outcome, { run: dependencies.run, now });
       let serving: { url: string; directory: string; close: () => Promise<void> } | null = null, noApp = false;
       let remoteServe: { url: string; prefix: string[]; prepareLocal: () => Promise<{ url: string; directory: string; close: () => Promise<void> }> } | null = null;
       const abortLaunch = async (reason: string) => { await serving?.close(); await on.current.release?.(reason); await cleanupSession(); };
@@ -758,7 +761,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(work.preview?.state === 'running' ? { previewUrl: `${config.url}${work.preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
         const moveAccount = moveOffLoggedOutAccount(config, profile, work.key, on, dependencies.probe, next => prepareAccountLaunch(next.account));
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
-        ({ settled: answered, transcript } = await startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,
+        ({ transcript } = await startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,
           ...(prepared.loginHome ? { loginHome: prepared.loginHome } : {}),
           contract: prepared.contract, coordinatorRoot: dependencies.coordinatorRoot, credentialMask: prepared.credentialMask, role: prepared.role, exec: headless, moveAccount,
           ...(dependencies.headlessStartupMs !== undefined ? { startupMs: dependencies.headlessStartupMs } : {}),
@@ -771,8 +774,16 @@ export async function launchReview(root: string, work: Work, profileName: string
           onRun: async runInfo => { headlessContext!.kind = runInfo.kind; await patchRecord(record => { Object.assign(record, { headless: runInfo }, accountFields()); }); },
           holdAccount: notice => recordObservedExhaustion(config, activeAccount(), { at: now().toISOString(), resetsAt: notice.resetsAt, reason: notice.reason, role: 'reviewer', profile: profile.name, work: binding.key }, now().getTime(), { registry: dependencies.probe?.registry, smoke: dependencies.probe?.smoke }),
           prompt: request(diffAndAnswer),
-          answer: output => postHeadlessReview(root, headlessContext!, output, dependencies.run), root, route: 'review', context: headlessContext }));
+          answer: output => postHeadlessReview(root, headlessContext!, output, dependencies.run),
+          settle: async outcome => {
+            if (!await ledgerWritten) return;
+            await outcome
+              .then(settle, async failure => { await reportProductFailure(failure); return settle(errorMessage(failure)); })
+              .finally(() => { void serving?.close(); return on.current.release?.(`the headless review of ${work.key} finished`); });
+          },
+          root, route: 'review', context: headlessContext }));
       } catch (error) {
+        finishLedger(false);
         await reportProductFailure(error);
         await abortLaunch(`reviewer launch failed: ${String(error)}`.slice(0, 400));
         throw writeFailure(error, `Launching the ${binding.key} reviewer session (${String((error as Error)?.message ?? error).split('\n')[0]})`, checkout.directory);
@@ -786,14 +797,13 @@ export async function launchReview(root: string, work: Work, profileName: string
           if (index >= 0) ledger.reviews[index] = settled; else ledger.reviews.push(settled);
           return settled;
         });
+        finishLedger(true);
       } catch (error) {
+        finishLedger(false);
         liveRun(agentName)?.run.cancel('its ledger record could not be written');
         await abortLaunch('the review ledger could not be written');
         throw error;
       }
-      const settle = (outcome: Awaited<ReturnType<typeof postReview>> | string) => settleHeadlessReview(root, headlessContext!, outcome, { run: dependencies.run, now });
-      if (answered) void answered.finally(() => { void serving?.close(); return on.current.release?.(`the headless review of ${work.key} finished`); })
-        .then(settle, async failure => { await reportProductFailure(failure); return settle(errorMessage(failure)); }).catch(() => {});
       return { review: record.id, requestId: record.requestId ?? null, work: binding.key, pr: binding.pr, sha: binding.sha, baseSha: binding.baseSha, policyRevision: binding.policyRevision, profile: profile.name, agentName,
         pane: record.pane, transcript, checkout: checkout.directory, reviewer: reviewerIdentity, tokenExpiresAt, approvals, delivery, mode: 'control-plane' as const, launch: registered?.launch ?? null,
         account: on.current.account ? { environment: on.current.account.name, kind: on.current.account.kind, quota: on.current.health?.quota ?? null, skipped: on.current.skipped } : null,

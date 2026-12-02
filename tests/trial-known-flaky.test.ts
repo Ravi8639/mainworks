@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeOne, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
-import type { Work } from '../src/model/work.js';
 import { mergePortsFixture, sha } from './helpers/merge-writer-cycle.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3545, GY-3881: a merge trial whose only failures are tests that fail on the base tip too is not
 // the candidate's fault: the failures are noted on the candidate as a known red and it lands. Any
@@ -10,11 +10,9 @@ import { mergePortsFixture, sha } from './helpers/merge-writer-cycle.js';
 
 const tip = sha('tip'), head = sha('head');
 const at = Date.parse('2030-06-01T00:00:00Z');
-const candidate = {
-  id: 'w1', key: 'GY-1', title: 'A change', type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
+const candidate = workFixture({ id: 'w1', title: 'A change', type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
   candidate: { sha: head, baseSha: tip, pr: 1, branch: 'graphyard/gy-1-1', author: 'worker' }, submission: { epoch: 1, pr: 1 },
-  observation: { source: 'control-plane', candidate: { sha: head, baseSha: tip }, files: ['src/app.ts'] }, mergeLedger: null,
-} as unknown as Work;
+  observation: { source: 'control-plane', candidate: { sha: head, baseSha: tip }, files: ['src/app.ts'] }, mergeLedger: null } as never);
 const flakyItem = { id: 'w9', key: 'GY-9' };
 
 function world(failed: string[], base?: MergeTrialRun['base']) {

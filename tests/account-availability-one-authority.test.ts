@@ -6,7 +6,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { observeAccount, checkAccountLive } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, type AgentRegistry, type FleetAccount, type QuotaObservation } from '../src/model/registry.js';
+import { fleetView, foldObservation, proposedRuntimes, type AgentRegistry, type FleetAccount, type QuotaObservation } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { requestLimitNoticeCheck } from '../src/model/account-quota.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 
@@ -44,10 +45,8 @@ async function fleet(): Promise<AgentRegistry> {
     await writeFile(join(home, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: `key-${name}`, zai: { key: `key-${name}` } }));
     accounts.push({ name, runtime: kind, model: 'fixture', credential: { host: 'host', home } });
   }
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes, models: [{ name: 'fixture', id: null }], accounts,
-    roles: [{ name: 'worker', accounts: accounts.map(account => account.name), concurrency: 1 }], reason: 'GY-3555 fixture',
-  }, { actor: 'operator', at: iso(now - 86_400_000) }).registry;
+  return registryDocFixture({ runtimes, models: [{ name: 'fixture', id: null }], accounts,
+    roles: [{ name: 'worker', accounts: accounts.map(account => account.name), concurrency: 1 }], reason: 'GY-3555 fixture', at: iso(now - 86_400_000) });
 }
 const runtimeOf = (registry: AgentRegistry, account: FleetAccount) => registry.runtimes.find(runtime => runtime.name === account.runtime)!;
 /** One host check of `name` as the executor runs it, folded into the registry as the control plane does. */
@@ -77,11 +76,9 @@ test('integration:account-availability-one-authority — usage readings, notices
 
 test('integration:account-availability-one-authority — a passive reading of exhausted, for every runtime, is never a hold', () => {
   for (const kind of kinds) {
-    const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-      runtimes: [{ ...structuredClone(proposedRuntimes.find(entry => entry.name === kind) ?? proposedRuntimes.find(entry => entry.name === 'pi')!), name: kind }],
+    const registry = registryDocFixture({ runtimes: [{ ...structuredClone(proposedRuntimes.find(entry => entry.name === kind) ?? proposedRuntimes.find(entry => entry.name === 'pi')!), name: kind }],
       models: [{ name: 'fixture', id: null }], accounts: [{ name: `${kind}-a`, runtime: kind, model: 'fixture', credential: { host: 'host', home: '/tmp/none' } }],
-      roles: [{ name: 'worker', accounts: [`${kind}-a`], concurrency: 1 }], reason: 'fixture',
-    }, { actor: 'operator', at: iso(now - 60_000) }).registry;
+      roles: [{ name: 'worker', accounts: [`${kind}-a`], concurrency: 1 }], at: iso(now - 60_000) });
     const account = registry.accounts[0];
     // The wrong-key probe of GY-3516 and the shared-plan reading: a usage window at 100% with a reset, read by a probe, not a request.
     const reading: QuotaObservation = { loggedIn: true, state: 'exhausted', usage: [{ window: '7d', percent: 100, resetsAt: '2026-11-21T03:54:09.000Z' }], resetsAt: '2026-11-21T03:54:09.000Z', reason: `${account.name} quota is exhausted (7d window at 100%)`, session: 'named' };

@@ -240,7 +240,7 @@ export async function openPreview(input: PreviewInput, options: PreviewOptions &
           // Whatever started is closed with the preview, even while it still comes up.
           served = { url: null, close: serving.close };
           return serving.ready;
-        }, { signal });
+        }, { signal, step: 'preview build' });
       } catch (error) { cancelled(); return verdict('fail', error instanceof Error ? error.message : String(error), [], ['build']); }
       served!.url = origin;
       cancelled();

@@ -11,9 +11,9 @@ import { loadMasterConfig } from '../src/master/config.js';
 import { cycleBaseTip } from '../src/master/worktrees.js';
 import { WorkerSandboxError } from '../src/worker-sandbox.js';
 import { registryFixture } from './helpers/registry-fixture.js';
-import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // Huck's service WorkingDirectory is huck-mainworks while ExecStart loads a CLI release
 // in cryptob1-graphyard/deploy/build: these are separate repositories. The old worker
@@ -60,8 +60,7 @@ test('integration:sandbox-worktree-admin-layout — production dispatch confines
   git('remote', 'add', 'origin', 'https://github.com/hello-huck/huck.git');
   const own = join(root, '.graphyard/worktrees/GY-1-26');
   git('worktree', 'add', '-b', 'graphyard/gy-1-26', own);
-  const item = { id: 'work-1', key: 'GY-1', title: 'Bootstrap', type: 'bug', description: '', priority: 1, dependencies: [], criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }],
-    policy: { checks: [], review: true }, stage: 'ready', epoch: 0, ready: true, lease: null, blocker: null, workspaces: [], gates: [{ name: 'ready', passed: true, reasons: [] }] } as unknown as Work;
+  const item = workFixture({ id: 'work-1', title: 'Bootstrap', type: 'bug', priority: 1, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], policy: { checks: [], review: true } });
   // Only the control-plane commands are stubbed; production preparation and confinement run.
   const cli = join(cliRoot, 'graphyard.mjs');
   writeFileSync(cli, `const action = process.argv[2]; console.log(JSON.stringify(action === 'claim' ? ${JSON.stringify({ ...item, epoch: 26, lease: { owner: 'worker' } })} : action === 'worktree' ? ${JSON.stringify({ path: own })} : {}));`);

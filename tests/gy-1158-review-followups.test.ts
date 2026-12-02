@@ -10,8 +10,9 @@ import { observeAccount } from '../src/fleet.js';
 import {
   accountIneligibility,
 } from '../src/model/registry-sessions.js';
-import { emptyRegistry, foldObservation } from '../src/model/registry.js';
-import { applyRegistryMutation, accountSchema } from '../src/model-boundary/registry.js';
+import { foldObservation } from '../src/model/registry.js';
+import { accountSchema } from '../src/model-boundary/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 
 const HOST = 'test-host';
 const now = Date.parse('2026-10-03T12:00:00.000Z');
@@ -71,22 +72,10 @@ test('unit:gy-1158-finding-2 — do not treat unrelated local auth or process.en
 });
 
 test('unit:gy-1158-finding-4 — reconcile stale exhausted observations per plan by preferring newest observation', () => {
-  const baseReg = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [
-      { name: 'opencode', launch: { kind: 'opencode', args: [], environment: {}, homeVariable: 'OPENCODE_DIR', modelFlag: '--model', login: null, loginFile: null } },
-    ],
-    models: [
-      { name: 'glm', id: 'glm-4', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } },
-    ],
-    accounts: [
-      { name: 'acc-host-a', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-a', home: '/home/a' }, enabled: true },
-      { name: 'acc-host-b', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-b', home: '/home/b' }, enabled: true },
-    ],
-    roles: [
-      { name: 'worker', accounts: ['acc-host-a', 'acc-host-b'], concurrency: 2 },
-    ],
-    reason: 'test setup',
-  }, { actor: 'operator', at: iso(-2 * hour) }).registry;
+  const baseReg = registryDocFixture({ runtimes: [{ name: 'opencode', launch: { kind: 'opencode', args: [], environment: {}, homeVariable: 'OPENCODE_DIR', modelFlag: '--model', login: null, loginFile: null } }],
+    models: [{ name: 'glm', id: 'glm-4', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } }],
+    accounts: [{ name: 'acc-host-a', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-a', home: '/home/a' }, enabled: true }, { name: 'acc-host-b', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-b', home: '/home/b' }, enabled: true }],
+    roles: [{ name: 'worker', accounts: ['acc-host-a', 'acc-host-b'], concurrency: 2 }], reason: 'test setup', at: iso(-2 * hour) });
 
   const accA = baseReg.accounts.find(a => a.name === 'acc-host-a')!;
   const accB = baseReg.accounts.find(a => a.name === 'acc-host-b')!;
@@ -229,16 +218,10 @@ test('unit:gy-1158-finding-2 — a Pi account with no Z.AI credential is left to
 });
 
 test('unit:gy-1158-finding-4 — eligibility is a pure read: a stale exhaustion is superseded without rewriting the account', () => {
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [{ name: 'opencode', launch: { kind: 'opencode', args: [], environment: {}, homeVariable: 'OPENCODE_DIR', modelFlag: '--model', login: null, loginFile: null } }],
+  const registry = registryDocFixture({ runtimes: [{ name: 'opencode', launch: { kind: 'opencode', args: [], environment: {}, homeVariable: 'OPENCODE_DIR', modelFlag: '--model', login: null, loginFile: null } }],
     models: [{ name: 'glm', id: 'glm-4', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } }],
-    accounts: [
-      { name: 'acc-a', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-a', home: '/home/a' }, enabled: true },
-      { name: 'acc-b', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-b', home: '/home/b' }, enabled: true },
-    ],
-    roles: [{ name: 'worker', accounts: ['acc-a', 'acc-b'], concurrency: 2 }],
-    reason: 'test setup',
-  }, { actor: 'operator', at: iso(-2 * hour) }).registry;
+    accounts: [{ name: 'acc-a', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-a', home: '/home/a' }, enabled: true }, { name: 'acc-b', runtime: 'opencode', model: 'glm', plan: 'team-zai', credential: { host: 'host-b', home: '/home/b' }, enabled: true }],
+    roles: [{ name: 'worker', accounts: ['acc-a', 'acc-b'], concurrency: 2 }], reason: 'test setup', at: iso(-2 * hour) });
   const [a, b] = registry.accounts;
   foldObservation(a, { loggedIn: true, state: 'exhausted', usage: [{ window: '5h', percent: 100, resetsAt: null }], resetsAt: null, reason: 'quota exceeded', since: iso(-30 * minute) }, { actor: 'coordinator', at: iso(-30 * minute) });
   foldObservation(b, { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null }, { actor: 'coordinator', at: iso(-5 * minute) });

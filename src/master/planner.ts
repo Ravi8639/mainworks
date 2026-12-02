@@ -14,6 +14,7 @@ import {
   recentlyClosedDrafts,
   recentlyDeliveredTitles,
   type GrowingSourceFile,
+  type PlannerDraft,
   type PlannerInput,
   type PlannerOutcome,
 } from '../daemon/planner.js';
@@ -35,6 +36,37 @@ import { runtimeLoginHomes, type MasterConfig } from './profiles.js';
 const failureText = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 400);
 type PlannerRunEnd = { output: string; ok: boolean; containedStep?: ContainedStepInput | null };
 const isDuplicateTitle = (error: unknown) => error instanceof RefusedResponse && (error.body as { code?: unknown } | null)?.code === duplicateTitleCode;
+
+type LetterRange = readonly [string, string];
+const sweepRangePattern = /\b([a-z])-\*\s*(?:through|to|\.\.|[-–—])\s*([a-z])-\*|tests\/\[([a-z])-([a-z])\]/i;
+const broadTestSweepPattern = /\b\d+\s+(?:[a-z0-9-]+\s+){0,2}test files\b|\b(?:migrate|switch|move|replace|sweep)\b[\s\S]*\b(?:test files|tests\/\*\.test\.ts|multi-line inline\b[\s\S]*\btests)\b/i;
+
+/** GY-4637: letter range of `tests/*.test.ts` files a multi-file test sweep edits, or null for non-sweep items. */
+export function testSweepRange(text: string): LetterRange | null {
+  const range = sweepRangePattern.exec(text);
+  if (range) {
+    const start = (range[1] ?? range[3]!).toLowerCase(), end = (range[2] ?? range[4]!).toLowerCase();
+    return start <= end ? [start, end] : null;
+  }
+  return broadTestSweepPattern.test(text) ? ['a', 'z'] : null;
+}
+
+export const sweepRangesOverlap = (a: LetterRange, b: LetterRange): boolean => a[0] <= b[1] && b[0] <= a[1];
+
+/** GY-4637: keys of earlier open or same-pass test-file sweeps whose range overlaps `draft`. */
+export function overlappingSweepDependencies(
+  draft: Pick<PlannerDraft, 'title' | 'simplest'>,
+  earlier: readonly { key: string; text: string }[],
+): string[] {
+  const range = testSweepRange(`${draft.title}\n${draft.simplest}`);
+  if (!range) return [];
+  const deps: string[] = [];
+  for (const item of earlier) {
+    const other = testSweepRange(item.text);
+    if (other && sweepRangesOverlap(range, other) && !deps.includes(item.key)) deps.push(item.key);
+  }
+  return deps;
+}
 
 async function growingSourceFilesInRepo(root: string, baseBranch = 'main'): Promise<GrowingSourceFile[]> {
   for (const ref of [`origin/${baseBranch}`, 'HEAD']) {
@@ -156,9 +188,14 @@ export async function runPlanner(
     const rawOutput = captured || ended.output;
     const reply = runtimeReport(rawOutput).reply ?? rawOutput;
     const drafts = parsePlannerDrafts(reply, { freeSlots: input.freeSlots });
+    const earlierSweeps = input.openTitles.flatMap(entry => {
+      const match = /^(GY-\d+):\s*(.+)$/.exec(entry.trim());
+      return match ? [{ key: match[1]!, text: match[2]! }] : [];
+    });
     const filed: string[] = [];
     let dropped = 0;
     for (const [index, draft] of drafts.entries()) {
+      const dependencies = overlappingSweepDependencies(draft, earlierSweeps);
       const created = await deps.createWork(
         {
           title: draft.title,
@@ -168,6 +205,7 @@ export async function runPlanner(
           type: draft.type ?? 'feature',
           priority: draft.priority ?? 2,
           criteria: [],
+          ...(dependencies.length ? { dependencies } : {}),
           origin: 'planner',
           reason: 'Empty-board planner draft after 30 minutes without ready work.',
         },
@@ -177,7 +215,10 @@ export async function runPlanner(
         dropped += 1;
         return null;
       });
-      if (created?.key) filed.push(created.key);
+      if (created?.key) {
+        filed.push(created.key);
+        earlierSweeps.push({ key: created.key, text: `${draft.title}\n${draft.simplest}` });
+      }
     }
     return {
       filed,

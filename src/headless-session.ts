@@ -143,6 +143,7 @@ export interface HeadlessSession<T> {
   prompt: string;
   cores?: number;
   answer: (output: string) => Promise<T>;
+  settle?: (outcome: Promise<T>) => Promise<unknown>;
   root: string; route: HeadlessRoute; context: Record<string, string>;
   exec: HeadlessExec;
   holdAccount?: (notice: ExhaustionSignal) => Promise<{ until?: string; reason?: string; resetsAt?: string | null } | void>;
@@ -304,7 +305,10 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
       }
     }
   })().finally(ready);
-  void settled.catch(() => {}).finally(() => { endRun(input.name, emptyRunRecord(launch.kind, startedAt)); settleHeadlessRun(input.root, runDirectory, currentRecord); });
+  void settled.catch(() => {})
+    .then(() => input.settle?.(settled))
+    .catch(() => {})
+    .finally(() => { endRun(input.name, emptyRunRecord(launch.kind, startedAt)); settleHeadlessRun(input.root, runDirectory, currentRecord); });
   await started;
   return { settled, transcript };
 }

@@ -5,6 +5,7 @@ import { advanceFailureRuns, diagnosisSection, repeatedFailureCause } from '../s
 import type { DaemonState } from '../src/daemon/state.js';
 import type { Work } from '../src/model.js';
 import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3423: a feature or bug whose proofs already pass on the base tip is refused in plain words that
 // name the case file to change, and repeated refusals of that kind never ask for a different approach.
@@ -21,8 +22,8 @@ function ports() {
     merge: async head => ({ mergeSha: `${head.slice(0, 20)}${'c'.repeat(20)}`, files: ['src/widget.ts'] }), trial: async () => run });
 }
 
-const work = (head: string) => ({ id: 'w-3423', key: 'GY-3423', type: 'bug', title: 'widget', stage: 'build', candidate: { sha: head, baseSha: tip, pr: 1, branch: 'graphyard/gy-3423-1', author: 'worker' },
-  submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the widget is fixed', proofs }], gates: [] }) as unknown as Work;
+const work = (head: string) => workFixture({ key: 'GY-3423', type: 'bug', stage: 'build',
+  candidate: { sha: head, baseSha: tip, pr: 1, branch: 'graphyard/gy-3423-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the widget is fixed', proofs }], gates: [] });
 
 test('integration:not-reproduced-wording — a trial whose bound proofs pass on head and base is refused saying the proof already passes on the base tip without the change and naming the case file to change; repeated, it never asks for a different approach', async () => {
   const state = { failureRuns: {}, actions: {} } as unknown as DaemonState;

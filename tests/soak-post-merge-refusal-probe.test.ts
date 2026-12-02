@@ -96,7 +96,8 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
   /** The merge commit's first parent when the ledger names one; the launcher reads it from the object store when not. */
   const mergeBaseTip = (work: Work) => { const tip = work.mergeLedger?.baseTip; return tip && tip !== unknownParent ? { baseTip: tip } : {}; };
   const realLaunch = (work: Work, id: string) => launchReview(root, work, 'reviewer-claude', [], at(), {
-    run: herdr, requestId: id, filesystem: durable, probe: registryFixture(hostname(), ['claude'], ['reviewer']).probe,
+    run: herdr, requestId: id, filesystem: durable, probe: registryFixture(hostname(), ['claude'], ['reviewer'], 4, null, () => instantMs).probe,
+    now: () => new Date(instantMs),
     postMerge: { mergeSha: work.delivery!.mergeSha, ...mergeBaseTip(work) },
     registerLaunch: async (item, launch) => {
       registrations.push({ key: item.key, at: instantMs, postMerge: launch.postMerge, head: launch.head, baseTip: launch.baseTip });
@@ -110,7 +111,14 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
     launchPostMergeReview: (work, request) => realLaunch(work, request.id),
     persist: async persisted => { await writeDispatchCursor(config, persisted); },
   });
-  const tick = async (stepMs = intervalMs) => { const result = await runDispatchTick(config, cursor, effects, () => instantMs); instantMs += stepMs; return result; };
+  const tick = async (stepMs = intervalMs) => {
+    const result = await runDispatchTick(config, cursor, effects, () => instantMs);
+    for (const refusal of result.refused)
+      assert.equal(refusal.reason, `The control plane refused the reviewer launch of ${refusal.work} (400): Invalid input`,
+        'every counted refusal reaches the registration endpoint');
+    instantMs += stepMs;
+    return result;
+  };
   const attemptsOf = (key: string) => registrations.filter(entry => entry.key === key);
   // What a refused launch must never leave behind, however many of them a day earns.
   const assertNothingAccumulates = async () => {

@@ -110,7 +110,14 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
     launchPostMergeReview: (work, request) => realLaunch(work, request.id),
     persist: async persisted => { await writeDispatchCursor(config, persisted); },
   });
-  const tick = async (stepMs = intervalMs) => { const result = await runDispatchTick(config, cursor, effects, () => instantMs); instantMs += stepMs; return result; };
+  const tick = async (stepMs = intervalMs) => {
+    const result = await runDispatchTick(config, cursor, effects, () => instantMs);
+    for (const refusal of result.refused)
+      assert.equal(refusal.reason, `The control plane refused the reviewer launch of ${refusal.work} (400): Invalid input`,
+        'every counted refusal reaches the registration endpoint');
+    instantMs += stepMs;
+    return result;
+  };
   const attemptsOf = (key: string) => registrations.filter(entry => entry.key === key);
   // What a refused launch must never leave behind, however many of them a day earns.
   const assertNothingAccumulates = async () => {

@@ -1,6 +1,6 @@
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { existsSync, statfsSync, type Dirent } from 'node:fs';
-import { chmod, lstat, mkdir, readdir, readFile, rm, rmdir, statfs } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, rm, statfs } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -180,8 +180,7 @@ export async function removeSessionCheckout(repository: string, base: string, di
   if (hadCheckout || await needsWorktreePrune(repository)) {
     try { await execute('git', ['-C', repository, 'worktree', 'prune']); } catch { /* a stale registration is harmless and pruned next time */ }
   }
-  // An installation with no session leaves nothing behind, not even its empty root.
-  await rmdir(base).catch(() => {});
+  // Keep the shared root: another allocator may be between creating it and creating its session.
 }
 
 /**

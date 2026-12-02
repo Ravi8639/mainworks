@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { chmod, mkdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
@@ -41,7 +40,10 @@ test('integration:install-move-skips-mask-and-never-strands-an-install — the m
   await writeFile(mask, '', { mode: 0 }); await chmod(mask, 0);
   // A live listening socket and a FIFO in the copied trees: nothing can copy them, so they stay behind.
   const socket = join(root, 'live.sock'), fifo = join(directory, 'pipe');
-  const listening = createServer(); await new Promise<void>(accept => listening.listen(socket, accept)); t.after(() => new Promise<void>(accept => listening.close(() => accept())));
+  // GY-4686: bound by its relative name from a child in the checkout, since a trial's deep TMPDIR makes the absolute path exceed the 107-byte socket limit (listen EINVAL).
+  const listening = spawn(process.execPath, ['-e', "require('node:net').createServer().listen('live.sock', () => console.log('up'))"], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { listening.kill(); });
+  await new Promise<void>((accept, reject) => { listening.stdout.once('data', () => accept()); listening.once('exit', code => reject(new Error(`socket child exited ${code}`))); });
   execFileSync('mkfifo', [fifo]);
 
   const recorder = () => {

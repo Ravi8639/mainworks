@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
@@ -29,7 +30,7 @@ async function seedDynamicHostLoad(root: string, name: string, cores: number, in
   );
   await chmod(join(bin, 'cut'), 0o755);
   return {
-    setLoad: async (load: string) => { await writeFile(currentLoadFile, `${load}\n`); },
+    setLoad: (load: string) => { writeFileSync(currentLoadFile, `${load}\n`); },
   };
 }
 
@@ -89,7 +90,7 @@ test('integration:browser-check-skips-overloaded-host — browser-tests/ avoids 
           onStep: step => {
             if (!spiked && step.startsWith('build on omarchy')) {
               spiked = true;
-              void loadControl.setLoad('50.41');
+              loadControl.setLoad('50.41');
             }
           },
           onTiming: step => overloadedTimings.push(step),

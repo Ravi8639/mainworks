@@ -352,7 +352,7 @@ export const sshSessionEnv = (env: Record<string, string>, { cli, gitName, gitEm
 });
 export function spawnSshSession(
   words: readonly string[], command: string,
-  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onError?: (error: Error) => void; beforeClose?: () => Promise<void> } = {},
+  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onError?: (error: Error) => void; onClose?: (status: number | null, signal: NodeJS.Signals | null) => void; beforeClose?: () => Promise<void> } = {},
 ): Promise<number> {
   return new Promise<number>(resolve => {
     const child = spawn('ssh', [...words, command], { stdio: handlers.stdio ?? ['pipe', 'pipe', 'pipe'] });
@@ -362,7 +362,7 @@ export function spawnSshSession(
     if (handlers.onStdout && child.stdout) child.stdout.on('data', handlers.onStdout);
     if (handlers.onStderrLine && child.stderr) createInterface({ input: child.stderr }).on('line', line => handlers.onStderrLine!(line, write));
     child.on('error', error => { cleanup(); handlers.onError?.(error); resolve(255); });
-    child.on('close', status => { cleanup(); void (handlers.beforeClose?.() ?? Promise.resolve()).then(() => resolve(status ?? 255)); });
+    child.on('close', (status, signal) => { cleanup(); handlers.onClose?.(status, signal); void (handlers.beforeClose?.() ?? Promise.resolve()).then(() => resolve(status ?? 255)); });
   });
 }
 export async function cleanupSshSession(options: { timer?: ReturnType<typeof setInterval> | null; tasks?: readonly (() => unknown | Promise<unknown>)[]; scratch?: string }): Promise<void> {

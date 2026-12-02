@@ -577,6 +577,10 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 .flow-attention{color:var(--blocked);font-weight:500}.flow-line{margin:var(--space-2) 0 0;font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}.flow-details{display:inline}.flow-details summary{display:inline;cursor:pointer;color:var(--accent)}.flow-details[open]{display:block}.flow-fold{margin:var(--space-2) 0 0}.flow-table{margin:var(--space-2) 0 0;max-width:100%}.flow-table td,.flow-table th{overflow-wrap:anywhere}
 /* GY-3599: the Task page — header facts, the pipeline row, the evidence tabs and the terminal commands. */
 .task-header{display:flex;flex-direction:column;gap:var(--space-2)}.task-header .page-heading{flex-wrap:wrap;align-items:center}.task-header h1{flex:1 1 320px;min-width:0;overflow-wrap:anywhere}
+.task-key{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;min-height:0;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:var(--raised);color:var(--text-2);font-size:var(--type-tiny);line-height:1.4;cursor:pointer;vertical-align:baseline}
+.task-key:hover{border-color:var(--accent);color:var(--text)}.task-key.copied{border-color:var(--shipped);color:var(--shipped)}
+.task-cell{display:flex;align-items:baseline;gap:var(--space-2);min-width:0}
+.task-title-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2);flex:1 1 320px;min-width:0;max-width:100%}.task-title-row h1{flex:1 1 200px;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .task-header .page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}.task-header .item-meta{margin:0;gap:var(--space-2) var(--space-4)}.task-header [data-task-ids]{font-size:var(--type-tiny)}
 .task-pipeline p{margin:0;font-size:var(--type-small)}.task-pipeline ol{list-style:none;margin:var(--space-2) 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr 1fr 2.4fr 1fr;gap:6px}
 .task-pipeline li{display:flex;flex-direction:column;gap:2px;min-width:0;padding-top:var(--space-2);border-top:4px solid var(--border);font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}
@@ -595,7 +599,7 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 .lead-decisions li{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3);align-items:baseline}.lead-decisions span{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 .task-commands{display:flex;flex-direction:column;gap:var(--space-2);padding-top:var(--space-4);border-top:1px solid var(--border);font-size:var(--type-small)}.task-commands code{margin:0;font-size:var(--type-small);color:var(--text)}
 .item-page .where-now p{margin:0}.item-page .where-now{display:flex;flex-direction:column;gap:var(--space-2)}.task-header .item-title-full{margin:0}
-@media(max-width:650px){.task-header h1{flex:none}.task-pipeline ol{grid-template-columns:1fr}.task-pipeline li{flex-direction:row;flex-wrap:wrap;gap:var(--space-1) var(--space-3);align-items:baseline;border-top:0;border-left:4px solid var(--border);padding:2px 0 2px var(--space-3)}}
+@media(max-width:650px){.task-title-row{flex:1 1 100%}.task-header .task-title-row h1{flex:1 1 200px;max-width:100%}.task-pipeline ol{grid-template-columns:1fr}.task-pipeline li{flex-direction:row;flex-wrap:wrap;gap:var(--space-1) var(--space-3);align-items:baseline;border-top:0;border-left:4px solid var(--border);padding:2px 0 2px var(--space-3)}}
 /* GY-3598: Redesign 1 — Mainworks top bar, four places (Home, Work, Lead, Settings), Caretaker pill, Pause team, and 390 px bottom tab bar. */
 .shell{display:flex;flex-direction:column;min-height:100vh;background:var(--bg)}
 header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:12px 32px;border-bottom:1px solid var(--border);background:var(--bg);color:var(--text);font-size:var(--type-body)}
@@ -648,14 +652,14 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .work-filters{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-4)}
 .needs-you-strip{border-color:color-mix(in srgb,var(--needs-you) 45%,var(--bg))}.needs-you-strip h2{display:flex;align-items:center}
 .need{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--space-3);align-items:center;padding:8px 0;border-top:1px solid var(--border)}
-.need-question{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.need button{padding:7px 12px;font-size:var(--type-small)}
+.need-question{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.need>button{padding:7px 12px;font-size:var(--type-small)}
 .goal-group>summary{cursor:pointer}.goal-group>summary>h2{display:inline;margin:0}.goal-group>h2{margin-bottom:6px}
 .goal-progress{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--space-3);font-size:var(--type-small)}.goal-progress progress{width:160px;max-width:40%;accent-color:var(--shipped)}
 .sessions-table.work-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--type-small);color:var(--text)}
 .sessions-table.work-table th{text-align:left;font-weight:500;color:var(--text-3);padding:6px 8px}
 .sessions-table.work-table td{padding:8px;border-top:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
 .sessions-table.work-table th:nth-child(1){width:92px}.sessions-table.work-table th:nth-child(2){width:32%}.sessions-table.work-table th:nth-child(4){width:130px}.sessions-table.work-table th:nth-child(5){width:84px}.sessions-table.work-table th:nth-child(6){width:120px}
-.sessions-table.work-table [data-col=task] a{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.sessions-table.work-table [data-col=task] a{flex:1 1 0;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 .sessions-table.work-table [data-col=state],.sessions-table.work-table [data-col=time]{color:var(--text-2)}
 .task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}.task-row[data-stuck=true] [data-col=state]{color:var(--blocked)}
 @media(max-width:650px){.sessions-table.work-table thead{display:none}.sessions-table.work-table,.sessions-table.work-table tbody{display:block}
@@ -663,7 +667,7 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
   .sessions-table.work-table td{display:block;width:auto;padding:0;border:0;min-width:0}.sessions-table.work-table [data-col=state]{grid-area:state}.sessions-table.work-table [data-col=task]{grid-area:task}.sessions-table.work-table [data-col=time]{grid-area:time}
   .sessions-table.work-table [data-col=now]{grid-area:now;color:var(--text-2)}.sessions-table.work-table [data-col=builder]{grid-area:builder;color:var(--text-2)}.sessions-table.work-table [data-col=pr]{grid-area:pr}
   .sessions-table.work-table td::before{content:none}
-  .need{grid-template-columns:minmax(0,1fr) auto}.need button{grid-column:1/-1;justify-self:start}}
+  .need{grid-template-columns:minmax(0,1fr) auto}.need>button{grid-column:1/-1;justify-self:start}}
 /* GY-3603: First-run four-step onboarding page matching the Start prototype. */
 .first-run{display:flex;flex-wrap:wrap;gap:var(--space-6);align-items:flex-start}
 .first-run-steps{flex:1 1 240px;max-width:280px;list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;min-width:0}

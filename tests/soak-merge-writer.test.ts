@@ -39,7 +39,15 @@ process.env[heldVariable] = '1';
 const minute = 60_000;
 const start = Date.parse('2030-05-01T00:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
-const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
+const shaCache = new Map<string, string>();
+const sha = (seed: string) => {
+  let digest = shaCache.get(seed);
+  if (!digest) { digest = createHash('sha1').update(seed).digest('hex'); shaCache.set(seed, digest); }
+  return digest;
+};
+const baseSha = sha('base');
+const gatesReviewed = ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name === 'review' || name === 'build' || name === 'ready', reasons: [] }));
+const gatesUnreviewed = ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name === 'build' || name === 'ready', reasons: [] }));
 const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const githubDouble = new Proxy({}, { get: (_, name) => { throw new Error(`the merge writer step called GitHub (${String(name)})`); } });
 
@@ -61,6 +69,8 @@ class World {
   main = [sha('base')];
   pushes: string[] = [];
   recorded = new Map<number, MergeRecordEvent[]>();
+  ledgers = new Map<number, MergeLedgerState>();
+  doneCache = new Map<number, Work>();
   reworked = new Map<number, { confirmedAt: number }>();
   decided: { n: number }[] = [];
   refusedRequests = new Map<number, number>();
@@ -74,31 +84,30 @@ class World {
   submit(n: number, attempt: number, at: number) { this.submissions.set(n, { n, head: sha(`head${n}-${attempt}`), submittedAt: at }); }
   /** The items the snapshot shows at `now`: submitted ones, each with the ledger folded from what the writer recorded. */
   snapshot(): Work[] {
-    const now = this.now();
+    const now = this.now(), nowIso = iso(now), tip = this.tip();
     return [...this.submissions.values()].filter(entry => entry.submittedAt <= now).map(entry => {
-      const n = entry.n, reworked = this.reworked.get(n);
-      let ledger = null as MergeLedgerState | null;
-      for (const event of this.recorded.get(n) ?? []) {
-        if (event.kind === 'intent') ledger = { key: `GY-${n}`, state: 'intent', head: event.head, baseTip: event.baseTip, mergeSha: event.mergeSha, risk: event.risk, intentAt: event.at, pushedAt: null, observedTip: null, refusal: null, events: (ledger?.events ?? 0) + 1 };
-        else if (event.kind === 'pushed' && ledger) ledger = { ...ledger, state: 'pushed', pushedAt: event.pushedAt, events: ledger.events + 1 };
-        else if (event.kind === 'reconciled' && ledger) ledger = { ...ledger, state: 'reconciled', observedTip: event.observedTip, events: ledger.events + 1 };
-        else if (event.kind === 'refused') ledger = { key: `GY-${n}`, head: event.head, baseTip: null, mergeSha: null, risk: null, intentAt: null, pushedAt: null, observedTip: null, events: 1, ...ledger, state: 'refused', refusal: { kind: 'merge', reason: event.reason, ...(event.cause ? { cause: event.cause } : {}) } };
-      }
+      const n = entry.n;
+      const cached = this.doneCache.get(n);
+      if (cached) return cached;
+      const reworked = this.reworked.get(n);
+      const ledger = this.ledgers.get(n) ?? null;
       const delivered = ledger?.state === 'reconciled' && ledger.head === entry.head;
       const files = sensitive(n) ? ['src/store/schema.ts'] : ['src/app.ts'];
       const reviewed = !sensitive(n) || now >= entry.submittedAt + 20 * minute;
-      return workFixture({
+      const item = workFixture({
         id: `w${n}`, key: `GY-${n}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }], createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(entry.submittedAt),
-        epoch: 1, submission: { epoch: 1, pr: n }, candidate: { sha: entry.head, baseSha: sha('base'), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, mergeLedger: ledger,
-        reworkRequested: !!reworked && entry.head === sha(`head${n}-1`), observation: { source: 'control-plane', candidate: { sha: entry.head, baseSha: sha('base'), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, files, checks: [], reviews: [], merged: delivered, mergeSha: delivered ? ledger!.mergeSha : null, mergeable: true, protected: false, baseTip: this.tip(), baseTipContained: true, at: iso(now) },
-        gates: ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name === 'review' ? reviewed : name === 'build' || name === 'ready', reasons: [] })),
-        ...(delivered ? { stage: 'done', delivery: { mergedAt: ledger!.pushedAt ?? iso(now), mergeSha: ledger!.mergeSha!, authorizationRevision: 1 } } : { stage: 'build' }),
+        epoch: 1, submission: { epoch: 1, pr: n }, candidate: { sha: entry.head, baseSha, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, mergeLedger: ledger,
+        reworkRequested: !!reworked && entry.head === sha(`head${n}-1`), observation: { source: 'control-plane', candidate: { sha: entry.head, baseSha, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, files, checks: [], reviews: [], merged: delivered, mergeSha: delivered ? ledger!.mergeSha : null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: nowIso },
+        gates: reviewed ? gatesReviewed : gatesUnreviewed,
+        ...(delivered ? { stage: 'done', delivery: { mergedAt: ledger!.pushedAt ?? nowIso, mergeSha: ledger!.mergeSha!, authorizationRevision: 1 } } : { stage: 'build' }),
       } as never);
+      if (delivered) this.doneCache.set(n, item);
+      return item;
     });
   }
   ports(parallel?: number): MergeWriterReads {
     const world = this;
-    return mergeWriterReadsFixture({ now: this.now, cores: 8, ...(parallel ? { parallel } : {}),
+    return mergeWriterReadsFixture({ now: this.now, cores: 8, memory: async () => null, ...(parallel ? { parallel } : {}),
       fetch: async () => world.tip(),
       merge: async (head, baseTip) => {
         const mergeSha = sha(`merge:${head}:${baseTip}`);
@@ -108,7 +117,7 @@ class World {
       },
       trial: async (mergeSha, _files) => {
         world.trials += 1; world.running += 1; world.widest = Math.max(world.widest, world.running);
-        await new Promise(resolve => setTimeout(resolve, 1));
+        await new Promise(resolve => setImmediate(resolve));
         world.running -= 1;
         // Every head the tested merge commit holds: one, or a batch's chain (GY-2088).
         const heads = world.contents.get(mergeSha)!, first = (n: number) => world.submissions.get(n)!.head === sha(`head${n}-1`);
@@ -139,6 +148,11 @@ class World {
         // The intent landed, then the route dropped the trial record: the intent is left open with nothing pushed.
         if (event.kind === 'trial' && lostTrialRecord(n) && !world.killed.has(n)) { world.killed.add(n); throw new Error('killed between the trial and its record'); }
         world.recorded.set(n, [...(world.recorded.get(n) ?? []), event]);
+        const prev = world.ledgers.get(n) ?? null;
+        if (event.kind === 'intent') world.ledgers.set(n, { key: `GY-${n}`, state: 'intent', head: event.head, baseTip: event.baseTip, mergeSha: event.mergeSha, risk: event.risk, intentAt: event.at, pushedAt: null, observedTip: null, refusal: null, events: (prev?.events ?? 0) + 1 });
+        else if (event.kind === 'pushed' && prev) world.ledgers.set(n, { ...prev, state: 'pushed', pushedAt: event.pushedAt, events: prev.events + 1 });
+        else if (event.kind === 'reconciled' && prev) world.ledgers.set(n, { ...prev, state: 'reconciled', observedTip: event.observedTip, events: prev.events + 1 });
+        else if (event.kind === 'refused') world.ledgers.set(n, { key: `GY-${n}`, head: event.head, baseTip: null, mergeSha: null, risk: null, intentAt: null, pushedAt: null, observedTip: null, events: 1, ...prev, state: 'refused', refusal: { kind: 'merge', reason: event.reason, ...(event.cause ? { cause: event.cause } : {}) } });
       },
     });
   }

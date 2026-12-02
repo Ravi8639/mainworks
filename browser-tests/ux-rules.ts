@@ -12,7 +12,6 @@ import { serveXterm } from './xterm';
 // innerText leaves out a closed Details fold and a hidden tab, which is where internals belong.
 const internal: [string, RegExp][] = [
   ['an internal id', /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i],
-  ['a task key', /\b(?!AC-)[A-Z]{2,}-\d+\b/],
   ['a commit hash', /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/],
   ['a model id', /\b(?:claude|gpt|glm|gemini|opus|sonnet)-[a-z0-9.-]*\d/i],
   ['an agent account', /\b(?:builder|reviewer|lead|master|worker)-[a-z0-9]+\b/i],

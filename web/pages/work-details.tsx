@@ -32,6 +32,7 @@ import { releaseView } from '../../src/model/release';
 import { shownRisk } from '../../src/model-boundary/risk-class.js';
 import StatusBadge from '../components/status-badge';
 import StatusAge from '../components/status-age';
+import TaskKey from '../components/task-key';
 import { RequestCard } from './human-requests';
 import type { Dashboard } from './dashboard';
 import type { ItemPreview, ItemPreviewState } from '../../src/project-previews';
@@ -303,7 +304,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
     <button type="button" className="text-button back" autoFocus onClick={() => setSelected(null)}>← Back</button>
     <div className="task-header">
       <div className="page-heading">
-        <h1 data-title>{item.title}</h1>
+        <div className="task-title-row"><TaskKey itemKey={item.key}/><h1 data-title>{item.title}</h1></div>
         <div className="page-actions">
           {item.candidate && <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation}/>}
           {act && <button type="button" disabled={busy} onClick={act.run}>{act.label}</button>}

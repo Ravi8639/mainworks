@@ -6,27 +6,20 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { Engine } from '../src/engine.js';
-import { mergeRecordKey, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
+import { mergeRecordKey, type MergeRecordEvent } from '../src/merge-writer/executor.js';
 import type { Principal, Work } from '../src/model.js';
 import { recordMergeEvent } from '../src/server/merge-record.js';
 import type { Services } from '../src/server/routes.js';
 import type { Store } from '../src/store.js';
 import { loopEffects } from './helpers/loop-fixture.js';
-import { base, candidateOf, cycleConfig, iso, mergeWriterReadsFixture, sha } from './helpers/merge-writer-cycle.js';
+import { base, candidateOf, cycleConfig, iso, mergeTrialRunFixture, mergeWriterReadsFixture, sha } from './helpers/merge-writer-cycle.js';
 import { useTestStore } from './helpers/test-store.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 const start = Date.parse('2031-05-01T00:00:00Z');
 const config = cycleConfig();
 const coordinator: Principal = { id: 'writer', role: 'coordinator' };
-const passingTrial: MergeTrialRun = {
-  build: 'pass',
-  tests: { passed: 1, failed: [], files: 1 },
-  durationMs: 1,
-  logTail: '',
-  files: ['src/app.ts'],
-  proofs: { 'unit:item-works': { executed: 1, failed: 0 } },
-};
+const passingTrial = mergeTrialRunFixture({ files: ['src/app.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } });
 
 let store: Store, engine: Engine;
 useTestStore('admission-refusal-skips-one-item', { repository: 'fixture/admission-skip' }, ctx => {

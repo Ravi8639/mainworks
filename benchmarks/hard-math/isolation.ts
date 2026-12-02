@@ -14,6 +14,7 @@ import { Store } from '../../src/store.js';
 import { Engine } from '../../src/engine.js';
 import { server as createServer } from '../../src/server/index.js';
 import { gitRunnerFor } from '../../src/merge-writer/local-observation.js';
+import { templateDatabase } from '../../src/e2e/warm-postgres.js';
 import { command } from './process.js';
 export const benchmarkRoot=fileURLToPath(new URL('.',import.meta.url));
 export const codeRoot=resolve(benchmarkRoot,'../..');
@@ -49,7 +50,19 @@ export async function startPlane(directory:string,root:string,credentials:Creden
     const name=`hard_math_${randomUUID().replaceAll('-','')}`;
     const admin=new pg.Client({connectionString:dbUrl.href});
     await admin.connect();
-    try { await admin.query(`CREATE DATABASE "${name}"`); } finally { await admin.end(); }
+    try {
+      let cloned=false;
+      for(let attempt=0;attempt<20 && !cloned;attempt++) {
+        try {
+          await admin.query(`CREATE DATABASE "${name}" TEMPLATE "${templateDatabase}"`);
+          cloned=true;
+        } catch(error) {
+          if((error as {code?:string}).code!=='55006' || attempt===19) break;
+          await new Promise(accept=>setTimeout(accept,5+Math.floor(Math.random()*10)));
+        }
+      }
+      if(!cloned) await admin.query(`CREATE DATABASE "${name}"`);
+    } finally { await admin.end(); }
     dbUrl.pathname=`/${name}`;
     const store=new Store(dbUrl.href);
     await store.init();

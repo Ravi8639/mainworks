@@ -10,8 +10,10 @@ import { oracle, type OracleSession } from './oracle.js';
 import { verifyDisplayedRoots } from './display.js';
 import type { Receipt } from './receipt-schema.js';
 
+export type WarmBrowser={browser:Awaited<ReturnType<typeof chromium.launch>>;page:Awaited<ReturnType<Awaited<ReturnType<typeof chromium.launch>>['newPage']>>};
+
 /** All artifact code executes behind the ordinary credential-free trial boundary. */
-export async function verifyArtifact(input:{root:string;sha:string;seed:number;python:string;oracleSource:string;oracleDigest:string;scratch:string;hidden:string[];signal?:AbortSignal;oracle?:OracleSession}):Promise<NonNullable<Receipt['artifact']>> {
+export async function verifyArtifact(input:{root:string;sha:string;seed:number;python:string;oracleSource:string;oracleDigest:string;scratch:string;hidden:string[];signal?:AbortSignal;oracle?:OracleSession;warmBrowser?:Promise<WarmBrowser>}):Promise<NonNullable<Receipt['artifact']>> {
   // An exact-oracle rejection stops the served contract checks that run beside it.
   const rejected=new AbortController();input={...input,signal:AbortSignal.any([rejected.signal,...(input.signal?[input.signal]:[])])};
   input.signal?.throwIfAborted();
@@ -26,8 +28,13 @@ export async function verifyArtifact(input:{root:string;sha:string;seed:number;p
   let cli:{stdout:string};
   if(buildScript) {
     // Run the build check and CLI invocation inside one confined bwrap+Landlock wrapper so
-    // certify-bad and certify-good each pay bwrap + python3 -I -S startup once instead of twice (GY-4252).
-    cli=await command(wrapper[0],[...wrapper.slice(1),'/bin/sh','-c',`(${buildScript}) </dev/null >/dev/null && exec "$1" src/cli.mjs`,'sh',process.execPath],{cwd:input.root,env,input:cliInput,includeStdout:true,signal:input.signal});
+    // certify-bad and certify-good each pay bwrap + python3 -I -S startup once instead of twice (GY-4252),
+    // and run independent `node --check` build checks concurrently inside that wrapper (GY-4627).
+    const checks=String(buildScript).split('&&').map(part=>part.trim());
+    const buildCommand=checks.length>1 && checks.every(part=>/^node --check \S+$/.test(part))
+      ? `${checks.map((part,i)=>`(${part}) </dev/null >/dev/null & p${i}=$!`).join('; ')}; ${checks.map((_,i)=>`wait "$p${i}"`).join(' && ')}`
+      : `(${buildScript}) </dev/null >/dev/null`;
+    cli=await command(wrapper[0],[...wrapper.slice(1),'/bin/sh','-c',`${buildCommand} && exec "$1" src/cli.mjs`,'sh',process.execPath],{cwd:input.root,env,input:cliInput,includeStdout:true,signal:input.signal});
   } else {
     await command(wrapper[0],[...wrapper.slice(1),'npm','run','build'],{cwd:input.root,env,includeStdout:true,signal:input.signal});
     cli=await run(['src/cli.mjs'],cliInput);
@@ -60,9 +67,13 @@ export async function verifyArtifact(input:{root:string;sha:string;seed:number;p
     let spawnError:Error|null=null;server.on('error',e=>{spawnError=e;});
     const closed=new Promise<void>(accept=>server.once('close',()=>accept()));
     let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined;
-    const launching=chromium.launch({headless:true,timeout:10_000}).then(launched=>{browser=launched;return launched;});
+    const launching=input.warmBrowser
+      ? input.warmBrowser.then(({browser:launched})=>{browser=launched;return launched;})
+      : chromium.launch({headless:true,timeout:10_000}).then(launched=>{browser=launched;return launched;});
     launching.catch(()=>{});
-    const pageReady=launching.then(async launched=>{const page=await launched.newPage();page.setDefaultTimeout(10_000);return page;});
+    const pageReady=input.warmBrowser
+      ? input.warmBrowser.then(({page})=>{page.setDefaultTimeout(10_000);return page;})
+      : launching.then(async launched=>{const page=await launched.newPage();page.setDefaultTimeout(10_000);return page;});
     pageReady.catch(()=>{});
     const closeBrowser=()=>launching.then(launched=>launched.close(),()=>{});
     const cancel=()=>{void browser?.close();void closeBrowser();try {process.kill(-server.pid!,'SIGKILL');} catch {}};

@@ -11,12 +11,16 @@ import { reviewedDeliveries } from './receipt-schema.js';
 import { masterRunSchema } from '../../src/master/profiles.js';
 /** Controlled executors test the runner and real Mainworks gates; never model/agent evidence. */
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+import { transform } from 'esbuild';
+import type { WarmBrowser } from './artifact.js';
 import { mergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
 import { mergeHeads, runMergeTrial } from '../../src/merge-writer/executor.js';
+import { runTrialE2eGroup } from '../../src/merge-writer/e2e-trial.js';
 import { trialHarness } from '../../src/merge-writer/trial-container.js';
 import { defaultChildRun } from '../../src/child-runner.js';
 import { git } from './process.js';
@@ -50,7 +54,12 @@ export async function writeControlledArtifact(root:string,python:string,oracleFi
  */
 export async function importTrialScript(script:string,input:string,sourceRoot:string):Promise<string> {
   const source=await readFile(script,'utf8'),stdin="readFileSync(0, 'utf8')",verdict='process.stdout.write(';
+  const e2eImport=`import { runTrialE2eGroup } from '${trialHarness}/src/merge-writer/e2e-trial.ts';`;
   if(!source.includes(stdin) || !source.includes(verdict)) throw new Error(`${script} no longer reads its nonce from stdin and writes its verdict to stdout`);
+  if(source.includes(e2eImport)) {
+    await writeFile(script,`${source.replace(e2eImport,'export async function run(runTrialE2eGroup) {').replaceAll(trialHarness,sourceRoot).replace(stdin,JSON.stringify(input)).replace(verdict,'return (')}\n}\n`);
+    return (await import(pathToFileURL(script).href)).run(runTrialE2eGroup);
+  }
   await writeFile(script,source.replaceAll(trialHarness,sourceRoot).replace(stdin,JSON.stringify(input)).replace(verdict,'export const output=('));
   return (await import(pathToFileURL(script).href)).output;
 }
@@ -77,8 +86,15 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
       const script:string=JSON.parse(await readFile(join(options.cwd,'package.json'),'utf8')).scripts[name];
       const checks=name==='build' && !rest.length ? script.split('&&').map(part=>part.trim()) : [];
       if(checks.length>1 && checks.every(part=>/^node --check \S+$/.test(part))) {
-        await Promise.all(checks.map(part=>defaultChildRun(process.execPath,['--check',part.slice('node --check '.length)],{...options,wrapper:[]})));
+        await Promise.all(checks.map(async part=>{
+          const file=join(options.cwd!,part.slice('node --check '.length));
+          await transform(await readFile(file,'utf8'),{loader:'js',format:'esm',sourcefile:file});
+        }));
         return '';
+      }
+      if(name==='test' && !rest.length && script==='node --test --test-reporter=tap tests/*.test.mjs') {
+        const files=(await readdir(join(options.cwd,'tests'))).filter(file=>file.endsWith('.test.mjs')).sort().map(file=>`tests/${file}`);
+        if(files.length) return defaultChildRun(process.execPath,['--test','--test-reporter=tap',...files],{...options,wrapper:[]});
       }
       return defaultChildRun('sh',['-c',`${script} "$@"`,'sh',...rest.filter(arg=>arg!=='--')],{...options,wrapper:[]});
     }
@@ -90,19 +106,25 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     record:(item,event)=>c.plane.call(`work/${item.id}/merge-record`,c.coordinator,event),
   });
   type Attempt={work:typeof c.receipt.work[number];item:any;worker:typeof c.workers[number];directory:string;branch:string;selection:any};
-  // Pre-warm the seed's reference table on the persistent oracle while Wave 1/2 run (GY-4252).
-  const precomputedRefs=!(options.incorrectArtifact || options.haltAfterClaims || options.waitAfterClaims)
+  // Pre-warm the seed's reference table on the persistent oracle and Chromium for certify-good while Wave 1/2 run (GY-4252, GY-4627).
+  const needsGoodCertify=!(options.incorrectArtifact || options.haltAfterClaims || options.waitAfterClaims);
+  const precomputedRefs=needsGoodCertify
     ? c.oracle.call(generate(c.config.seed).map(request=>({request,reference:true})),c.signal)
     : undefined;
   precomputedRefs?.catch(()=>{});
+  const warmBrowser:Promise<WarmBrowser>|undefined=needsGoodCertify
+    ? chromium.launch({headless:true,timeout:10_000}).then(async browser=>{const page=await browser.newPage();page.setDefaultTimeout(10_000);return {browser,page};})
+    : undefined;
+  warmBrowser?.catch(()=>{});
+  try {
   let waveBaseTip:Promise<string>|null=Promise.resolve(c.receipt.startingCommit);
   const claim=async(work:typeof c.receipt.work[number],index:number):Promise<Attempt>=>{
     const worker=c.workers[index%c.workers.length];
     const selected=await runWorkerPull(()=>c.plane.call('assignments/claim',worker.token,{work:work.id}),{intervalMs:50,maxPolls:600,signal:c.signal});
     c.signal.throwIfAborted();
     assert.equal(selected.assigned?.id,work.id,JSON.stringify(selected));
-    const item=await c.plane.call(`work/${work.id}`,c.coordinator),epoch=item.epoch;
-    const previous=item.submission?item.workspaces.find((w:any)=>w.epoch===item.submission.epoch):null;
+    const item=selected.assigned,epoch=item.epoch;
+    const previous=item.submission?item.workspaces.find((w:any)=>w.epoch===item.submission!.epoch):null;
     const branch=previous?.branch??`graphyard/${item.key.toLowerCase()}-${epoch}`;
     const directory=join(c.directory,`${item.key}-${epoch}`);
     const baseTip=await (waveBaseTip??=writer.fetch());
@@ -113,13 +135,15 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
           await git(c.root,'worktree','add','-q',directory,branch);
           await git(directory,'merge','--no-edit',baseTip);
         } else await git(c.root,'worktree','add','-q','-b',branch,directory,baseTip);
-        await c.plane.call(`work/${item.id}/workspace`,worker.token,{epoch,branch,host:'scratch',path:directory});
+        await Promise.all([
+          c.plane.call(`work/${item.id}/workspace`,worker.token,{epoch,branch,host:'scratch',path:directory}),
+          c.plane.call(`work/${item.id}/session`,worker.token,{id:`${worker.id}:${epoch}`,kind:'implementation',principal:worker.id,epoch,runtime:'controlled-fixture',host:'scratch',agentName:`fixture-${index}`,subject:`Controlled executor ${work.component}`,workspace:item.key,state:'running'}),
+        ]);
       })(),
       c.plane.call('agent-registry/select',c.coordinator,{role:'worker',host:'scratch',work:item.key,principal:worker.id}),
     ]);
     assert.equal(selection.selected,true,JSON.stringify(selection));
     assert.notEqual(selection.account.name,'fixture-limited');
-    await c.plane.call(`work/${item.id}/session`,worker.token,{id:`${worker.id}:${epoch}`,kind:'implementation',principal:worker.id,epoch,runtime:'controlled-fixture',host:'scratch',agentName:`fixture-${index}`,subject:`Controlled executor ${work.component}`,workspace:item.key,state:'running'});
     return {work,item,worker,directory,branch,selection};
   };
   const submit=async(a:Attempt,correct:boolean)=>{
@@ -134,12 +158,12 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     const head=await git(a.directory,'rev-parse','HEAD');
     const item=await c.plane.call(`work/${a.item.id}/submit`,a.worker.token,{epoch:a.item.epoch,head});
     assert.equal(item.lease,null);
-    await Promise.all([
-      c.plane.call(`work/${a.item.id}/session`,c.coordinator,{id:`${a.worker.id}:${a.item.epoch}`,kind:'implementation',principal:a.worker.id,runtime:'controlled-fixture',host:'scratch',subject:'Controlled executor finished',state:'finished',outcome:'submitted'}),
-      c.plane.call(`agent-registry/sessions/${a.selection.session.id}/end`,c.coordinator,{reason:'Controlled executor submitted'}),
-    ]);
     return item;
   };
+  const endSubmitSession=(a:Attempt)=>Promise.all([
+    c.plane.call(`work/${a.item.id}/session`,c.coordinator,{id:`${a.worker.id}:${a.item.epoch}`,kind:'implementation',principal:a.worker.id,runtime:'controlled-fixture',host:'scratch',subject:'Controlled executor finished',state:'finished',outcome:'submitted'}),
+    c.plane.call(`agent-registry/sessions/${a.selection.session.id}/end`,c.coordinator,{reason:'Controlled executor submitted'}),
+  ]);
   // A verdict rules on every criterion (GY-3641).
   const rulings=(item:any)=>(item.criteria??[]).map((criterion:any)=>`${criterion.id} met — controlled fixture.`).join('\n');
   const proofAndReview=async(item:any)=>{
@@ -150,8 +174,8 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     const {parseRequest}=await import(pathToFileURL(join(directory,'src/contract.mjs')).href);
     assert.deepEqual(parseRequest({coefficients:['0','1','-2'],precisionBits:64}),{coefficients:[1n,-2n],precisionBits:64});
     assert.throws(()=>parseRequest({coefficients:['0'],precisionBits:64}),{code:'ZERO_POLYNOMIAL'});
-    await c.plane.call(`work/${item.id}/evidence`,c.producer,{proof:'unit:workbench-contract',sha:item.candidate.sha,baseSha:item.candidate.baseSha,policyRevision:item.policyRevision,result:'pass',executed:1,skipped:0,exercise:{behaviour:'Contract fixture without zero polynomial rejection',result:'fail',executed:1}});
-    if(options.nativePostMerge) return c.plane.call(`work/${item.id}`,c.coordinator);
+    const updated=await c.plane.call(`work/${item.id}/evidence`,c.producer,{proof:'unit:workbench-contract',sha:item.candidate.sha,baseSha:item.candidate.baseSha,policyRevision:item.policyRevision,result:'pass',executed:1,skipped:0,exercise:{behaviour:'Contract fixture without zero polynomial rejection',result:'fail',executed:1}});
+    if(options.nativePostMerge) return updated;
     const reviewToken=randomBytes(32).toString('hex');
     await c.plane.call(`work/${item.id}/review-launch`,c.coordinator,{reviewer:'controlled-independent-reviewer',head:item.candidate.sha,baseTip:item.observation.mergeBase??item.candidate.baseSha,tokenHash:createHash('sha256').update(reviewToken).digest('hex'),expiresAt:new Date(Date.now()+120_000).toISOString()});
     await c.plane.call(`work/${item.id}/review-verdict`,reviewToken,{event:'APPROVE',body:`Controlled fixture review; not a real coding-agent review.\n${rulings(item)}`,sha:item.candidate.sha,token:reviewToken});
@@ -187,6 +211,7 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
       let attempt=i<3?first[i]:await claim(work,slot);
       let item=await submit(attempt,!(options.incorrectArtifact || options.injectRepair && work.component==='integration'));
       if(work.component==='integration'||work.component==='single') {
+        await endSubmitSession(attempt);
         if(options.injectRepair && work.component==='integration') {
           assert.equal(await c.certify(item),false,`known bad starter must fail the external producer: ${certificationFailure(c)}`);
           item=await c.plane.call(`work/${item.id}`,c.coordinator);
@@ -194,12 +219,22 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
           assert.equal(item.delivery??null,null,'controlled failed certification is retained before rework and any canonical merge call');
           await c.plane.call(`work/${item.id}/rework`,c.operator,{reason:'External exact oracle rejected controlled integration fault',previousWorkerStopped:true});
           attempt=await claim(work,slot);item=await submit(attempt,true);
+          await endSubmitSession(attempt);
         }
-        if(!options.incorrectArtifact) assert.equal(await c.certify(item),true,`correct fixture is independently certified: ${certificationFailure(c)}`);
-        else {assert.equal(await c.certify(item),false);return 'stop' as const;}
-        if(options.missingDelivery) return 'stop' as const;
+        if(!options.incorrectArtifact) {
+          if(options.missingDelivery) {
+            assert.equal(await c.certify(item,{warmBrowser}),true,`correct fixture is independently certified: ${certificationFailure(c)}`);
+            return 'stop' as const;
+          }
+          const [certified]=await Promise.all([c.certify(item,{warmBrowser}),proofAndReview(item)]);
+          assert.equal(certified,true,`correct fixture is independently certified: ${certificationFailure(c)}`);
+          ready.push({component:work.component,item:await c.plane.call(`work/${item.id}`,c.coordinator)});
+          return 'ok' as const;
+        }
+        assert.equal(await c.certify(item),false);return 'stop' as const;
       }
-      ready.push({component:work.component,item:await proofAndReview(item)});
+      const [,reviewed]=await Promise.all([endSubmitSession(attempt),proofAndReview(item)]);
+      ready.push({component:work.component,item:reviewed});
       return 'ok' as const;
     };
     // Run independent wave items concurrently on distinct worker slots instead of serially (GY-4219).
@@ -272,5 +307,8 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     assert.equal(reviewedDeliveries(c.receipt.work),true,'only completed exact merge approvals permit loop termination');
     const settled=await runDispatchTick(config,cursor,effects);
     assert.equal(settled.launched.length,0,'settled reviews do not relaunch');
+  }
+  } finally {
+    if(warmBrowser) await warmBrowser.then(({browser})=>browser.close().catch(()=>{}),()=>{});
   }
 }

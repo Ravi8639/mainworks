@@ -2,17 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { workerPrompt } from '../src/master/dispatch.js';
 import { reviewStandards } from '../src/review-prompt.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3489: the worker brief opens with the outcome and when it is done, carries one numbered
 // pre-submit list, says runtime-only text only to that runtime, and its fixed words stay under 450.
 
 const cli = '/bin/graphyard.mjs';
 const criteria = [{ id: 'AC-1', text: 'Exports land intact in src/export.ts', proofs: ['e2e:export-run'] }, { id: 'AC-2', text: 'The export page shows the count', proofs: ['unit:export-count'] }];
-const work = {
-  key: 'GY-7', title: 'Exports land intact', type: 'feature' as const, why: 'Owners lose rows on export today.', simplest: 'Stream rows instead of buffering them.',
-  description: 'Export writes every row; the page shows how many.', criteria, scenarioRequirements: [],
-  lastAssignment: { owner: 'graphyard-worker-1', epoch: 2, claimedAt: '2026-11-18T10:00:00.000Z' },
-} as Parameters<typeof workerPrompt>[1];
+const work = workFixture({
+  key: 'GY-7', title: 'Exports land intact', why: 'Owners lose rows on export today.', simplest: 'Stream rows instead of buffering them.',
+  description: 'Export writes every row; the page shows how many.', criteria, lastAssignment: { owner: 'graphyard-worker-1', epoch: 2, claimedAt: '2026-11-18T10:00:00.000Z' },
+} as never);
 const brief = (kind?: string) => workerPrompt({ cliPath: cli, fastGates: true, ...(kind ? { kind } : {}) }, work, { principal: 'graphyard-worker-1' }, 2);
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 const once = (text: string, piece: string) => text.split(piece).length - 1;

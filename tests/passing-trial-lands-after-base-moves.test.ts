@@ -17,6 +17,7 @@ import type { Work } from '../src/model.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
 import { until } from './helpers/until.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-4170 AC-1, AC-2: a merge trial starts on main's tip observed at trial start, never on an older tip;
 // a passing trial (including a sensitive head) whose base moved with an unrelated commit re-merges and
@@ -45,19 +46,13 @@ async function fixture(label: string) {
   };
 
   const candidate = { sha: head, baseSha: baseTip, pr: 1, branch: 'graphyard/gy-4170-fixture', author: 'worker' };
-  const work = {
-    id: 'w1', key: 'GY-1', title: 'Sensitive item', type: 'bug',
-    criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
-    submission: { epoch: 1, pr: 1 }, candidate,
-    observation: {
-      source: 'control-plane', candidate,
-      files: ['src/merge-writer/item.ts'],
-      scopeFiles: [{ path: 'src/merge-writer/item.ts' }],
-      checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
-      at: new Date().toISOString(),
-    },
-    gates: [], policy: { checks: ['test'], review: true }, epoch: 1, policyRevision: 1, mergeLedger: null,
-  } as unknown as Work;
+  const work = workFixture({
+    id: 'w1', key: 'GY-1', title: 'Sensitive item', type: 'bug', epoch: 1,
+    criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }], submission: { epoch: 1, pr: 1 }, candidate,
+    observation: { source: 'control-plane', candidate, files: ['src/merge-writer/item.ts'], scopeFiles: [{ path: 'src/merge-writer/item.ts' }],
+      checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, at: new Date().toISOString() },
+    gates: [], mergeLedger: null,
+  } as never);
   assert.equal(riskOf(work).risk, 'sensitive', 'fixture exercises a sensitive change');
 
   const events: { kind: string; payload: unknown; work: string }[] = [];

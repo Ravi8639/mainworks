@@ -8,7 +8,7 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 import { attributeFailures, baseFailureReason, baseTipCheckCacheLimit, clearBaseTipCheckCache, failureIsBase, mergeOne, runMergeTrial, trialFailureReason, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { cycleConfig, mergePortsFixture } from './helpers/merge-writer-cycle.js';
 import { trialFailedGround } from '../src/model/rework-ground.js';
-import type { Work } from '../src/model.js';
+import { workFixture } from './helpers/work-fixture.js';
 import {
   noTestCheckConfigured,
   repositoryCheckFailure,
@@ -328,12 +328,7 @@ test('unit:repository-check-base-failure-holds-head — the same failing reposit
   assert.match(heldReason, /shared-failure/);
 
   const heldEvents: MergeRecordEvent[] = [];
-  const heldWork = {
-    id: 'w-2960', key: 'GY-2960',
-    candidate: { sha: head, baseSha: repo.base, pr: 1, branch: 'graphyard/gy-2960-1', author: 'worker' },
-    submission: { epoch: 1, pr: 1 },
-    criteria: [],
-  } as unknown as Work;
+  const heldWork = workFixture({ id: 'w-2960', key: 'GY-2960', candidate: { sha: head, baseSha: repo.base, pr: 1, branch: 'graphyard/gy-2960-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria: [] });
   const heldPorts = mergePortsFixture({
     now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => repo.base,
     merge: async () => ({ mergeSha: merged.mergeSha, files: ['src/change.ts'] }),
@@ -370,12 +365,7 @@ test('unit:repository-check-base-failure-holds-head — the same failing reposit
   const headReason = trialFailureReason({ run: headOnly })!;
   assert.match(headReason, new RegExp(`^trial failed: tests ${file.replaceAll('.', '\\.')}`));
   const reworkEvents: MergeRecordEvent[] = [];
-  const reworkWork = {
-    id: 'w-2960b', key: 'GY-2960b',
-    candidate: { sha: head, baseSha: repo.base, pr: 2, branch: 'graphyard/gy-2960-2', author: 'worker' },
-    submission: { epoch: 1, pr: 2 },
-    criteria: [],
-  } as unknown as Work;
+  const reworkWork = workFixture({ id: 'w-2960b', key: 'GY-2960b', candidate: { sha: head, baseSha: repo.base, pr: 2, branch: 'graphyard/gy-2960-2', author: 'worker' }, submission: { epoch: 1, pr: 2 }, criteria: [] });
   const reworkPorts = mergePortsFixture({
     now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => repo.base,
     merge: async () => ({ mergeSha: merged.mergeSha, files: ['src/change.ts'] }),

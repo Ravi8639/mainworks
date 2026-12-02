@@ -19,6 +19,7 @@ import { workerPrompt } from '../src/master/dispatch.js';
 import { reviewPrompt } from '../src/reviewer.js';
 import { piProducerPrompt, producerPrompt } from '../src/producer.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
 import type { Work } from '../src/model/work.js';
 // Time-bomb allowance (GY-1694): the 2026-10-02 instants are memory/answer timestamps that updateProjectMemoryFromWork only sorts; its 24 h merge window runs on Date.now() against mergedAt values also derived from Date.now().
 
@@ -210,45 +211,21 @@ test('unit:session-request-carries-project-memory — memory updates from operat
 
   // 1. Settled operator answers
   const work: Work[] = [
-    {
-      id: 'w-1',
-      key: 'GY-500',
-      title: 'Human decision item',
-      stage: 'done',
+    workFixture({
+      id: 'w-1', key: 'GY-500', title: 'Human decision item', stage: 'done',
       // The files its delivered candidate was observed to change are the change memory records.
       observation: { files: ['src/deploy.ts'] },
       // An answered request is cleared from humanRequest and kept in humanRequests.
       humanRequest: null,
-      humanRequests: [{
-        id: 'hr-1',
-        kind: 'credentials-for-people',
-        needed: 'Deploy token for production',
-        reason: 'Operator token needed',
-        at: '2026-10-02T08:00:00Z',
-        answer: {
-          outcome: 'provided',
-          text: 'Token created and stored in vault',
-          by: 'operator-1',
-          at: '2026-10-02T08:30:00Z',
-        },
-      }, {
-        id: 'hr-0',
-        kind: 'money-or-accounts',
-        needed: 'A paid runner plan',
-        reason: 'Faster CI',
-        at: '2026-10-02T07:00:00Z',
-        answer: { outcome: 'declined', text: 'Decline: not this quarter', by: 'operator-1', at: '2026-10-02T07:10:00Z' },
-      }],
-      delivery: {
-        epoch: 1,
-        pr: 500,
-        mergeSha: 'abcdefabcdefabcdefabcdefabcdefabcdefabcd',
-        mergedAt: new Date(Date.now() - 3600_000).toISOString(),
-        at: '2026-10-02T09:00:00Z',
-        sha: '1234567890123456789012345678901234567890',
-        baseSha: '0987654321098765432109876543210987654321',
-      },
-    } as any,
+      humanRequests: [
+        { id: 'hr-1', kind: 'credentials-for-people', needed: 'Deploy token for production', reason: 'Operator token needed', at: '2026-10-02T08:00:00Z',
+          answer: { outcome: 'provided', text: 'Token created and stored in vault', by: 'operator-1', at: '2026-10-02T08:30:00Z' } },
+        { id: 'hr-0', kind: 'money-or-accounts', needed: 'A paid runner plan', reason: 'Faster CI', at: '2026-10-02T07:00:00Z',
+          answer: { outcome: 'declined', text: 'Decline: not this quarter', by: 'operator-1', at: '2026-10-02T07:10:00Z' } },
+      ],
+      delivery: { epoch: 1, pr: 500, mergeSha: 'abcdefabcdefabcdefabcdefabcdefabcdefabcd', mergedAt: new Date(Date.now() - 3600_000).toISOString(),
+        at: '2026-10-02T09:00:00Z', sha: '1234567890123456789012345678901234567890', baseSha: '0987654321098765432109876543210987654321' },
+    } as never),
   ];
 
   updateProjectMemoryFromWork(memory, work, Date.now());
@@ -280,19 +257,8 @@ test('unit:session-request-carries-project-memory — an unanswered human reques
 
   // Unsettled human request (no answer provided)
   const unfinishedWork: Work[] = [
-    {
-      id: 'w-2',
-      key: 'GY-701',
-      title: 'Unanswered item',
-      stage: 'implementation',
-      humanRequest: {
-        id: 'hr-2',
-        kind: 'money-or-accounts',
-        needed: 'Cloud budget increase',
-        reason: 'Quota reached',
-        at: '2026-10-02T10:00:00Z',
-      },
-    } as any,
+    workFixture({ id: 'w-2', key: 'GY-701', title: 'Unanswered item', stage: 'implementation',
+      humanRequest: { id: 'hr-2', kind: 'money-or-accounts', needed: 'Cloud budget increase', reason: 'Quota reached', at: '2026-10-02T10:00:00Z' } } as never),
   ];
   updateProjectMemoryFromWork(memory, unfinishedWork, Date.now());
   assert.equal(memory.notes.length, 0, 'Unanswered human requests must not be recorded');

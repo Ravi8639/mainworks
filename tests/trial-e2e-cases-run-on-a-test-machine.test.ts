@@ -55,8 +55,9 @@ test(`${proof} — the trial's cases run on two ready hosts, a secret's and an e
   assert.ok(hot.result.e2e?.every(item => item.host === undefined && item.failed === 0), JSON.stringify(hot.result.e2e));
 });
 
-test(`${proof} — a case needing managed worktrees stays on the coordinator with durable storage`, async () => {
-  assert.equal(await hostableTrialCase(join(import.meta.dirname, '..'), 'smoke'), false, 'smoke calls setupMaster, which requires durable managed worktrees');
-  assert.equal(await hostableTrialCase(join(import.meta.dirname, '..'), 'verification-uses-remote-hosts'), false, 'its tests drive Docker');
+test(`${proof} — non-host-bound cases run on build machines while compose/fixture/sandbox cases stay on the coordinator`, async () => {
+  assert.equal(await hostableTrialCase(join(import.meta.dirname, '..'), 'smoke'), true, 'smoke has no host-bound requirement and runs on build machines');
+  assert.equal(await hostableTrialCase(join(import.meta.dirname, '..'), 'verification-uses-remote-hosts'), true, 'its tests use stub hosts, not the host Docker daemon');
+  assert.equal(await hostableTrialCase(join(import.meta.dirname, '..'), 'previews-for-declared-apps'), false, 'compose-tagged cases stay on the coordinator');
   assert.ok(hostSafeMarker.length && !/docker|bwrap/i.test(hostSafeMarker));
 });

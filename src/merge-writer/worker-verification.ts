@@ -57,7 +57,7 @@ export const runningVerificationChildren = new Map<string, number>();
  */
 export const runWorkerVerification = (root: string, work: Work, input: WorkerVerificationInput, baseBranch: string, parent = workerVerificationRoot(),
   progress: (line: string) => void = () => {}): Promise<WorkerVerificationResult> =>
-  withHeavyJob(workerVerificationLabel(work.key), () => verifyOnHost(root, work, input, baseBranch, parent, progress), { onWait: progress, strictOnly: true });
+  withHeavyJob(workerVerificationLabel(work.key), () => verifyOnHost(root, work, input, baseBranch, parent, progress), { onWait: progress, strictOnly: true, step: 'worker verification' });
 
 async function verifyOnHost(root: string, work: Work, input: WorkerVerificationInput, baseBranch: string, parent: string,
   progress: (line: string) => void): Promise<WorkerVerificationResult> {

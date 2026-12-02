@@ -7,8 +7,8 @@ import { useTestStore } from './helpers/test-store.js';
 import { checkAgentEnvironment } from '../src/master/environments.js';
 import { observeAccount } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, utcClock, type AgentRegistry, type FleetView } from '../src/model/registry.js';
+import { fleetView, foldObservation, proposedRuntimes, utcClock, type AgentRegistry, type FleetView } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { registryCommand } from '../src/cli/master-registry.js';
 import type { Principal } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
@@ -76,12 +76,9 @@ test('integration:claude-limit-list — limits[] is read as one window per entry
   // one plain sentence; the metering answer never holds (GY-3555); spend reaches the account view.
   const oldHome = await claudeHome('old', 'token-old');
   const probe = endpointOf({ 'token-a': limitsAnswer, 'token-old': { five_hour: { utilization: 30, resets_at: sessionReset }, seven_day: { utilization: 100, resets_at: weeklyReset } } });
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [runtime()], models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', plan: 'fable-plan', credential: { host: HOST, home } },
-      { name: 'claude-old', runtime: 'claude', model: 'opus', plan: 'old-plan', credential: { host: HOST, home: oldHome } }],
-    roles: [{ name: 'worker', accounts: ['claude-a', 'claude-old'], concurrency: 2 }], reason: 'fixture',
-  }, { actor: 'operator', at: new Date().toISOString() }).registry;
+  const registry = registryDocFixture({ runtimes: [runtime()], models: [{ name: 'opus', id: 'claude-opus-5' }],
+    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', plan: 'fable-plan', credential: { host: HOST, home } }, { name: 'claude-old', runtime: 'claude', model: 'opus', plan: 'old-plan', credential: { host: HOST, home: oldHome } }],
+    roles: [{ name: 'worker', accounts: ['claude-a', 'claude-old'], concurrency: 2 }] });
   const observe = async (name: string) => {
     const account = registry.accounts.find(entry => entry.name === name)!;
     const { quota } = await observeAccount(account, registry.runtimes[0], { fetch: probe.fetch, cacheMs: 0, ceilingPercent: 95,

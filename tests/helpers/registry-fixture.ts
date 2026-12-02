@@ -90,3 +90,20 @@ export function registryFixture(host: string, runtimes: string[], roles: FleetRo
   });
   return { client: mem.client, probe: { registry: mem.client, quota: false, cacheMs: 0 } as const, sessions: () => mem.current().sessions };
 }
+
+export interface RegistryDocFixtureInput {
+  runtimes?: readonly unknown[]; models?: readonly unknown[]; accounts?: readonly unknown[]; roles?: readonly unknown[];
+  reason?: string; actor?: string; at?: string; revision?: number; updatedAt?: string | null;
+  sessions?: FleetSession[]; refusals?: AgentRegistry['refusals']; loginHome?: AgentRegistry['loginHome']; lastMutation?: AgentRegistry['lastMutation'];
+}
+
+/** Valid AgentRegistry document for tests; resolves runtime names from proposedRuntimes. */
+export function registryDocFixture(input: RegistryDocFixtureInput = {}): AgentRegistry {
+  const { runtimes: raw = [], models, accounts = [], roles = [], reason = 'fixture', actor = 'operator', at = new Date().toISOString(), ...extra } = input;
+  const runtimes = raw.map(entry => typeof entry === 'string' ? structuredClone(proposedRuntimes.find(runtime => runtime.name === entry)!) : entry);
+  const direct = accounts.some(account => typeof account === 'object' && account !== null && ('quota' in account || !('credential' in account))) || (runtimes.length + (models?.length ?? 0) + accounts.length + roles.length === 0);
+  const doc = direct
+    ? { ...emptyRegistry(), runtimes, models: models ?? [], accounts, roles } as unknown as AgentRegistry
+    : applyRegistryMutation(emptyRegistry(), 'apply', { runtimes, models: models ?? [{ name: 'default', id: null }], accounts, roles, reason }, { actor, at }).registry;
+  return Object.assign(doc, extra);
+}

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accountIneligibility, chooseSession, emptyRegistry, fleetView, foldObservations, proposedRuntimes, type AgentRegistry, type QuotaObservation } from '../src/model/registry.js';
+import { accountIneligibility, chooseSession, fleetView, foldObservations, type AgentRegistry, type QuotaObservation } from '../src/model/registry.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 
 /**
  * GY-3094: the registry reported claude-a exhausted with no usage, no reset and no hold, and a master
@@ -16,11 +17,9 @@ const iso = (offset: number) => new Date(now + offset).toISOString();
 const hour = 3_600_000;
 
 function registryOf(names: string[]): AgentRegistry {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')!], models: [{ name: 'opus', id: 'claude-opus-5' }],
+  return registryDocFixture({ runtimes: ['claude'], models: [{ name: 'opus', id: 'claude-opus-5' }],
     accounts: names.map(name => ({ name, runtime: 'claude', model: 'opus', plan: name, credential: { host: HOST, home: `/home/operator/.coding_agents/${name}` } })),
-    roles: [{ name: 'master', accounts: names, concurrency: 1 }], reason: 'fixture',
-  }, { actor: 'operator', at: iso(-2 * hour) }).registry;
+    roles: [{ name: 'master', accounts: names, concurrency: 1 }], at: iso(-2 * hour) });
 }
 const fold = (registry: AgentRegistry, account: string, quota: QuotaObservation, at = now) =>
   foldObservations(registry, { host: HOST, observations: [{ account, quota }] }, { actor: 'executor', at: new Date(at).toISOString() });

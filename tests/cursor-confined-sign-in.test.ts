@@ -12,8 +12,8 @@ import { runtimeLoginHomes } from '../src/master/profiles.js';
 import { connectProvider, observeAccount, relaySubscriptionLogin, type FleetLaunchAccount } from '../src/fleet.js';
 import { runSmokePrompt } from '../src/master/connect-accounts.js';
 import { headlessArgs } from '../src/headless-argv.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { chooseSession, emptyRegistry, foldObservations, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { chooseSession, foldObservations, proposedRuntimes } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
@@ -188,14 +188,11 @@ test('e2e:cursor-confined-sign-in — a confined cursor worker authenticates on 
 
     // Selection: the executor observes its accounts, the registry folds the readings, and the role's
     // first account — cursor-c, the one with no usable sign-in — is passed over for cursor-a.
-    const cursorRuntime = proposedRuntimes.find(runtime => runtime.name === 'cursor')!;
     const now = new Date().toISOString();
     const homes = { 'cursor-a': f.cursorA, 'cursor-b': f.cursorB, 'cursor-c': f.cursorC } as const;
-    let registry: AgentRegistry = applyRegistryMutation(emptyRegistry(), 'apply', {
-      runtimes: [cursorRuntime], models: [{ name: 'default', id: null }],
+    const registry = registryDocFixture({ runtimes: ['cursor'],
       accounts: (['cursor-c', 'cursor-a', 'cursor-b'] as const).map(name => ({ name, runtime: 'cursor', model: 'default', credential: { host: HOST, home: homes[name] } })),
-      roles: [{ name: 'worker', accounts: ['cursor-c', 'cursor-a', 'cursor-b'], concurrency: 2 }], reason: 'fixture',
-    }, { actor: 'operator', at: now }).registry;
+      roles: [{ name: 'worker', accounts: ['cursor-c', 'cursor-a', 'cursor-b'], concurrency: 2 }], at: now });
     const observed = await Promise.all(registry.accounts.map(async account => {
       const runtime = registry.runtimes.find(entry => entry.name === account.runtime)!;
       const { quota } = await observeAccount(account, runtime, { quota: false, cacheMs: 0 }, registry.accounts);

@@ -31,7 +31,7 @@ const copy = {
     'Read the line at the top of Home. Moving is good; Slowed or Stopped shows a card with one button to press.',
     'Answer everything under Needs you. Press Review request; the recommended answer comes first.',
     'Open Work. The header shows merges per hour and the median time from review to live.',
-    'Press the Stuck filter on Work. For any change stuck there, ask the Lead why on the Lead page.',
+    'Press the Blocked filter on Work. For any change blocked there, ask the Lead why on the Lead page.',
     'Open Lead, then Product. Check the product brief says what you want built.',
     'Type one goal with a number into Tell the Lead below, then press Send.',
     'Use your app for ten minutes and tell the Lead what felt wrong.',

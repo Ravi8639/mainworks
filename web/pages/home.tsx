@@ -3,7 +3,9 @@ import { PageHeader, PageSection } from '../components/page-layout';
 import { hostOwnerAddKind, itemHumanOnlyRows, openHumanOnly } from '../../src/model/human-request';
 import { humanAsk } from '../../src/model/human-ask';
 import { formatDuration } from '../../src/model/duration';
-import { classify, summarySentence } from '../groups';
+import { classify, summarySentence, type BoardItem, type OpenGroup } from '../groups';
+import type { Work } from '../../src/model';
+import { workState } from '../work-state';
 import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';
 import { hasMergedWork } from '../../src/model/first-run';
@@ -28,21 +30,16 @@ export default function HomePage(dashboard: Dashboard) {
   const ownerAdds = rows.filter(row => row.rule === hostOwnerAddKind);
   const requests = itemHumanOnlyRows(rows);
   const { byGroup } = classify(work, now);
-  const counts = board
-    ? {
-        'needs-you': board.groups['needs-you'].length,
-        blocked: board.groups.blocked.length,
-        moving: board.groups.moving.length,
-        'up-next': board.groups['up-next'].length,
-        backlog: board.groups.backlog.length,
-      }
-    : {
-        'needs-you': byGroup['needs-you'].length,
-        blocked: byGroup.blocked.length,
-        moving: byGroup.moving.length,
-        'up-next': byGroup['up-next'].length,
-        backlog: byGroup.backlog.length,
-      };
+  const byId = new Map(work.map(item => [item.id, item]));
+  const openEntries: { item: Work; group: OpenGroup; queued?: boolean }[] = board
+    ? (Object.values(board.groups).flat() as BoardItem[]).flatMap(entry => byId.has(entry.id) ? [{ item: byId.get(entry.id)!, group: entry.group, queued: Boolean(entry.queue) }] : [])
+    : (Object.entries(byGroup) as [OpenGroup, Work[]][]).flatMap(([group, items]) => items.map(item => ({ item, group })));
+  const counts: Record<OpenGroup, number> = { 'needs-you': 0, blocked: 0, moving: 0, 'up-next': 0, backlog: 0 };
+  for (const { item, group, queued } of openEntries) {
+    if (group === 'needs-you') { counts['needs-you']++; continue; }
+    if (workState(item, group, now, { queued }).blocked) counts.blocked++;
+    else counts[group === 'blocked' ? 'moving' : group]++;
+  }
   const stall = typeof status?.setup?.stallAlarm === 'string' ? status.setup.stallAlarm : null;
   const admin = status?.actor?.role === 'admin';
   // GY-3827: each test machine whose helper is older than this release waits on its owner's one-time prepare.

@@ -26,7 +26,7 @@ import { formatAge, statusDuration } from '../../src/model/duration';
 import { historyLabel, overlapLine, whatIsLeft, type LeftGroup } from '../item-page';
 import { plainStatus, statusSince } from '../../src/model/plain-status';
 import { stageLabel, serveView } from '../../src/model/plain-stage';
-import { groupWithin, nextActor, timedGroups, type Group } from '../groups';
+import { groupWithin, nextActor, releasedAt, timedGroups, type Group } from '../groups';
 import { mergeQueuePositions } from '../../src/model/actionless';
 import { workState } from '../work-state';
 import { checkStates, prSteps, stepHeld } from '../../src/model/pr-steps';
@@ -238,8 +238,13 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   // The Work page's own classification of this item, so its badge is the tile that led here. A
   // merged item is off the board (Done, GY-1979) and its page still renders, badge Shipped.
   const group = groupWithin(item, work, now, status?.humanOnly, release);
+  const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
+  const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
+  const state = workState(item, group, now, { live, queued: mergeQueuePositions(work, now).has(item.id) });
+  const badgeGroup: Group | null = state.blocked ? 'blocked' : group === 'blocked' ? 'moving' : group;
   const steps = prSteps(item, now, release, serve);
-  const actor = nextActor(item, group, now, release, work);
+  const waitingInBlockedGroup = group === 'blocked' && !state.blocked && plain.tone !== 'stuck' && (state.label === 'Waiting for review' || state.label === 'Queued for testing');
+  const actor = nextActor(item, waitingInBlockedGroup ? 'moving' : group, now, release, work);
   // Work closed without merging has no state: no bar, nothing left, nobody acting (`prSteps`).
   const closed = isClosed(item);
   // The state sentence, in plain words and without the pull request: the plate names none (GY-3392).
@@ -249,7 +254,8 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
     : group === 'moving' ? `${steps.detail.replace(/^./, c => c.toUpperCase())}.`
       // Waiting work is described by what it waits for, never by who last held it.
       : group === 'up-next' || group === 'backlog' ? (actor.who === 'Nobody yet' ? actor.does : group === 'backlog' ? 'Not released for work yet.' : item.reworkRequested ? 'Sent back for changes; waiting for a builder.' : 'Released for work; waiting for a builder.')
-        : withoutPr(plain.sentence).replace(/^Stuck: /, '').replace(/^./, c => c.toUpperCase());
+        : waitingInBlockedGroup ? (state.label === 'Waiting for review' ? 'Waiting for a reviewer.' : 'Waiting for a test slot.')
+          : withoutPr(plain.sentence).replace(/^Stuck: /, '').replace(/^./, c => c.toUpperCase());
   // What is left, one plain line per unmet requirement, grouped by the step that owns it (web/item-page.ts).
   const left = whatIsLeft(item, now, release);
   const overlap = overlapLine(item, work);
@@ -291,7 +297,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
       : item.blocker ? { label: 'Unblock task', run: () => action(item.id, 'unblock', { reason: 'Unblocked from the Task page', expectedRevision: item.revision }) }
         : { label: 'Hold task', run: () => action(item.id, 'hold', { reason: 'Held from the Task page', expectedRevision: item.revision }) };
   // Stuck or waiting: one sentence why, one on what happens next. Moving work reads the same two lines as where it is now.
-  const stuck = !closed && group !== 'shipped' && (group !== 'moving' || held.overdue || trialFailed || plain.tone === 'stuck');
+  const stuck = !closed && group !== 'shipped' && (badgeGroup !== 'moving' || held.overdue || trialFailed || plain.tone === 'stuck');
   // A waiting or stuck task's why names a failed trial by its counts, also once the Lead has sent the task back on it — unless something else holds the task now; the output itself is under Checks, shown once.
   const failures = trial?.groups.filter(entry => entry.failed > 0).map(entry => `${entry.failed} of ${entry.total} ${entry.name === 'tests' ? 'test files' : 'e2e cases'} failed`).join(', ');
   const why = stuck && trialHasFailed && (trialFailed || plain.tone !== 'stuck') ? `Its merge trial failed${failures ? `: ${failures}` : ''}.` : stateSentence;
@@ -300,9 +306,8 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const inState = closed ? null : trialFailed ? statusDuration(trial?.finishedAt ?? item.stageEnteredAt, now)
     : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
-  const state = workState(item, group, now, { queued: mergeQueuePositions(work, now).has(item.id) });
-  const badgeGroup: Group | null = state.blocked ? 'blocked' : group === 'blocked' ? 'moving' : group;
-  const badgeLabel = state.blocked || state.label === 'Waiting for review' || state.label === 'Queued for testing' ? state.label : undefined;
+  const stepText = trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve);
+  const showStep = !badgeGroup || stepText !== state.label;
   const panel = (name: typeof tabs[number], content: React.ReactNode) => <div role="tabpanel" aria-label={name} className="task-panel" hidden={tab !== name}>{content}</div>;
   return <article className="item-page" aria-label={item.title}>
     <button type="button" className="text-button back" autoFocus onClick={() => setSelected(null)}>← Back</button>
@@ -315,7 +320,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
         </div>
       </div>
       <div className="item-meta">
-        <span data-task-state>{badgeGroup && <StatusBadge group={badgeGroup}>{badgeLabel}</StatusBadge>} <strong>{trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve)}</strong>{inState && <> · <StatusAge held={inState}/></>}</span>
+        <span data-task-state>{badgeGroup && <StatusBadge group={badgeGroup}>{state.label}</StatusBadge>}{showStep && <> <strong>{stepText}</strong></>}{inState && <> · <StatusAge held={inState}/></>}</span>
         {builderName && <span data-builder title={builder!}>Builder {builderName}</span>}
         {files && files.length > 0 && <span className="mono" data-diff-stats>+{add} −{del} · {files.length} {files.length === 1 ? 'file' : 'files'}</span>}
       </div>

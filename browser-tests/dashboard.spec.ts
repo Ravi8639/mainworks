@@ -230,7 +230,7 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   await expect(page.locator('.stage-strip')).toHaveCount(0);
   // GY-3600: one row of filters, each with its count; pressing one shows exactly its rows, pressing it again shows every task.
   const filters = page.getByRole('group', { name: 'Filter work' }).getByRole('button');
-  await expect(filters).toHaveText(['In flight 1', 'Stuck 0', 'Up next 0', 'Shipped today 0']);
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
   await expect(page.locator('[data-row]')).toHaveCount(1);
   await filters.nth(0).click();
   await expect(filters.nth(0)).toHaveAttribute('aria-pressed', 'true');
@@ -238,7 +238,7 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toBeVisible();
   await filters.nth(1).click();
   await expect(page.locator('[data-row]')).toHaveCount(0);
-  await expect(filters).toHaveText(['In flight 1', 'Stuck 0', 'Up next 0', 'Shipped today 0']);
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
   await filters.nth(1).click();
   await expect(page.locator('[data-row]')).toHaveCount(1);
 });

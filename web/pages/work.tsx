@@ -160,8 +160,10 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
       const why = (item.blocker ? blockerSummary(item.blocker, now, item).sentence : null) ?? (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainWords(entry?.does ?? '');
       return `Blocked ${age}: ${/^[A-Z](?![A-Z0-9])/.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why}`;
     }
-    if (group === 'blocked' && state !== 'Waiting for review' && state !== 'Queued for testing') {
-      const why = (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainWords(entry?.does ?? '');
+    if (group === 'blocked') {
+      if (state === 'Waiting for review') return 'Waiting for a reviewer';
+      if (state === 'Queued for testing') return entry?.queue ? plainWords(entry.does) : 'Waiting for a test slot';
+      const why = (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainStatus(item, now).sentence.replace(/^Stuck:\s*/, '');
       return why.charAt(0).toUpperCase() + why.slice(1);
     }
     return group === 'up-next' ? `Waiting for a worker · ${age}` : group === 'backlog' ? 'Not released yet' : plainWords(entry?.does ?? '');

@@ -7,6 +7,7 @@ import { buildBoard } from '../src/model/board.js';
 import { NOW, board, dashboard } from './helpers/dashboard-fixture.js';
 import WorkPage, { workFilters } from '../web/pages/work.js';
 import WorkDetails from '../web/pages/work-details.js';
+import HomePage from '../web/pages/home.js';
 import GuidePage from '../web/pages/guide.js';
 import FirstTimeChecklist from '../web/components/home-checklist.js';
 
@@ -148,7 +149,7 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   assert.equal(stateOf(page, 'GY-505'), 'Waiting for review', 'waiting for reviewer -> Waiting for review');
   assert.equal(stateOf(page, 'GY-506'), 'Queued for testing', 'waiting for test slot -> Queued for testing');
   assert.equal(stateOf(page, 'GY-507'), 'Queued for testing', 'queued for merge trial -> Queued for testing');
-  assert.equal(stateOf(page, 'GY-508'), 'Building', 'violation without blocker/hold/refused head -> Building, not Blocked');
+  assert.equal(stateOf(page, 'GY-508'), 'Waiting', 'violation without blocker/hold/refused head or Builder -> Waiting, not Blocked or Building');
   assert.equal(stateOf(page, 'GY-509'), 'In review', 'stall card without blocker/hold/refused head -> In review, not Blocked');
 
   // AC-1: Now column and data-stuck reflect only real blocked items, never non-blocked board.groups.blocked items
@@ -156,21 +157,35 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   for (const key of ['GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']) {
     assert.equal(stuckOf(page, key), 'false', `${key} is not tinted as blocked`);
     assert.doesNotMatch(nowOf(page, key) ?? '', /^Blocked\b/, `${key} Now column never says Blocked`);
+    assert.doesNotMatch(nowOf(page, key) ?? '', /Clear what blocks it/, `${key} Now column never shows agent-only blocked instruction`);
   }
+  assert.equal(nowOf(page, 'GY-505'), 'Waiting for a reviewer', 'waiting-for-review row shows plain owner line');
+  assert.equal(nowOf(page, 'GY-506'), 'Waiting for a test slot', 'queued-for-testing row shows plain owner line');
   assert.match(nowOf(page, 'GY-502') ?? '', /^On hold/, 'held item Now column states the hold without duplicating Blocked');
   assert.match(nowOf(page, 'GY-508') ?? '', /Branch diverged from base/, 'violation item Now column still shows what is wrong');
   assert.match(nowOf(page, 'GY-509') ?? '', /reports a problem without saying what it is/, 'stall card Now column still says what is missing');
 
-  // AC-1: exact state labels on Task page
-  assert.equal(badgeOf(renderTask('GY-501')), 'Blocked', 'task page: recorded blocker');
-  assert.equal(badgeOf(renderTask('GY-502')), 'Blocked', 'task page: hold');
-  assert.equal(badgeOf(renderTask('GY-503')), 'Blocked', 'task page: refused head without Builder');
-  assert.notEqual(badgeOf(renderTask('GY-504')), 'Blocked', 'task page: refused head with active Builder is not Blocked');
-  assert.equal(badgeOf(renderTask('GY-505')), 'Waiting for review', 'task page: waiting for reviewer');
-  assert.equal(badgeOf(renderTask('GY-506')), 'Queued for testing', 'task page: waiting for test slot');
-  assert.equal(badgeOf(renderTask('GY-507')), 'Queued for testing', 'task page: queued for trial');
-  assert.notEqual(badgeOf(renderTask('GY-508')), 'Blocked', 'task page: violation only is not Blocked');
-  assert.notEqual(badgeOf(renderTask('GY-509')), 'Blocked', 'task page: stall card only is not Blocked');
+  // AC-1: exact state labels on Task page match the Work row for every item
+  for (const item of work) {
+    const taskHtml = renderTask(item.key);
+    assert.equal(badgeOf(taskHtml), stateOf(page, item.key), `task page badge matches Work row for ${item.key}`);
+  }
+  // Waiting tasks on Task page show plain owner Now / Next lines, never the blocked master instruction
+  const reviewTask = visibleText(renderTask('GY-505'));
+  assert.match(reviewTask, /Now: Waiting for a reviewer\./, 'waiting-for-review task page shows plain Now line');
+  assert.doesNotMatch(reviewTask, /Clear what blocks it/, 'waiting-for-review task page never shows blocked master instruction');
+  const testTask = visibleText(renderTask('GY-506'));
+  assert.match(testTask, /Now: Waiting for a test slot\./, 'queued-for-testing task page shows plain Now line');
+  assert.doesNotMatch(testTask, /Clear what blocks it/, 'queued-for-testing task page never shows blocked master instruction');
+
+  // Home header agrees with Work's Blocked filter count (both from served board and fallback classify)
+  const shipped = board().find(item => item.stage === 'done')!;
+  const homeWork = [...work, shipped];
+  const homeBoard = buildBoard(homeWork, NOW);
+  const homeWithBoard = visibleText(renderToStaticMarkup(createElement(HomePage, dashboard({ work: homeWork, board: homeBoard }))));
+  const homeFallback = visibleText(renderToStaticMarkup(createElement(HomePage, dashboard({ work: homeWork, board: null }))));
+  assert.match(homeWithBoard, /6 are moving\. 3 are blocked\./, 'Home header blocked count matches Work Blocked filter (board)');
+  assert.match(homeFallback, /6 are moving\. 3 are blocked\./, 'Home header blocked count matches Work Blocked filter (fallback)');
 
   // AC-1: the word 'Stuck' no longer appears on Work or any Task page
   assert.doesNotMatch(visibleText(page), /\bStuck\b/, 'Work page never shows Stuck');

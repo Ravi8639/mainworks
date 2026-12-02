@@ -81,5 +81,6 @@ export function workState(
 
   if (group === 'up-next') return { blocked: false, label: 'Up next' };
   if (group === 'backlog') return { blocked: false, label: 'Backlog' };
+  if (item.stage === 'build' && !builderWorking(item, now)) return { blocked: false, label: 'Waiting' };
   return { blocked: false, label: stageWord[item.stage] ?? 'Moving' };
 }

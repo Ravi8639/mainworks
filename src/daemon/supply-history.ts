@@ -25,10 +25,13 @@ export const isReleasedInFlight = (item: Work) =>
   isOpenUnheld(item) && item.ready
   && ['ready', 'build', 'review', 'test', 'acceptance'].includes(item.stage);
 
+const isUtcIso = (at: string) => at.length === 24 && at.charCodeAt(23) === 90;
+
 /** Drop any supply reading older than 24 hours relative to `now`. */
 export function pruneSupplyHistory(history: readonly SupplyReading[], now: number): SupplyReading[] {
-  const cutoff = now - dayMs;
+  const cutoff = now - dayMs, cutoffIso = new Date(cutoff).toISOString();
   return history.filter(entry => {
+    if (isUtcIso(entry.at)) return entry.at > cutoffIso;
     const at = Date.parse(entry.at);
     return Number.isFinite(at) && at > cutoff;
   });
@@ -65,12 +68,14 @@ export function recordSupplyReading(
  * lack that count and cannot measure it; null when no measured reading falls in the window.
  */
 export function starvedShare(history: readonly SupplyReading[], hours: number, now: number): number | null {
-  const from = now - hours * 3_600_000;
-  const inWindow = history.filter(entry => {
-    const at = Date.parse(entry.at);
-    return entry.inFlight !== undefined && Number.isFinite(at) && at > from && at <= now;
-  });
-  if (!inWindow.length) return null;
-  const starved = inWindow.filter(entry => entry.inFlight! < supplyLowWater).length;
-  return starved / inWindow.length;
+  const from = now - hours * 3_600_000, fromIso = new Date(from).toISOString(), nowIso = new Date(now).toISOString();
+  let total = 0, starved = 0;
+  for (const entry of history) {
+    if (entry.inFlight === undefined) continue;
+    const inRange = isUtcIso(entry.at) ? entry.at > fromIso && entry.at <= nowIso : (() => { const at = Date.parse(entry.at); return Number.isFinite(at) && at > from && at <= now; })();
+    if (!inRange) continue;
+    total += 1;
+    if (entry.inFlight < supplyLowWater) starved += 1;
+  }
+  return total ? starved / total : null;
 }

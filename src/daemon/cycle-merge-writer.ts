@@ -219,7 +219,7 @@ const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]) => {
 };
 
 export type RevertSettled = { ok: true } | { ok: false; reason: string; retry?: boolean };
-interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle> }
+interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; done?: Promise<void>; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle> }
 interface RunningTrial { heads: { key: string; head: string }[]; controller: AbortController }
 const flights = new WeakMap<DaemonState, Set<Flight>>();
 const flightsOf = (state: DaemonState) => { let live = flights.get(state); if (!live) flights.set(state, live = new Set()); return live; };
@@ -283,7 +283,20 @@ const cancelReason = (reason: unknown) => reason instanceof TrialCancelledError 
 
 const itemPreviews = new WeakMap<DaemonState, Map<string, LivePreview>>();
 export const mergeWriterInFlight = (state: DaemonState) => [...flights.get(state) ?? []].some(flight => !flight.settled);
-export const mergeWriterIdle = async (state: DaemonState) => { for (let waited = 0; mergeWriterInFlight(state) && waited < 600_000; waited += 5) await new Promise(resolve => setTimeout(resolve, 5)); };
+export const mergeWriterIdle = async (state: DaemonState) => {
+  const deadline = Date.now() + 600_000;
+  while (mergeWriterInFlight(state)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    const pending = [...flights.get(state) ?? []].filter(flight => !flight.settled && flight.done).map(flight => flight.done!);
+    if (pending.length) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([Promise.all(pending), new Promise<void>(resolve => { timer = setTimeout(resolve, remaining); })]).finally(() => clearTimeout(timer));
+    } else {
+      await new Promise(resolve => setTimeout(resolve, Math.min(5, remaining)));
+    }
+  }
+};
 const mergeWriterActionKey = (key: string, head: string) => `merge-writer:${key}:${head}`;
 export const snapshotLedger = (work: readonly Work[]): Record<string, MergeLedgerState> => Object.fromEntries(work.flatMap(item => item.mergeLedger ? [[item.key, item.mergeLedger] as const] : []));
 
@@ -655,7 +668,7 @@ async function serveRevertAttempt(cycle: ServeRevertCycle, reads: MergeWriterRea
           if (step !== writer.inFlight.step) writer.inFlight = { ...writer.inFlight, step, stepStartedAt: nowIso(cycle) };
           void cycle.effects.persist(state).catch(() => {});
         };
-        void run().then(decided => {
+        entry.done = run().then(decided => {
           if (decided.outcome === 'reverted') entry.settled = { revert: { ok: true } };
           else if (decided.outcome === 'held' || decided.outcome === 'retry')
             entry.settled = { revert: { ok: false, reason: decided.reason, retry: decided.outcome === 'retry' } };
@@ -751,7 +764,7 @@ async function startMergeFlight(cycle: Pick<Cycle, 'state' | 'effects' | 'now'> 
     }
     void recorder(reporting, { kind: 'trial-step', head: position.head, step, at: startedAt, ...(report?.output ? { output: report.output.slice(-4000) } : {}), ...(report?.tests ? { tests: report.tests } : {}) }).catch(() => {});
   };
-  void mergeHeads(timedMergePorts({ ...cancellableTrials(mergeFlightTrials(reads, state, () => effects.persist(state), options.adopted, cycle.log), entry.trials!), machines: reads.machines ?? (() => state.hosts), record: recorder }, writer, () => effects.persist(state)), heads, onStep)
+  entry.done = mergeHeads(timedMergePorts({ ...cancellableTrials(mergeFlightTrials(reads, state, () => effects.persist(state), options.adopted, cycle.log), entry.trials!), machines: reads.machines ?? (() => state.hosts), record: recorder }, writer, () => effects.persist(state)), heads, onStep)
     .then(results => { entry.settled = { results }; }, error => { entry.settled = { error }; });
 }
 

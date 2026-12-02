@@ -188,14 +188,42 @@ export function updateProjectMemoryFromWork(memory: ProjectMemory, work: readonl
 
   // 2. Merges to main in the last 24 hours
   const recentCutoff = now - recentChangesWindowMs;
+  const incoming: { entry: MemoryChange; at: number }[] = [];
   for (const item of work) {
     if (item.stage === 'done' && (item.delivery || item.observation?.merged)) {
       const mergedAt = item.delivery?.mergedAt ?? item.observation?.mergedAt;
       const mergeSha = item.delivery?.mergeSha ?? item.observation?.mergeSha;
-      if (mergedAt && mergeSha && Date.parse(mergedAt) >= recentCutoff) {
-        recordChangeInMemory(memory, { key: item.key, sha: mergeSha, baseSha: item.candidate?.baseSha ?? null, files: item.observation?.files ?? [], mergedAt });
+      if (!mergedAt || !mergeSha || !item.key) continue;
+      const at = Date.parse(mergedAt);
+      if (at >= recentCutoff) {
+        incoming.push({
+          entry: { key: item.key, sha: mergeSha, baseSha: item.candidate?.baseSha ?? null, files: [...new Set(item.observation?.files ?? [])], mergedAt },
+          at,
+        });
       }
     }
+  }
+  if (incoming.length === 1) {
+    recordChangeInMemory(memory, incoming[0]!.entry);
+  } else if (incoming.length > 1) {
+    const byKey = new Map<string, { entry: MemoryChange; at: number }>();
+    const bySha = new Map<string, string>();
+    const upsert = (entry: MemoryChange, at: number) => {
+      const prevKey = bySha.get(entry.sha);
+      if (prevKey && prevKey !== entry.key) byKey.delete(prevKey);
+      const prevEntry = byKey.get(entry.key);
+      if (prevEntry) bySha.delete(prevEntry.entry.sha);
+      byKey.set(entry.key, { entry, at });
+      bySha.set(entry.sha, entry.key);
+    };
+    for (const c of memory.changes) upsert(c, Date.parse(c.mergedAt));
+    for (const { entry, at } of incoming) upsert(entry, at);
+    memory.changes = [...byKey.values()]
+      .reverse()
+      .sort((a, b) => b.at - a.at)
+      .slice(0, retainedMemoryChanges)
+      .map(c => c.entry);
+    memory.updatedAt = incoming[incoming.length - 1]!.entry.mergedAt;
   }
 
   return memory;

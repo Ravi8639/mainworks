@@ -7,7 +7,7 @@ import type { Cycle } from '../src/daemon/cycle.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { TrialRunHandle } from '../src/merge-writer/trial-run.js';
 import type { Work } from '../src/model.js';
-import { CycleWorld, TrialRun, cycleConfig, iso, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, CycleWorld, TrialRun, cycleConfig, iso, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { loopState } from './helpers/loop-fixture.js';
 import { until } from './helpers/until.js';
 
@@ -17,14 +17,7 @@ import { until } from './helpers/until.js';
 
 const start = Date.parse('2030-09-01T00:00:00Z');
 const config = cycleConfig();
-const pass: MergeTrialRun = {
-  build: 'pass',
-  tests: { passed: 3, failed: [], files: 3 },
-  durationMs: 1000,
-  logTail: '',
-  files: ['tests/item.test.ts'],
-  proofs: { 'unit:item-works': { executed: 1, failed: 0 } },
-};
+const pass: MergeTrialRun = mergeTrialRunFixture({ tests: { passed: 3, failed: [], files: 3 }, durationMs: 1000, files: ['tests/item.test.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } });
 
 class RestartHoldWorld extends CycleWorld {
   runs = new Map<string, TrialRun>();

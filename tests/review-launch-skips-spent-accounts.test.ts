@@ -11,7 +11,7 @@ import { runDispatchTick } from '../src/dispatch/tick.js';
 import { dispatchEffects } from '../src/dispatch/effects.js';
 import { renewReviewRequest } from '../src/server/review-verdict.js';
 import { pendingHeadless } from './helpers/pending-review.js';
-import { registryFixture } from './helpers/registry-fixture.js';
+import { registryDocFixture, registryFixture } from './helpers/registry-fixture.js';
 import { endRun } from '../src/runner/registry.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { observationFixture } from './helpers/observation-fixture.js';
@@ -43,13 +43,10 @@ function makeReviewItem(key: string, requestId: string, at: string, extra: Parti
 test('unit:review-launch-skips-spent-accounts — first reviewer exhausted, broken, logged-out or builder is skipped and second is chosen regardless of master.json profiles', async () => {
   const now = Date.now();
   const future = new Date(now + 3_600_000).toISOString();
-  const baseDoc = (accounts: RegistryDoc['accounts']): RegistryDoc => ({
-    version: 1, revision: 1, updatedAt: new Date(now).toISOString(),
-    runtimes: proposedRuntimes.filter(r => r.name === 'claude'),
+  const baseDoc = (accounts: RegistryDoc['accounts']): RegistryDoc => registryDocFixture({
+    revision: 1, updatedAt: new Date(now).toISOString(), runtimes: ['claude'],
     models: [{ name: 'opus', id: 'opus', provider: 'anthropic', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
-    accounts,
-    roles: [{ name: 'reviewer', accounts: accounts.map(a => a.name), concurrency: 4 }],
-    sessions: [], refusals: [], lastMutation: null,
+    accounts, roles: [{ name: 'reviewer', accounts: accounts.map(a => a.name), concurrency: 4 }],
   });
 
   // 1. First reviewer exhausted, second chosen.

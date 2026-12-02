@@ -8,7 +8,7 @@ import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { runTrialE2eCases } from '../src/merge-writer/e2e-trial.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { loopConfig } from './helpers/loop-fixture.js';
-import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergePortsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
@@ -37,8 +37,7 @@ test('unit:one-serve-per-merge — one merge of a static-site head starts one se
     try {
       const e2e = await runTrialE2eCases({ worktree, mergeSha: input.mergeSha, proofs: input.e2eProofs ?? [], env: { PATH: process.env.PATH!, HOME: home }, scratch: root, budgetMs: 30_000,
         holds: async path => existsSync(join(worktree, path)), log: () => {} });
-      return { build: 'pass', tests: { passed: 0, failed: [], files: 0 }, durationMs: 1, logTail: '', files: [], e2e,
-        proofs: Object.fromEntries(e2e.map(entry => [entry.proof, { executed: entry.executed, failed: entry.failed }])) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ e2e, tests: { passed: 0, failed: [], files: 0 }, proofs: Object.fromEntries(e2e.map(entry => [entry.proof, { executed: entry.executed, failed: entry.failed }])) } as unknown as MergeTrialRun);
     } finally { git(repo, 'worktree', 'remove', '--force', worktree); }
   };
   const config = loopConfig({ cliPath: '/bin/graphyard' });

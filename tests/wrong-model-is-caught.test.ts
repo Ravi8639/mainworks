@@ -8,9 +8,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { checkAccountLive, selectFleetSession, type FleetClient } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservations, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
-import { memoryRegistry } from './helpers/registry-fixture.js';
+import { fleetView, foldObservations, type AgentRegistry } from '../src/model/registry.js';
+import { memoryRegistry, registryDocFixture } from './helpers/registry-fixture.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 import { wrongModelAttention } from '../src/cli/master-status.js';
 import { AccountAvailability } from '../web/pages/workers.js';
@@ -23,11 +22,9 @@ test('e2e:wrong-model-is-caught — a live check on another model marks the acco
   patchEnv({ [hostAccountsVariable]: join(scratch, 'host-records') }, t);
   const home = join(scratch, 'opencode-a');
   await mkdir(home);
-  const registry: AgentRegistry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(runtime => runtime.name === 'opencode'), models: [{ name: 'glm', id: 'zai-coding-plan/glm-5.3' }],
+  const registry: AgentRegistry = registryDocFixture({ runtimes: ['opencode'], models: [{ name: 'glm', id: 'zai-coding-plan/glm-5.3' }],
     accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', plan: 'zai', credential: { host: 'host', home } }],
-    roles: [{ name: 'worker', accounts: ['opencode-a'], concurrency: 1 }], reason: 'Workers on OpenCode',
-  }, { actor: 'operator', at: new Date().toISOString() }).registry as AgentRegistry;
+    roles: [{ name: 'worker', accounts: ['opencode-a'], concurrency: 1 }], reason: 'Workers on OpenCode' });
   const account = registry.accounts[0]!, runtime = registry.runtimes[0]!;
 
   // The live check's own smoke decides: OpenCode answered, on big-pickle, so the smoke's banner path

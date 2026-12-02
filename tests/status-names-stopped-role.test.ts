@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import type { MasterConfig } from '../src/master/profiles.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { isHerdrCommand, herdrSubcommand } from '../src/master/herdr.js';
-import { chooseSession, emptyRegistry, fleetView, proposedRuntimes, unobservedQuota, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { chooseSession, fleetView, unobservedQuota, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import type { Work } from '../src/model/work.js';
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
 
@@ -28,15 +29,13 @@ function registry(refusedFor: { master: number; reviewer: number }): AgentRegist
   const spent = { ...unobservedQuota, state: 'exhausted' as const, resetsAt: '2026-11-05T21:00:00Z', observedAt: iso(clock - minutes(5)), source: 'probe' as const, reason: 'usage limit reached', since: iso(clock - minutes(5)) };
   const masterRefusal = 'role master is at its concurrency limit (1 of 1 live: codex-master)';
   // The model carries a concrete id: an unpinned model is its own attention line (GY-3302), not this incident's.
-  const document = { ...emptyRegistry(), revision: 51_000, runtimes: proposedRuntimes.filter(runtime => runtime.name === 'codex'), models: [{ name: 'gpt', id: 'gpt-5.5-codex' }],
+  const document = registryDocFixture({ revision: 51_000, runtimes: ['codex'], models: [{ name: 'gpt', id: 'gpt-5.5-codex' }],
     accounts: [account('codex-master'), account('codex-review', spent), account('codex-a'), account('codex-b')],
     roles: [{ name: 'master', accounts: ['codex-master'], concurrency: 1, policy: {} }, { name: 'reviewer', accounts: ['codex-review'], concurrency: 2, policy: {} },
       { name: 'worker', accounts: ['codex-a', 'codex-b'], concurrency: 1, policy: {} }],
     sessions: [session('orphan', 'master', 'codex-master', null, clock - minutes(600)), session('w1', 'worker', 'codex-a', 'GY-1', clock - minutes(20)), session('w2', 'worker', 'codex-b', 'GY-2', clock - minutes(10))],
-    refusals: [
-      { at: iso(clock - refusedFor.master), role: 'master', host: HOST, work: null, by: 'coordinator', reason: masterRefusal, skipped: [] },
-      { at: iso(clock - minutes(30)), role: 'worker', host: HOST, work: 'GY-3', by: 'coordinator', reason: 'role worker is at its concurrency limit (2 of 2 live: codex-a on GY-1, codex-b on GY-2)', skipped: [] },
-    ] } as unknown as AgentRegistry;
+    refusals: [{ at: iso(clock - refusedFor.master), role: 'master', host: HOST, work: null, by: 'coordinator', reason: masterRefusal, skipped: [] },
+      { at: iso(clock - minutes(30)), role: 'worker', host: HOST, work: 'GY-3', by: 'coordinator', reason: 'role worker is at its concurrency limit (2 of 2 live: codex-a on GY-1, codex-b on GY-2)', skipped: [] }] });
   // The reviewer's recorded refusal is the one selection gives: its spent account, then every fleet account it would fail over to, busy.
   const reviewer = chooseSession(document, { role: 'reviewer', host: HOST }, clock);
   document.refusals.splice(1, 0, { at: iso(clock - refusedFor.reviewer), role: 'reviewer', host: HOST, work: 'GY-1', by: 'coordinator', reason: reviewer.reason, skipped: [] });

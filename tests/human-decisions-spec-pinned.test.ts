@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { attributeFailures, trialFailureReason, type MergeTrialRun } from '../src/merge-writer/executor.js';
@@ -15,8 +16,7 @@ browser-tests/human-decisions.spec.ts:9:3 › the operator signs in from the lin
   Error: expect(locator).toBeVisible() failed
     - Page crashed
 147 passed (8.1m)`;
-const first: MergeTrialRun = { build: 'pass', tests: { passed: 147, failed: crashed, files: 2 }, durationMs: 1, logTail: crashLog, files: [], proofs: {}, runnerExit: 1,
-  failingCase: 'browser-tests/create-work-one-box.spec.ts:22 › e2e:create-work-one-box — one-box filing: Error: page.unrouteAll: Target crashed' };
+const first: MergeTrialRun = mergeTrialRunFixture({ tests: { passed: 147, failed: crashed, files: 2 }, logTail: crashLog, runnerExit: 1, failingCase: 'browser-tests/create-work-one-box.spec.ts:22 › e2e:create-work-one-box — one-box filing: Error: page.unrouteAll: Target crashed' });
 const input = { root: '/coordinator', base: '/coordinator', mergeSha: head, changedFiles: ['src/server/main.ts'], proofs: [], proofFiles: [], baseTip: tip, timeoutMs: 60_000 };
 const verdict = (failed: string[]) => ({ build: 'pass' as const, tests: { passed: 150 - failed.length, failed, files: 2 }, durationMs: 1, logTail: failed.length ? crashLog : '150 passed', runnerExit: failed.length ? 1 : 0 });
 
@@ -36,8 +36,7 @@ test('unit:human-decisions-spec-pinned — a browser crash that fails human-deci
 
 test('unit:human-decisions-spec-pinned — the passing rerun of a crashed browser check reports the test check and proofs the first run stopped before, keeping its E2E counts', async () => {
   // The crash failed test:browser, so the trial stopped before the test check: unit:x and check:test never ran.
-  const stopped: MergeTrialRun = { ...first, checks: { 'test:browser': 'fail' }, files: ['browser-tests/dashboard.spec.ts'],
-    proofs: { 'unit:x': { executed: 0, failed: 0 }, 'e2e:smoke': { executed: 3, failed: 0 }, 'check:test': { executed: 0, failed: 0, reason: 'the trial did not run preMerge check test' } } };
+  const stopped: MergeTrialRun = mergeTrialRunFixture({ ...first, checks: { 'test:browser': 'fail' }, files: ['browser-tests/dashboard.spec.ts'], proofs: { 'unit:x': { executed: 0, failed: 0 }, 'e2e:smoke': { executed: 3, failed: 0 }, 'check:test': { executed: 0, failed: 0, reason: 'the trial did not run preMerge check test' } } });
   const bound = { ...input, proofs: ['unit:x'], checkProofs: ['check:test'] };
   const passed = await attributeFailures(stopped, '', bound, async () => '', async () => ({
     run: { ...verdict([]), checks: { 'test:browser': 'pass', test: 'pass' } }, tap: '', proofs: { 'unit:x': { executed: 2, failed: 0 } }, files: ['tests/x.test.ts'],

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type ObservedExhaustion } from '../src/master/environments.js';
-import { accountIneligibility, emptyRegistry, foldObservations, proposedRuntimes, type AgentRegistry, type QuotaObservation } from '../src/model/registry.js';
+import { accountIneligibility, foldObservations, type AgentRegistry, type QuotaObservation } from '../src/model/registry.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 
 const heldObservation = (_name: string, held: ObservedExhaustion, read: QuotaObservation = { loggedIn: true, state: 'unknown', usage: [], resetsAt: null, reason: null }): QuotaObservation =>
   ({ ...read, state: 'exhausted', session: held.resetsAt ? 'named' : 'guessed', resetsAt: held.until, reason: held.reason, identity: held.resetsAt ? held.identity : null, since: held.at });
@@ -22,11 +23,9 @@ const held: ObservedExhaustion = { at: new Date(spentAt).toISOString(), until: r
 const probe: QuotaObservation = { loggedIn: true, state: 'unknown', usage: [], resetsAt: null, reason: null, identity: shared };
 
 function registryOf(names: string[], plan?: string): AgentRegistry {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')!], models: [{ name: 'opus', id: 'claude-opus-5' }],
+  return registryDocFixture({ runtimes: ['claude'], models: [{ name: 'opus', id: 'claude-opus-5' }],
     accounts: names.map(name => ({ name, runtime: 'claude', model: 'opus', ...plan ? { plan } : {}, credential: { host: HOST, home: `/home/operator/.coding_agents/${name}` } })),
-    roles: [{ name: 'worker', accounts: names, concurrency: 4 }], reason: 'fixture',
-  }, { actor: 'operator', at: new Date(spentAt - 3_600_000).toISOString() }).registry;
+    roles: [{ name: 'worker', accounts: names, concurrency: 4 }], at: new Date(spentAt - 3_600_000).toISOString() });
 }
 const fold = (registry: AgentRegistry, observations: { account: string; quota: QuotaObservation }[], at: number) =>
   foldObservations(registry, { host: HOST, observations }, { actor: 'executor', at: new Date(at).toISOString() });

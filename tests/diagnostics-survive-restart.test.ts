@@ -13,7 +13,7 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { TrialRunHandle, TrialRunRequest } from '../src/merge-writer/trial-run.js';
 import { git, gitRepo } from './helpers/git-repo.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
@@ -26,8 +26,7 @@ async function fixture(label: string) {
   return { checkout, verified };
 }
 
-const passing = (request: TrialRunRequest) => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-  e2e: request.proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) }) as unknown as MergeTrialRun;
+const passing = (request: TrialRunRequest) => (mergeTrialRunFixture({ e2e: request.proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) })) as unknown as MergeTrialRun;
 
 /**
  * Two loops over one checkout: detached runs live in `runs` (directory → its request and verdict),

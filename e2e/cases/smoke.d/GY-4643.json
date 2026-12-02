@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "warm-image-serves-the-head avoids copying the full src tree and drops the fixed 300 ms sleep while retaining every warm-image, shard, retention and signal assertion (GY-4643)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/warm-image-fixture-cost.test.ts tests/warm-image-serves-the-head.test.ts",
+  "timeoutSeconds": 60
+}

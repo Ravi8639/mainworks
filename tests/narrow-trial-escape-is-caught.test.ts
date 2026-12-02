@@ -9,7 +9,7 @@ import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
 // GY-3750: an item's trial of a body-only change runs only the tests importing what it reaches, so
@@ -71,8 +71,7 @@ test('e2e:narrow-trial-escape-is-caught — a body-only change whose trial selec
       ran.push({ commit, files: selection.files });
       const failed = selection.files.filter(file => spawnSync(process.execPath, ['--import', 'tsx', file], { cwd: checkout, stdio: 'ignore' }).status !== 0);
       const proofs = trialItem.criteria.flatMap(criterion => criterion.proofs);
-      return { build: 'pass', tests: { passed: selection.files.length - failed.length, failed, files: selection.files.length }, durationMs: 1, logTail: '', files: selection.files, proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ tests: { passed: selection.files.length - failed.length, failed, files: selection.files.length }, files: selection.files, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     push: async (sha, baseTip) => { git(coordinator, 'push', '-q', `--force-with-lease=main:${baseTip}`, 'origin', `${sha}:main`); return 'pushed'; },
     holds: async () => true,

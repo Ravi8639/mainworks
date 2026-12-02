@@ -46,17 +46,15 @@ test(`${proof} — wakes with three ready items and free slots, skips with four 
   assert.ok(threeReady.prompts[0]!.includes('GY-4100: Delivered yesterday'), 'includes recently delivered work in do-not-redraft list');
   assert.ok(threeReady.prompts[0]!.includes('GY-4101: Closed planner draft'), 'includes recently closed planner drafts in do-not-redraft list');
 
-  // 2-hour cooldown with ready work is unchanged (close one draft so fewer than 3 await criteria under GY-4396).
+  // 30-minute cooldown applies below low-water with free slots and fewer than 3 drafts awaiting criteria (GY-4636).
   threeReady.setWork(threeReady.work().map(item => (item.key === 'GY-4401' ? { ...item, stage: 'done' as const } : item)));
-  threeReady.advance(30);
+  threeReady.advance(29);
   await threeReady.cycle();
-  threeReady.advance(89);
-  await threeReady.cycle();
-  assert.equal(threeReady.prompts.length, 1, 'no second run before 2 hours while ready work exists');
+  assert.equal(threeReady.prompts.length, 1, 'no second run before the 30-minute cooldown expires');
 
   threeReady.advance(1);
   await threeReady.cycle();
-  assert.equal(threeReady.prompts.length, 2, 'runs again once the 2-hour cooldown expires');
+  assert.equal(threeReady.prompts.length, 2, 'runs again once the 30-minute cooldown expires');
 
   // Four ready items with free builder slots: requires no planner run.
   const fourReady = await fixture({

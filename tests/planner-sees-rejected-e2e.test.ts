@@ -30,8 +30,9 @@ test('e2e:planner-sees-rejected — on a running test install the planner prompt
 
     await p.cycle();
 
-    assert.equal(p.prompts.length, 1, 'planner session launched once');
-    const prompt = p.prompts[0]!;
+    const { prompts } = p;
+    assert.equal(prompts.length, 1, 'planner session launched once');
+    const prompt = prompts[0]!;
     assert.match(prompt, /closed in the last (?:7|seven) days/i, 'planner prompt lists closed drafts under their own heading');
     assert.ok(prompt.includes(`${created.key}: ${draftTitle}`), 'planner prompt contains the recently closed draft key and title');
     assert.ok(prompt.includes(closeReason), 'planner prompt contains the close reason');

@@ -36,7 +36,8 @@ test('e2e:planner-low-water — running test install with two ready items and fr
     // Second cycle within the 2-hour cooldown: must not launch a second time.
     await p.cycle(p.now + 60_000);
 
-    assert.equal(p.prompts.length, 1, 'planner session launched once');
+    const launches = p.prompts.length;
+    assert.equal(launches, 1, 'planner session launched once');
     const snapshot = await p.masterApi('work-snapshot');
     const drafts = snapshot.work.filter((item: { origin?: string }) => item.origin === 'planner');
     assert.equal(drafts.length, 2, 'planner filed its unreleased drafts on the running test install');

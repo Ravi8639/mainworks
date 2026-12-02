@@ -52,7 +52,8 @@ test('e2e:planner-switch — running test install with planner=off and an empty 
     }
 
     const snapshot = await p.masterApi('work-snapshot');
-    assert.equal(p.invocations(), 0, 'planner never launched while planner=off');
+    const plannerInvocations = p.invocations();
+    assert.equal(plannerInvocations, 0, 'planner never launched while planner=off');
     assert.equal(snapshot.work.length, 0, 'no planner draft was filed during an hour on an empty board');
 
     const report = await masterStatusReport(

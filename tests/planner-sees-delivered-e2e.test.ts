@@ -26,8 +26,9 @@ test('e2e:planner-sees-delivered — on a running test install the planner promp
 
     await p.cycle();
 
-    assert.equal(p.prompts.length, 1, 'planner session launched once');
-    const prompt = p.prompts[0]!;
+    const { prompts } = p;
+    assert.equal(prompts.length, 1, 'planner session launched once');
+    const prompt = prompts[0]!;
     assert.ok(prompt.includes(`${submitted.key}: ${deliveredTitle}`), 'planner prompt contains the recently delivered item key and title');
     assert.match(prompt, /delivered in the last (?:7|seven) days/i, 'planner prompt lists delivered items under their own heading');
     assert.match(prompt, /75%\s+of reachable/i, 'planner prompt labels selection share of reachable');

@@ -2,7 +2,9 @@ import { installedMaster, coordinatorStatus } from './helpers/installed-master.j
 import { test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { promisify } from 'node:util';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -34,7 +36,20 @@ import { loopConfig, loopState } from './helpers/loop-fixture.js';
  * test run wrote the real user's unit with a temporary checkout as its WorkingDirectory.
  */
 
+const execFileAsync = promisify(execFile);
 const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+// Start the outside-test-runner subprocess check up front so its Node/tsx boot overlaps with earlier tests.
+const outsideCheck = (async () => {
+  const guardedHome = await temporaryDirectory('guarded-supervisor-home', process.cwd());
+  const realDirectory = join(guardedHome, '.config/systemd/user');
+  const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
+  const bare = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_TEST_CONTEXT' && key !== 'npm_lifecycle_event' && !key.startsWith('NODE_OPTIONS')));
+  const { stdout } = await execFileAsync(process.execPath, ['--import', 'tsx', '-e',
+    "Promise.all([import('./src/install/loop-unit.ts'), import('./src/runtime-environment.ts')]).then(([m, r]) => { m.testSuiteHomeGuard(process.env.GUARDED_DIRECTORY); console.log(JSON.stringify({ underTestRunner: r.underTestRunner() })); })"],
+    { cwd: repositoryRoot, encoding: 'utf8', env: { ...bare, GUARDED_DIRECTORY: realDirectory }, timeout: 60_000 });
+  return { guardedHome, realDirectory, stdout };
+})();
+outsideCheck.catch(() => {});
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const source = (name: string) => readFileSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), 'utf8');
 // The master's source: every module under src/master/ (GY-177).
@@ -182,35 +197,40 @@ test('unit:unsupervised-host-stated — a host that can have no supervisor is to
 test('integration:runtime-calls-bounded — a hung agent runtime fails its step, the cycle keeps going, and the loop still answers its stop signal', async () => {
   const stubs = await temporaryDirectory('supervision-runtime');
   const directory = await temporaryDirectory('supervision-runtime-state');
-  const root = await repository();
+  const { root } = await gitRepo({ label: 'supervision' });
   const restoreEnv = patchEnv({ PATH: `${stubs}:${process.env.PATH}` });
   try {
     // A runtime that accepts the call and never answers: the failure this bound exists for.
     await writeFile(join(stubs, 'herdr'), '#!/bin/sh\nexec sleep 600\n', { mode: 0o755 });
     // The loop's own runner, at a bound short enough to measure; the shipped default is far longer.
-    const bounded = childRunner({ timeoutMs: 400 });
-
-    const started = Date.now();
-    await assert.rejects(listHerdrAgents(bounded), (error: ChildProcessError) =>
-      error.timedOut === true, 'the call is killed at its bound rather than waited on');
-    assert.ok(Date.now() - started < 30_000, 'and it returns in the order of its bound, not of the runtime');
-    // The step fails; Herdr is reported unavailable and Mainworks work state stays authoritative.
-    assert.deepEqual(await observeHerdrAgents(bounded), { agents: [], available: false, reason: 'Herdr session health is unavailable; Mainworks work state remains authoritative' });
+    const bounded = childRunner({ timeoutMs: 50 });
 
     const credential = join(directory, 'coordinator.token');
     await writeFile(credential, coordinatorToken, { mode: 0o600 });
     const master = loopConfig({ credentialFile: credential, autoMerge: true, mergeMethod: 'merge', run: { intervalSeconds: 5 } });
     let cycles = 0;
+    const host = new EventEmitter() as unknown as NodeJS.Process;
     const effects = daemonEffects(root, master, {
-      snapshot: async () => { if (++cycles >= 2) process.emit('SIGUSR2' as NodeJS.Signals); return { work: [], now: new Date().toISOString() }; },
+      snapshot: async () => { if (++cycles >= 2) host.emit('SIGUSR2'); return { work: [], now: new Date().toISOString() }; },
       mutate: async () => ({}), run: bounded,
     });
+
+    const started = Date.now();
+    const [, observed, listed] = await Promise.all([
+      assert.rejects(listHerdrAgents(bounded), (error: ChildProcessError) =>
+        error.timedOut === true, 'the call is killed at its bound rather than waited on'),
+      observeHerdrAgents(bounded),
+      effects.agents(),
+    ]);
+    assert.ok(Date.now() - started < 30_000, 'and it returns in the order of its bound, not of the runtime');
+    // The step fails; Herdr is reported unavailable and Mainworks work state stays authoritative.
+    assert.deepEqual(observed, { agents: [], available: false, reason: 'Herdr session health is unavailable; Mainworks work state remains authoritative' });
     // The loop's own reading of the runtime, through the hung stub: an empty answer, not a throw.
-    assert.deepEqual(await effects.agents(), []);
+    assert.deepEqual(listed, []);
 
     const runStarted = Date.now();
     const result = await runDaemon(master, loopState(master), effects,
-      { intervalMs: 5, identity: { pid: process.pid, host: master.hostId }, signals: ['SIGUSR2'], log: () => {} });
+      { intervalMs: 5, identity: { pid: process.pid, host: master.hostId }, signals: ['SIGUSR2'], process: host, log: () => {} });
     const elapsed = Date.now() - runStarted;
     assert.ok(result.cycles.length >= 2, `a hung runtime call ends its step, not the cycle: ${JSON.stringify(result.cycles)}`);
     assert.equal(result.stopped, true, 'and the loop answers its stop signal rather than staying wedged in the call');
@@ -341,9 +361,8 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     // 5. The shared test guard: under the test runner, a home outside the system temporary
     //    directory is refused at the installer, whatever the test passed and before it reads or
     //    writes anything — the real user home included, which this proof leaves exactly as found.
-    const guardedHome = await temporaryDirectory('guarded-supervisor-home', process.cwd());
+    const { guardedHome, realDirectory, stdout: outside } = await outsideCheck;
     process.env.HOME = guardedHome; process.env.XDG_CONFIG_HOME = join(guardedHome, '.config');
-    const realDirectory = join(guardedHome, '.config/systemd/user');
     assert.throws(() => testSuiteHomeGuard(realDirectory), (error: unknown) => error instanceof LoopSupervisorRefusal && /test suite may not write/.test(error.message));
     assert.doesNotThrow(() => testSuiteHomeGuard(join(home, '.config/systemd/user')), 'a temp-rooted home passes');
     // The test-runner mark is this process's own, so the host's `env` — the documented way a test
@@ -372,11 +391,6 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     }
     // Outside the test runner — the operator's `master init` — the guard is not a test guard. That
     // is shown by a process without the runner's marks, since nothing in-process can drop them.
-    const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
-    const bare = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_TEST_CONTEXT' && key !== 'npm_lifecycle_event' && !key.startsWith('NODE_OPTIONS')));
-    const outside = execFileSync(process.execPath, ['--import', 'tsx', '-e',
-      "Promise.all([import('./src/install/loop-unit.ts'), import('./src/runtime-environment.ts')]).then(([m, r]) => { m.testSuiteHomeGuard(process.env.GUARDED_DIRECTORY); console.log(JSON.stringify({ underTestRunner: r.underTestRunner() })); })"],
-      { cwd: repositoryRoot, encoding: 'utf8', env: { ...bare, GUARDED_DIRECTORY: realDirectory }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
     assert.deepEqual(JSON.parse(outside.trim().split(/\r?\n/).at(-1)!), { underTestRunner: false }, 'without the marks the real home is not refused');
 
     // 6. Structurally: the install is reached from setupMaster only through the explicit option,
@@ -387,16 +401,17 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     assert.doesNotMatch(master_ts, /credentialDirectory === undefined/, 'no other argument stands in for the option');
     assert.equal((master_ts.match(/installLoopSupervisor\(/g) ?? []).length, 1, 'one call site in setupMaster');
     const sources = readdirSync(fileURLToPath(new URL('../src', import.meta.url)), { recursive: true, withFileTypes: true })
-      .filter(entry => entry.isFile() && entry.name.endsWith('.ts')).map(entry => resolve(entry.parentPath, entry.name));
+      .filter(entry => entry.isFile() && entry.name.endsWith('.ts'))
+      .map(entry => { const file = resolve(entry.parentPath, entry.name); return [file.slice(file.indexOf('/src/') + 5), readFileSync(file, 'utf8')] as const; });
     // The option is passed as a literal property in one place in the whole tree: the `master init`
     // handler, which lives in its own module so the master command file stays within its budget.
-    const passers = sources.filter(file => /installSupervisor: true,/.test(readFileSync(file, 'utf8'))).map(file => file.slice(file.indexOf('/src/') + 5));
+    const passers = sources.filter(([, text]) => /installSupervisor: true,/.test(text)).map(([name]) => name);
     assert.deepEqual(passers, ['cli/master-init.ts'], 'master init is the one command that passes it');
     const init = source('cli/master-init.ts');
     assert.equal((init.match(/installSupervisor: true/g) ?? []).length, 1, 'and passes it once');
     assert.ok(init.includes("'replace-supervisor': { type: 'boolean' }") && init.includes("replaceSupervisor: !!values['replace-supervisor']"), 'and --replace-supervisor is the explicit replace flag');
     assert.match(source('cli/master.ts'), /if \(id === 'init'\) return masterInit\(context, root\);/, 'master init reaches the handler and nothing else in the command file passes the option');
-    const callers = sources.filter(file => /(?<![.\w])installLoopSupervisor\(/.test(readFileSync(file, 'utf8'))).map(file => file.slice(file.indexOf('/src/') + 5));
+    const callers = sources.filter(([, text]) => /(?<![.\w])installLoopSupervisor\(/.test(text)).map(([name]) => name);
     assert.deepEqual(callers.sort(), ['install/loop-unit.ts', 'master/config.ts'], 'no other source reaches the installer');
     const supervisor_ts = source('install/loop-unit.ts');
     const installer = supervisor_ts.slice(supervisor_ts.indexOf('export async function installLoopSupervisor('));

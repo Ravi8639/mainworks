@@ -12,12 +12,12 @@ import { apiOk } from './helpers/api.js';
 import { atomicPrivateWrite, atomicPrivateText } from '../src/master/config.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { readOnlyMountWrapper } from '../src/master/confinement.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import { fakeTransport } from '../src/install/transport.js';
 import { installDirectory } from '../src/install/secrets.js';
 import { installIdFor } from '../src/install/types.js';
 import { deployUnitOf, proposedInstallUnits, recordInstallUnits } from '../src/install/units.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const admin = 'move-admin-'.padEnd(40, 'a'), token = 'move-coordinator-'.padEnd(40, 'x');
 let url = '';
@@ -34,8 +34,7 @@ test('integration:install-move-skips-mask-and-never-strands-an-install — the m
   await atomicPrivateWrite(join(root, '.graphyard/master.json'), loopConfig({ url, credentialFile, hostId: 'old-host', masterAgentName: 'master' }));
   const recorded = await recordInstallUnits(root, proposedInstallUnits(root, 'owner/project', units));
   for (const name of [recorded.master, deployUnitOf(recorded)]) await writeFile(join(units, name), '[Service]\n');
-  await apiOk(url, admin, 'agent-registry/apply', { body: { runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'default', id: null }],
-    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'old-host', home: null } }], roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 1 }], reason: 'fixture' } });
+  await apiOk(url, admin, 'agent-registry/apply', { body: registryApplyFixture({ host: 'old-host', accounts: ['claude-a'] }) });
   const host = async () => (await apiOk(url, token, 'agent-registry/document')).accounts[0].credential.host as string;
   // The sandbox mask file a confined session leaves in the checkout.
   const mask = join(root, '.graphyard', 'masked');

@@ -19,11 +19,11 @@ import { installIdFor } from '../src/install/types.js';
 import { fakeTransport } from '../src/install/transport.js';
 import { reserveTestPorts } from '../src/cli/test-isolation.js';
 import { moveInstall } from '../src/install/move.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';
 import { apiOk } from './helpers/api.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
 const tokens = { operator: `operator-${'o'.repeat(40)}`, master: `master-${'m'.repeat(40)}`, worker: `worker-${'w'.repeat(40)}` };
@@ -70,8 +70,7 @@ async function moveHost(startTarget: boolean) {
     await atomicPrivateWrite(join(root, '.graphyard/master.json'), { ...config, operatorAgent: { id: 'master-agent', credentialFile: operatorCredential },
       workers: [{ name: 'only-worker', principal: 'worker', agentName: 'only-worker', mode: 'launch', kind: 'claude', credentialFile: workerCredential, agentArgs: [], approvals: 'auto', environment: {} }] });
     await atomicPrivateWrite(join(root, '.graphyard/connection.json'), { url: source.url, cliPath: launcher, hostId: 'source-host' });
-    await source.ok('agent-registry/apply', { runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'default', id: null }],
-      accounts: [{ name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'source-host', home: null } }], roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 1 }], reason: 'fixture' });
+    await source.ok('agent-registry/apply', registryApplyFixture({ host: 'source-host', accounts: ['claude-a'] }));
     const item = await source.ok('work', { title: 'Moves with the install', why: 'w', simplest: 's', type: 'chore', priority: 2, criteria: [{ id: 'AC-1', text: 'Moves', proofs: ['e2e:install-move-host'] }] });
     await source.ok(`work/${item.id}/ready`, { reason: 'Ready' });
     const claimed = await source.ok(`work/${item.id}/claim`, {}, tokens.worker);

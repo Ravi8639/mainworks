@@ -79,8 +79,9 @@ for (const width of [1280, 390]) {
     await expect(header.locator('[data-builder]')).toHaveText(`Builder ${friendlyName(builder)}`);
     await expect(header.locator('[data-model], [data-task-ids]')).toHaveCount(0);
     await expect(header.locator('[data-diff-stats]')).toHaveText('+86 −31 · 3 files');
-    await expect(header.getByRole('button')).toHaveCount(1);
+    await expect(header.locator('.page-actions').getByRole('button')).toHaveCount(1);
     await expect(header.getByRole('button', { name: 'Hold task' })).toBeVisible();
+    await expect(header.locator('[data-task-key="GY-3588"]')).toHaveText('GY-3588');
     // Blocked: one sentence why, one on what happens next.
     // The why gives the counts; the failing output is shown once, under Checks.
     await expect(task.locator('[data-stuck-why]')).toHaveText('Why: Its merge trial failed: 1 of 40 test files failed.');

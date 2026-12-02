@@ -16,10 +16,10 @@ import { loopConfig } from './helpers/loop-fixture.js';
 import { runCaretaker, serveCaretakerRequests } from '../src/master/caretaker.js';
 import { caretakerRequestsFile } from '../src/master/caretaker-prompt.js';
 import { assertDispatchable } from '../src/master/dispatch.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { hostAccountsVariable, recordHostAccountCheck } from '../src/host-accounts.js';
 import type { Principal, Work } from '../src/model.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const exec = promisify(execFile);
 const launcher = resolve('bin/graphyard.mjs');
@@ -66,13 +66,8 @@ useTestStore('caretaker-dispatch', { leaseSeconds: 300, repository, credentials 
     quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null, since: new Date().toISOString() },
   });
 
-  await call(token(operator.id), 'POST', 'agent-registry/apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')],
-    models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'claude-care', runtime: 'claude', model: 'opus', credential: { host: 'cd-host', home: caretakerHome } }],
-    roles: [{ name: 'caretaker', accounts: ['claude-care'], concurrency: 1 }],
-    reason: 'Caretaker fixture',
-  });
+  await call(token(operator.id), 'POST', 'agent-registry/apply', registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: 'cd-host',
+    accounts: [{ name: 'claude-care', home: caretakerHome }], roles: { caretaker: ['claude-care'] }, reason: 'Caretaker fixture' }));
 
   const profile = {
     name: 'one', principal: workerA.id, agentName: 'agent-one', mode: 'launch', kind: 'claude',

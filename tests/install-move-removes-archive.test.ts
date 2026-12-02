@@ -12,11 +12,11 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
 import { withEnv } from './helpers/env.js';
 import { moveDeps, healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl, which } from './helpers/install-move.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import { installDirectory } from '../src/install/secrets.js';
 import { installIdFor } from '../src/install/types.js';
 import { deployUnitOf } from '../src/install/units.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const execFileAsync = promisify(execFile);
 const admin = 'move-rm-arc-admin-'.padEnd(40, 'a');
@@ -208,15 +208,7 @@ services:
   await symlink(process.execPath, join(targetBin, 'node'));
 
   const resetAccount = async () => {
-    await apiOk(url, admin, 'agent-registry/apply', {
-      body: {
-        runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'),
-        models: [{ name: 'default', id: null }],
-        accounts: [{ name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'old-host', home: null } }],
-        roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 1 }],
-        reason: 'fixture',
-      },
-    });
+    await apiOk(url, admin, 'agent-registry/apply', { body: registryApplyFixture({ host: 'old-host', accounts: ['claude-a'] }) });
   };
   const basePath = process.env.PATH ?? '';
 

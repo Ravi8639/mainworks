@@ -10,6 +10,7 @@ import { withEnv } from './helpers/env.js';
 import { moveDeps, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const admin = 'move-runtime-clis-admin-'.padEnd(40, 'a');
 const token = 'move-runtime-clis-coordinator-'.padEnd(40, 'x');
@@ -110,20 +111,8 @@ test('integration:install-move-checks-runtime-clis — checks configured account
 
   // 4. Duplicate accounts on one runtime (two claude accounts) plus a pi account:
   // each used CLI is checked once and refused once when missing.
-  await apiOk(url, admin, 'agent-registry/apply', {
-    body: {
-      runtimes: [...proposedRuntimes.filter(r => ['claude', 'codex', 'pi'].includes(r.name)), agyRuntime],
-      models: [{ name: 'default', id: null }],
-      accounts: [
-        { name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'old-host', home: null } },
-        { name: 'claude-b', runtime: 'claude', model: 'default', credential: { host: 'old-host', home: null } },
-        { name: 'codex-a', runtime: 'codex', model: 'default', credential: { host: 'old-host', home: null } },
-        { name: 'pi-a', runtime: 'pi', model: 'default', credential: { host: 'old-host', home: null } },
-      ],
-      roles: [{ name: 'worker', accounts: ['claude-a', 'claude-b', 'codex-a', 'pi-a'], concurrency: 1 }],
-      reason: 'fixture-dedupe',
-    },
-  });
+  await apiOk(url, admin, 'agent-registry/apply', { body: registryApplyFixture({ runtimes: ['claude', 'codex', 'pi', agyRuntime], host: 'old-host',
+    accounts: ['claude-a', 'claude-b', 'codex-a', 'pi-a'], reason: 'fixture-dedupe' }) });
   const dedupeLog = join(scratch, 'ssh-dedupe.log');
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin, FAKE_SSH_LOG: dedupeLog }, async () => {
     const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
@@ -137,19 +126,8 @@ test('integration:install-move-checks-runtime-clis — checks configured account
   // 5. Accounts on another host and disabled accounts on the source host are ignored:
   // a target with only claude is not refused when codex lives on a separate worker host
   // and pi is disabled on old-host.
-  await apiOk(url, admin, 'agent-registry/apply', {
-    body: {
-      runtimes: [...proposedRuntimes.filter(r => ['claude', 'codex', 'pi'].includes(r.name)), agyRuntime],
-      models: [{ name: 'default', id: null }],
-      accounts: [
-        { name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'old-host', home: null } },
-        { name: 'codex-a', runtime: 'codex', model: 'default', credential: { host: 'worker-box', home: null } },
-        { name: 'pi-a', runtime: 'pi', model: 'default', enabled: false, credential: { host: 'old-host', home: null } },
-      ],
-      roles: [{ name: 'worker', accounts: ['claude-a', 'codex-a'], concurrency: 1 }],
-      reason: 'fixture-remote-and-disabled',
-    },
-  });
+  await apiOk(url, admin, 'agent-registry/apply', { body: registryApplyFixture({ runtimes: ['claude', 'codex', 'pi', agyRuntime], host: 'old-host',
+    accounts: ['claude-a', { name: 'codex-a', host: 'worker-box' }, { name: 'pi-a', enabled: false }], roles: { worker: ['claude-a', 'codex-a'] }, reason: 'fixture-remote-and-disabled' }) });
   const remoteLog = join(scratch, 'ssh-remote.log');
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noCodexBin, FAKE_SSH_LOG: remoteLog }, async () => {
     const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));

@@ -12,9 +12,10 @@ import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterProfile } from '../src/master/master-session.js';
 import { liveMasterSessions } from '../src/master/registry-slot.js';
 import { httpFleetClient, selectFleetSession } from '../src/fleet.js';
-import { proposedRuntimes, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { type AgentRegistry, type FleetSession } from '../src/model/registry.js';
 import type { Principal } from '../src/model.js';
 import { api as request, apiOk } from './helpers/api.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 // GY-3346: after core moved between hosts (the rexera-remote episode, 2026-11-15), registry sessions
 // recorded on the old host kept their role slots: the master role refused to launch ('role master is
@@ -38,12 +39,7 @@ const api = async (bearer: string, path: string, body?: unknown) => {
 };
 const coordinationSnapshot = () => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as Promise<{ work: never[]; now: string }>;
 /** The registry with its one account placed on `host`: master (one slot), worker (three) and reviewer roles. */
-const placeOn = (host: string) => api(token(operator.id), 'agent-registry/apply', {
-  runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'default', id: null }],
-  accounts: [{ name: 'claude-fixture', runtime: 'claude', model: 'default', credential: { host, home: null } }],
-  roles: [{ name: 'master', accounts: ['claude-fixture'], concurrency: 1 }, { name: 'worker', accounts: ['claude-fixture'], concurrency: 3 }, { name: 'reviewer', accounts: ['claude-fixture'], concurrency: 2 }],
-  reason: `account placed on ${host}`,
-});
+const placeOn = (host: string) => api(token(operator.id), 'agent-registry/apply', registryApplyFixture({ host, accounts: ['claude-fixture'], roles: { master: 1, worker: 3, reviewer: 2 }, reason: `account placed on ${host}` }));
 const select = (role: string, host: string, principal: string | null = null) => api(token(coordinator.id), 'agent-registry/select', { role, host, principal });
 
 useTestStore('host-move-frees-session-slots', { leaseSeconds: 7200, repository: 'owner/host-move', credentials: credentials }, ctx => { ({ url } = ctx); });

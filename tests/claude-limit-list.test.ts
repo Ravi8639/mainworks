@@ -8,7 +8,7 @@ import { checkAgentEnvironment } from '../src/master/environments.js';
 import { observeAccount } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { fleetView, foldObservation, proposedRuntimes, utcClock, type AgentRegistry, type FleetView } from '../src/model/registry.js';
-import { registryDocFixture } from './helpers/registry-fixture.js';
+import { registryDocFixture, registryApplyFixture } from './helpers/registry-fixture.js';
 import { registryCommand } from '../src/cli/master-registry.js';
 import type { Principal } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
@@ -131,9 +131,8 @@ test('e2e:claude-limit-list — a stub usage answer with a weekly 40% and a Fabl
     { kind: 'weekly_all', percent: 40, resets_at: weeklyReset },
     { kind: 'weekly_scoped', scope: { model: 'Fable' }, percent: 97, resets_at: fableReset },
   ], spend: { enabled: true, used: 321, limit: 1000 } } });
-  await call(operator, 'agent-registry/apply', { runtimes: [runtime()], models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'claude-fable', runtime: 'claude', model: 'opus', plan: 'fable-plan', credential: { host: HOST, home } }],
-    roles: [{ name: 'worker', accounts: ['claude-fable'], concurrency: 2 }], reason: 'claude limit list e2e' });
+  await call(operator, 'agent-registry/apply', registryApplyFixture({ runtimes: [runtime()], models: [{ name: 'opus', id: 'claude-opus-5' }],
+    host: HOST, accounts: [{ name: 'claude-fable', plan: 'fable-plan', home }], roles: { worker: 2 }, reason: 'claude limit list e2e' }));
 
   // Probed as the loop does, with the account's own live request passing: the list still holds it.
   const document = await call(coordinator, 'agent-registry/document') as AgentRegistry;

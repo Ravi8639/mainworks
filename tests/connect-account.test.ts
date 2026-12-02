@@ -19,6 +19,7 @@ import { sealForHost } from '../web/seal.js';
 import { ConnectCard, default as FleetPage, type ConnectView } from '../web/pages/fleet.js';
 import { api, apiOk } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const operator: Principal = { id: 'operator', role: 'admin' };
 const coordinator: Principal = { id: 'master', role: 'coordinator' };
@@ -111,18 +112,14 @@ test('unit:connect-account-default-roles — a strong account joins worker and r
   assert.deepEqual([...connectDefaultRoles('fast', 'opencode')], ['producer'], 'a cheap OpenCode account is not a worker: dispatch would treat it as strong');
   assert.deepEqual([...connectDefaultRoles('fast', 'pi')], ['worker', 'producer']);
   // A fleet that already serves its roles from one account, so the append order is visible.
-  await ok('agent-registry/apply', operator, {
+  await ok('agent-registry/apply', operator, registryApplyFixture({
     runtimes: [
       { name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: null, login: null, loginFile: '.credentials.json' } },
       { name: 'opencode', launch: { kind: 'opencode', args: [], environment: {}, homeVariable: 'XDG_DATA_HOME', modelFlag: null, login: null, loginFile: 'opencode/auth.json' } },
     ],
     models: [{ name: 'claude-default', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
-    accounts: [{ name: 'claude-q', runtime: 'claude', model: 'claude-default', credential: { host: HOST, home: '/tmp/claude-q' }, enabled: true, maxSessions: null }],
-    roles: [
-      { name: 'worker', accounts: ['claude-q'], concurrency: 2 },
-    ],
-    reason: 'fixture: the fleet before the first connect',
-  });
+    host: HOST, accounts: [{ name: 'claude-q', home: '/tmp/claude-q' }], roles: { worker: 2 }, reason: 'fixture: the fleet before the first connect',
+  }));
   // The cheap account: connected from the UI, sealed, smoke-tested by the worker, placed by default.
   const { hosts } = await ok('agent-registry/connect/host-key', operator);
   const publicKey = hosts.find((entry: { host: string }) => entry.host === HOST)?.publicKey;

@@ -9,6 +9,7 @@ import { compactLedger } from '../src/store/compaction.js';
 import type { Work } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 /**
  * GY-3402: the core database ran at 87% CPU. The reads of the install-wide records — the agent
@@ -61,13 +62,11 @@ useTestStore('events-hot-query', { credentials: [{ id: 'operator', role: 'admin'
     }
   } finally { db.release(); }
   // The install-wide records, through their real routes: a registry and a connect request.
-  await call('agent-registry/apply', {
+  await call('agent-registry/apply', registryApplyFixture({
     runtimes: [{ name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: null, login: null, loginFile: '.credentials.json' } }],
     models: [{ name: 'claude-default', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
-    accounts: [{ name: 'claude-q', runtime: 'claude', model: 'claude-default', credential: { host: 'host-a', home: '/tmp/claude-q' }, enabled: true, maxSessions: null }],
-    roles: [{ name: 'worker', accounts: ['claude-q'], concurrency: 1 }],
-    reason: 'fixture: one worker account',
-  });
+    host: 'host-a', accounts: [{ name: 'claude-q', home: '/tmp/claude-q' }], reason: 'fixture: one worker account',
+  }));
   await call('agent-registry/connect', { host: 'host-a', provider: 'claude', reason: 'fixture: a second Claude account' });
   // Newer bookkeeping after them, as the loop keeps writing.
   await store.pool.query(`INSERT INTO events(actor, kind, payload) SELECT 'fixture-coordinator', 'loop-state.saved', '{"ids":["x"]}' FROM generate_series(1, 2000)`);

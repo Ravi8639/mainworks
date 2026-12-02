@@ -13,7 +13,6 @@ import { loadMasterConfig, setupMaster } from '../src/master/config.js';
 import { saveReviewerProfile } from '../src/reviewer.js';
 import { migrateHerdr } from '../src/herdr-migration.js';
 import type { Store } from '../src/store.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { worktreeRoot } from '../src/install/worktree-root.js';
 import type { Principal } from '../src/model.js';
 import { useTestStore } from './helpers/test-store.js';
@@ -22,6 +21,7 @@ import { expandTypedCommand } from './helpers/launch-shell.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 // GY-3237: after a GY-3212 migration moved an install from its private Herdr to the host's main
 // one, the master session's confinement still granted only the private instance's socket and
@@ -103,9 +103,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
     mkdirSync(claudeHome, { recursive: true });
     writeFileSync(join(claudeHome, 'settings.json'), `${JSON.stringify({ env: { ANTHROPIC_API_KEY: 'fixture-key' } })}\n`);
     await apiOk(url, tokens.get(operator.id)!, 'agent-registry/apply', { key: 'confined-master-registry',
-      body: { runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')], models: [{ name: 'default', id: null }],
-        accounts: [{ name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'fixture-host', home: claudeHome } }],
-        roles: [{ name: 'reviewer', accounts: ['claude-a'], concurrency: 4 }], reason: 'confined-master-main-herdr fixture' } });
+      body: registryApplyFixture({ accounts: [{ name: 'claude-a', home: claudeHome }], roles: { reviewer: 4 }, reason: 'confined-master-main-herdr fixture' }) });
 
     // The migration itself, as the upgrade path runs it: launches move to the main workspace, the
     // drained private server is removed and every record drops herdrInstance.

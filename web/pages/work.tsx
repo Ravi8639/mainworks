@@ -10,6 +10,7 @@ import { currentMergeStep } from '../../src/model/merge-ledger';
 import { formatDuration } from '../../src/model/duration';
 import { CandidatePr } from '../candidate';
 import StatusAge from '../components/status-age';
+import TaskKey from '../components/task-key';
 import Term from '../components/term';
 import { stepHeld } from '../../src/model/pr-steps';
 import { Agent, BuildLine, failedTrial } from '../fun';
@@ -176,7 +177,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
       const since = group === 'shipped' ? mergedAt(item) : Date.parse(entry?.since ?? item.stageEnteredAt);
       return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
-        <td data-col="task"><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
+        <td data-col="task"><div className="task-cell"><TaskKey itemKey={item.key}/><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></div></td>
         <td data-col="now">{doing}</td>
         <td data-col="builder"><Builder item={item} now={now}/></td>
         <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>
@@ -193,7 +194,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     {needs.length > 0 && <section className="panel needs-you-strip" aria-label="Needs you">
       <h2>Needs you <span className="count">{needs.length}</span><button type="button" className="text-button push" onClick={() => setView('needs-you')}>Every request and answer →</button></h2>
       {needs.slice(0, 3).map(entry => <div key={entry.id} className="need" data-need={entry.key}>
-        <span className="need-question" title={entry.does}>{entry.does}</span>
+        <span className="task-cell"><TaskKey itemKey={entry.key}/><span className="need-question" title={entry.does}>{entry.does}</span></span>
         <span className="muted">waiting {minutes(Date.parse(entry.since), now)}</span>
         <button type="button" onClick={() => setSelected(entry.id)}>Review request</button>
       </div>)}

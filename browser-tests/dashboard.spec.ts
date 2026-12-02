@@ -633,8 +633,10 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await select.focus(); await page.keyboard.press('Enter');
     const dialog = itemPage(page); await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button', { name: '← Back' })).toBeFocused();
-    // GY-3599: the header's pull request link is the next keyboard stop; the commit is reached under
-    // Technical details, with the same focus treatment.
+    // GY-3599 / GY-4653: the header's copy-key button is the next keyboard stop, followed by the
+    // pull request link; the commit is reached under Technical details, with the same focus treatment.
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: `Copy ${work.key}` })).toBeFocused();
     await page.keyboard.press('Tab');
     const prLink = changeLink(page);
     await expect(prLink).toBeFocused();

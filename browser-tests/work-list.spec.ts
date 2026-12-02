@@ -129,9 +129,24 @@ for (const width of [1280, 390]) {
     expect(await speedGroup.locator('[data-row="GY-102"]').evaluate(row => getComputedStyle(row).backgroundColor))
       .not.toBe(await speedGroup.locator('[data-row="GY-101"]').evaluate(row => getComputedStyle(row).backgroundColor));
 
-    // Each column of a row: state, title linking to the Task page on one line, what it is doing now, Builder and model, PR, time in state.
+    // Each column of a row: state, key + title linking to the Task page on one line, what it is doing now, Builder and model, PR, time in state.
     const row = speedGroup.locator('[data-row="GY-101"]');
     await expect(row.locator('[data-col="state"]')).toHaveText('Waiting for review');
+    const rowKey = row.locator('[data-col="task"] [data-task-key="GY-101"]');
+    await expect(rowKey).toHaveText('GY-101');
+    expect(await rowKey.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(20);
+    await page.evaluate(() => {
+      (window as any).__copied = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text: string) => { (window as any).__copied.push(text); } },
+      });
+    });
+    await rowKey.click();
+    await expect(rowKey).toHaveText('Copied');
+    expect(await page.evaluate(() => (window as any).__copied)).toEqual(['GY-101']);
+    // Clicking the key copies without navigating into the Task page.
+    await expect(page.locator('[data-work-header]')).toBeVisible();
     const title = row.locator('[data-col="task"] a');
     await expect(title).toHaveText('Reuse a passed verification of the same head');
     await expect(title).toHaveAttribute('href', '#GY-101');

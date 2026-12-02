@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './temp-dirs.js';
 import { hostPrepareScript, hostUser } from '../../src/hosts.js';
 import { hostShimDigest } from '../../src/host-shim.js';
+import type { RemoteSession } from '../../src/remote-session.js';
 
 export interface FakeHost {
   name: string;
@@ -469,4 +470,21 @@ exit 0
 `);
   return { root, bin, publicKey: fixturePublicKey, host: (name: string) => join(root, 'hosts', name), home: (name: string, user = hostUser) => join(root, 'hosts', name, 'home', user), prepareOutput: (name: string) => outputs.get(name) ?? '',
     prepare: async (name: string, install?: PrepareInstall) => runPrepareScript(byName.get(name)!, join(root, 'hosts', name), install) };
+}
+
+export type RemoteSessionFixture = Omit<RemoteSession, 'target' | 'homes' | 'env' | 'argv'> & {
+  target?: string; homes?: string[]; env?: Record<string, string>; argv?: string[];
+};
+
+/** Default runRemoteSession options with capturing output/errors sinks for remote-session tests. */
+export function remoteSessionFixture(overrides: RemoteSessionFixture): { options: RemoteSession; output: string[] } {
+  const output: string[] = [];
+  const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
+  return {
+    options: {
+      target: 'gy-compute@fixture-host', homes: [], env: {}, image: 'graphyard-trial:fixture',
+      argv: [process.execPath, '-e', 'process.exit(0)'], output: sink, errors: sink, ...overrides,
+    },
+    output,
+  };
 }

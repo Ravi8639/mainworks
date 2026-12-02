@@ -9,6 +9,7 @@ import { runRemoteSession } from '../src/remote-session.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
+import { remoteSessionFixture } from './helpers/fake-hosts.js';
 import { until } from './helpers/until.js';
 
 // GY-3790: tests/remote-session-login.test.ts flaked in GY-3785's merge trial because
@@ -93,21 +94,12 @@ exit 0
     return result;
   };
 
-  const output: string[] = [];
-  const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
+  const { options, output } = remoteSessionFixture({
+    target: 'gy-compute@pinnedhost', worktree, homes: [account], cli, argv: ['codex'],
+    image: 'graphyard-trial:pinned', run: wrappedRun,
+  });
   await withEnv({ PATH: `${bin}:${process.env.PATH}` }, async () => {
-    const code = await runRemoteSession({
-      target: 'gy-compute@pinnedhost',
-      worktree,
-      homes: [account],
-      cli,
-      argv: ['codex'],
-      env: {},
-      image: 'graphyard-trial:pinned',
-      run: wrappedRun,
-      output: sink,
-      errors: sink,
-    });
+    const code = await runRemoteSession(options);
     assert.equal(code, 0, output.join(''));
   });
 
@@ -181,22 +173,13 @@ elif last.startswith('run-session '):
 `);
   await chmod(join(bin, 'ssh'), 0o755);
 
-  const output: string[] = [];
-  const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
+  const { options, output } = remoteSessionFixture({
+    target: 'gy-compute@synchost', worktree, hostsFile: join(dir, 'hosts.json'), homes: [account], cli,
+    argv: [join(worktree, 'bin', 'codex')], env: { PATH: `${remote}/bin:${process.env.PATH}` }, image: 'graphyard-trial:sync',
+  });
   let elapsedMs = 0;
   await withEnv({ PATH: `${bin}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.1' }, async () => {
-    const session = runRemoteSession({
-      target: 'gy-compute@synchost',
-      worktree,
-      hostsFile: join(dir, 'hosts.json'),
-      homes: [account],
-      cli,
-      argv: [join(worktree, 'bin', 'codex')],
-      env: { PATH: `${remote}/bin:${process.env.PATH}` },
-      image: 'graphyard-trial:sync',
-      output: sink,
-      errors: sink,
-    });
+    const session = runRemoteSession(options);
     await until(() => existsSync(join(remote, '.waiting')), 'runtime starts', 10_000, 25);
     const started = performance.now();
     await until(() => existsSync(join(worktree, 'work.txt')) && readFileSync(join(worktree, 'work.txt'), 'utf8') === 'live-work\n', 'work.txt mirrored', 10_000, 25);

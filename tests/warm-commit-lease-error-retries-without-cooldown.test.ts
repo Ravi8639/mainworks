@@ -8,6 +8,7 @@ import { sessionCooldown } from '../src/hosts.js';
 import { ensureWarmImage, remoteShardSession, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { runRemoteSession } from '../src/remote-session.js';
 import { withEnv } from './helpers/env.js';
+import { remoteSessionFixture } from './helpers/fake-hosts.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -120,16 +121,12 @@ exit 0
     failNextCommits = 1;
 
     let fellBackLocal = false;
-    let output = '';
-    const sink = { write(text: string) { output += text; return true; } } as NodeJS.WritableStream;
-    const code = await runRemoteSession({
-      target, worktree: root, homes: [], cli: join(directory, 'cli.mjs'),
-      argv: [process.execPath, '-e', 'process.exit(0)'],
-      env: {}, image, run, hostsFile,
+    const { options, output } = remoteSessionFixture({
+      target, worktree: root, cli: join(directory, 'cli.mjs'), image, run, hostsFile,
       onLocal: () => { fellBackLocal = true; },
-      output: sink, errors: sink,
     });
-    assert.equal(code, 0, `remote session must succeed after commit retry: ${output}`);
+    const code = await runRemoteSession(options);
+    assert.equal(code, 0, `remote session must succeed after commit retry: ${output.join('')}`);
     assert.equal(fellBackLocal, false, 'must not fall back locally when retry succeeds');
     assert.deepEqual(commitLockHeld, [true, true], 'session prep commit and retry both hold the host image lock');
     assert.equal(await sessionCooldown(target, hostsFile), null, 'no cooldown is recorded when commit succeeds on retry');

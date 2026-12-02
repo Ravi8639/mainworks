@@ -14,7 +14,7 @@ import { reclaimJobLeftovers, reclaimMainworksLeftovers } from '../src/daemon/di
 import { trialContainerImage, trialImage } from '../src/merge-writer/trial-container.js';
 import { ensureTrialImage } from '../src/install/trial-image.js';
 import { fakeTransport } from '../src/install/transport.js';
-import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { patchEnv } from './helpers/env.js';
@@ -135,17 +135,10 @@ test(`${proof} — two host fixtures, one without the base image: trial passes v
       };
       let provisioned = 0;
       await assert.rejects(
-        () => runTrial({
-          root,
-          base: trialWork,
-          mergeSha: sha,
-          changedFiles: ['tests/a.test.ts'],
-          files: ['tests/a.test.ts'],
-          run: failingRun,
-          secretScan: false,
-          timeoutMs: 60_000,
-          ensureTrialImage: async () => { provisioned++; },
-        }),
+        () => runTrial(trialOptionsFixture({
+          root, base: trialWork, mergeSha: sha, changedFiles: ['tests/a.test.ts'], files: ['tests/a.test.ts'],
+          run: failingRun, secretScan: false, timeoutMs: 60_000, ensureTrialImage: async () => { provisioned++; },
+        })),
         (error: unknown) => error instanceof TrialHostFaultError && error.message.includes(baseImage),
         'local build step failing with missing-image throws TrialHostFaultError instead of failing the build/charging an attempt',
       );

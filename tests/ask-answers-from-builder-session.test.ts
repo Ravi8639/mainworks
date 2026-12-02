@@ -13,6 +13,7 @@ import { api, apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { onSearchPath } from '../src/runtime-binary.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const HOST = 'builder-test-host';
@@ -123,7 +124,7 @@ test('integration:ask-answers-from-builder-session — ask from a confined Build
     chmodSync(readonlyConfig, 0o555);
     chmodSync(readonlyState, 0o555);
 
-    await ok('agent-registry/apply', {
+    await ok('agent-registry/apply', registryApplyFixture({
       runtimes: [
         {
           name: 'claude',
@@ -155,13 +156,9 @@ test('integration:ask-answers-from-builder-session — ask from a confined Build
         },
       ],
       models: [{ name: 'opus', provider: 'Anthropic', id: 'claude-opus-4', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
-      accounts: [
-        { name: 'claude-c', runtime: 'claude', model: 'opus', credential: { host: HOST, home: claudeHome }, enabled: true, maxSessions: null },
-        { name: 'opencode-a', runtime: 'opencode', model: 'opus', credential: { host: HOST, home: opencodeHome }, enabled: true, maxSessions: null },
-      ],
-      roles: [{ name: 'worker', accounts: ['claude-c', 'opencode-a'], concurrency: 1 }],
+      host: HOST, accounts: [{ name: 'claude-c', home: claudeHome }, { name: 'opencode-a', home: opencodeHome }],
       reason: 'Register investigator accounts for builder ask test',
-    });
+    }));
 
     const builderEnv: NodeJS.ProcessEnv = {
       ...process.env,

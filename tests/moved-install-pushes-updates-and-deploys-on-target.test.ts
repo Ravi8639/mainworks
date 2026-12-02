@@ -15,7 +15,6 @@ import { withEnv } from './helpers/env.js';
 import { atomicPrivateText, atomicPrivateWrite } from '../src/master/config.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { mergeWriterSettings } from '../src/master/merge-writer-settings.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import { fakeTransport, shellQuote } from '../src/install/transport.js';
 import { readInstallRecord } from '../src/install/secrets.js';
@@ -24,6 +23,7 @@ import { deployUnitOf, proposedInstallUnits, recordInstallUnits } from '../src/i
 import { prepareCliRelease } from '../src/install/cli-release.js';
 import { watchPorts } from '../src/cli/upgrade.js';
 import { defaultChildRun } from '../src/child-runner.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -88,15 +88,7 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
   for (const name of [recorded.master, deployUnitOf(recorded)]) {
     await writeFile(join(units, name), `[Service]\nExecStart=${process.execPath} ${launcher} --checkout ${deployBuild}\n`);
   }
-  await apiOk(url, admin, 'agent-registry/apply', {
-    body: {
-      runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'),
-      models: [{ name: 'default', id: null }],
-      accounts: [{ name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'source-host', home: null } }],
-      roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 1 }],
-      reason: 'fixture',
-    },
-  });
+  await apiOk(url, admin, 'agent-registry/apply', { body: registryApplyFixture({ host: 'source-host', accounts: ['claude-a'] }) });
 
   // Target already uses ~/.config/mainworks/.
   const targetHome = join(target, sourceHome);

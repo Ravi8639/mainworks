@@ -9,6 +9,7 @@ import { priorityServer } from './helpers/priority-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { onSearchPath } from '../src/runtime-binary.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
 const HOST = 'test-host';
@@ -58,7 +59,7 @@ test('integration:ask-investigator-starts — ask resolves a registered runtime 
     writeFileSync(join(runtimeBin, 'claude'), stubRuntime, { mode: 0o755 });
     const record = join(compileCache, 'record.json');
 
-    await f.ok('agent-registry/apply', {
+    await f.ok('agent-registry/apply', registryApplyFixture({
       runtimes: [{
         name: 'claude',
         description: 'Registered Claude Code',
@@ -74,13 +75,9 @@ test('integration:ask-investigator-starts — ask resolves a registered runtime 
         },
       }],
       models: [{ name: 'opus', provider: 'Anthropic', id: 'claude-opus-4', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
-      accounts: [
-        { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: HOST, home: claudeHomeA }, enabled: true, maxSessions: null },
-        { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: HOST, home: claudeHomeB }, enabled: true, maxSessions: null },
-      ],
-      roles: [{ name: 'worker', accounts: ['claude-a', 'claude-b'], concurrency: 1 }],
+      host: HOST, accounts: [{ name: 'claude-a', home: claudeHomeA }, { name: 'claude-b', home: claudeHomeB }],
       reason: 'Register launchable claude runtime for ask test',
-    });
+    }));
 
     const strippedPath = pathWithout('claude', 'codex');
     assert.equal(onSearchPath('claude', strippedPath), null, 'builder PATH lacks claude');

@@ -24,6 +24,7 @@ import type { AgentRegistry as Registry } from '../src/model/registry.js';
 import type { WorkerProfile } from '../src/master/profiles.js';
 import { accountStatus } from '../web/agent-status.js';
 import { FleetOverview, whyText } from '../web/pages/fleet.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const proof = 'integration:login-home-lends-accounts-across-lead-machines';
 
@@ -71,16 +72,12 @@ test(`${proof} — host B dispatches local and build-machine sessions borrowing 
     closeLoginHome = loginHomeSrv.close;
 
     // Register runtime, model, accounts placed on host-a and host-c, and a worker role.
-    await ok('agent-registry/apply', operator, {
+    await ok('agent-registry/apply', operator, registryApplyFixture({
       runtimes: [{ name: 'claude', launch: { kind: 'claude', args: ['--permission-mode', 'bypassPermissions'], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: '.credentials.json' } }],
       models: [{ name: 'opus', id: 'claude-opus-4-6', cost: { inputPerMTok: 15, outputPerMTok: 75 }, capability: { tier: 'frontier', contextTokens: 200000 } }],
-      accounts: [
-        { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: 'host-a', home: hostAHome } },
-        { name: 'claude-c', runtime: 'claude', model: 'opus', credential: { host: 'host-c', home: join(dir, 'host-c-claude') } },
-      ],
-      roles: [{ name: 'worker', accounts: ['claude-a', 'claude-c'], concurrency: 2 }],
-      reason: 'seed accounts on host-a and host-c',
-    });
+      accounts: [{ name: 'claude-a', host: 'host-a', home: hostAHome }, { name: 'claude-c', host: 'host-c', home: join(dir, 'host-c-claude') }],
+      roles: { worker: 2 }, reason: 'seed accounts on host-a and host-c',
+    }));
 
     // Mark claude-a logged in on host-a.
     await ok('agent-registry/observe', coordinator, {

@@ -13,7 +13,8 @@ import { loopConfigWithToken } from './helpers/loop-fixture.js';
 import { emptyDispatchCursor } from '../src/dispatch/cursor.js';
 import { runDispatchTick } from '../src/dispatch/tick.js';
 import { dispatchEffectsFixture } from './helpers/dispatch-fixture.js';
-import { proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { type AgentRegistry } from '../src/model/registry.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 // GY-4488: GY-4480's review never relaunched. Its reviewer launch reserved an account in the agent
 // registry, then failed before its session started (a restart, a network error) and the reservation
@@ -44,11 +45,7 @@ async function setup() {
     reviewer: { appId: 4242, installationId: 99, slug: 'graphyard-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
     reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude', kind: 'claude', approvals: 'auto' }], run: { reviewerProfile: 'claude-reviewer' },
   }, token(coordinator.id));
-  await call(token(operator.id), 'agent-registry/apply', {
-    runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'default', id: null }],
-    accounts: [{ name: 'claude-fixture', runtime: 'claude', model: 'default', credential: { host: 'machine-a', home: null } }],
-    roles: [{ name: 'reviewer', accounts: ['claude-fixture'], concurrency: 4 }], reason: 'one reviewer account',
-  });
+  await call(token(operator.id), 'agent-registry/apply', registryApplyFixture({ host: 'machine-a', accounts: ['claude-fixture'], roles: { reviewer: 4 }, reason: 'one reviewer account' }));
   let item = await engine.execute(operator, 'create', null, { type: 'chore', title: `Review relaunch ${randomUUID().slice(0, 8)}`, criteria: [{ id: 'AC-1', text: 'Relaunched', proofs: ['unit:relaunched', 'e2e:fixture'] }] }, randomUUID());
   item = await engine.execute(operator, 'ready', item.id, {}, randomUUID());
   const sha = 'a'.repeat(40);

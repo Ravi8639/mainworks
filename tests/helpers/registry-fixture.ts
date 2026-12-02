@@ -107,3 +107,31 @@ export function registryDocFixture(input: RegistryDocFixtureInput = {}): AgentRe
     : applyRegistryMutation(emptyRegistry(), 'apply', { runtimes, models: models ?? [{ name: 'default', id: null }], accounts, roles, reason }, { actor, at }).registry;
   return Object.assign(doc, extra);
 }
+
+export interface RegistryApplyAccount { name: string; runtime?: string; model?: string; host?: string; home?: string | null; [extra: string]: unknown }
+export interface RegistryApplyInput {
+  runtimes?: readonly unknown[]; models?: readonly unknown[]; host?: string; reason?: string;
+  accounts: readonly (string | RegistryApplyAccount)[];
+  roles?: Record<string, number | readonly string[] | { accounts: readonly string[]; concurrency: number }>;
+}
+
+/**
+ * An agent-registry/apply payload. A runtime name resolves from proposedRuntimes; an account's
+ * runtime defaults to its name's prefix (`claude-a` runs claude), its model to the first model
+ * (default `{ name: 'default', id: null }`), its credential to `{ host, home: null }`. A role is
+ * `name: concurrency` over every account, `name: accounts` at concurrency 1, or the full entry.
+ */
+export function registryApplyFixture({ runtimes, models = [{ name: 'default', id: null }], host = 'fixture-host', reason = 'fixture', accounts: specs, roles = { worker: 1 } }: RegistryApplyInput) {
+  const firstModel = (models[0] as { name: string }).name;
+  const accounts = specs.map(spec => {
+    const { name, runtime = name.split('-')[0]!, model = firstModel, host: on = host, home = null, ...extra } = typeof spec === 'string' ? { name: spec } : spec;
+    return { name, runtime, model, ...extra, credential: { host: on, home } };
+  });
+  const named = runtimes ?? [...new Set(accounts.map(account => account.runtime))];
+  return {
+    runtimes: named.map(entry => typeof entry === 'string' ? proposedRuntimes.find(runtime => runtime.name === entry)! : entry),
+    models, accounts, reason,
+    roles: Object.entries(roles).map(([name, role]) => typeof role === 'number' ? { name, accounts: accounts.map(account => account.name), concurrency: role }
+      : Array.isArray(role) ? { name, accounts: role, concurrency: 1 } : { name, ...role as object }),
+  };
+}

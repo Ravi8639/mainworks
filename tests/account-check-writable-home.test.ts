@@ -13,7 +13,7 @@ import { loopConfig } from './helpers/loop-fixture.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
-import { registryDocFixture } from './helpers/registry-fixture.js';
+import { registryDocFixture, registryApplyFixture } from './helpers/registry-fixture.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 import { registryCommand } from '../src/cli/master-registry.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
@@ -298,13 +298,8 @@ test('e2e:account-check-writable-home — on a running test install an agy accou
     launch: { kind: 'agy', args: [], environment: {}, homeVariable: 'AGY_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null },
   });
   agyRuntime.launch.kind = 'agy';
-  await apiCall(token(e2eOperator), 'agent-registry/apply', {
-    runtimes: [agyRuntime],
-    models: [{ name: 'agy-default', id: 'gemini-3-pro' }],
-    accounts: [{ name: 'agy', runtime: 'agy', model: 'agy-default', credential: { host: 'e2e-host', home: agyHome } }],
-    roles: [{ name: 'worker', accounts: ['agy'], concurrency: 1 }],
-    reason: 'e2e agy writable home fixture',
-  });
+  await apiCall(token(e2eOperator), 'agent-registry/apply', registryApplyFixture({ runtimes: [agyRuntime], models: [{ name: 'agy-default', id: 'gemini-3-pro' }],
+    host: 'e2e-host', accounts: [{ name: 'agy', home: agyHome }], reason: 'e2e agy writable home fixture' }));
 
   const credFile = join(base, 'coordinator.token');
   writeFileSync(credFile, `${token(e2eCoordinator)}\n`, { mode: 0o600 });

@@ -14,8 +14,7 @@ import { caretakerPrompt } from '../src/master/caretaker-prompt.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { hostAccountsVariable, recordHostAccountCheck } from '../src/host-accounts.js';
 import { parseProbeFailure } from '../src/model/account-quota.js';
-import { proposedRuntimes } from '../src/model/registry.js';
-import { registryDocFixture } from './helpers/registry-fixture.js';
+import { registryDocFixture, registryApplyFixture } from './helpers/registry-fixture.js';
 import type { Principal } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
 
@@ -91,22 +90,9 @@ test('integration:caretaker-account-probe — caretaker probes a held account ou
   });
   await writeFile(join(heldHome, 'auth.json'), JSON.stringify({ secret: 'do-not-leak' }), { mode: 0o600 });
 
-  await ok(token(operator), 'agent-registry/apply', {
-    runtimes: [
-      proposedRuntimes.find(runtime => runtime.name === 'claude'),
-      proposedRuntimes.find(runtime => runtime.name === 'codex'),
-    ],
-    models: [{ name: 'opus', id: 'claude-opus-5' }, { name: 'codex-m', id: 'gpt-5.3-codex' }],
-    accounts: [
-      { name: 'claude-care', runtime: 'claude', model: 'opus', credential: { host: 'care-host', home: caretakerHome } },
-      { name: 'codex-held', runtime: 'codex', model: 'codex-m', credential: { host: 'care-host', home: heldHome } },
-    ],
-    roles: [
-      { name: 'caretaker', accounts: ['claude-care'], concurrency: 1 },
-      { name: 'worker', accounts: ['codex-held'], concurrency: 1 },
-    ],
-    reason: 'GY-3783 fixture',
-  });
+  await ok(token(operator), 'agent-registry/apply', registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }, { name: 'codex-m', id: 'gpt-5.3-codex' }], host: 'care-host',
+    accounts: [{ name: 'claude-care', home: caretakerHome }, { name: 'codex-held', model: 'codex-m', home: heldHome }],
+    roles: { caretaker: ['claude-care'], worker: ['codex-held'] }, reason: 'GY-3783 fixture' }));
   await ok(token(operator), 'agent-registry/accounts/codex-held/quota', {
     quota: { state: 'exhausted', resetsAt: new Date(Date.now() + 86_400_000).toISOString() },
     reason: 'Reading additional input from stdin...',
@@ -177,19 +163,9 @@ test('e2e:caretaker-account-probe — caretaker probes a held fixture account, r
     quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null, since: new Date().toISOString() },
   });
 
-  await ok(token(operator), 'agent-registry/apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')],
-    models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [
-      { name: 'claude-care', runtime: 'claude', model: 'opus', credential: { host: 'care-host', home: caretakerHome } },
-      { name: 'claude-held', runtime: 'claude', model: 'opus', credential: { host: 'care-host', home: heldHome } },
-    ],
-    roles: [
-      { name: 'caretaker', accounts: ['claude-care'], concurrency: 1 },
-      { name: 'worker', accounts: ['claude-held'], concurrency: 1 },
-    ],
-    reason: 'GY-3783 e2e fixture',
-  });
+  await ok(token(operator), 'agent-registry/apply', registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: 'care-host',
+    accounts: [{ name: 'claude-care', home: caretakerHome }, { name: 'claude-held', home: heldHome }],
+    roles: { caretaker: ['claude-care'], worker: ['claude-held'] }, reason: 'GY-3783 e2e fixture' }));
   await ok(token(operator), 'agent-registry/accounts/claude-held/quota', {
     quota: { state: 'exhausted', resetsAt: new Date(Date.now() + 86_400_000).toISOString() },
     reason: 'Stale hold',

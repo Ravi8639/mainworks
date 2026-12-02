@@ -114,9 +114,17 @@ function assertManaged(base: string, directory: string) {
 export async function allocateSessionCheckout(base: string, kind: CheckoutKind, key: string, sha: string, id: string): Promise<SessionCheckout> {
   const checkout = sessionCheckout(base, kind, key, sha, id);
   assertManaged(base, checkout.directory);
-  await mkdir(base, { recursive: true, mode: 0o700 });
-  await mkdir(checkout.directory, { mode: 0o700 });
-  return checkout;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await mkdir(base, { recursive: true, mode: 0o700 });
+      await mkdir(checkout.directory, { mode: 0o700 });
+      return checkout;
+    } catch (error) {
+      // A sibling removeSessionCheckout can rmdir an empty `base` between creating `base` and
+      // creating `checkout.directory` (or inside recursive mkdir's stat check), yielding ENOENT.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || attempt >= 5) throw error;
+    }
+  }
 }
 
 type Run = ChildRun;

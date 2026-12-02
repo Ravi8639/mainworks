@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { chmod, mkdir, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -25,7 +25,8 @@ useTestStore('move_skips_mask', { credentials: [{ id: 'operator', role: 'admin',
 
 test('integration:install-move-skips-mask-and-never-strands-an-install — the mask file stays behind, an unreadable file changes nothing, a failed copy is undone', async t => {
   const scratch = await temporaryDirectory('move-skips-mask');
-  const root = join(scratch, 'checkout'), configHome = join(scratch, 'config'), units = join(scratch, 'units');
+  // Remote smoke shards nest this checkout beyond the Unix socket pathname limit.
+  const root = join(scratch, 'checkout-'.padEnd(108, 'x')), configHome = join(scratch, 'config'), units = join(scratch, 'units');
   const directory = installDirectory(installIdFor('owner/project'), configHome);
   await gitRepo({ root, files: { 'README.md': 'fixture' } });
   await mkdir(join(root, '.graphyard'), { recursive: true }); await mkdir(join(directory, 'postgres'), { recursive: true }); await mkdir(units, { recursive: true });
@@ -41,7 +42,16 @@ test('integration:install-move-skips-mask-and-never-strands-an-install — the m
   await writeFile(mask, '', { mode: 0 }); await chmod(mask, 0);
   // A live listening socket and a FIFO in the copied trees: nothing can copy them, so they stay behind.
   const socket = join(root, 'live.sock'), fifo = join(directory, 'pipe');
-  const listening = createServer(); await new Promise<void>(accept => listening.listen(socket, accept)); t.after(() => new Promise<void>(accept => listening.close(() => accept())));
+  // Bind through the open directory so Linux's 107-byte socket limit does not depend on TMPDIR.
+  const socketDirectory = await open(root, 'r'), listening = createServer();
+  t.after(async () => {
+    await new Promise<void>(accept => listening.close(() => accept()));
+    await socketDirectory.close();
+  });
+  await new Promise<void>((accept, reject) => {
+    listening.once('error', reject);
+    listening.listen(`/proc/self/fd/${socketDirectory.fd}/live.sock`, accept);
+  });
   execFileSync('mkfifo', [fifo]);
 
   const recorder = () => {

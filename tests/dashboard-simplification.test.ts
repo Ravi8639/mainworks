@@ -208,7 +208,8 @@ test('integration:item-view-structure — state, who acts next and why on the pl
   // GY-3392: the plate answers who acts next and why, with no pull request wording anywhere; the
   // gate detail folds under Technical details, so its lines read on the opened fold.
   const opened = (html: string) => text(html.replaceAll(' hidden=""', '').replace('<details class="more-details"', '<details open class="more-details"'));
-  const order = [at('Moving'), at('Why: 2 of 3 proofs passed'), at('Next: Prover agent runs the proofs')];
+  // GY-4652: the Task page badge shows the item's Work-row state label ('Proving' for acceptance), keeping state, why, who acts next in order.
+  const order = [at('Proving'), at('Why: 2 of 3 proofs passed'), at('Next: Prover agent runs the proofs')];
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'state, why, who acts next');
   assert.ok(opened(view).indexOf('What is left') < opened(view).indexOf('The proof integration:login-latency has not passed yet'), 'the folded gate detail keeps its plain lines');
   // Only the current step's reasons are listed as what is left, inside the collapsed Technical

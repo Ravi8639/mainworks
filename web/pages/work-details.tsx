@@ -26,7 +26,9 @@ import { formatAge, statusDuration } from '../../src/model/duration';
 import { historyLabel, overlapLine, whatIsLeft, type LeftGroup } from '../item-page';
 import { plainStatus, statusSince } from '../../src/model/plain-status';
 import { stageLabel, serveView } from '../../src/model/plain-stage';
-import { groupWithin, nextActor, timedGroups } from '../groups';
+import { groupWithin, nextActor, timedGroups, type Group } from '../groups';
+import { mergeQueuePositions } from '../../src/model/actionless';
+import { workState } from '../work-state';
 import { checkStates, prSteps, stepHeld } from '../../src/model/pr-steps';
 import { releaseView } from '../../src/model/release';
 import { shownRisk } from '../../src/model-boundary/risk-class.js';
@@ -298,6 +300,9 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const inState = closed ? null : trialFailed ? statusDuration(trial?.finishedAt ?? item.stageEnteredAt, now)
     : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
+  const state = workState(item, group, now, { queued: mergeQueuePositions(work, now).has(item.id) });
+  const badgeGroup: Group | null = state.blocked ? 'blocked' : group === 'blocked' ? 'moving' : group;
+  const badgeLabel = state.blocked || state.label === 'Waiting for review' || state.label === 'Queued for testing' ? state.label : undefined;
   const panel = (name: typeof tabs[number], content: React.ReactNode) => <div role="tabpanel" aria-label={name} className="task-panel" hidden={tab !== name}>{content}</div>;
   return <article className="item-page" aria-label={item.title}>
     <button type="button" className="text-button back" autoFocus onClick={() => setSelected(null)}>← Back</button>
@@ -310,7 +315,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
         </div>
       </div>
       <div className="item-meta">
-        <span data-task-state>{trialFailed ? <StatusBadge group="blocked">Stuck</StatusBadge> : group && <StatusBadge group={group}/>} <strong>{trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve)}</strong>{inState && <> · <StatusAge held={inState}/></>}</span>
+        <span data-task-state>{badgeGroup && <StatusBadge group={badgeGroup}>{badgeLabel}</StatusBadge>} <strong>{trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve)}</strong>{inState && <> · <StatusAge held={inState}/></>}</span>
         {builderName && <span data-builder title={builder!}>Builder {builderName}</span>}
         {files && files.length > 0 && <span className="mono" data-diff-stats>+{add} −{del} · {files.length} {files.length === 1 ? 'file' : 'files'}</span>}
       </div>

@@ -35,7 +35,7 @@ export default function FirstTimeChecklist() {
       <li>Read the line at the top of <a href="#home">Home</a>. Moving is good; Slowed or Stopped shows a card with one button to press.</li>
       <li>Answer everything under <a href="#needs-you">Needs you</a>. Press Review request; the recommended answer comes first.</li>
       <li>Open <a href="#work">Work</a>. The header shows merges per hour and the median time from review to live.</li>
-      <li>Press the Stuck filter on <a href="#work">Work</a>. For any change stuck there, ask the Lead why on the <a href="#lead">Lead</a> page.</li>
+      <li>Press the Blocked filter on <a href="#work">Work</a>. For any change blocked there, ask the Lead why on the <a href="#lead">Lead</a> page.</li>
       <li>Open <a href="#lead">Lead</a>, then <a href="#product">Product</a>. Check the product brief says what you want built.</li>
       <li>Type one goal with a number into Tell the Lead below, then press Send.</li>
       <li>Use your app for ten minutes and tell the Lead what felt wrong.</li>

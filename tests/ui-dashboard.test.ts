@@ -60,7 +60,7 @@ test('unit:ui-one-classification — every open item has one row under its board
   const today = new Date(NOW).setHours(0, 0, 0, 0);
   const expected: Record<string, string[]> = {
     'in-flight': [...byGroup['needs-you'], ...byGroup.blocked, ...byGroup.moving].map(item => item.key),
-    stuck: byGroup.blocked.map(item => item.key), 'up-next': byGroup['up-next'].map(item => item.key),
+    blocked: byGroup.blocked.map(item => item.key), 'up-next': byGroup['up-next'].map(item => item.key),
     'shipped-today': work.filter(item => item.stage === 'done' && !item.closure && !!item.delivery?.mergedAt && mergedAt(item) >= today).map(item => item.key),
   };
   for (const filter of workFilters) {
@@ -107,11 +107,11 @@ test('unit:ui-one-classification — every open item has one row under its board
   assert.match(rowOf(home(dashboard({ work: pending, status: { ...dashboard().status, live: { commit: 'c'.repeat(40), waiting: [] } } })), 'GY-18'), /data-col="state">Shipped</);
   assert.match(rowOf(home(dashboard({ work: pending, status: { ...dashboard().status, live: { commit: 'c'.repeat(40), waiting: ['GY-18'] } } })), 'GY-18'), /data-col="state">Merged</);
   assert.ok(!rowsOf(home(dashboard({ work: pending })), 'moving').includes('GY-18'), 'the pending merge has no open row; it is Done');
-  // An item nothing is moving is Blocked on the Work page, and its own page carries the same badge.
+  // An item nothing is moving is in the board's blocked group; a recorded blocker carries the Blocked badge on its page.
   const stalled = work.map(item => item.key === 'GY-15' ? { ...item, nextAction: null, lease: null } as Work : item);
   assert.ok(classify(stalled, NOW).byGroup.blocked.some(item => item.key === 'GY-15'));
   assert.equal(groupWithin(find('GY-15', stalled), stalled, NOW), 'blocked');
-  assert.match(firstScreen(itemPage('GY-15', dashboard({ work: stalled }))), /data-status-badge="blocked"/);
+  assert.match(firstScreen(itemPage('GY-17', dashboard({ work: stalled }))), /data-status-badge="blocked"/);
   for (const item of work) assert.equal(groupWithin(item, work, NOW), groups.find(group => byGroup[group].includes(item)) ?? groupOf(item, NOW), `${item.key} item page group`);
 });
 

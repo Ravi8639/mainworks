@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "Work table, filter, task page and guide distinguish Blocked, Waiting for review and Queued for testing with no Stuck label (GY-4652)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/work-state-labels.test.ts",
+  "timeoutSeconds": 60
+}

@@ -115,7 +115,7 @@ test('unit:dashboard-uses-board-api — the Work page renders the groups GET /ap
   const board = await served(work);
   const html = page(work, board);
   for (const group of groups) assert.deepEqual(rendered(html, group), board.groups[group].map(item => item.key), `the page lists the board's ${group} items in its order`);
-  assert.equal(filterCount(html, 'stuck'), board.groups.blocked.length, 'Stuck counts the board\'s blocked items');
+  assert.equal(filterCount(html, 'blocked'), board.groups.blocked.length, 'Blocked counts the board\'s blocked items');
   assert.equal(filterCount(html, 'up-next'), board.groups['up-next'].length, 'Up next counts the board\'s up-next items');
   assert.equal(filterCount(html, 'in-flight'), board.groups['needs-you'].length + board.groups.blocked.length + board.groups.moving.length);
 

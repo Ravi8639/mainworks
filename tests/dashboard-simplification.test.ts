@@ -312,17 +312,17 @@ test('unit:dashboard-simplification — the home page renders its numbers withou
   const { byGroup } = classify(work, NOW);
   const counts = Object.fromEntries(filterCounts(page));
   assert.equal(counts['in-flight'], byGroup['needs-you'].length + byGroup.blocked.length + byGroup.moving.length);
-  assert.equal(counts.stuck, byGroup.blocked.length);
+  assert.equal(counts.blocked, byGroup.blocked.length);
   assert.equal(counts['up-next'], byGroup['up-next'].length);
 });
 
 test('unit:work-page-single-count-row — the page shows one row of counts, the filters; no count appears twice and no two labels differ only by grammatical form', () => {
   const page = home();
-  assert.deepEqual(filterCounts(page).map(([filter]) => filter), ['in-flight', 'stuck', 'up-next', 'shipped-today'], 'one count per filter, in order');
+  assert.deepEqual(filterCounts(page).map(([filter]) => filter), ['in-flight', 'blocked', 'up-next', 'shipped-today'], 'one count per filter, in order');
   assert.equal((page.match(/role="group" aria-label="Filter work"/g) ?? []).length, 1, 'one count row');
   assert.ok(!page.includes('data-tile='), 'the old tiles are gone');
   assert.ok(!/<nav [\s\S]*?<small>\d+<\/small>[\s\S]*?<\/nav>/.test(page), 'no sidebar entry carries a count');
-  const labels = ['In flight', 'Stuck', 'Up next', 'Shipped today'];
+  const labels = ['In flight', 'Blocked', 'Up next', 'Shipped today'];
   const stem = (label: string) => label.toLowerCase().split(/\s+/).map(word => word.replace(/ies$/, 'y').replace(/s$/, '')).join(' ');
   assert.equal(new Set(labels.map(stem)).size, labels.length, `no grammatical-twin labels: ${labels.join(' | ')}`);
 });

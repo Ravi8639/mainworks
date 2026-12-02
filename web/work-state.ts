@@ -1,0 +1,85 @@
+import { isClosed, type Work } from '../src/model';
+import { assignment } from '../src/model/assignment';
+import { mergeWriterTrialPattern, unobservedCandidateRefusal } from '../src/model/gates';
+import { parkedOnHuman } from '../src/model/human-request';
+import { currentMergeStep, isReworkCause } from '../src/model/merge-ledger';
+import type { Group } from './groups';
+
+const stageWord: Partial<Record<Work['stage'], string>> = {
+  ready: 'Starting',
+  build: 'Building',
+  review: 'In review',
+  test: 'Testing',
+  acceptance: 'Proving',
+  merge: 'Merging',
+};
+
+const builderWorking = (item: Work, now: number) =>
+  assignment(item, now).active || (item.sessions ?? []).some(session => session.kind === 'implementation' && session.state === 'running');
+
+const reviewerWorking = (item: Work) =>
+  (item.sessions ?? []).some(session => session.kind === 'review' && session.state === 'running');
+
+const proofWorking = (item: Work) =>
+  (item.sessions ?? []).some(session => session.kind === 'proof' && session.state === 'running');
+
+const hasRefusedHead = (item: Work) => {
+  const ledger = item.mergeLedger, head = item.candidate?.sha;
+  if (!ledger || !head || ledger.state !== 'refused') return false;
+  if (ledger.head?.toLowerCase() !== head.toLowerCase()) return false;
+  return !ledger.refusal?.cause || isReworkCause(ledger.refusal.cause);
+};
+
+export interface WorkState {
+  /** True only for the intervention state: a recorded blocker, a hold, or a refused head with no Builder working on it. */
+  blocked: boolean;
+  /** The one plain label for the Work table and Task page badge. */
+  label: string;
+}
+
+/**
+ * Plain state label for a work item (GY-4652): separates genuine intervention states (Blocked) from
+ * normal waits (Waiting for review, Queued for testing) instead of grouping every non-moving item
+ * under a catch-all label.
+ */
+export function workState(
+  item: Work,
+  group: Group | null,
+  now: number,
+  options: { live?: boolean; queued?: boolean } = {},
+): WorkState {
+  if (isClosed(item)) return { blocked: false, label: 'Closed' };
+  if (group === 'shipped' || item.stage === 'done') return { blocked: false, label: options.live ? 'Shipped' : 'Merged' };
+  if (group === 'needs-you' || parkedOnHuman(item)) return { blocked: false, label: 'Needs you' };
+
+  if (item.blocker || item.hold || (hasRefusedHead(item) && !builderWorking(item, now))) {
+    return { blocked: true, label: 'Blocked' };
+  }
+
+  const handedIn = Boolean(item.submission) && !item.reworkRequested;
+  if (handedIn) {
+    const firstFailing = item.gates.find(gate => !gate.passed);
+    const reviewGate = item.gates.find(gate => gate.name === 'review');
+    const changesRequested = Boolean(reviewGate?.reasons.some(reason => reason.startsWith('Outstanding change requests')));
+    const muteReviewGate = Boolean(reviewGate && !reviewGate.passed && reviewGate.reasons.length === 0);
+    if (!reviewerWorking(item) && !changesRequested && !muteReviewGate && (item.stage === 'review' || firstFailing?.name === 'review')) {
+      return { blocked: false, label: 'Waiting for review' };
+    }
+    const step = currentMergeStep(item, now);
+    const trialRunning = Boolean(step?.fresh && step.step !== 'queue wait');
+    const waitingForTrial = Boolean(
+      options.queued
+      || step?.step === 'queue wait'
+      || (!trialRunning && !proofWorking(item) && (
+        item.stage === 'test'
+        || firstFailing?.name === 'test'
+        || (item.stage === 'merge' && item.gates.some(gate => !gate.passed && (gate.name === 'test' || gate.name === 'merge') && gate.reasons.some(reason => mergeWriterTrialPattern.test(reason) || reason === unobservedCandidateRefusal)))
+      )),
+    );
+    if (waitingForTrial) return { blocked: false, label: 'Queued for testing' };
+  }
+
+  if (group === 'up-next') return { blocked: false, label: 'Up next' };
+  if (group === 'backlog') return { blocked: false, label: 'Backlog' };
+  return { blocked: false, label: stageWord[item.stage] ?? 'Moving' };
+}

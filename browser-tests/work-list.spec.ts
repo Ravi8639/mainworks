@@ -113,7 +113,7 @@ for (const width of [1280, 390]) {
     expect((await needs.boundingBox())!.y).toBeLessThan((await filters.boundingBox())!.y);
 
     // Each filter with its count.
-    for (const [filter, count] of [['In flight', 5], ['Stuck', 1], ['Up next', 1], ['Shipped today', 1]] as const)
+    for (const [filter, count] of [['In flight', 5], ['Blocked', 1], ['Up next', 1], ['Shipped today', 1]] as const)
       await expect(filters.getByRole('button', { name: `${filter} ${count}`, exact: true })).toBeVisible();
 
     // Rows grouped under their goal, shipped/total with a bar; the stuck row tinted and first in its group.
@@ -131,7 +131,7 @@ for (const width of [1280, 390]) {
 
     // Each column of a row: state, title linking to the Task page on one line, what it is doing now, Builder and model, PR, time in state.
     const row = speedGroup.locator('[data-row="GY-101"]');
-    await expect(row.locator('[data-col="state"]')).toHaveText('In review');
+    await expect(row.locator('[data-col="state"]')).toHaveText('Waiting for review');
     const title = row.locator('[data-col="task"] a');
     await expect(title).toHaveText('Reuse a passed verification of the same head');
     await expect(title).toHaveAttribute('href', '#GY-101');
@@ -140,7 +140,7 @@ for (const width of [1280, 390]) {
     await expect(row.locator('[data-col="builder"]')).toHaveText('Juniper · Claude');
     await expect(row.locator('[data-col="pr"] a')).toHaveAttribute('href', 'https://github.com/fixture/repository/pull/401');
     await expect(row.locator('[data-col="time"]')).toHaveText('12m');
-    await expect(speedGroup.locator('[data-row="GY-102"] [data-col="state"]')).toHaveText('Stuck');
+    await expect(speedGroup.locator('[data-row="GY-102"] [data-col="state"]')).toHaveText('Blocked');
     await expect(speedGroup.locator('[data-row="GY-102"] [data-col="now"]')).toHaveText('Blocked 41m: a fault blocks it; the master agent clears it.');
     await expect(speedGroup.locator('[data-row="GY-103"] [data-col="state"]')).toHaveText('Shipped');
     // At 390 px a row is a compact three-line grid, not a stack of six cells; the search box shows its whole placeholder.
@@ -158,8 +158,8 @@ for (const width of [1280, 390]) {
 
     // Each filter narrows the list to exactly its count, and is a query parameter.
     const shown = async () => (await rowKeys(page)).sort();
-    await filters.getByRole('button', { name: 'Stuck 1', exact: true }).click();
-    await expect(page).toHaveURL(/[?&]filter=stuck/);
+    await filters.getByRole('button', { name: 'Blocked 1', exact: true }).click();
+    await expect(page).toHaveURL(/[?&]filter=blocked/);
     expect(await shown()).toEqual(['GY-102']);
     await filters.getByRole('button', { name: 'Up next 1', exact: true }).click();
     await expect(page).toHaveURL(/[?&]filter=up-next/);

@@ -13,27 +13,28 @@ import StatusAge from '../components/status-age';
 import Term from '../components/term';
 import { stepHeld } from '../../src/model/pr-steps';
 import { Agent, BuildLine, failedTrial } from '../fun';
+import { workState } from '../work-state';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
 import { plainDuration } from '../../src/pipeline-speed';
 import { flowStations, percent, reworkCauses } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
 
-/** GY-3600: the Work list's filters, each a query parameter (`?filter=stuck`). */
-export const workFilters = ['in-flight', 'stuck', 'up-next', 'shipped-today'] as const;
+/** GY-3600 / GY-4652: the Work list's filters, each a query parameter (`?filter=blocked`). */
+export const workFilters = ['in-flight', 'blocked', 'up-next', 'shipped-today'] as const;
 export type WorkFilter = typeof workFilters[number];
-const filterLabel: Record<WorkFilter, string> = { 'in-flight': 'In flight', stuck: 'Stuck', 'up-next': 'Up next', 'shipped-today': 'Shipped today' };
-const inFilter: Record<WorkFilter, (group: Group, today: boolean) => boolean> = {
-  'in-flight': group => group === 'needs-you' || group === 'blocked' || group === 'moving',
-  stuck: group => group === 'blocked',
-  'up-next': group => group === 'up-next',
-  'shipped-today': (group, today) => group === 'shipped' && today,
+const filterLabel: Record<WorkFilter, string> = { 'in-flight': 'In flight', blocked: 'Blocked', 'up-next': 'Up next', 'shipped-today': 'Shipped today' };
+const inFilter: Record<WorkFilter, (row: Row) => boolean> = {
+  'in-flight': row => row.group === 'needs-you' || row.group === 'blocked' || row.group === 'moving' || row.blocked,
+  blocked: row => row.blocked,
+  'up-next': row => row.group === 'up-next' && !row.blocked,
+  'shipped-today': row => row.group === 'shipped' && row.today,
 };
-/** Stuck first within a goal, then by how close to live. */
+/** Blocked first within a goal, then by how close to live. */
 const order: Record<Group, number> = { blocked: 0, 'needs-you': 1, moving: 2, 'up-next': 3, backlog: 4, shipped: 5 };
-const stageWord: Partial<Record<Work['stage'], string>> = { ready: 'Starting', build: 'Building', review: 'In review', test: 'Testing', acceptance: 'Proving', merge: 'Merging' };
+const rowOrder = (row: Row) => row.blocked ? 0 : order[row.group === 'blocked' ? 'moving' : row.group];
 
-interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean }
+interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean; state: string; blocked: boolean }
 
 const minutes = (from: number, now: number) => formatDuration((now - from) / 60000);
 const plainWords = (text: string) => { const words = text.includes(' · ') ? text.slice(text.indexOf(' · ') + 3) : text; return words.charAt(0).toUpperCase() + words.slice(1); };
@@ -114,16 +115,23 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   const stalls = new Map(stalledCards(work.filter(item => item.stage !== 'done' && !isClosed(item)), now).map(card => [card.item.id, card.missing]));
   const today = new Date(now).setHours(0, 0, 0, 0);
   const delivered = work.filter(item => item.stage === 'done' && !isClosed(item) && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt));
+  // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
+  const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
+  const makeRow = (item: Work, group: Group, today: boolean, entry?: BoardItem): Row => {
+    const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
+    const { blocked, label } = workState(item, group, now, { live, queued: Boolean(entry?.queue) });
+    return { item, group, entry, today, state: label, blocked };
+  };
   const rows: Row[] = [
-    ...(board ? Object.values(board.groups).flat() : []).flatMap(entry => byId.has(entry.id) ? [{ item: byId.get(entry.id)!, group: entry.group as Group, entry, today: false }] : []),
-    ...delivered.sort((a, b) => mergedAt(b) - mergedAt(a)).map(item => ({ item, group: 'shipped' as Group, today: mergedAt(item) >= today })),
+    ...(board ? Object.values(board.groups).flat() : []).flatMap(entry => byId.has(entry.id) ? [makeRow(byId.get(entry.id)!, entry.group as Group, false, entry)] : []),
+    ...delivered.sort((a, b) => mergedAt(b) - mergedAt(a)).map(item => makeRow(item, 'shipped', mergedAt(item) >= today)),
   ];
-  const counts = Object.fromEntries(workFilters.map(name => [name, rows.filter(row => inFilter[name](row.group, row.today)).length])) as Record<WorkFilter, number>;
+  const counts = Object.fromEntries(workFilters.map(name => [name, rows.filter(row => inFilter[name](row)).length])) as Record<WorkFilter, number>;
   const needle = query.trim().toLowerCase().replace(/^#/, '');
   const pr = (item: Work) => item.candidate?.pr ?? item.submission?.pr;
   const shown = needle
     ? rows.filter(({ item }) => `${item.key} ${item.title}`.toLowerCase().includes(needle) || String(pr(item) ?? '') === needle)
-    : rows.filter(row => filter ? inFilter[filter](row.group, row.today) : row.group !== 'shipped' || row.today);
+    : rows.filter(row => filter ? inFilter[filter](row) : row.group !== 'shipped' || row.today);
 
   // The header line: merges an hour over the last 6 hours and the median review-to-live time of the last day's releases; the filter chips carry the counts, shown once (GY-3987).
   const merges = delivered.filter(item => now - mergedAt(item) <= 6 * 3_600_000).length / 6;
@@ -136,20 +144,19 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   const needs = board?.groups['needs-you'] ?? [];
   // GY-3593: the caretaker's newest lines that need the owner, in one notice under the Needs you strip.
   const caretaker: string[] = status?.caretaker?.needsOwner ?? [];
-  const ordered = [...shown].sort((a, b) => order[a.group] - order[b.group]);
+  const ordered = [...shown].sort((a, b) => rowOrder(a) - rowOrder(b));
   const goalsOf = (list: Row[]) => [...new Set(list.flatMap(({ item }) => item.goal ? [item.goal] : []))].sort((a, b) => a.localeCompare(b));
   const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
-  // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
-  const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
   /** What a row's task is doing now, in plain words; a held task says what holds it. */
-  const doingNow = ({ item, group, entry }: Row): string => {
+  const doingNow = ({ item, group, entry, state, blocked }: Row): string => {
     if (group === 'shipped') return plainStage(item, now, release, serve);
     // GY-2963: a merge whose trial is advancing names its step and how long it has run.
     const merging = group === 'moving' ? currentMergeStep(item, now) : null;
     if (merging?.fresh) return `Merging: ${merging.step}, ${minutes(merging.atMs, now)}`;
     const age = minutes(Date.parse(entry?.since ?? item.stageEnteredAt), now);
     // GY-3558: a blocked row is its state, its age and one next step.
-    if (group === 'blocked') {
+    const waiting = state === 'Waiting for review' || state === 'Queued for testing';
+    if (blocked || (group === 'blocked' && !waiting)) {
       const why = (item.blocker ? blockerSummary(item.blocker, now, item).sentence : null) ?? (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainWords(entry?.does ?? '');
       return `Blocked ${age}: ${/^[A-Z](?![A-Z0-9])/.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why}`;
     }
@@ -159,12 +166,11 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   const table = (list: Row[]) => <table className="sessions-table work-table">
     <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th><th scope="col"><Term term="pull request" focusable={false}>PR</Term></th><th scope="col">Time</th></tr></thead>
     <tbody>{list.map(row => {
-      const { item, group, entry } = row;
-      const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
-      const state = group === 'blocked' ? 'Stuck' : group === 'needs-you' ? 'Needs you' : group === 'moving' ? stageWord[item.stage] ?? 'Moving' : group === 'up-next' ? 'Up next' : group === 'backlog' ? 'Backlog' : live ? 'Shipped' : 'Merged';
+      const { item, group, entry, state, blocked } = row;
+      const waiting = state === 'Waiting for review' || state === 'Queued for testing';
       const doing = doingNow(row);
       const since = group === 'shipped' ? mergedAt(item) : Date.parse(entry?.since ?? item.stageEnteredAt);
-      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={group === 'blocked'} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
+      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked || (group === 'blocked' && !waiting)} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
         <td data-col="task"><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
         <td data-col="now">{doing}</td>

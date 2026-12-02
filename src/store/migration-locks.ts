@@ -39,7 +39,7 @@ const migrationPrelude = migration.slice(0, migration.indexOf(tables[0].ddl));
 /** The schema a release's code carries: its generation, its release, and the DDL its migration runs. */
 export interface SchemaCode { generation: number; release: string; prelude: string; tables: readonly { name: string; ddl: string }[] }
 /** The schema this process's code carries. */
-export const currentSchemaCode = (): SchemaCode => ({ generation: schemaVersion, release: releaseInfo().version, prelude: migrationPrelude, tables });
+export const currentSchemaCode = (): SchemaCode => ({ generation: schemaVersion, get release() { return releaseInfo().version; }, prelude: migrationPrelude, tables });
 
 const sha256 = (text: string) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
 /** The migration digests `code` records: the whole migration, its prelude, and each table's own DDL. */

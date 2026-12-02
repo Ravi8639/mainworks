@@ -13,6 +13,7 @@ import type { CliContext } from '../src/cli/context.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
+import { workFixture } from './helpers/work-fixture.js';
 // The fixtures here file items, and every item owes an e2e proof; they declare the serve one needs.
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
@@ -125,9 +126,9 @@ test('unit:requirements-while-leased — sync acknowledges a queued revision wit
     const { root: clone } = await gitRepo({ root: join(root, 'clone'), files: { 'README.md': '# Fixture\n' }, origin: true });
     git(clone, 'checkout', '-q', '-b', 'graphyard/gy-9-1');
     await commit(clone, 'src/x.ts', 'export const x = 1;\n', 'work');
-    const work = { id: 'id-9', key: 'GY-9', policyRevision: 4, criteria: revised,
+    const work = workFixture({ id: 'id-9', key: 'GY-9', policyRevision: 4, criteria: revised,
       unsyncedRevision: { policyRevision: 4, at: new Date().toISOString(), by: operator.id, changed: ['AC-2 added: A criterion the revision adds'] },
-      workspaces: [{ epoch: 1, branch: 'graphyard/gy-9-1', host: 'h', path: clone, owner: worker.id }], lease: null };
+      workspaces: [{ epoch: 1, branch: 'graphyard/gy-9-1', host: 'h', path: clone, owner: worker.id }] });
     const printed: any[] = [];
     process.chdir(clone);
     await syncWork({ api: async (path: string, body?: unknown) => {

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { withDatabase } from './helpers/postgres.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { compactLedger, ledgerCompactedKind } from '../src/store/compaction.js';
 
 /**
@@ -17,8 +18,7 @@ test('integration:observation-events-expire — compaction removes only old agen
   const now = new Date().toISOString();
   const item = async (key: string) => {
     const id = randomUUID();
-    const doc = { id, key, title: key, type: 'feature', priority: 2, stage: 'build', ready: true, revision: 1, createdAt: now, updatedAt: now, epoch: 1, lease: null,
-      submission: null, workspaces: [], dependencies: [], evidence: [], criteria: [], actionQueue: { actions: [] }, gates: [] };
+    const doc = workFixture({ id, key, stage: 'build', epoch: 1, createdAt: now, updatedAt: now, criteria: [], actionQueue: { actions: [] }, gates: [] } as never);
     await store.pool.query('INSERT INTO work_items(id, document) VALUES($1,$2)', [id, JSON.stringify(doc)]);
     const base = (await store.pool.query(`INSERT INTO events(work_id, actor, kind, payload, created_at) VALUES($1,'fixture','create',$2, now() - interval '40 days') RETURNING seq`,
       [id, JSON.stringify({ work: doc })])).rows[0].seq as string;

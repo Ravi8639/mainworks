@@ -6,6 +6,7 @@ import { exactApproval } from '../src/model/review.js';
 import { staleReviewReason } from '../src/reviewer.js';
 import { mergeCandidateHold } from '../src/merge-writer/executor.js';
 import type { Work } from '../src/model.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3120 AC-4: a review request or approval binds the head and its own diff (the head against its
 // merge base), so main moving alone cancels or invalidates neither; a new head or a policy revision
@@ -16,14 +17,13 @@ const head = sha('head'), mergeBase = sha('merge-base'), tip = sha('tip');
 
 const reviewed = (): Work => {
   const candidate = { sha: head, baseSha: tip, pr: 7, branch: 'graphyard/gy-7-1', author: 'worker' };
-  return {
-    id: 'w7', key: 'GY-7', type: 'feature', stage: 'build', epoch: 1, lease: null, policyRevision: 3, reworkRequested: false, submission: { epoch: 1, pr: 7 }, candidate,
-    dependencies: [], workspaces: [], violations: [], ready: true, policy: { checks: ['test'], review: true }, criteria: [], evidence: [],
+  return workFixture({
+    id: 'w7', key: 'GY-7', stage: 'build', epoch: 1, policyRevision: 3, submission: { epoch: 1, pr: 7 }, candidate, criteria: [],
     observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       baseTip: tip, mergeBase, baseTipContained: true, at: '2030-01-01T00:00:00.000Z',
       reviews: [{ reviewer: 'reviewer-a', sha: head, state: 'APPROVED', id: 1, submittedAt: '2030-01-01T00:05:00.000Z', body: 'ok', source: 'control-plane', baseSha: mergeBase }] },
     gates: ['ready', 'build', 'review'].map(name => ({ name, passed: true, reasons: [] })),
-  } as unknown as Work;
+  } as never);
 };
 /** Main moves: the observation reads a newer base tip the head does not contain; the head and its merge base stand. */
 const mainMoved = (work: Work, to: string): Work => ({ ...work, observation: { ...work.observation!, baseTip: to, baseTipContained: false } });

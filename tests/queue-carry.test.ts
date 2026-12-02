@@ -4,6 +4,7 @@ import type { BaseRefresh } from '../src/model/base-refresh.js';
 import { carriedApproval, currentCarry, evidenceBindsCandidate, refreshedCarriedApproval, type Evidence, type Observation, type QueueCarry, type TipMerge, type Work } from '../src/model.js';
 import { assertReviewCandidate } from '../src/reviewer.js';
 import { diagnose } from '../src/coordination.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // Each test is named for the proof it produces, so acceptance evidence maps to one executed
 // case per required proof.
@@ -35,8 +36,8 @@ test('unit:queue-authored-tip-carry — a carried binding applies only to the ex
 test('unit:queue-real-base-tip — the review launcher refuses a candidate behind the real base tip that does not merge cleanly, and diagnose reports it', () => {
   const candidate = { sha: H, baseSha: B, pr: 7, branch: 'graphyard/gy-7-1', author: 'worker' };
   // GY-191: behind and mergeable is reviewed as it stands; only a head GitHub reports conflicting is refused.
-  const mergeable = { key: 'GY-7', policy: { checks: [], review: true }, submission: { epoch: 1, pr: 7 }, candidate, reworkRequested: false,
-    observation: { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: [], scopeFiles: [], at, prState: 'open', draft: false, baseTip: sha40('b2'), baseTree: sha40('7b'), baseTipContained: false } } as unknown as Work;
+  const mergeable = workFixture({ key: 'GY-7', policy: { checks: [], review: true }, submission: { epoch: 1, pr: 7 }, candidate,
+    observation: { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: [], scopeFiles: [], at, prState: 'open', draft: false, baseTip: sha40('b2'), baseTree: sha40('7b'), baseTipContained: false } } as never);
   assert.equal(assertReviewCandidate(mergeable, at).sha, H, 'a mergeable head behind the base is reviewed');
   const observation = { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: false, conflicting: true, protected: true, files: [], scopeFiles: [], at, prState: 'open', draft: false, baseTip: sha40('b2'), baseTree: sha40('7b'), baseTipContained: false } as Observation;
   const work = { key: 'GY-7', policy: { checks: [], review: true }, submission: { epoch: 1, pr: 7 }, candidate, observation, reworkRequested: false, ready: true, dependencies: [], workspaces: [], criteria: [], evidence: [], gates: [], violations: [], scenarioRequirements: [] } as unknown as Work;
@@ -58,8 +59,8 @@ function staleCarry(reviews: Observation['reviews'] = []) {
   const carry = decided();
   carry.approval = { carried: true, provider: 'github', reviewer: 'graphyard-reviewer[bot]', sha: OLD, reviewId: 800, originalSha: OLD, reason: 'carried from the earlier pull request' };
   const candidate = { sha: TIP, baseSha: P, pr: 371, branch: 'graphyard/gy-470-2', author: 'worker' };
-  return { key: 'GY-470', candidate, policyRevision: 1, policy: { checks: ['test'], review: true }, baseRefresh: refreshed(carry),
-    observation: { candidate, reviews, checks: [], merged: false, mergeSha: null, protected: true, mergeable: true, files: [], scopeFiles: [], at, prState: 'open', draft: false } } as unknown as Work;
+  return workFixture({ key: 'GY-470', candidate, baseRefresh: refreshed(carry),
+    observation: { candidate, reviews, checks: [], merged: false, mergeSha: null, protected: true, mergeable: true, files: [], scopeFiles: [], at, prState: 'open', draft: false } } as never);
 }
 
 test('unit:carried-approval-rebinds — a carried binding from an earlier pull request is refreshed by the bound reviewer\'s newer approval of the head the tip was built from', () => {

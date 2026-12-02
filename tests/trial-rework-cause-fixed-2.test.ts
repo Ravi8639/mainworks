@@ -7,8 +7,8 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { mergeOne } from '../src/merge-writer/executor.js';
 import { runTrial } from '../src/merge-writer/trial.js';
-import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { cycleConfig, gitIdentity, localNpmTestRunner, mergePortsFixture, trialPolicy } from './helpers/merge-writer-cycle.js';
 
@@ -45,8 +45,8 @@ test(`${proof} — a bug fix that adds its failing-on-base case to an existing p
 
   const reads = mergeWriterReads(config, root, run, { base: await temporaryDirectory('trial-rework-cause-2-trials', tmpdir()), record: async () => {}, environment: { PATH: process.env.PATH! } });
   const ports = mergePortsFixture({ now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => base, merge: reads.merge, trial: reads.trial });
-  const work = { id: 'w-3982', key: 'GY-3982', type: 'bug', title: 'fix', candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-3982-1', author: 'worker' },
-    submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the bug is fixed', proofs: [proof] }] } as unknown as Work;
+  const work = workFixture({ id: 'w-3982', key: 'GY-3982', type: 'bug', candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-3982-1', author: 'worker' },
+    submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the bug is fixed', proofs: [proof] }] });
   const outcome = await mergeOne(ports, work);
   assert.equal(outcome.outcome, 'merged', JSON.stringify(outcome));
 });

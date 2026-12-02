@@ -19,6 +19,7 @@ import { keepTrialScreenshots, readTrialScreenshot, trialScreenshotRetentionDays
 import type { StepRecord } from '../src/e2e/steps.js';
 import { listen } from './helpers/http-server.js';
 import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3267: an item that changes the dashboard shows before and after screenshots of the changed
 // page. The trial's e2e group keeps the last screenshot of each browser case it ran (after, on the
@@ -134,8 +135,8 @@ test('integration:merge-one-posts-trial-screenshots — the trial record carries
       e2e: [{ proof: 'e2e:plays', case: 'plays', executed: 1, failed: 0, screenshot: 'after-png' }], screenshots: [{ case: 'plays', after: 'after-png' }] } as MergeTrialRun),
     holds: async () => true, record: async (_item, event) => { recorded.push(event); },
   });
-  const work = { id: 'w1', key: 'GY-1', stage: 'build', type: 'chore', epoch: 1, lease: null, reworkRequested: false, workspaces: [], ready: true,
-    submission: { epoch: 1, pr: 1 }, candidate: { sha: sha('head'), baseSha: tip, pr: 1, branch: 'graphyard/gy-1-1', author: 'worker' }, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:plays'] }] } as unknown as Work;
+  const work = workFixture({ id: 'w1', stage: 'build', type: 'chore', epoch: 1, submission: { epoch: 1, pr: 1 },
+    candidate: { sha: sha('head'), baseSha: tip, pr: 1, branch: 'graphyard/gy-1-1', author: 'worker' }, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:plays'] }] });
   assert.equal((await mergeOne(ports, work)).outcome, 'merged');
   const trial = recorded.find(event => event.kind === 'trial');
   assert.ok(trial && trial.kind === 'trial' && trial.outcome === 'verdict');

@@ -1,8 +1,9 @@
-import { test } from 'node:test';
+import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { bootstrapGate, catalogBudgetMs, catalogFits, diagnosticsIntervalMs, gateCauses, gateHoldAttention, gateRunsMaxAgeMs, measuredCatalogMs, gateLimitMs, gateRecordPath, gateSummary, readGateRecord, revertRate, runDiagnostics, runGate, timeoutHold, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
 import { appendReleaseNote, latestReleaseNote, readReleaseNotes, releaseNote, releaseNotesPath } from '../src/release-notes.js';
 import { RefusedResponse } from '../src/model/refusal.js';
@@ -19,8 +20,14 @@ import { deployPorts } from './helpers/deploy-ports.js';
 import { gatePortsFixture } from './helpers/gate-world.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { git, gitRepo } from './helpers/git-repo.js';
+import { git } from './helpers/git-repo.js';
+const execFileAsync = promisify(execFile);
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } as NodeJS.ProcessEnv;
+const gitAsync = (cwd: string, args: string[], extra?: NodeJS.ProcessEnv) =>
+  execFileAsync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: extra ? { ...env, ...extra } : env })
+    .then(result => result.stdout, error => { if (typeof error?.code === 'number') error.status = error.code; throw error; });
+const gitTrim = async (cwd: string, ...args: string[]) => (await gitAsync(cwd, args)).trim();
+const cpDir = async (from: string, to: string) => { await mkdir(to, { recursive: true }); await execFileAsync('cp', ['-a', `${from}/.`, to]); };
 
 // GY-3119: the batch gate on main. Merged work is verified together, one batch at a time, in the
 // private trial container; only verified commits serve; a confirmed failure reverts the culprit.
@@ -32,29 +39,101 @@ function item(key: string, proofs: string[]): Work {
     criteria: [{ id: 'AC-1', text: `${key} works`, proofs }], mergeLedger: null } as unknown as Work;
 }
 
-/** An origin whose main holds a verified base and three merges (GY-1, GY-2, GY-3), and the coordinator checkout. */
-async function fixture(label: string, broken: string | null = null, deleteEarlierCase = false) {
-  const base = await temporaryDirectory(label);
-  const coordinator = join(base, 'coordinator');
-  const { root: pusher, origin, head: verified } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'graphyard.json': JSON.stringify({ featureMap: [], gate: { core: ['create-work-item', 'smoke'] } }), 'e2e/cases/create-work-item.json': '{}', 'e2e/cases/smoke.json': '{}', 'e2e/cases/other.json': '{}', 'e2e/cases/case-1.json': '{}', 'e2e/cases/case-2.json': '{}', 'e2e/cases/case-3.json': '{}' } });
-  const write = async (files: Record<string, string>) => {
-    for (const [name, text] of Object.entries(files)) { await mkdir(join(pusher, name, '..'), { recursive: true }); await writeFile(join(pusher, name), text); }
-    git(pusher, 'add', '.');
+type FixtureVariant = 'clean' | 'broken-GY-2' | 'delete-case-1';
+interface FixtureTemplate { base: string; pusher: string; origin: string; verified: string; merges: string[]; tip: string }
+const fixtureTemplates: Partial<Record<FixtureVariant, FixtureTemplate>> = {};
+
+async function rewriteRemoteOrigin(repo: string, from: string, to: string) {
+  const config = join(repo, '.git', 'config');
+  await writeFile(config, (await readFile(config, 'utf8')).replaceAll(from, to));
+}
+
+async function buildFixtureTemplates() {
+  const seedBase = await temporaryDirectory('batch-gate-seed');
+  const seedOrigin = join(seedBase, 'origin.git');
+  const seedPusher = join(seedBase, 'pusher');
+  const baseFiles: Record<string, string> = {
+    'graphyard.json': JSON.stringify({ featureMap: [], gate: { core: ['create-work-item', 'smoke'] } }),
+    'e2e/cases/create-work-item.json': '{}', 'e2e/cases/smoke.json': '{}', 'e2e/cases/other.json': '{}',
+    'e2e/cases/case-1.json': '{}', 'e2e/cases/case-2.json': '{}', 'e2e/cases/case-3.json': '{}',
   };
-  const merges: string[] = [];
-  for (const n of [1, 2, 3]) {
-    git(pusher, 'checkout', '-q', '-b', `item-${n}`);
-    await write({ [`src/f${n}.ts`]: `GY-${n}` === broken ? 'broken\n' : 'ok\n' });
-    if (deleteEarlierCase && n === 3) git(pusher, 'rm', 'e2e/cases/case-1.json');
-    git(pusher, 'commit', '-q', '-m', `change ${n}`);
-    git(pusher, 'checkout', '-q', 'main');
-    git(pusher, 'merge', '-q', '--no-ff', '-m', `Merge GY-${n}: change ${n}`, `item-${n}`);
-    merges.push(git(pusher, 'rev-parse', 'HEAD'));
+  await mkdir(seedPusher, { recursive: true });
+  await Promise.all([
+    gitTrim(seedPusher, 'init', '-q', '-b', 'main'),
+    gitTrim(seedBase, 'init', '-q', '--bare', '-b', 'main', seedOrigin),
+    ...Object.entries(baseFiles).map(async ([name, text]) => {
+      await mkdir(dirname(join(seedPusher, name)), { recursive: true });
+      await writeFile(join(seedPusher, name), text);
+    }),
+  ]);
+  await Promise.all([
+    appendFile(join(seedPusher, '.git', 'config'), `[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[remote "origin"]\n\turl = ${seedOrigin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`),
+    rm(join(seedPusher, '.git', 'hooks'), { recursive: true, force: true }),
+    rm(join(seedOrigin, 'hooks'), { recursive: true, force: true }),
+  ]);
+  await gitTrim(seedPusher, 'add', '-A');
+  await gitTrim(seedPusher, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const verified = await gitTrim(seedPusher, 'rev-parse', 'HEAD');
+  // First merge (GY-1) is identical across every variant.
+  await gitTrim(seedPusher, 'checkout', '-q', '-b', 'item-1');
+  await mkdir(join(seedPusher, 'src'), { recursive: true });
+  await writeFile(join(seedPusher, 'src/f1.ts'), 'ok\n');
+  await gitTrim(seedPusher, 'add', '.');
+  await gitTrim(seedPusher, 'commit', '-q', '-m', 'change 1');
+  await gitTrim(seedPusher, 'checkout', '-q', 'main');
+  await gitTrim(seedPusher, 'merge', '-q', '--no-ff', '-m', 'Merge GY-1: change 1', 'item-1');
+  const merge1 = await gitTrim(seedPusher, 'rev-parse', 'HEAD');
+
+  const variants: [FixtureVariant, string | null, boolean][] = [
+    ['clean', null, false],
+    ['broken-GY-2', 'GY-2', false],
+    ['delete-case-1', null, true],
+  ];
+  await Promise.all(variants.map(async ([variant, broken, deleteEarlierCase]) => {
+    const dir = await temporaryDirectory(`batch-gate-tpl-${variant}`);
+    const base = join(dir, 'base');
+    const pusher = join(dir, 'pusher');
+    const origin = join(base, 'origin.git');
+    const coordinator = join(base, 'coordinator');
+    await Promise.all([
+      cpDir(seedOrigin, origin),
+      cpDir(seedPusher, pusher),
+    ]);
+    await rewriteRemoteOrigin(pusher, seedOrigin, origin);
+    const merges = [merge1];
+    for (const n of [2, 3]) {
+      await gitTrim(pusher, 'checkout', '-q', '-b', `item-${n}`);
+      await writeFile(join(pusher, `src/f${n}.ts`), `GY-${n}` === broken ? 'broken\n' : 'ok\n');
+      await gitTrim(pusher, 'add', '.');
+      if (deleteEarlierCase && n === 3) await gitTrim(pusher, 'rm', '-q', 'e2e/cases/case-1.json');
+      await gitTrim(pusher, 'commit', '-q', '-m', `change ${n}`);
+      await gitTrim(pusher, 'checkout', '-q', 'main');
+      await gitTrim(pusher, 'merge', '-q', '--no-ff', '-m', `Merge GY-${n}: change ${n}`, `item-${n}`);
+      merges.push(await gitTrim(pusher, 'rev-parse', 'HEAD'));
+    }
+    await gitTrim(pusher, 'push', '-q', 'origin', 'HEAD:main');
+    await gitTrim(base, 'clone', '-q', origin, coordinator);
+    await rm(join(coordinator, '.git', 'hooks'), { recursive: true, force: true });
+    fixtureTemplates[variant] = { base, pusher, origin, verified, merges, tip: merges[2]! };
+  }));
+}
+
+/** An origin whose main holds a verified base and three merges (GY-1, GY-2, GY-3), and the coordinator checkout. */
+async function fixture(label: string, broken: string | null = null, deleteEarlierCase = false, withPusher = false) {
+  const variant: FixtureVariant = deleteEarlierCase ? 'delete-case-1' : broken === 'GY-2' ? 'broken-GY-2' : 'clean';
+  const template = fixtureTemplates[variant]!;
+  const base = await temporaryDirectory(label);
+  await cpDir(template.base, base);
+  const origin = join(base, 'origin.git');
+  const coordinator = join(base, 'coordinator');
+  await rewriteRemoteOrigin(coordinator, template.origin, origin);
+  if (withPusher) {
+    const pusher = join(base, 'pusher');
+    await cpDir(template.pusher, pusher);
+    await rewriteRemoteOrigin(pusher, template.origin, origin);
   }
-  git(pusher, 'push', '-q', 'origin', 'HEAD:main');
-  git(base, 'clone', '-q', origin, coordinator);
   const work = [item('GY-1', ['e2e:case-1']), item('GY-2', ['e2e:case-2', 'unit:x']), item('GY-3', ['e2e:case-3'])];
-  return { base, coordinator, verified, merges, tip: merges[2]!, work };
+  return { base, coordinator, verified: template.verified, merges: [...template.merges], tip: template.tip, work };
 }
 
 /**
@@ -63,21 +142,24 @@ async function fixture(label: string, broken: string | null = null, deleteEarlie
  */
 function reads(coordinator: string, options: { gate?: { root: string; repository: string }; hold?: Promise<void>; failing?: (commit: string) => string[] } = {}) {
   const trials: { commit: string; files: readonly string[]; proofs: string[] }[] = [], filed: { title: string; key: string }[] = [];
-  const run = (...args: string[]) => git(coordinator, ...args);
-  const brokenCases = (commit: string) => run('ls-tree', '-r', '--name-only', commit, 'src').split('\n').filter(Boolean)
-    .filter(file => run('show', `${commit}:${file}`) === 'broken').map(file => `e2e:case-${/f(\d+)/.exec(file)![1]}`);
+  const run = (...args: string[]) => gitTrim(coordinator, ...args);
+  const brokenCases = async (commit: string) => {
+    const files = (await run('ls-tree', '-r', '--name-only', commit, 'src')).split('\n').filter(Boolean);
+    const contents = await Promise.all(files.map(file => run('show', `${commit}:${file}`)));
+    return files.filter((_, index) => contents[index] === 'broken').map(file => `e2e:case-${/f(\d+)/.exec(file)![1]}`);
+  };
   const value: MergeWriterReads = mergeWriterReadsFixture({
-    fetch: async () => { run('fetch', '-q', 'origin', 'main'); return run('rev-parse', 'origin/main'); },
-    git: async (args, extra) => execFileSync('git', ['-C', coordinator, ...args], { encoding: 'utf8', env: { ...env, ...extra } }),
+    fetch: async () => { await run('fetch', '-q', 'origin', 'main'); return run('rev-parse', 'origin/main'); },
+    git: (args, extra) => gitAsync(coordinator, args, extra),
     trial: async (commit, files, trialItem) => {
       await options.hold;
       const proofs = trialItem.criteria.flatMap(criterion => criterion.proofs);
       trials.push({ commit, files, proofs });
-      const failing = [...brokenCases(commit), ...(options.failing?.(commit) ?? [])];
+      const failing = [...await brokenCases(commit), ...(options.failing?.(commit) ?? [])];
       return { build: 'pass', tests: { passed: 1, failed: failing.filter(id => id.startsWith('test:')).map(id => id.slice(5)), files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
         e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: failing.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun;
     },
-    push: async (sha, baseTip) => { run('push', '-q', `--force-with-lease=main:${baseTip}`, 'origin', `${sha}:main`); return 'pushed'; },
+    push: async (sha, baseTip) => { await run('push', '-q', `--force-with-lease=main:${baseTip}`, 'origin', `${sha}:main`); return 'pushed'; },
     holds: async () => true,
     createWork: async (input, key) => { filed.push({ title: input.title, key }); return { key: `GY-${100 + filed.length}` }; },
     ...(options.gate ? { gate: options.gate } : {}),
@@ -87,6 +169,9 @@ function reads(coordinator: string, options: { gate?: { root: string; repository
 
 const cycleWith = (mergeWriter: MergeWriterReads, work: Work[], state = emptyDaemonState({ url: 'http://127.0.0.1:1', repository } as any), log: (line: string) => void = () => {}) =>
   ({ state, effects: { mergeWriter } as any, snapshot: { work, now: new Date().toISOString() } as any, performed: [], now: Date.now, log });
+
+describe('main-batch-gate', { concurrency: true }, () => {
+before(buildFixtureTemplates);
 
 test('integration:main-batch-gate — at rollout the served commit is the first verified commit; one gate at a time runs build, the bound and core cases and the affected tests on the main tip, records it verified, and the deploy watch serves only the verified commit', async () => {
   const { coordinator, verified, tip, merges, work } = await fixture('batch-gate-pass');
@@ -152,7 +237,7 @@ test('e2e:gate-skips-deleted-bound-cases — a later merge deletes an earlier bi
 });
 
 test('integration:batch-gate-survives-restart — a batch in flight when the loop restarts is adopted and finished by the next loop on the same candidate tip, without a new run of its finished steps or a fetch, and a merge that lands meanwhile is verified by the following batch', async () => {
-  const { base, coordinator, verified, tip, work } = await fixture('batch-gate-restart', 'GY-2');
+  const { base, coordinator, verified, tip, work } = await fixture('batch-gate-restart', 'GY-2', false, true);
   // Rollout: the deploy record's commit is the first verified one, so the first gate cuts verified..tip.
   await mkdir(join(coordinator, '.graphyard'), { recursive: true });
   await writeFile(deployRecordPath(coordinator), JSON.stringify({ tip: verified, failed: null, reason: null, at: new Date().toISOString(), repository }));
@@ -901,4 +986,5 @@ test('integration:real-app-onboarding — a pre-existing feature-map fault holds
       assert.equal((await runGate(ports, record)).outcome, 'idle', 'one standing fault until main changes');
     }
   }
+});
 });

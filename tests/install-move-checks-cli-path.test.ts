@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { launcher, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
+import { moveDeps, launcher, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { atomicPrivateWrite } from '../src/master/config.js';
 import { moveInstall } from '../src/install/move.js';
 
@@ -50,11 +50,7 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
 
   const stoppedMissing = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedMissing.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedMissing.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing external cliPath, got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals[0]!.includes(externalCliPath), `refusal must name ${externalCliPath}: ${plan.refusals[0]}`);
@@ -64,11 +60,7 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: stoppedMissing.stop,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: stoppedMissing.stop })),
         (error: Error) => {
           assert.ok(error.message.includes(externalCliPath), `error must name ${externalCliPath}: ${error.message}`);
           assert.match(error.message, /install|copy|point/i);
@@ -105,11 +97,7 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
   const noGitBin = join(scratch, 'target-no-git');
   await standInTarget(noGitBin, { git: null });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noGitBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.refusals.length, 2, `expected 2 refusals (git and cliPath), got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /\bgit\b/i.test(line)), `expected git refusal in ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => line.includes(externalCliPath)), `expected cliPath refusal in ${JSON.stringify(plan.refusals)}`);
@@ -119,11 +107,7 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
   await mkdir(dirname(externalCliPath), { recursive: true });
   await writeFile(externalCliPath, '#!/usr/bin/env node\n', { mode: 0o755 });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'ready target with external cliPath present has no refusals');
   });
@@ -137,11 +121,7 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
     await writeMaster(insideCliPath);
     const sshLog = join(scratch, `ssh-inside-${label}.log`);
     await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin, FAKE_SSH_LOG: sshLog }, async () => {
-      const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-        configHome,
-        unitDirectory: units,
-        stop: async () => { assert.fail('--plan must not stop anything'); },
-      });
+      const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
       assert.equal(plan.applied, false);
       assert.deepEqual(plan.refusals, [], `cliPath inside ${label} must not be refused even if absent on target`);
     });

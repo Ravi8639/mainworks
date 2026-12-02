@@ -9,7 +9,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
 import { withEnv } from './helpers/env.js';
-import { healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
+import { moveDeps, healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import { installIdFor } from '../src/install/types.js';
@@ -83,14 +83,7 @@ test('integration:install-move-start-and-roll-back — --start starts target ove
       FAKE_WRONG_COMMIT: '0'.repeat(40),
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          stop: source.stop,
-          start: source.start,
-          healthTimeoutMs: 500,
-          healthIntervalMs: 100,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: source.stop, start: source.start, healthTimeoutMs: 500, healthIntervalMs: 100 })),
         (error: Error) => {
           assert.match(error.message, /health/i, `error should name the failed health step: ${error.message}`);
           assert.match(error.message, /Connection refused/i, `error should include the failed step output: ${error.message}`);
@@ -128,14 +121,7 @@ test('integration:install-move-start-and-roll-back — --start starts target ove
       FAKE_WRONG_COMMIT: '0'.repeat(40),
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          stop: source.stop,
-          start: source.start,
-          healthTimeoutMs: 500,
-          healthIntervalMs: 100,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: source.stop, start: source.start, healthTimeoutMs: 500, healthIntervalMs: 100 })),
         (error: Error) => {
           assert.match(error.message, /health/i);
           assert.ok(error.message.includes('0'.repeat(12)) || error.message.includes(movedCommit.slice(0, 12)), `error should mention commit mismatch: ${error.message}`);
@@ -167,12 +153,7 @@ test('integration:install-move-start-and-roll-back — --start starts target ove
       FAKE_HEALTH_MODE: 'never',
       FAKE_EXPECTED_COMMIT: movedCommit,
       FAKE_WRONG_COMMIT: '0'.repeat(40),
-    }, () => moveInstall(root, { to: 'target-host' }, {
-      configHome,
-      unitDirectory: units,
-      stop: source.stop,
-      start: source.start,
-    }));
+    }, () => moveInstall(root, { to: 'target-host' }, moveDeps(configHome, units, { stop: source.stop, start: source.start })));
 
     assert.equal(result.applied, true);
     assert.match(result.next, /^On target-host, run:/);
@@ -226,14 +207,7 @@ test('integration:install-move-start-and-roll-back — --start starts target ove
       FAKE_HEALTH_MODE: 'second-try',
       FAKE_EXPECTED_COMMIT: movedCommit,
       FAKE_WRONG_COMMIT: '0'.repeat(40),
-    }, () => moveInstall(root, { to: 'target-host', start: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: source.stop,
-      start: source.start,
-      healthTimeoutMs: 2_000,
-      healthIntervalMs: 100,
-    }));
+    }, () => moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: source.stop, start: source.start, healthTimeoutMs: 2_000, healthIntervalMs: 100 })));
 
     assert.equal(result.applied, true);
     assert.equal(result.started, true);

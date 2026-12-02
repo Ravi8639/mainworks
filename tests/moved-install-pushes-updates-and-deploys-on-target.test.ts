@@ -1,3 +1,4 @@
+import { moveDeps } from './helpers/install-move.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -102,19 +103,13 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
   await mkdir(join(targetHome, '.config', 'mainworks'), { recursive: true, mode: 0o700 });
 
   // Move the stand-in install into the target (mocking only the source-side docker volume tar archive).
-  const moved = await moveInstall(root, { to: 'target-host', into: target }, {
-    configHome: sourceConfigHome,
-    unitDirectory: units,
-    stop: async () => {},
-    run: async (program, args) => {
+  const moved = await moveInstall(root, { to: 'target-host', into: target }, moveDeps(sourceConfigHome, units, { stop: async () => {}, run: async (program, args) => {
       if (program === 'docker' && args[0] === 'run' && args.includes('/out/graphyard-data.tar')) {
         await writeFile(join(sourceInstallDir, 'graphyard-data.tar'), 'archive');
         return;
       }
       throw new Error(`Unexpected command during stand-in move: ${program} ${args.join(' ')}`);
-    },
-    transport: fakeTransport(),
-  });
+    }, transport: fakeTransport() }));
   assert.equal(moved.applied, true);
 
   // 1. Written where the target's CLI looks (~/.config/mainworks/<id>), with a symlink under the legacy config folder.

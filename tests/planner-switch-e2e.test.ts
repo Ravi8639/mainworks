@@ -11,7 +11,7 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { runPlanner } from '../src/master/planner.js';
 import { loadStoredMasterConfig } from '../src/master/config.js';
-import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
+import { daemonActionFixture, loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { workerProfiles } from './helpers/planner-fixture.js';
 import { adminToken, coordinatorToken, pipelineWorld } from './helpers/pipeline-world.js';
 import { apiOk } from './helpers/api.js';
@@ -84,18 +84,7 @@ test('e2e:planner-switch — running test install with planner=off and an empty 
       history: [],
     };
     // Empty-board alarm held for an hour.
-    state.actions[stallAlarmKey] = {
-      kind: 'attention',
-      work: null,
-      principal: null,
-      state: 'failed',
-      detail: `Stall: 4 free builder slot(s) and no ready, released or releasable work since ${new Date(startTime - 60 * 60_000).toISOString()}.`,
-      attempts: 1,
-      epoch: null,
-      cycle: 1,
-      at: new Date(startTime - 60 * 60_000).toISOString(),
-      since: new Date(startTime - 60 * 60_000).toISOString(),
-    };
+    state.actions[stallAlarmKey] = daemonActionFixture({ detail: `Stall: 4 free builder slot(s) and no ready, released or releasable work since ${new Date(startTime - 60 * 60_000).toISOString()}.`, at: new Date(startTime - 60 * 60_000).toISOString(), since: new Date(startTime - 60 * 60_000).toISOString() });
 
     let plannerInvocations = 0;
     const plannerOutput = JSON.stringify([

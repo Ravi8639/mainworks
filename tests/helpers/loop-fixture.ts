@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { z } from 'zod';
-import { emptyDaemonState, type DaemonState } from '../../src/daemon/state.js';
+import { emptyDaemonState, type DaemonAction, type DaemonState } from '../../src/daemon/state.js';
 import type { DaemonEffects } from '../../src/daemon/effects.js';
 import { masterConfigSchema, type MasterConfig } from '../../src/master/profiles.js';
 import { temporaryDirectory } from './temp-dirs.js';
@@ -40,4 +40,11 @@ export async function loopConfigWithToken(label: string, overrides: LoopConfigOv
   const credentialFile = join(directory, 'coordinator.token');
   await writeFile(credentialFile, token, { mode: 0o600 });
   return { directory, credentialFile, config: loopConfig({ credentialFile, ...overrides }) };
+}
+
+export function daemonActionFixture(overrides: Partial<DaemonAction> = {}): DaemonAction {
+  return {
+    kind: 'attention', work: null, principal: null, state: 'failed', detail: '', attempts: 1, epoch: null, cycle: 1, at: new Date().toISOString(),
+    ...overrides,
+  };
 }

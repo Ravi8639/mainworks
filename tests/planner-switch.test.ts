@@ -11,6 +11,7 @@ import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { makeWork as sharedMakeWork, plannerCycleFixture, plannerMasterConfig } from './helpers/planner-fixture.js';
+import { daemonActionFixture } from './helpers/loop-fixture.js';
 
 const proof = 'integration:planner-switch';
 const start = Date.parse('2026-11-26T06:00:00Z');
@@ -109,18 +110,7 @@ test(`${proof} — planner launches when on, does not launch when off under any 
   // Advance past the 2-hour cooldown and test both low-water and 30m+ empty-board states.
   f.advance(130);
   f.setWork([]);
-  f.state.actions[stallAlarmKey] = {
-    kind: 'attention',
-    work: null,
-    principal: null,
-    state: 'failed',
-    detail: 'Stall: empty board',
-    attempts: 1,
-    epoch: null,
-    cycle: 2,
-    at: new Date(f.now() - 45 * minute).toISOString(),
-    since: new Date(f.now() - 45 * minute).toISOString(),
-  };
+  f.state.actions[stallAlarmKey] = daemonActionFixture({ detail: 'Stall: empty board', cycle: 2, at: new Date(f.now() - 45 * minute).toISOString(), since: new Date(f.now() - 45 * minute).toISOString() });
   await f.cycle(currentConfig);
   assert.equal(launches, 1, 'no planner launch on empty board when planner=off');
 

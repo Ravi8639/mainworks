@@ -11,6 +11,7 @@ import { trialImageKey } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { assertDispatchable } from '../src/master/dispatch.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { daemonActionFixture } from './helpers/loop-fixture.js';
 import type { Work } from '../src/model.js';
 import { installUnitsPath } from '../src/install/units.js';
 import {
@@ -237,11 +238,7 @@ test('e2e:lead-repair-loop-env — AC-1: allowlisted PATH/MISE_DATA_DIR from mis
   // 5. Failing MISE_DATA_DIR repair: removes drop-in, reloads, restarts again, keeps fault, escalates GY-4121 way with before/after output!
   const beforeFault = 'Trial-host fault: mise shims missing because MISE_DATA_DIR unset (before)';
   const afterFault = 'Trial-host fault: docker build still failed after MISE_DATA_DIR (after)';
-  state.actions[trialImageKey] = {
-    kind: 'attention', work: null, principal: null, state: 'failed',
-    detail: beforeFault,
-    attempts: 1, epoch: null, cycle: 1, at: new Date().toISOString(),
-  };
+  state.actions[trialImageKey] = daemonActionFixture({ detail: beforeFault });
   const beforeFp = faultFingerprintFor('trial-image', beforeFault);
   const queuedFail = await api(baseUrl, 'lead/repair', leadOpToken, {
     kind: 'loop-env', envVar: 'MISE_DATA_DIR', tool: 'mise', step: 'trial-image',

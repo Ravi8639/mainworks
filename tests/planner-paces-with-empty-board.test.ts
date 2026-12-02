@@ -59,8 +59,17 @@ test(`${proof} — on an empty board with free slots the planner runs again at 3
   assert.ok(f.prompts[1]!.includes('GY-4101: Closed planner draft'), 'second prompt still includes recently closed planner drafts');
 });
 
-test(`${proof} — with ready work the 2-hour cooldown is unchanged`, async () => {
-  const f = await fixture({ work: [makeWork('GY-501')], workers: 1 });
+test(`${proof} — with ready plus releasable work at low-water the 2-hour cooldown is unchanged`, async () => {
+  const releasable = (key: string) =>
+    makeWork(key, {
+      stage: 'backlog',
+      ready: false,
+      criteria: [{ id: 'AC-1', text: 'Ready to release', proofs: ['unit:x'] }],
+    });
+  const f = await fixture({
+    work: [makeWork('GY-501'), releasable('GY-502'), releasable('GY-503'), releasable('GY-504')],
+    workers: 1,
+  });
 
   await f.cycle();
   assert.equal(f.prompts.length, 1, 'planner runs initially under low-water with one ready item');
@@ -71,20 +80,24 @@ test(`${proof} — with ready work the 2-hour cooldown is unchanged`, async () =
   await f.cycle();
   f.advance(89);
   await f.cycle();
-  assert.equal(f.prompts.length, 1, 'no second run before 2 hours while ready work exists');
+  assert.equal(f.prompts.length, 1, 'no second run before 2 hours when ready plus releasable supply reaches low-water');
 
   f.advance(1);
   await f.cycle();
   assert.equal(f.prompts.length, 2, 'runs again once the 2-hour cooldown expires');
 });
 
-test(`${proof} — with releasable backlog work or no free builder slots the 2-hour cooldown is unchanged`, async () => {
-  const releasable = makeWork('GY-502', {
-    stage: 'backlog',
-    ready: false,
-    criteria: [{ id: 'AC-1', text: 'Ready to release', proofs: ['unit:x'] }],
+test(`${proof} — with releasable backlog work at low-water or no free builder slots the 2-hour cooldown is unchanged`, async () => {
+  const releasable = (key: string) =>
+    makeWork(key, {
+      stage: 'backlog',
+      ready: false,
+      criteria: [{ id: 'AC-1', text: 'Ready to release', proofs: ['unit:x'] }],
+    });
+  const withReleasable = await fixture({
+    work: [releasable('GY-502'), releasable('GY-503'), releasable('GY-504'), releasable('GY-505')],
+    workers: 1,
   });
-  const withReleasable = await fixture({ work: [releasable], workers: 1 });
 
   await withReleasable.cycle();
   assert.equal(withReleasable.prompts.length, 1, 'planner runs initially when readyCount is 0 and slots are free');
@@ -94,7 +107,7 @@ test(`${proof} — with releasable backlog work or no free builder slots the 2-h
   await withReleasable.cycle();
   withReleasable.advance(89);
   await withReleasable.cycle();
-  assert.equal(withReleasable.prompts.length, 1, 'no second run before 2 hours while releasable work exists');
+  assert.equal(withReleasable.prompts.length, 1, 'no second run before 2 hours while releasable work reaches low-water');
 
   withReleasable.advance(1);
   await withReleasable.cycle();

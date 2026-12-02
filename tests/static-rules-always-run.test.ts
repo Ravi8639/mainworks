@@ -8,6 +8,7 @@ import { allowlist, audit } from './architecture.test.js';
 import { cycleUntil, pipelineWorld, worldLoop } from './helpers/pipeline-world.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3826: fast static rule tests always run in item merge trials and the release check,
 // whatever narrow selection the change otherwise picks.
@@ -103,25 +104,9 @@ console.log('1..' + n);
     'src/unrelated.ts': 'export function unrelated(n: number) { return n + 1; }\n',
     'tests/unrelated.test.ts': "import { unrelated } from '../src/unrelated.js';\nvoid unrelated(1);\n",
     'tests/proof.test.ts': '// unit:declared\n',
-    'graphyard.json': JSON.stringify({
-      e2e: { pendingOutcomes: 'non-blocking' },
-      featureMap: [{ name: 'Home', url: '/', traps: [] }],
-      gate: { core: ['smoke'] },
-      delivery: {
-        mode: 'local',
-        cases: { fixture: 'site', smoke: 'site' },
-        applications: [{ id: 'site', kind: 'static', directory: 'site', build: null }],
-        mergeGate: {
-          perCandidate: [],
-          preMerge: [{
-            check: 'test',
-            command: 'node runner.cjs',
-            source: 'script',
-            reason: 'fixture',
-            selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.ts$' },
-          }],
-        },
-      },
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node runner.cjs', selection: { command: 'node scripts/ci-tests.mjs affected' } }], {
+      top: { e2e: { pendingOutcomes: 'non-blocking' }, featureMap: [{ name: 'Home', url: '/', traps: [] }], gate: { core: ['smoke'] } },
+      delivery: { mode: 'local', cases: { fixture: 'site', smoke: 'site' }, applications: [{ id: 'site', kind: 'static', directory: 'site', build: null }] },
     }),
   };
   for (const rule of staticRuleTests) extra[rule] = '// static rule test\n';

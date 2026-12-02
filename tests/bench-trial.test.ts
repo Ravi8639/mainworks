@@ -21,6 +21,7 @@ import {
 } from '../src/bench.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { loopConfig } from './helpers/loop-fixture.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import { daemonStatePath, emptyDaemonState } from '../src/daemon/state.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { guideText } from '../src/guide.js';
@@ -31,20 +32,7 @@ async function fixtureRepo() {
     '.gitignore': 'node_modules\n',
     'package.json': JSON.stringify({ name: 'bench-fixture', scripts: { build: 'node -e ""' } }),
     'package-lock.json': '{"lockfileVersion":3}\n',
-    'graphyard.json': JSON.stringify({
-      delivery: {
-        mergeGate: {
-          perCandidate: [],
-          preMerge: [{
-            check: 'test',
-            command: 'node scripts/run-tests.mjs',
-            source: 'script',
-            reason: 'fixture',
-            selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' },
-          }],
-        },
-      },
-    }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
     'bench/trial-files.txt': [
       'tests/alpha.test.ts',
       'tests/beta.test.ts',

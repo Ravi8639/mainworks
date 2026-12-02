@@ -11,6 +11,7 @@ import FirstRunPage from './first-run';
 import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist from '../components/home-checklist';
+import TaskKey from '../components/task-key';
 
 /**
  * The Home place (GY-3598) answers "is it OK" (GY-3601): the status line and
@@ -66,7 +67,7 @@ export default function HomePage(dashboard: Dashboard) {
         <span>Old helper cannot self-update.</span>
         <span>Run <span className="mono">{row.request.needed}</span> once (sudo asked once).</span>
       </li>)}{requests.slice(0, 5).map(row => <li key={row.request.id}>
-        <strong>{row.title}</strong>
+        <span className="task-cell"><TaskKey itemKey={row.work}/><strong>{row.title}</strong></span>
         <span>{humanAsk(row.request)}</span>
         <span className="muted">waiting {formatDuration(row.waitedMs / 60000)}</span>
         <button type="button" className="decide push" onClick={() => setSelected(row.id)}>Review request</button>

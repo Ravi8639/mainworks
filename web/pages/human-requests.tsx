@@ -6,6 +6,7 @@ import { answerableHumanProof } from '../../src/model/human-proof';
 import { humanAsk } from '../../src/model/human-ask';
 import type { Dashboard } from './dashboard';
 import { EmptyState, PageHeader } from '../components/page-layout';
+import TaskKey from '../components/task-key';
 import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 
 /**
@@ -59,7 +60,7 @@ export default function HumanRequestsPage({ work, status, observedAt, action, bu
       {!humanOnlyRefusal('human-proof', actor ?? {}) && answerableHumanProof(item, { ...check, answer: null }) && <button disabled={busy} onClick={() => action(item.id, 'human-proof', { request: check.id, reverses: check.answer!.at, outcome: check.answer!.outcome === 'pass' ? 'fail' : 'pass', note: 'Owner reversed the relayed answer' })}>Reverse check answer</button>}
     </section>))}
     {answered.length > 0 && <section className="panel" aria-label="Recently answered"><h2>Recently answered</h2><ul className="shipped-list">{answered.map(({ item, request }) => <li key={`${request.id}:${request.answer!.at}`}>
-      <button className="text-button" onClick={() => setSelected(item.id)}>{item.key} <span data-title>{item.title}</span></button>
+      <span className="task-cell"><TaskKey itemKey={item.key}/><button className="text-button" onClick={() => setSelected(item.id)}><span data-title>{item.title}</span></button></span>
       <span className="muted">{humanDecisionLabel[request.kind]} · {request.answer!.outcome} by {request.answer!.by} after {formatDuration(request.answer!.waitedMs / 60000)}</span>
       <span>{shortShas(request.answer!.text)}</span>
       {request.answer!.ownerSaid && <><span>relayed by {request.answer!.by} from the owner: "{request.answer!.ownerSaid}"</span>
@@ -120,7 +121,7 @@ export function RequestCard({ row, refusal, busy, open, answer, send, signIn }: 
   };
   const ready = (choice: HumanOnlyChoice) => !busy && photoRead !== 'reading' && photoRead !== 'failed' && (choice.input !== 'text' || !!note.trim()) && (choice.input !== 'secret' || !!secret);
   return <div className="card human-request">
-    <div className="card-top"><button className="text-button" onClick={open}>{row.work} <span data-title>{row.title}</span></button><span title={`Asked ${row.request.at}`}>Waiting {formatDuration(row.waitedMs / 60000)}</span></div>
+    <div className="card-top"><span className="task-cell"><TaskKey itemKey={row.work}/><button className="text-button" onClick={open}><span data-title>{row.title}</span></button></span><span title={`Asked ${row.request.at}`}>Waiting {formatDuration(row.waitedMs / 60000)}</span></div>
     <h3>{shortShas(humanAsk(row.request))}</h3>
     {row.request.recommendation ? <p className="human-why human-recommendation"><strong>Recommended:</strong> {shortShas(row.request.recommendation)}{row.request.why && <span className="muted"> {row.request.why}</span>}</p>
       : row.request.why && <p className="human-why">{row.request.why}</p>}

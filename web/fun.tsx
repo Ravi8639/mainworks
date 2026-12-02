@@ -2,6 +2,7 @@ import { PRODUCT_NAME } from '../src/model/product';
 import { useState, type CSSProperties } from 'react';
 import { isClosed, type Work } from '../src/model';
 import { plainDuration } from '../src/pipeline-speed';
+import TaskKey from './components/task-key';
 
 /**
  * The dashboard's character (GY-3268): friendly agent names, a line about building at the top of the
@@ -68,7 +69,7 @@ export function BuildLine() {
 const builderOf = (w: Work) => w.implementers?.at(-1) ?? w.lease?.owner ?? null;
 /** A brief confetti burst, a few dozen CSS pieces that fall once; it lasts as long as the toast it celebrates. A finished goal gets a larger one (GY-3601). None with reduced motion set. */
 function Confetti({ big }: { big: boolean }) {
-  const [pieces] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : Array.from({ length: big ? 160 : 40 }, () => ({
+  const [pieces] = useState(() => typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : Array.from({ length: big ? 160 : 40 }, () => ({
     left: `${Math.random() * 100}%`, background: `hsl(${Math.random() * 360} 90% 60%)`, animationDelay: `${Math.random() * (big ? 1.2 : 0.4)}s`, '--drift': `${Math.random() * 200 - 100}px` }) as CSSProperties));
   return pieces.length ? <div className={big ? 'confetti big' : 'confetti'} aria-hidden="true">{pieces.map((style, n) => <i key={n} style={style}/>)}</div> : null;
 }
@@ -81,6 +82,7 @@ function buildTime(item: Work): string | null {
 export function ShippedToast({ item, goal, onClose }: { item: Work; goal?: string | null; onClose(): void }) {
   const builder = builderOf(item), name = builder ? friendlyName(builder) ?? builder : builder, took = buildTime(item);
   return <><div className="toast pulse" aria-live="polite" data-toast={item.key} onClick={onClose}>
+    <TaskKey itemKey={item.key}/>{' '}
     {builder ? <span title={builder}>{name}</span> : PRODUCT_NAME} shipped “{item.title}”{took && <> in {took}</>} 🎉{goal && <> That finishes “{goal}”.</>}
   </div><Confetti big={!!goal}/></>;
 }

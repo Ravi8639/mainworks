@@ -42,7 +42,9 @@ for (const width of [1280, 390]) {
     // Every group expanded.
     for (const fold of await page.locator('details.goal-group:not([open]) > summary').all()) await fold.click();
     const now = (key: string) => page.locator(`[data-row="${key}"] [data-col="now"]`);
-    await expect(now('GY-201')).toHaveText(/^Blocked \d+[mhd][^:]*: you declined; the master picks the next step\.$/);
+    await expect(page.locator('[data-row="GY-201"] [data-col="state"]')).toHaveText('Blocked');
+    await expect(page.locator('[data-row="GY-201"] [data-col="time"]')).toContainText('2h');
+    await expect(now('GY-201')).toHaveText('You declined; the master picks the next step.');
     await expect(now('GY-202')).toHaveText(/^Waiting for a worker · \d+m$/);
     await expect(now('GY-203')).toHaveText('Starts after GY-204 (same files)');
     await expect(now('GY-205')).toHaveText('On hold by the master: Waits for the GY-3600 redesign to land.');

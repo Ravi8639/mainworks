@@ -159,6 +159,7 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
     assert.doesNotMatch(nowOf(page, key) ?? '', /^Blocked\b/, `${key} Now column never says Blocked`);
     assert.doesNotMatch(nowOf(page, key) ?? '', /Clear what blocks it/, `${key} Now column never shows agent-only blocked instruction`);
   }
+  assert.doesNotMatch(nowOf(page, 'GY-501') ?? '', /^Blocked\b/, 'the State and Time columns already carry the blocked state and age');
   assert.equal(nowOf(page, 'GY-505'), 'Waiting for a reviewer', 'waiting-for-review row shows plain owner line');
   assert.equal(nowOf(page, 'GY-506'), 'Waiting for a test slot', 'queued-for-testing row shows plain owner line');
   assert.match(nowOf(page, 'GY-502') ?? '', /^On hold/, 'held item Now column states the hold without duplicating Blocked');

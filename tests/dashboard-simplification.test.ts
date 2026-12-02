@@ -187,7 +187,7 @@ test('integration:dashboard-word-budget — the home page answers what needs you
   const page = home();
   const count = words(page).length;
   // Keep the existing budget: the Lead entry replaces the duplicate sidebar repository name.
-  // GY-3558: a blocked row names its state and age ('Blocked 26h:'), two words its criterion requires.
+  // The blocked state, cause and age remain visible in their own columns, without repetition.
   assert.ok(count <= 167, `home renders ${count} words excluding item titles: ${text(page)}`);
   for (const gone of ['Delivery slices', 'NO LEAD ASSIGNED', 'ENGINEERING, IN VIEW', 'Every change has an owner', 'Explicit reasons, actionable next steps', 'No delivery requires', 'sessions retain goals', 'leads coordinate only', 'Ownership is explicit', 'Agent fleet'])
     assert.ok(!text(page).includes(gone), `no ${gone}`);

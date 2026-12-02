@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { catalogHosts, readShardHosts } from '../src/merge-writer/remote-shards.js';
 import { patchEnv } from './helpers/env.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-4685 AC-1, AC-2: E2e shards on build machines run their checkout and temporary directories
@@ -145,10 +146,12 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
 });
 
 test(`${proof} — fallback without MAINWORKS_E2E_ROOT aliases TMPDIR and HOME via /tmp onto durable storage and cleans up`, { timeout: 60_000 }, async () => {
-  const longRun = join(hosts.root, 'runs', 'trial-long-run-directory-0123456789abcdef', 'repo');
+  // Model a real build machine's durable run directory even inside a trial container whose /tmp is tmpfs.
+  const durableRoot = await temporaryDirectory('gy-4685-fallback', '/var/tmp');
+  const longRun = join(durableRoot, 'runs', 'trial-long-run-directory-0123456789abcdef', 'repo');
   mkdirSync(longRun, { recursive: true });
   execFileSync('git', ['clone', '-q', repo.root, longRun]);
-  const fallbackRecord = join(hosts.root, 'fallback-sockets.json');
+  const fallbackRecord = join(durableRoot, 'fallback-sockets.json');
   const checkFallback = `
     import { createServer } from 'node:net';
     import { mkdirSync, statfsSync, writeFileSync } from 'node:fs';
@@ -167,8 +170,8 @@ test(`${proof} — fallback without MAINWORKS_E2E_ROOT aliases TMPDIR and HOME v
     steps: [{ kind: 'command', name: 'listen on TMPDIR socket', run: 'node scripts/check-fallback.mjs', timeoutSeconds: 30 }],
   }));
   execFileSync('git', ['-C', longRun, 'add', '.']);
-  execFileSync('git', ['-C', longRun, 'commit', '-q', '-m', 'add fallback-sock case']);
-  const listFile = join(hosts.root, 'fallback-list.txt'), recordsFile = join(hosts.root, 'fallback-records.jsonl');
+  execFileSync('git', ['-C', longRun, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'add fallback-sock case']);
+  const listFile = join(durableRoot, 'fallback-list.txt'), recordsFile = join(durableRoot, 'fallback-records.jsonl');
   writeFileSync(listFile, 'e2e/cases/fallback-sock.json\n');
   const env = { ...process.env };
   delete env.MAINWORKS_E2E_ROOT;

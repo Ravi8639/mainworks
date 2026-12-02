@@ -11,7 +11,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
 import { withEnv } from './helpers/env.js';
-import { healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl, which } from './helpers/install-move.js';
+import { moveDeps, healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl, which } from './helpers/install-move.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import { installDirectory } from '../src/install/secrets.js';
@@ -243,18 +243,12 @@ services:
       FAKE_EXPECTED_COMMIT: movedCommit,
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          healthTimeoutMs: 300,
-          healthIntervalMs: 100,
-          start: async commands => {
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { healthTimeoutMs: 300, healthIntervalMs: 100, start: async commands => {
             if (commands.some(cmd => cmd.includes('compose') && cmd.includes('start'))) {
               sourceArchiveExistedWhenRestartingPlane = existsSync(sourceArchive);
               targetArchiveGoneWhenRestartingPlane = !existsSync(targetArchive);
             }
-          },
-        }),
+          } })),
         error => {
           errMessage = (error as Error).message;
           return /still runs on old-host/i.test(errMessage);
@@ -290,12 +284,7 @@ services:
       FAKE_FAIL_SOURCE_START: '1',
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          healthTimeoutMs: 300,
-          healthIntervalMs: 100,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { healthTimeoutMs: 300, healthIntervalMs: 100 })),
         /could not be fully undone/i,
       );
     });
@@ -329,12 +318,7 @@ services:
       FAKE_FAIL_TARGET_RM: '1',
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          healthTimeoutMs: 300,
-          healthIntervalMs: 100,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { healthTimeoutMs: 300, healthIntervalMs: 100 })),
         error => {
           errMessage = (error as Error).message;
           return /still runs on old-host/i.test(errMessage);
@@ -358,10 +342,7 @@ services:
       PATH: `${sourceBin}:${basePath}`,
       FAKE_SOURCE_LOG: sourceLog,
     }, async () => {
-      const moved = await moveInstall(root, { to: 'target-host', into: intoDir }, {
-        configHome,
-        unitDirectory: units,
-      });
+      const moved = await moveInstall(root, { to: 'target-host', into: intoDir }, moveDeps(configHome, units));
       assert.equal(moved.applied, true);
       assert.equal(moved.started, false);
     });
@@ -435,12 +416,7 @@ services:
       FAKE_HEALTH_MODE: 'healthy',
       FAKE_EXPECTED_COMMIT: movedCommit,
       FAKE_FAIL_TARGET_RM: '1',
-    }, () => moveInstall(root, { to: 'target-host', start: true }, {
-      configHome,
-      unitDirectory: units,
-      healthTimeoutMs: 300,
-      healthIntervalMs: 100,
-    }));
+    }, () => moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { healthTimeoutMs: 300, healthIntervalMs: 100 })));
 
     assert.equal(moved.applied, true);
     assert.equal(moved.started, true);

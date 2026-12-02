@@ -9,7 +9,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 import { fakeTailscale } from './helpers/fake-tailscale.js';
-import { healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
+import { moveDeps, healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 import { installIdFor } from '../src/install/types.js';
 import { localUnit } from '../src/install/local.js';
@@ -77,16 +77,7 @@ exit 0`,
     FAKE_EXPECTED_COMMIT: movedCommit,
   }, async () => {
     await assert.rejects(
-      moveInstall(root, { to: 'target-host', start: true }, {
-        configHome,
-        unitDirectory: units,
-        stop: async () => {},
-        start: async () => {},
-        disable: async () => {},
-        healthTimeoutMs: 400,
-        healthIntervalMs: 100,
-        unitSettleMs: 0,
-      }),
+      moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: async () => {}, start: async () => {}, disable: async () => {}, healthTimeoutMs: 400, healthIntervalMs: 100, unitSettleMs: 0 })),
       /still runs on old-host/i,
     );
   });

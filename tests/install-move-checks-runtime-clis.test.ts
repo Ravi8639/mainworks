@@ -7,7 +7,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
 import { withEnv } from './helpers/env.js';
-import { moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
+import { moveDeps, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 
@@ -57,11 +57,7 @@ test('integration:install-move-checks-runtime-clis — checks configured account
   const noCodexLog = join(scratch, 'ssh-no-codex.log');
   const stoppedNoCodex = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noCodexBin, FAKE_SSH_LOG: noCodexLog }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedNoCodex.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedNoCodex.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing codex, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /\bcodex\b/i);
@@ -72,11 +68,7 @@ test('integration:install-move-checks-runtime-clis — checks configured account
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: stoppedNoCodex.stop,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: stoppedNoCodex.stop })),
         (error: Error) => {
           assert.match(error.message, /\bcodex\b/i);
           assert.match(error.message, /install/i);
@@ -99,11 +91,7 @@ test('integration:install-move-checks-runtime-clis — checks configured account
   await runtimesTarget(noRuntimesBin, []);
   const stoppedBoth = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noRuntimesBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedBoth.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedBoth.stop }));
     assert.equal(plan.refusals.length, 2, `expected 2 refusals (claude and codex), got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /\bclaude\b/i.test(line) && /install/i.test(line)), `expected claude refusal in ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /\bcodex\b/i.test(line) && /install/i.test(line)), `expected codex refusal in ${JSON.stringify(plan.refusals)}`);
@@ -115,11 +103,7 @@ test('integration:install-move-checks-runtime-clis — checks configured account
   const readyBin = join(scratch, 'target-ready');
   await runtimesTarget(readyBin, ['claude', 'codex']);
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'ready target with claude and codex has no refusals');
   });
@@ -142,11 +126,7 @@ test('integration:install-move-checks-runtime-clis — checks configured account
   });
   const dedupeLog = join(scratch, 'ssh-dedupe.log');
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin, FAKE_SSH_LOG: dedupeLog }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing pi, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /\bpi\b/i);
     assert.match(plan.refusals[0]!, /install/i);
@@ -172,11 +152,7 @@ test('integration:install-move-checks-runtime-clis — checks configured account
   });
   const remoteLog = join(scratch, 'ssh-remote.log');
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noCodexBin, FAKE_SSH_LOG: remoteLog }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'accounts on another host or disabled on source do not refuse the move');
   });

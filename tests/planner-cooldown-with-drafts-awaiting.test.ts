@@ -9,6 +9,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { makeWork as sharedMakeWork, plannerMasterConfig } from './helpers/planner-fixture.js';
+import { daemonActionFixture } from './helpers/loop-fixture.js';
 
 const proof = 'unit:planner-cooldown-with-drafts-awaiting';
 const start = Date.parse('2026-12-02T12:00:00Z');
@@ -57,18 +58,7 @@ function runStep(
   }
   if (options.alarmMinutes !== undefined) {
     const at = new Date(start - options.alarmMinutes * minute).toISOString();
-    state.actions[stallAlarmKey] = {
-      kind: 'attention',
-      work: null,
-      principal: null,
-      state: 'failed',
-      detail: 'Stall: the line has no work to build',
-      attempts: 1,
-      epoch: null,
-      cycle: 1,
-      at,
-      since: at,
-    };
+    state.actions[stallAlarmKey] = daemonActionFixture({ detail: 'Stall: the line has no work to build', at, since: at });
   }
   let launches = 0;
   const tasks: Promise<void>[] = [];

@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { loopConfigWithToken, loopEffects } from './helpers/loop-fixture.js';
+import { daemonActionFixture, loopConfigWithToken, loopEffects } from './helpers/loop-fixture.js';
 import type { Work } from '../src/model.js';
 import { defaultWorktreeRoot, sessionCheckout } from '../src/install/worktree-root.js';
 
@@ -35,10 +35,7 @@ test('integration:close-dead-worktree-panes — an exited Mainworks pane in a re
   // The actual coordination view omits settled sessions; the old launch is also pruned.
   const projected = work.map(item => coordinationWork(item, { evidence: 0, dispatchHistory: 0, queueHistory: 0, actionHistory: 0, sessions: 0 }));
   assert.deepEqual(projected[0].sessions, []);
-  for (let index = 0; index <= 500; index++) state.actions[`old:${index}`] = {
-    attempts: 1, epoch: null, cycle: 0, kind: 'close', work: null, state: 'done', principal: null,
-    at: new Date(clock - 1000 + index).toISOString(), detail: 'old action',
-  };
+  for (let index = 0; index <= 500; index++) state.actions[`old:${index}`] = daemonActionFixture({ kind: 'close', state: 'done', cycle: 0, at: new Date(clock - 1000 + index).toISOString(), detail: 'old action' });
   pruneDaemonState(state);
   assert.equal(state.actions['old:0'], undefined);
   let fullReads = 0;

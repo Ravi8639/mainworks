@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { emptyDaemonState, daemonStatePath, type DaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { loopEffects } from './helpers/loop-fixture.js';
+import { daemonActionFixture, loopEffects } from './helpers/loop-fixture.js';
 import { stallAlarmKey } from '../src/daemon/stall-alarm.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
@@ -39,18 +39,7 @@ test('e2e:planner-drafts-on-empty-board — running test install with an empty b
       history: [],
     };
     // Alarm already held for 31 minutes on this empty board.
-    state.actions[stallAlarmKey] = {
-      kind: 'attention',
-      work: null,
-      principal: null,
-      state: 'failed',
-      detail: `Stall: 4 free builder slot(s) and no ready, released or releasable work since ${new Date(now - 50 * 60_000).toISOString()}. Cause: the line has no work to build (4 free builder slot(s)).`,
-      attempts: 1,
-      epoch: null,
-      cycle: 1,
-      at: new Date(now - 31 * 60_000).toISOString(),
-      since: new Date(now - 31 * 60_000).toISOString(),
-    };
+    state.actions[stallAlarmKey] = daemonActionFixture({ detail: `Stall: 4 free builder slot(s) and no ready, released or releasable work since ${new Date(now - 50 * 60_000).toISOString()}. Cause: the line has no work to build (4 free builder slot(s)).`, at: new Date(now - 31 * 60_000).toISOString(), since: new Date(now - 31 * 60_000).toISOString() });
 
     const operatorAgentToken = `planner-operator-agent-${'z'.repeat(32)}`;
     await apiOk(world.url, adminToken, 'operator-agents', {

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { launcher, moveFixture, standInSource, standInTarget } from './helpers/install-move.js';
+import { moveDeps, launcher, moveFixture, standInSource, standInTarget } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 import { deployUnitOf } from '../src/install/units.js';
 
@@ -79,12 +79,7 @@ test('integration:install-move-refuses-active-target-unit — refuses before sto
     FAKE_STOP_LOG: stopLog,
     FAKE_COPY_LOG: copyLog,
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: recLoop.stop,
-      run: recLoop.run,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: recLoop.stop, run: recLoop.run }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for active loop unit, got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals[0]!.includes(loopUnit), `refusal must name ${loopUnit}: ${plan.refusals[0]}`);
@@ -95,12 +90,7 @@ test('integration:install-move-refuses-active-target-unit — refuses before sto
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: recLoop.stop,
-          run: recLoop.run,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: recLoop.stop, run: recLoop.run })),
         (error: Error) => {
           assert.ok(error.message.includes(loopUnit), `error must name ${loopUnit}: ${error.message}`);
           assert.ok(error.message.includes(`systemctl --user stop ${loopUnit}`), `error must name stop fix: ${error.message}`);
@@ -141,12 +131,7 @@ test('integration:install-move-refuses-active-target-unit — refuses before sto
   await activeTarget(deployActiveBin, { activeUnits: [deployUnit] });
   const recDeploy = recorders();
   await withEnv({ PATH: `${sourceBin}:${basePath}`, FAKE_TARGET_BIN: deployActiveBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: recDeploy.stop,
-      run: recDeploy.run,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: recDeploy.stop, run: recDeploy.run }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for active deploy unit, got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals[0]!.includes(deployUnit));
@@ -160,11 +145,7 @@ test('integration:install-move-refuses-active-target-unit — refuses before sto
   const bothAndNoRsyncBin = join(scratch, 'target-both-and-no-rsync');
   await activeTarget(bothAndNoRsyncBin, { activeUnits: [loopUnit, deployUnit], rsync: false });
   await withEnv({ PATH: `${sourceBin}:${basePath}`, FAKE_TARGET_BIN: bothAndNoRsyncBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 3, `expected rsync + 2 active-unit refusals, got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /rsync/i.test(line)), 'rsync refusal present');
@@ -177,11 +158,7 @@ test('integration:install-move-refuses-active-target-unit — refuses before sto
   const cleanBin = join(scratch, 'target-clean');
   await activeTarget(cleanBin, { activeUnits: [] });
   await withEnv({ PATH: `${sourceBin}:${basePath}`, FAKE_TARGET_BIN: cleanBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'clean target with inactive units has no refusals');
   });

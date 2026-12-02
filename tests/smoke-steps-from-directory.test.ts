@@ -124,3 +124,34 @@ test('integration:smoke-steps-from-directory — existing smoke.json steps keep 
     null,
   );
 });
+
+test('integration:smoke-steps-from-directory — no smoke step builds its test file list at run time and step 2 keeps its 60 s bound (GY-4654)', async () => {
+  const cases = await loadCases(process.cwd());
+  const smoke = cases.find(entry => entry.definition.id === 'smoke');
+  assert.ok(smoke, 'smoke case must load');
+
+  const dynamicSteps: string[] = [];
+  for (const step of smoke.definition.steps) {
+    if (step.kind !== 'command') continue;
+    const reasons: string[] = [];
+    if (/\$\(|`/.test(step.run)) reasons.push('shell command substitution');
+    if (/\breaddir(?:Sync)?\b/.test(step.run)) reasons.push('directory scan');
+    if (/(?:^|\s)(?:tests|browser-tests)\/[^\s'"\\]*[*?[\]]/.test(step.run)) reasons.push('shell glob');
+    if (reasons.length) dynamicSteps.push(`${step.name ?? step.run.slice(0, 60)} (${reasons.join(', ')})`);
+  }
+  assert.deepEqual(dynamicSteps, [], 'smoke steps must name fixed test files instead of discovering them at run time');
+
+  const step2 = smoke.definition.steps[1];
+  assert.ok(step2 && step2.kind === 'command', 'smoke step 2 must be a command step');
+  assert.equal(step2.timeoutSeconds, 60, 'smoke step 2 keeps its 60 s bound');
+  const namedTests = step2.run.match(/\btests\/[\w.-]+\.test\.ts\b/g) ?? [];
+  assert.deepEqual(namedTests, [
+    'tests/trial-overload-fixture-cost.test.ts',
+    'tests/trial-overload-timeout-retrial.test.ts',
+    'tests/loop-state-clamps-every-bounded-string.test.ts',
+    'tests/browser-specs-use-temporary-directory.test.ts',
+    'tests/browser-specs-use-signed-in-fixture.test.ts',
+    'tests/installed-master-shared.test.ts',
+    'tests/merge-preview.test.ts',
+  ]);
+});

@@ -1,0 +1,126 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, writeFile, chmod, statfs } from 'node:fs/promises';
+import { join } from 'node:path';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { patchEnv } from './helpers/env.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { daemonEffects } from '../src/daemon/effects-production.js';
+import { runCycle } from '../src/daemon/cycle.js';
+import { diskHeadroomSummary } from '../src/daemon/disk-headroom.js';
+import { emptyDaemonState } from '../src/daemon/state.js';
+import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
+import { trialBuilder } from '../src/install/trial-image.js';
+import { trialImage } from '../src/merge-writer/trial-container.js';
+import { warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
+
+// The stub starts empty. Docker build/commit/run/rm create and end the workload;
+// prune and image rm mutate its on-disk inventory, including refusals for live uses.
+test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclaim bounds both caches, preserves uses and current tips, records bytes and retries refusals', async t => {
+  const directory = await temporaryDirectory('bounded-docker');
+  const slots = await temporaryDirectory('bounded-slots');
+  patchEnv({ MAINWORKS_LOCK_ROOT: directory, GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: directory }, t);
+  const file = join(directory, 'docker.json'), executable = join(directory, 'docker');
+  await writeFile(executable, `#!${process.execPath}
+const fs = require('node:fs'), a = process.argv.slice(2), file = ${JSON.stringify(file)};
+const s = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : { images: {}, cache: [], containers: {}, clock: 0, calls: [], refused: [] };
+s.calls.push(a);
+const flag = k => a[a.indexOf(k) + 1];
+const save = () => fs.writeFileSync(file, JSON.stringify(s));
+const bytes = () => Object.values(s.images).reduce((n, i) => n + i.size, 0) + s.cache.reduce((n, i) => n + i.size, 0);
+let out = '';
+if (a[0] === 'build') { s.cache.push({ id: a.at(-1), builder: flag('--builder'), size: +flag('--size'), at: s.clock, used: a.includes('--in-use') }); }
+else if (a[0] === 'commit') { s.images[a.at(-1)] = { id: 'sha256:' + require('node:crypto').createHash('sha256').update(a.at(-1)).digest('hex'), size: +flag('--size'), created: s.clock }; }
+else if (a[0] === 'run') { s.containers[flag('--name')] = a.at(-1); }
+else if (a[0] === 'rm') { delete s.containers[a.at(-1)]; }
+else if (a[0] === 'clock') { s.clock += +a[1]; }
+else if (a[0] === 'release-cache') { s.cache.forEach(i => i.used = false); }
+else if (a[0] === 'refuse') { s.refused = a.slice(1); }
+else if (a[0] === 'info') out = ${JSON.stringify(directory)};
+else if (a[0] === 'ps' && a.includes('--quiet')) out = Object.keys(s.containers).join('\\n');
+else if (a[0] === 'inspect') out = a.slice(3).map(c => s.images[s.containers[c]].id).join('\\n');
+else if (a[0] === 'images') out = Object.entries(s.images).filter(([n]) => n.startsWith(a[1] + ':')).map(([n, i]) => flag('--format').replace('{{.CreatedAt}}', String(i.created).padStart(12, '0')).replace('{{.Repository}}', n.split(':')[0]).replace('{{.Tag}}', n.split(':')[1]).replace('{{.Size}}', i.size + 'B')).join('\\n');
+else if (a[0] === 'image' && a[1] === 'inspect') {
+ const i = s.images[a.at(-1)]; if (!i) { save(); process.exit(1); }
+ out = flag('--format').replace('{{.Id}}', i.id).replace('{{.Size}}', i.size);
+}
+else if (a[0] === 'image' && a[1] === 'rm') {
+ if (a.includes('--force') || Object.values(s.containers).includes(a[2]) || s.refused.includes(a[2])) { save(); process.exit(1); }
+ delete s.images[a[2]];
+}
+else if ((a[0] === 'builder' || a[0] === 'buildx') && a[1] === 'prune') {
+ const builder = a[0] === 'builder' ? 'default' : flag('--builder');
+ if (s.refused.includes(builder)) { save(); process.exit(1); }
+ const before = bytes(), keep = a.includes('--keep-storage') ? +flag('--keep-storage') : 0;
+ for (const i of [...s.cache]) {
+  if (s.cache.filter(c => c.builder === builder).reduce((n, c) => n + c.size, 0) <= keep) break;
+  if (i.builder === builder && !i.used && (!a.includes('until=24h') || s.clock - i.at > 24)) s.cache.splice(s.cache.indexOf(i), 1);
+ }
+ out = (a[0] === 'builder' ? 'Total reclaimed space: ' : 'Total: ') + (before - bytes()) + 'B';
+}
+else if (a[0] === 'system' && a[1] === 'df') out = JSON.stringify({ Images: Object.entries(s.images).map(([n, i]) => ({ Repository: n.split(':')[0], Size: i.size + 'B' })), BuildCache: s.cache.map(i => ({ Size: i.size + 'B' })) });
+save(); console.log(out);
+`);
+  await chmod(executable, 0o755);
+  const run: ChildRun = (cmd, args, options) => defaultChildRun(cmd === 'docker' ? process.execPath : cmd, cmd === 'docker' ? [executable, ...args] : args, options);
+  const docker = (...args: string[]) => run('docker', args);
+  const inventory = async () => JSON.parse(await readFile(file, 'utf8')) as { images: Record<string, { size: number }>; cache: { id: string; size: number }[]; calls: string[][] };
+  const fs = await statfs(directory), capacity = Number(fs.blocks) * Number(fs.bsize);
+  const small = Math.floor(capacity * .002), large = Math.floor(capacity * .025);
+  const repo = await gitRepo({ label: 'bounded-base', files: { 'package-lock.json': '{}' }, origin: true });
+  await docker('commit', '--size', '1', trialImage());
+  const digest = String(await docker('image', 'inspect', '--format', '{{.Id}}', trialImage())).trim();
+  const current = warmImageTag(digest, warmLockHash('{}'), repo.head);
+  const old = warmImageTag(digest, warmLockHash('{}'), 'a'.repeat(40));
+  const refused = warmImageTag(digest, warmLockHash('{}'), 'b'.repeat(40));
+  const running = warmImageTag(digest, warmLockHash('{}'), 'c'.repeat(40));
+  for (const tag of [old, refused, current, running]) await docker('commit', '--size', String(tag === old || tag === refused ? large : small), tag);
+  await docker('run', '--name', 'live-trial', running);
+  for (const builder of ['default', trialBuilder]) {
+    await docker('build', '--builder', builder, '--size', String(large), `${builder}-old`);
+    await docker('build', '--builder', builder, '--size', String(small), '--in-use', `${builder}-live`);
+  }
+  await docker('clock', '48');
+  await docker('build', '--builder', 'default', '--size', String(small), 'recent');
+  await docker('refuse', refused);
+  const config = loopConfig({ baseBranch: 'main', githubAppId: undefined });
+  const production = () => daemonEffects(repo.root, config, { run, snapshot: async () => ({ work: [], now: new Date().toISOString() }), mutate: async () => ({}) });
+  const state = emptyDaemonState(config);
+  const used = async () => { const s = await inventory(); return Object.values(s.images).reduce((n, i) => n + i.size, 0) + s.cache.reduce((n, i) => n + i.size, 0); };
+  const pass = async () => {
+    const p = production();
+    await runCycle(config, state, loopEffects({
+      reclaimJobLeftovers: p.reclaimJobLeftovers,
+      diskVolumes: async () => [{ path: directory, freeBytes: capacity - await used(), totalBytes: capacity, docker: true }],
+    }));
+  };
+  const before = await used();
+  await pass();
+  let s = await inventory();
+  assert.equal(s.images[old], undefined, 'an older tip sharing the current trial digest is removed');
+  assert.ok(s.images[current], 'the current base tip is kept');
+  assert.ok(s.images[running], 'a container image is kept');
+  assert.ok(s.images[refused], 'a refused removal stays for retry');
+  assert.deepEqual(s.cache.map(i => i.id).sort(), [`${trialBuilder}-live`, 'default-live', 'recent'].sort(), 'old default and dedicated cache removed; live and recent cache kept');
+  const summary = diskHeadroomSummary(state.diskHeadroom, state.diskUse)! as any;
+  assert.equal(summary.reclaimed.bytes, before - await used());
+  assert.ok(summary.reclaimed.removed.includes(`image ${old}`));
+  assert.ok(!summary.reclaimed.removed.includes(`image ${refused}`));
+  for (const args of s.calls.filter(a => a[1] === 'prune')) {
+    if (args[0] !== 'builder' && args[0] !== 'buildx') continue;
+    assert.ok(args.includes('until=24h'));
+    assert.ok(Number(args[args.indexOf('--keep-storage') + 1]) <= capacity * .01);
+  }
+  // Ending the workload and advancing the base makes the formerly protected image reclaimable.
+  await docker('refuse');
+  await docker('rm', 'live-trial');
+  await docker('release-cache');
+  await docker('clock', '48');
+  repo.git('commit', '--allow-empty', '-m', 'next base'); repo.git('push', 'origin', 'main');
+  await pass();
+  s = await inventory();
+  assert.ok(Object.values(s.images).reduce((n, i) => n + i.size, 0) <= capacity * .02, 'warm images finish below the fixed disk share');
+  assert.ok(s.cache.reduce((n, i) => n + i.size, 0) <= capacity * .02, 'build cache finishes below the fixed disk share');
+  assert.equal(s.images[refused], undefined, 'a failed deletion is retried');
+});

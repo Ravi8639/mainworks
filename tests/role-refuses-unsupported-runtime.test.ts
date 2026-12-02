@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseSession, emptyRegistry, proposedRuntimes, type AgentRegistry, type FleetRuntime } from '../src/model/registry.js';
+import { chooseSession, type AgentRegistry, type FleetRuntime } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { registryCommand, type RegistryCommandApi } from '../src/cli/master-registry.js';
 
@@ -14,22 +15,12 @@ import { registryCommand, type RegistryCommandApi } from '../src/cli/master-regi
 const HOST = 'machine-a';
 const clock = Date.parse('2030-01-01T12:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
-const proposed = (name: string) => proposedRuntimes.find(runtime => runtime.name === name)!;
 const myClaude: FleetRuntime = { name: 'my-claude', description: 'A Claude-compatible CLI', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: 'my-claude login', loginFile: '.credentials.json' } };
 
 function registry(): AgentRegistry {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [proposed('claude'), proposed('codex'), proposed('opencode'), myClaude],
-    models: [{ name: 'glm', id: 'zai/glm-5.3-flash' }],
-    accounts: [
-      { name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host: HOST, home: null } },
-      { name: 'claude-a', runtime: 'claude', model: 'glm', credential: { host: HOST, home: null } },
-      { name: 'codex-a', runtime: 'codex', model: 'glm', credential: { host: HOST, home: null } },
-      { name: 'my-claude-a', runtime: 'my-claude', model: 'glm', credential: { host: HOST, home: null } },
-    ],
-    roles: [{ name: 'worker', accounts: ['opencode-a', 'claude-a'], concurrency: 2 }],
-    reason: 'fixture',
-  }, { actor: 'operator', at: iso(clock - 60_000) }).registry;
+  return registryDocFixture({ runtimes: ['claude', 'codex', 'opencode', myClaude], models: [{ name: 'glm', id: 'zai/glm-5.3-flash' }],
+    accounts: ['opencode-a', 'claude-a', 'codex-a', 'my-claude-a'].map(name => ({ name, runtime: name.slice(0, -2), model: 'glm', credential: { host: HOST, home: null } })),
+    roles: [{ name: 'worker', accounts: ['opencode-a', 'claude-a'], concurrency: 2 }], at: iso(clock - 60_000) });
 }
 const setRole = (fleet: AgentRegistry, accounts: string[], role = 'master') =>
   applyRegistryMutation(fleet, 'role.set', { role: { name: role, accounts, concurrency: 1 }, reason: 'Name the accounts' }, { actor: 'operator', at: iso(clock) }).registry;

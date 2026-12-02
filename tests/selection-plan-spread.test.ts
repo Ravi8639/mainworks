@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { chooseSession, emptyRegistry, proposedRuntimes, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { chooseSession, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { deriveAccountPlan } from '../src/provider-usage.js';
 
 // GY-2943: the role's order handed pi-a to five launches in a row, four more sessions ran
@@ -17,11 +17,9 @@ const iso = (at: number) => new Date(at).toISOString();
 /** Six pi accounts over three Z.AI plans: pi-a/pi-b draw zai-a, pi-c/pi-d zai-b, pi-e/pi-f zai-c. */
 const planOf = (name: string) => `zai-${name.slice(-1) <= 'b' ? 'a' : name.slice(-1) <= 'd' ? 'b' : 'c'}`;
 function registry(): AgentRegistry {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'pi')!], models: [{ name: 'glm', id: 'zai/glm-5.3-flash' }],
+  return registryDocFixture({ runtimes: ['pi'], models: [{ name: 'glm', id: 'zai/glm-5.3-flash' }],
     accounts: ['pi-a', 'pi-b', 'pi-c', 'pi-d', 'pi-e', 'pi-f'].map(name => ({ name, runtime: 'pi', model: 'glm', plan: planOf(name), credential: { host: HOST, home: null } })),
-    roles: [{ name: 'worker', accounts: ['pi-a', 'pi-b', 'pi-c', 'pi-d', 'pi-e', 'pi-f'], concurrency: 6 }], reason: 'fixture',
-  }, { actor: 'operator', at: iso(clock - 60_000) }).registry;
+    roles: [{ name: 'worker', accounts: ['pi-a', 'pi-b', 'pi-c', 'pi-d', 'pi-e', 'pi-f'], concurrency: 6 }], at: iso(clock - 60_000) });
 }
 
 test('unit:selection-spreads-across-plans — six worker launches over three plans put no second live worker on a plan before every plan holds one', () => {

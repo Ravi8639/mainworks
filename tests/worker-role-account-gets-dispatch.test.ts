@@ -7,9 +7,8 @@ import { dispatchWork } from '../src/master/dispatch.js';
 import { loadMasterConfig, setupMaster } from '../src/master/config.js';
 import { type WorkerProfile } from '../src/master/profiles.js';
 import type { HeadlessExec } from '../src/headless-session.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
-import { memoryRegistry } from './helpers/registry-fixture.js';
+import { type AgentRegistry } from '../src/model/registry.js';
+import { memoryRegistry, registryDocFixture } from './helpers/registry-fixture.js';
 import { workersAllowed } from '../src/master/worker-pool.js';
 import { workersCommand } from '../src/cli/master-registry.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -22,16 +21,11 @@ import { workFixture } from './helpers/work-fixture.js';
  * and a role account whose runtime has no launcher is named, not counted as capacity.
  */
 function registryWith(hostId: string, roleOrder: string[]): AgentRegistry {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [...proposedRuntimes.filter(runtime => ['pi', 'claude'].includes(runtime.name)), { name: 'mystery', launch: { kind: 'mystery', args: [] } }],
-    models: [{ name: 'glm', id: 'zai/glm-5.3' }, { name: 'opus', id: 'claude-opus-5' }],
-    accounts: [
-      { name: 'pi-a', runtime: 'pi', model: 'glm', credential: { host: hostId, home: null } },
+  return registryDocFixture({ runtimes: ['pi', 'claude', { name: 'mystery', launch: { kind: 'mystery', args: [] } }], models: [{ name: 'glm', id: 'zai/glm-5.3' }, { name: 'opus', id: 'claude-opus-5' }],
+    accounts: [{ name: 'pi-a', runtime: 'pi', model: 'glm', credential: { host: hostId, home: null } },
       { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: hostId, home: null } },
-      { name: 'mystery-a', runtime: 'mystery', model: 'opus', credential: { host: hostId, home: null } },
-    ],
-    roles: [{ name: 'worker', accounts: roleOrder, concurrency: 3 }], reason: 'fixture',
-  }, { actor: 'operator', at: new Date().toISOString() }).registry;
+      { name: 'mystery-a', runtime: 'mystery', model: 'opus', credential: { host: hostId, home: null } }],
+    roles: [{ name: 'worker', accounts: roleOrder, concurrency: 3 }] });
 }
 
 test('unit:worker-role-account-gets-dispatch — role order pi, claude with no Pi profile in master.json dispatches to pi; an account whose runtime has no launcher is named, not counted', async () => {

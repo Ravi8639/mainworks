@@ -5,12 +5,16 @@ import { runCycle } from '../../src/daemon/cycle.js';
 import type { DaemonEffects } from '../../src/daemon/effects.js';
 import { daemonStatePath, emptyDaemonState, type DaemonState } from '../../src/daemon/state.js';
 import { herdrSubcommand, isHerdrCommand } from '../../src/master/herdr.js';
-import type { GrowingSourceFile } from '../../src/daemon/planner.js';
+import type { GrowingSourceFile, PlannerInput } from '../../src/daemon/planner.js';
+import { stallAlarmKey } from '../../src/daemon/stall-alarm.js';
 import { runPlanner } from '../../src/master/planner.js';
 import { masterConfigSchema, type MasterConfig, type WorkerProfile } from '../../src/master/profiles.js';
 import type { Work } from '../../src/model.js';
 import type { FlowReport } from '../../src/server/flow.js';
+import { apiOk } from './api.js';
 import { gitRepo } from './git-repo.js';
+import { daemonActionFixture, loopEffects } from './loop-fixture.js';
+import { adminToken, coordinatorToken, pipelineWorld } from './pipeline-world.js';
 import { temporaryDirectory } from './temp-dirs.js';
 import { workFixture } from './work-fixture.js';
 
@@ -279,4 +283,132 @@ export async function plannerMasterStatus(config: MasterConfig, state: DaemonSta
       path === 'work-snapshot' ? { work, now: new Date(now ?? Date.now()).toISOString() } : { messages: [] }) as any,
     run,
   );
+}
+
+export interface PlannerE2eWorldOptions {
+  workers?: number;
+  brief?: string;
+  now?: number;
+  lockAgoMinutes?: number;
+  stallAgoMinutes?: number | null;
+  openOnlySnapshot?: boolean;
+  plannerOutput?: string | ((prompt: string) => string);
+}
+
+export async function plannerE2eWorld(label: string, options: PlannerE2eWorldOptions = {}) {
+  const world = await pipelineWorld(label);
+  try {
+    const workers = workerProfiles(options.workers ?? 4);
+    const credentialFile = join(world.root, 'coordinator.token');
+    await writeFile(credentialFile, coordinatorToken, { mode: 0o600 });
+    const operatorAgentToken = `planner-operator-agent-${'z'.repeat(32)}`;
+    const operatorCredentialFile = join(world.root, 'operator-agent.token');
+    await writeFile(operatorCredentialFile, operatorAgentToken, { mode: 0o600 });
+    const config: MasterConfig = { ...world.config, credentialFile, workers };
+    await apiOk(world.url, adminToken, 'operator-agents', {
+      key: `e2e-provision-operator-agent-${label}`,
+      body: {
+        id: 'master-operator-agent',
+        displayName: 'Master Operator Agent',
+        capabilities: [],
+        scope: { repositories: [config.repository], workItems: ['*'] },
+        token: operatorAgentToken,
+        reason: `Provision the master operator-agent identity for the ${label} e2e test`,
+      },
+    });
+    const masterApi = (path: string, body?: unknown) =>
+      apiOk(world.url, body === undefined ? coordinatorToken : operatorAgentToken, path, { body });
+    const now = options.now ?? Date.now();
+    const lockAgoMinutes = options.lockAgoMinutes ?? 50;
+    const stallAgoMinutes = options.stallAgoMinutes === undefined ? 31 : options.stallAgoMinutes;
+    const state = emptyDaemonState(config);
+    state.lock = {
+      id: 'lock',
+      pid: process.pid,
+      host: config.hostId,
+      startedAt: new Date(now - lockAgoMinutes * MINUTE).toISOString(),
+      heartbeatAt: new Date(now).toISOString(),
+    };
+    state.projectMemory.brief = {
+      markdown: options.brief ?? '## Problem\nKeep the line fed overnight.',
+      updatedAt: new Date(now).toISOString(),
+      by: 'lead',
+      why: 'seed',
+      history: [],
+    };
+    if (stallAgoMinutes !== null) {
+      const at = new Date(now - stallAgoMinutes * MINUTE).toISOString();
+      state.actions[stallAlarmKey] = daemonActionFixture({
+        detail: `Stall: 4 free builder slot(s) and no ready, released or releasable work since ${new Date(now - lockAgoMinutes * MINUTE).toISOString()}. Cause: the line has no work to build (4 free builder slot(s)).`,
+        at,
+        since: at,
+      });
+    }
+    const prompts: string[] = [];
+    let invocations = 0;
+    let activeConfig = config;
+    let currentNow = now;
+    const effects = loopEffects({
+      snapshot: async () =>
+        options.openOnlySnapshot ? { work: [], now: new Date(currentNow).toISOString() } : masterApi('work-snapshot'),
+      agents: () => [{ name: activeConfig.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }],
+      herdr: () => ({ agents: [{ name: activeConfig.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }], available: true }),
+      credentials: async () => Object.fromEntries(activeConfig.workers.map(w => [w.name, { available: true, reason: null }])),
+      persist: async (next: DaemonState) => {
+        await writeFile(daemonStatePath(activeConfig), JSON.stringify(next));
+      },
+      masterSession: {
+        wake: async () => {},
+        launch: async () => ({
+          agentName: activeConfig.masterAgentName,
+          pane: 'pLead',
+          runtime: 'codex',
+          account: 'account',
+          session: 'lead-session',
+        }),
+      },
+      planner: (input: PlannerInput) => {
+        invocations += 1;
+        return runPlanner(world.root, activeConfig, input, {
+          flow: async () => masterApi('flow'),
+          select: async () => ({
+            account: { name: 'planner-acct', kind: 'claude', environment: {} } as any,
+            health: null,
+            skipped: [],
+            release: async () => true,
+          }),
+          headless: async (_command, args, opts) => {
+            const prompt = opts.stdin ?? args.at(-1) ?? '';
+            prompts.push(prompt);
+            if (typeof options.plannerOutput === 'function') return options.plannerOutput(prompt);
+            return options.plannerOutput ?? '[]';
+          },
+          createWork: payload => masterApi('work', payload),
+        });
+      },
+    });
+    return {
+      world,
+      workers,
+      config,
+      state,
+      effects,
+      now,
+      credentialFile,
+      operatorCredentialFile,
+      operatorAgentToken,
+      prompts,
+      invocations: () => invocations,
+      masterApi,
+      cycle: (at = currentNow, overrideConfig?: MasterConfig) => {
+        currentNow = at;
+        if (overrideConfig) activeConfig = overrideConfig;
+        return runCycle(activeConfig, state, effects, () => currentNow);
+      },
+      close: () => world.close(),
+    };
+  } catch (error) {
+    await world.close();
+    throw error;
+  }
 }

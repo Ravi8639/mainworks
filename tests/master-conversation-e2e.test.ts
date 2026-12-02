@@ -6,7 +6,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChildRun } from '../src/child-runner.js';
-import { emptyRegistry, proposedRuntimes, unobservedQuota, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { proposedRuntimes, unobservedQuota, type FleetSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import type { FleetClient } from '../src/fleet.js';
 import { launchMasterSession, masterSessionEffects } from '../src/master/master-session.js';
 import { captureConversation } from '../src/master/conversation.js';
@@ -35,8 +36,7 @@ async function fixture() {
     return { name, runtime: name.split('-')[0], model: 'test', credential: { host: 'test-host', home }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };
   }));
   const config = loopConfig({ repository: 'owner/repo', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'test-master', run: { launchStartSeconds: 10 } });
-  const registry: AgentRegistry = { ...emptyRegistry(), accounts, runtimes: proposedRuntimes.filter(runtime => ['claude', 'codex'].includes(runtime.name)).map(runtime => ({ ...runtime, launch: { ...runtime.launch, args: [...runtime.launch.args, ...(runtime.name === 'claude' ? ['--setting-sources', 'user'] : [])], environment: { PATH: `${binary}:${process.env.PATH}`, GY_RUNTIME: runtime.name } } })),
-    models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }], roles: [{ name: 'master', accounts: accounts.map(account => account.name), concurrency: 1 }] };
+  const registry = registryDocFixture({ accounts, runtimes: proposedRuntimes.filter(runtime => ['claude', 'codex'].includes(runtime.name)).map(runtime => ({ ...runtime, launch: { ...runtime.launch, args: [...runtime.launch.args, ...(runtime.name === 'claude' ? ['--setting-sources', 'user'] : [])], environment: { PATH: `${binary}:${process.env.PATH}`, GY_RUNTIME: runtime.name } } })), models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }], roles: [{ name: 'master', accounts: accounts.map(account => account.name), concurrency: 1 }] });
   let accountIndex = 0, allocation = 0, paneId = 0, stallPrompt = false;
   const ended: string[] = [];
   const client: FleetClient = { document: async () => registry, end: async id => { ended.push(id); }, select: async () => {

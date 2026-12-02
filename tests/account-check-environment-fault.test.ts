@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { checkAccountLive, observeAccount } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, type AgentRegistry, type FleetAccount } from '../src/model/registry.js';
+import { fleetView, foldObservation, proposedRuntimes, type AgentRegistry, type FleetAccount } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 
 // GY-3788: an account's live check never marks it broken for the check's own sandbox/environment error.
@@ -33,13 +33,8 @@ async function makeFleet(): Promise<AgentRegistry> {
     await writeFile(join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `token-${name}`, refreshToken: 'r', expiresAt: now + 86_400_000 } }));
     accounts.push({ name, runtime, model: 'fixture', credential: { host: 'host', home } });
   }
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [pi, agy, claude],
-    models: [{ name: 'fixture', id: 'zai/glm-5.4' }],
-    accounts,
-    roles: [{ name: 'worker', accounts: ['pi-a', 'agy-a', 'claude-a'], concurrency: 1 }],
-    reason: 'GY-3788 fixture',
-  }, { actor: 'operator', at: iso(now - 86_400_000) }).registry;
+  return registryDocFixture({ runtimes: [pi, agy, claude], models: [{ name: 'fixture', id: 'zai/glm-5.4' }], accounts,
+    roles: [{ name: 'worker', accounts: ['pi-a', 'agy-a', 'claude-a'], concurrency: 1 }], reason: 'GY-3788 fixture', at: iso(now - 86_400_000) });
 }
 
 const runtimeOf = (registry: AgentRegistry, account: FleetAccount) => registry.runtimes.find(runtime => runtime.name === account.runtime)!;

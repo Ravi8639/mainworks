@@ -6,8 +6,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { launchPlan } from '../src/harness.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 
 // GY-3749: a signed-in Cursor account failed its own live check — the check ran `-p` without the
@@ -17,12 +16,9 @@ const now = Date.parse('2026-11-23T20:00:00Z');
 async function fixture(reply: string) {
   process.env[hostAccountsVariable] = await temporaryDirectory('cursor-live-check-host');
   const home = await temporaryDirectory('cursor-live-check');
-  const runtime = structuredClone(proposedRuntimes.find(entry => entry.name === 'cursor')!);
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [runtime], models: [{ name: 'cursor-default', id: 'auto' }],
+  const registry = registryDocFixture({ runtimes: ['cursor'], models: [{ name: 'cursor-default', id: 'auto' }],
     accounts: [{ name: 'cursor-a', runtime: 'cursor', model: 'cursor-default', credential: { host: 'host', home } }],
-    roles: [{ name: 'reviewer', accounts: ['cursor-a'], concurrency: 1 }], reason: 'GY-3749 fixture',
-  }, { actor: 'operator', at: new Date(now - 86_400_000).toISOString() }).registry;
+    roles: [{ name: 'reviewer', accounts: ['cursor-a'], concurrency: 1 }], reason: 'GY-3749 fixture', at: new Date(now - 86_400_000).toISOString() });
   const launcher = join(home, 'launcher.cjs');
   await writeFile(launcher, `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(join(home, 'call.json'))}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));\n${reply === 'OK' ? 'console.log' : 'console.error'}(${JSON.stringify(reply)});\n${reply === 'OK' ? '' : 'process.exit(1);\n'}`, { mode: 0o700 });
   const quota = await checkAccountLive(registry.accounts[0]!, registry.runtimes[0]!, { now: () => now, smoke: target => smokeRegistryAccount(target, { command: launcher, timeoutMs: 5000 }) }, 'auto');

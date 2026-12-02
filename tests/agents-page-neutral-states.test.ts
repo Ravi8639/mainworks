@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView } from '../src/model/registry.js';
+import { fleetView } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { accountStatus, chipTones, roleLaunch, unconfiguredRoles } from '../web/agent-status.js';
 import { FleetOverview } from '../web/pages/fleet.js';
 
@@ -18,20 +18,11 @@ const iso = (offset: number) => new Date(now + offset).toISOString();
 
 test('unit:tests/agents-page-neutral-states.test.ts — a running master, an unconfigured producer and a credential-less runtime read neutrally', () => {
   const launch = { args: [], environment: {}, homeVariable: null, modelFlag: '--model', login: null, loginFile: null };
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [{ name: 'claude', launch: { kind: 'claude', ...launch } }, { name: 'pi', launch: { kind: 'pi', ...launch } }],
+  const registry = registryDocFixture({ runtimes: [{ name: 'claude', launch: { kind: 'claude', ...launch } }, { name: 'pi', launch: { kind: 'pi', ...launch } }],
     models: [{ name: 'opus', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'frontier', contextTokens: null } }],
-    accounts: [
-      { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-a' } },
-      { name: 'pi-a', runtime: 'pi', model: 'opus', credential: { host: HOST, home: null } },
-    ],
-    roles: [
-      { name: 'master', accounts: ['claude-a'], concurrency: 1 },
-      { name: 'worker', accounts: ['claude-a', 'pi-a'], concurrency: 2 },
-      { name: 'reviewer', accounts: ['claude-a'], concurrency: 1 },
-    ],
-    reason: 'healthy install',
-  }, { actor: 'operator', at: iso(-60 * 60_000) }).registry;
+    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-a' } }, { name: 'pi-a', runtime: 'pi', model: 'opus', credential: { host: HOST, home: null } }],
+    roles: [{ name: 'master', accounts: ['claude-a'], concurrency: 1 }, { name: 'worker', accounts: ['claude-a', 'pi-a'], concurrency: 2 }, { name: 'reviewer', accounts: ['claude-a'], concurrency: 1 }],
+    reason: 'healthy install', at: iso(-60 * 60_000) });
   registry.accounts.find(account => account.name === 'pi-a')!.smoke = { result: 'fail', reason: 'No API key found', at: iso(-5 * 60_000), by: 'coordinator' };
   registry.sessions.push({ id: '00000000-0000-4000-8000-000000031810', role: 'master', account: 'claude-a', runtime: 'claude', model: 'opus', host: HOST, work: null, principal: 'master',
     selectedAt: iso(-30 * 60_000), selectedBy: 'coordinator', reason: 'master session', skipped: [], endedAt: null, endReason: null });

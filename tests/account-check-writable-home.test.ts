@@ -12,8 +12,8 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 import { registryCommand } from '../src/cli/master-registry.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
@@ -126,16 +126,9 @@ function makeRegistry(agyHome: string, piHome: string, agyCmd: string, piCmd: st
   });
   agyRuntime.launch.kind = 'agy';
   const at = '2026-11-24T22:00:00Z';
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [agyRuntime, piRuntime],
-    models: [{ name: 'agy-default', id: 'gemini-3-pro' }, { name: 'glm', id: 'zai/glm-5.4' }],
-    accounts: [
-      { name: 'agy', runtime: 'agy', model: 'agy-default', credential: { host: 'core', home: agyHome } },
-      { name: 'pi-a', runtime: 'pi', model: 'glm', credential: { host: 'core', home: piHome } },
-    ],
-    roles: [{ name: 'worker', accounts: ['agy', 'pi-a'], concurrency: 1 }],
-    reason: 'GY-3806 fixture',
-  }, { actor: 'operator', at }).registry;
+  return registryDocFixture({ runtimes: [agyRuntime, piRuntime], models: [{ name: 'agy-default', id: 'gemini-3-pro' }, { name: 'glm', id: 'zai/glm-5.4' }],
+    accounts: [{ name: 'agy', runtime: 'agy', model: 'agy-default', credential: { host: 'core', home: agyHome } }, { name: 'pi-a', runtime: 'pi', model: 'glm', credential: { host: 'core', home: piHome } }],
+    roles: [{ name: 'worker', accounts: ['agy', 'pi-a'], concurrency: 1 }], reason: 'GY-3806 fixture', at });
 }
 
 test('integration:account-check-writable-home — agy and Pi live checks get a writable account home and unique scratch home when homes are read-only and return login verdicts', async () => {

@@ -8,6 +8,7 @@ import { observedExhaustions, recordObservedExhaustion } from '../src/master/env
 import type { MasterConfig } from '../src/master/profiles.js';
 import { holdRepeatedLimitAccount } from '../src/master/launch-account.js';
 import { proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-3100: a claude-c session's "Usage limit reached" held opencode-c — the profile's latest
@@ -24,8 +25,7 @@ test('unit:limit-notice-charged-to-session-account — a notice holds only its s
   const { releasedSince } = await import('../src/master/environments.js') as unknown as Record<string, (...args: any[]) => Promise<any>>;
 
   // The hold stands until an operator sets the account available after it in the registry; a notice printed before that is never re-applied.
-  const registry = (state: 'available' | 'exhausted', observedAt: number, source: 'operator' | 'probe' = 'operator') => ({ runtimes: proposedRuntimes, models: [], accounts: [{ name: 'opencode-c', runtime: 'opencode', credential: { host: 'host-a', home: null },
-    quota: { loggedIn: true, state, usage: [], resetsAt: null, reason: null, observedAt: iso(observedAt), observedBy: 'master', source } }] }) as unknown as AgentRegistry;
+  const registry = (state: 'available' | 'exhausted', observedAt: number, source: 'operator' | 'probe' = 'operator') => registryDocFixture({ runtimes: proposedRuntimes, accounts: [{ name: 'opencode-c', runtime: 'opencode', credential: { host: 'host-a', home: null }, quota: { loggedIn: true, state, usage: [], resetsAt: null, reason: null, observedAt: iso(observedAt), observedBy: 'master', source } }] });
   const observed: unknown[] = [];
   const client = (document: AgentRegistry) => ({ document: async () => document, observe: async (request: unknown) => { observed.push(request); return document; } }) as never;
   const hold = await recordObservedExhaustion(config, 'opencode-c', { at: iso(now - 10_000), resetsAt: null, reason: 'Usage limit reached', role: 'worker', profile: 'builder', work: 'GY-2' }, now - 10_000, { registry: client(registry('exhausted', now - 10_000, 'probe')), smoke: async () => ({ ok: false, error: 'Usage limit reached' }) });

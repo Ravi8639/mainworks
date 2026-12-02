@@ -4,9 +4,9 @@ import { runCycle } from '../src/daemon/cycle.js';
 import type { MasterConfig } from '../src/master/profiles.js';
 import { selectFleetSession, type FleetClient } from '../src/fleet.js';
 import { masterProfile } from '../src/master/master-session.js';
-import { emptyRegistry, proposedRuntimes, unobservedQuota, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { unobservedQuota, type FleetSession } from '../src/model/registry.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
-import { memoryRegistry } from './helpers/registry-fixture.js';
+import { memoryRegistry, registryDocFixture } from './helpers/registry-fixture.js';
 
 /**
  * GY-3091: on 2026-11-04 the master pane closed on a provider limit, but a master-role registry
@@ -25,9 +25,9 @@ const config = async () => (await loopConfigWithToken('master-orphan', { cliPath
 function registryFixture() {
   const session = (id: string, selectedAt: number): FleetSession => ({ id, role: 'master', account: 'codex', runtime: 'codex', model: 'gpt', host: HOST, work: null, principal: MASTER,
     selectedAt: iso(selectedAt), selectedBy: 'coordinator', reason: 'recorded', skipped: [], endedAt: null, endReason: null });
-  const registry: AgentRegistry = { ...emptyRegistry(), revision: 1, runtimes: proposedRuntimes.filter(runtime => runtime.name === 'codex'), models: [{ name: 'gpt', id: null }],
+  const registry = registryDocFixture({ revision: 1, runtimes: ['codex'], models: [{ name: 'gpt', id: null }],
     accounts: [{ name: 'codex', runtime: 'codex', model: 'gpt', enabled: true, credential: { host: HOST, home: null }, quota: { ...unobservedQuota } }],
-    roles: [{ name: 'master', accounts: ['codex'], concurrency: 1, policy: {} }], sessions: [session('orphan-4e18', clock - 9 * 3_600_000)] } as AgentRegistry;
+    roles: [{ name: 'master', accounts: ['codex'], concurrency: 1, policy: {} }], sessions: [session('orphan-4e18', clock - 9 * 3_600_000)] });
   let failEnd: string | null = null;
   const mem = memoryRegistry(registry, { now: () => clock });
   const client: FleetClient = {

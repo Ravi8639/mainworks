@@ -5,7 +5,7 @@ import { reviewStandard } from '../src/review-prompt.js';
 import { mergeOne, mergeQueue, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { trialAheadOfReviewReason } from '../src/model/merge-queue.js';
 import type { MergeLedgerState } from '../src/model/merge-ledger.js';
-import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergePortsFixture } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40), at = new Date(0).toISOString();
@@ -56,14 +56,7 @@ test('integration:reviewer-stage-order — approval starts the GY-3044 trial wit
 
   for (const badCase of [null, ...cases]) for (const missing of badCase ? [false, true] : [false]) {
     const order: string[] = [];
-    const run: MergeTrialRun = {
-      build: 'pass', tests: { passed: 1, failed: [], files: 1 }, files: ['tests/flows.test.ts'],
-      proofs: Object.fromEntries(cases.map(name => [`e2e:${name}`, { executed: missing && name === badCase ? 0 : 1, failed: name === badCase ? 1 : 0 }])), durationMs: 1, logTail: '',
-      e2e: cases.map(name => ({ proof: `e2e:${name}`, case: name,
-        executed: missing && name === badCase ? 0 : 1, failed: name === badCase ? 1 : 0,
-        ...(name === badCase ? missing ? { missing: true } : { failingStep: 'step 1 failed' } : {}),
-      })),
-    };
+    const run: MergeTrialRun = mergeTrialRunFixture({ files: ['tests/flows.test.ts'], proofs: Object.fromEntries(cases.map(name => [`e2e:${name}`, { executed: missing && name === badCase ? 0 : 1, failed: name === badCase ? 1 : 0 }])), e2e: cases.map(name => ({ proof: `e2e:${name}`, case: name, executed: missing && name === badCase ? 0 : 1, failed: name === badCase ? 1 : 0, ...(name === badCase ? missing ? { missing: true } : { failingStep: 'step 1 failed' } : {}), })) });
     const ports = mergePortsFixture({
       now: () => 0, fetch: async () => base,
       merge: async trialHead => { assert.equal(trialHead, head); return { mergeSha: head, files: run.files, addedOrModified: cases.map(name => `e2e/cases/${name}.json`) }; },

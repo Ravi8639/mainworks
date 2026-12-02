@@ -14,7 +14,7 @@ import { reclaimJobLeftovers, reclaimMainworksLeftovers } from '../src/daemon/di
 import { trialContainerImage, trialImage } from '../src/merge-writer/trial-container.js';
 import { ensureTrialImage } from '../src/install/trial-image.js';
 import { fakeTransport } from '../src/install/transport.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { patchEnv } from './helpers/env.js';
@@ -255,8 +255,7 @@ test(`${proof} — a batch gate whose every test machine drops its shard for a m
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       local.push(...proofs);
-      return { build: 'pass', tests: { passed: 1, failed: [], files: files.length }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(entry => ({ proof: entry, case: entry.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: files.length }, e2e: proofs.map(entry => ({ proof: entry, case: entry.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     gate: {
       root: '/nowhere', repository: 'o/r',

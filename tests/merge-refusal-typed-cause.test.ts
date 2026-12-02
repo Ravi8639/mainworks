@@ -9,7 +9,7 @@ import { trialFailedGround } from '../src/model/rework-ground.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model/work.js';
 import './helpers/temp-dirs.js';
-import { cycleConfig, iso, ledgerOf, mergePortsFixture, refusedLedger, sha, testStageItem } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, cycleConfig, iso, ledgerOf, mergePortsFixture, refusedLedger, sha, testStageItem } from './helpers/merge-writer-cycle.js';
 
 const start = Date.parse('2030-06-01T00:00:00Z');
 const config = cycleConfig({ run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
@@ -95,11 +95,7 @@ test('integration:merge-refusal-typed-cause merge writer sets typed cause on eve
   const baseFailEvents: MergeRecordEvent[] = [];
   const baseFailOutcome = await mergeOne(mergePortsFixture({
     now: () => start, fetch: async () => base, merge: async () => ({ mergeSha, files: ['src/a.ts'] }),
-    trial: async () => ({
-      build: 'pass', tests: { passed: 0, failed: ['tests/a.test.ts'], files: 1 }, durationMs: 1, logTail: '', files: ['tests/a.test.ts'],
-      proofs: { 'unit:item-works': { executed: 1, failed: 0 } },
-      base: { tip: base, files: ['tests/a.test.ts'], tests: ['unit:a'], cases: ['unit:a'] },
-    }),
+    trial: async () => (mergeTrialRunFixture({ tests: { passed: 0, failed: ['tests/a.test.ts'], files: 1 }, files: ['tests/a.test.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } }, base: { tip: base, files: ['tests/a.test.ts'], tests: ['unit:a'], cases: ['unit:a'] } })),
     record: async (_item, event) => { baseFailEvents.push(event); },
   }), work);
   assert.equal(baseFailOutcome.outcome, 'requeued');

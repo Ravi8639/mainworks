@@ -11,7 +11,7 @@ import { emptyDaemonState, type DaemonState } from '../src/daemon/state.js';
 import { loopEffects } from './helpers/loop-fixture.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import type { MasterConfig } from '../src/master/profiles.js';
-import { cycleConfig, ledgerRow, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, cycleConfig, ledgerRow, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import { relandItemFor, runServeRevert, selectServeCulprit, serveRangeCommits, type RelandInput, type ServeRevertPorts } from '../src/merge-writer/serve-revert.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
@@ -366,8 +366,7 @@ test('unit:revert-only-the-failing-item — a revert whose trial fails only wher
   const servedFile = join(coordinator, '.graphyard', 'served.json');
   const tried: unknown[] = [], filed: RelandInput[] = [];
   // The revert's trial fails only a repository check the base tip fails too: the revert proves nothing yet.
-  const baseFailTrial = { ...passTrial, tests: { passed: 0, failed: ['tests/repo-check.test.ts'], files: 1 },
-    base: { tip: served, files: ['tests/repo-check.test.ts'], tests: ['repo check names cases'], cases: ['repo check names cases'] } } as unknown as MergeTrialRun;
+  const baseFailTrial = mergeTrialRunFixture({ ...passTrial, tests: { passed: 0, failed: ['tests/repo-check.test.ts'], files: 1 }, base: { tip: served, files: ['tests/repo-check.test.ts'], tests: ['repo check names cases'], cases: ['repo check names cases'] } }) as unknown as MergeTrialRun;
   const reads = loopReads(coordinator, origin, servedFile, clock, () => baseFailTrial, tried, filed);
   const effects = loopEffects({ mergeWriter: reads });
   const { state, cycle } = loopState(config, clock);

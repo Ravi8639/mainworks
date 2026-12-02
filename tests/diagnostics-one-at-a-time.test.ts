@@ -14,7 +14,7 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { trialRunFiles, trialRunsDirectory, type TrialRunHandle, type TrialRunRequest, type TrialRunSpec } from '../src/merge-writer/trial-run.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { until } from './helpers/until.js';
@@ -38,8 +38,7 @@ async function deployNewCommit(checkout: string, name: string) {
   return tip;
 }
 
-const passing = (request: Pick<TrialRunRequest, 'proofs'>) => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-  e2e: request.proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) }) as unknown as MergeTrialRun;
+const passing = (request: Pick<TrialRunRequest, 'proofs'>) => (mergeTrialRunFixture({ e2e: request.proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) })) as unknown as MergeTrialRun;
 
 interface DeferredRun {
   request: TrialRunRequest;

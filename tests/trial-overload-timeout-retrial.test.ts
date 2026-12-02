@@ -12,7 +12,7 @@ import { trialRefusalHeld } from '../src/model/merge-queue.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { cycleConfig, mergePortsFixture, trialFixtureRepo } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, cycleConfig, mergePortsFixture, trialFixtureRepo } from './helpers/merge-writer-cycle.js';
 import { withDatabase } from './helpers/postgres.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git } from './helpers/git-repo.js';
@@ -93,9 +93,7 @@ for (const mode of ['serve', 'test', 'file', 'web-server', 'deadline'] as const)
           const merged = await trialMerge(async args => git(root, ...args), { head: sha, baseTip: base });
           assert.ok('mergeSha' in merged); return { mergeSha: merged.mergeSha, files: ['build.mjs'] };
         },
-        trial: async mergeSha => ({ ...await runTrial({ root, base: scratch, mergeSha, baseTip: base, changedFiles: ['build.mjs'], timeoutMs: 120_000,
-          run, cores: 8, cpu: cpu.read, environment: { PATH: process.env.PATH! }, onAttempt: () => { attempts++; },
-          ...(mode === 'serve' ? { e2eProofs: ['e2e:fixture'] } : {}) }), files: ['browser-tests/one.spec.ts'], proofs: {} }),
+        trial: async mergeSha => (mergeTrialRunFixture({ ...await runTrial({ root, base: scratch, mergeSha, baseTip: base, changedFiles: ['build.mjs'], timeoutMs: 120_000, run, cores: 8, cpu: cpu.read, environment: { PATH: process.env.PATH! }, onAttempt: () => { attempts++; }, ...(mode === 'serve' ? { e2eProofs: ['e2e:fixture'] } : {}) }), files: ['browser-tests/one.spec.ts'], proofs: {} })),
         push: async () => { throw new Error('never pushes a timeout'); },
         record: async (item, event) => {
           await apiOk(url, token, `work/${item.id}/merge-record`, { body: event });

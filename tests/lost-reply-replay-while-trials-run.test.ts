@@ -15,7 +15,7 @@ import { mergeRecordKey, mergeWriterIdle, mergeWriterReads, mergeWriterSummary, 
 import type { MergePorts, MergeRecordEvent, MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { MergeLedgerState } from '../src/model/merge-ledger.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import type { Principal, Work } from '../src/model.js';
 import { Store } from '../src/store.js';
@@ -395,14 +395,7 @@ test('integration:dropped-record-reply-does-not-stall-other-items — dropping t
         trial2Entered.resolve();
         await trial2Gate.promise;
       }
-      return {
-        build: 'pass',
-        tests: { passed: proofFiles.length, failed: [], files: proofFiles.length },
-        durationMs: 5,
-        logTail: 'ok',
-        files: proofFiles,
-        proofs: Object.fromEntries([...given.proofs, ...(given.e2eProofs ?? [])].map(proof => [proof, { executed: 1, failed: 0 }])),
-      };
+      return mergeTrialRunFixture({ tests: { passed: proofFiles.length, failed: [], files: proofFiles.length }, durationMs: 5, logTail: 'ok', files: proofFiles, proofs: Object.fromEntries([...given.proofs, ...(given.e2eProofs ?? [])].map(proof => [proof, { executed: 1, failed: 0 }])) });
     },
   });
   const reads: MergeWriterReads = {

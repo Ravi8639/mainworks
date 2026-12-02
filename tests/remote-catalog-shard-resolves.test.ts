@@ -7,7 +7,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { catalogHosts, readShardHosts, remoteShardSession, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { patchEnv } from './helpers/env.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
@@ -96,8 +96,7 @@ test('integration:remote-catalog-shard-resolves — a catalog shard on a test ma
     git: async (args: string[]) => args[0] === 'ls-tree' ? 'a.json\nb.json' : '',
     trial: async (_commit: string, files: readonly string[], item: { criteria: { proofs: string[] }[] }) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
-      return { build: 'pass', tests: { passed: 1, failed: [], files: files.length }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ tests: { passed: 1, failed: [], files: files.length }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     gate: { root, repository: 'o/r', catalogHosts: async () => ({ hosts: [{ name: target, cores: 2, busy: 0, steal: 0, celsius: null, limit: 90, away: false }], close: () => session.close(),
       run: async (host: string, index: number, cases: readonly string[]) => {

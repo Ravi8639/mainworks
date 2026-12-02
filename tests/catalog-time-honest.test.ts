@@ -8,7 +8,7 @@ import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { TrialTimeoutError } from '../src/merge-writer/trial.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { gatePortsFixture } from './helpers/gate-world.js';
@@ -69,8 +69,7 @@ test('e2e:catalog-time-honest — a test install persists a catalog timeout and 
       if (selections.length === 1) { clock += gateLimitMs; throw new TrialTimeoutError('tests', gateLimitMs, 'catalog timed out'); }
       const persisted = readGateRecord(file)!;
       assert.equal(catalogFits(persisted, clock), false, 'the timeout is persisted before retrying');
-      return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     holds: async () => true, gate: { root: checkout, repository },
   });

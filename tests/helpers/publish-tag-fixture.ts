@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './merge-writer-cycle.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -45,8 +46,7 @@ export async function gateFixture(repository = mainworksRepository, pushReleaseT
     fetch: async () => { run('fetch', '-q', 'origin', 'main'); return run('rev-parse', 'origin/main'); },
     git: async args => execFileSync('git', ['-C', coordinator, ...args], { encoding: 'utf8', env: gitIdentity }),
     merge: async () => { throw new Error('unused'); },
-    trial: async (_commit, _files, item) => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-      e2e: item.criteria.flatMap(criterion => criterion.proofs).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) }) as unknown as MergeTrialRun,
+    trial: async (_commit, _files, item) => (mergeTrialRunFixture({ e2e: item.criteria.flatMap(criterion => criterion.proofs).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) })) as unknown as MergeTrialRun,
     push: async () => 'pushed', holds: async () => true, record: async () => undefined, createWork: async () => null,
     gate: { root: coordinator, repository },
     pushReleaseTag: pushReleaseTag ?? production.pushReleaseTag,

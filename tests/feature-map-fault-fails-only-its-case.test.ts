@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -31,8 +32,7 @@ async function fixture(config: object) {
     return cases;
   };
   const reads = yard.reads({
-    trial: async (commit, _files, item) => ({ ...passingTrial,
-      e2e: await run(commit, item.criteria.flatMap(criterion => criterion.proofs)) }),
+    trial: async (commit, _files, item) => (mergeTrialRunFixture({ ...passingTrial, e2e: await run(commit, item.criteria.flatMap(criterion => criterion.proofs)) })),
     createWork: async () => ({ key: 'GY-99' }),
   });
   const ports = batchGatePorts({ ...reads, git: reads.git! }, []);

@@ -7,8 +7,8 @@ import { accountCheckDiagnostics } from '../src/cli/account-diagnostics.js';
 import { registryCommand } from '../src/cli/master-registry.js';
 import { commands } from '../src/cli/index.js';
 import { createContext } from '../src/cli/context.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes, fleetView } from '../src/model/registry.js';
+import { proposedRuntimes, fleetView } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
@@ -22,12 +22,9 @@ test('integration:account-check-like-loop — global key override, shell mismatc
   const ownFile = join(home, 'key'), globalFile = join(config, 'opencode', 'opencode.json');
   await writeFile(ownFile, 'account-secret', { mode: 0o600 });
   await writeFile(globalFile, JSON.stringify({ provider: { zai: { options: { apiKey: 'global-secret' } } } }));
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [structuredClone(proposedRuntimes.find(r => r.name === 'opencode')!)],
-    models: [{ name: 'glm', id: 'zai/glm-5' }],
+  const registry = registryDocFixture({ runtimes: ['opencode'], models: [{ name: 'glm', id: 'zai/glm-5' }],
     accounts: ['ready', 'disabled', 'spent'].map(name => ({ name, runtime: 'opencode', model: 'glm', enabled: name !== 'disabled', credential: { host: 'host', home, key: { file: 'key', variable: 'ZAI_API_KEY' } } })),
-    roles: [{ name: 'worker', accounts: ['ready', 'disabled', 'spent'], concurrency: 1 }], reason: 'fixture',
-  }, { actor: 'operator', at: new Date().toISOString() }).registry;
+    roles: [{ name: 'worker', accounts: ['ready', 'disabled', 'spent'], concurrency: 1 }] });
   const reset = new Date(Date.now() + 3_600_000).toISOString();
   Object.assign(registry.accounts[2]!.quota, { state: 'exhausted', loggedIn: true, resetsAt: reset, reason: 'provider limit', source: 'operator' });
   const writes: any[] = [];
@@ -90,10 +87,8 @@ test('account login fingerprint covers the effective token, not refreshed login 
   const home = await temporaryDirectory('account-login-fingerprint');
   for (const kind of ['claude', 'codex'] as const) {
     const runtime = structuredClone(proposedRuntimes.find(runtime => runtime.name === kind)!);
-    const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-      runtimes: [runtime], models: [{ name: 'model', id: 'fixture/model' }],
-      accounts: [{ name: 'login', runtime: kind, model: 'model', credential: { host: 'host', home } }], reason: 'fixture',
-    }, { actor: 'operator', at: new Date().toISOString() }).registry;
+    const registry = registryDocFixture({ runtimes: [runtime], models: [{ name: 'model', id: 'fixture/model' }],
+      accounts: [{ name: 'login', runtime: kind, model: 'model', credential: { host: 'host', home } }] });
     const file = join(home, runtime.launch.loginFile!);
     const outputs: string[][] = [];
     for (const refresh of ['before', 'after']) {

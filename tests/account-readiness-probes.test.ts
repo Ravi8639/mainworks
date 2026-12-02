@@ -4,8 +4,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkAgentEnvironment } from '../src/master/environments.js';
 import { observeAccount } from '../src/fleet.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { chooseSession, emptyRegistry, foldObservations, proposedRuntimes } from '../src/model/registry.js';
+import { chooseSession, foldObservations } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { detectLoggedOut } from '../src/master/logged-out.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
@@ -19,10 +19,7 @@ const probe = { quota: false, cacheMs: 0 } as const;
 const HOST = 'host-a';
 
 async function observe(name: string, runtime: string, home: string) {
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(entry => entry.name === runtime), models: [{ name: 'default', id: null }],
-    accounts: [{ name, runtime, model: 'default', credential: { host: HOST, home } }], reason: 'fixture',
-  }, { actor: 'operator', at: new Date().toISOString() }).registry;
+  const registry = registryDocFixture({ runtimes: [runtime], accounts: [{ name, runtime, model: 'default', credential: { host: HOST, home } }] });
   return (await observeAccount(registry.accounts[0]!, registry.runtimes[0]!, probe, registry.accounts)).quota;
 }
 
@@ -52,11 +49,8 @@ test('integration:account-readiness-probes — muse whose login file is missing 
   const said = 'Error: /home/agent/.config/muse/auth.json does not exist; run muse login';
   assert.equal(detectLoggedOut(`starting muse\n${said}\n`), said);
   const now = new Date().toISOString();
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(entry => entry.name === 'muse'), models: [{ name: 'default', id: null }],
-    accounts: [{ name: 'muse-a', runtime: 'muse', model: 'default', credential: { host: HOST, home: null } }],
-    roles: [{ name: 'reviewer', accounts: ['muse-a'], concurrency: 1 }], reason: 'fixture',
-  }, { actor: 'operator', at: now }).registry;
+  const registry = registryDocFixture({ runtimes: ['muse'], accounts: [{ name: 'muse-a', runtime: 'muse', model: 'default', credential: { host: HOST, home: null } }],
+    roles: [{ name: 'reviewer', accounts: ['muse-a'], concurrency: 1 }], at: now });
   foldObservations(registry, { host: HOST, observations: [{ account: 'muse-a', quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: said, session: 'login' } }] }, { actor: 'master', at: now });
   const choice = chooseSession(registry, { role: 'reviewer', host: HOST }, Date.parse(now));
   assert.equal(choice.account, null);

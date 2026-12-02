@@ -96,7 +96,8 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
   /** The merge commit's first parent when the ledger names one; the launcher reads it from the object store when not. */
   const mergeBaseTip = (work: Work) => { const tip = work.mergeLedger?.baseTip; return tip && tip !== unknownParent ? { baseTip: tip } : {}; };
   const realLaunch = (work: Work, id: string) => launchReview(root, work, 'reviewer-claude', [], at(), {
-    run: herdr, requestId: id, filesystem: durable, probe: registryFixture(hostname(), ['claude'], ['reviewer']).probe,
+    run: herdr, requestId: id, filesystem: durable, probe: registryFixture(hostname(), ['claude'], ['reviewer'], 4, null, () => instantMs).probe,
+    now: () => new Date(instantMs),
     postMerge: { mergeSha: work.delivery!.mergeSha, ...mergeBaseTip(work) },
     registerLaunch: async (item, launch) => {
       registrations.push({ key: item.key, at: instantMs, postMerge: launch.postMerge, head: launch.head, baseTip: launch.baseTip });

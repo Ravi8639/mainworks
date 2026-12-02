@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { registryCommand } from '../src/cli/master-registry.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes, repinRuntime, type AgentRegistry } from '../src/model/registry.js';
+import { emptyRegistry, repinRuntime, type AgentRegistry } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { accountLaunch, registryLaunchArgs } from '../src/master/environments.js';
 import { registryHeadlessLaunch } from '../src/runner/roles.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -49,16 +50,11 @@ const interactiveModel = () => {
 const selectedModel = () => registry.accounts.find(account => account.name === 'opencode-a')!.model;
 test('e2e:opencode-model-preservation — an explicit glm-5.3 account selection survives fleet refresh, canary repin and unrelated partial updates, keeps feeding launches its concrete id, and an explicit model change still works', async t => {
   patchEnv({ XDG_DATA_HOME: undefined }, t); // discovery sees only the fixture's logins, never this host's own
-  registry = applyRegistryMutation(registry, 'apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'opencode')!],
-    models: [
-      { name: 'opencode-default', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } },
-      { name: 'glm-5.3', id: glmId, cost: { inputPerMTok: 1.4, outputPerMTok: 4.4 }, capability: { tier: 'strong', contextTokens: null } },
-    ],
+  registry = registryDocFixture({ runtimes: ['opencode'],
+    models: [{ name: 'opencode-default', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } },
+      { name: 'glm-5.3', id: glmId, cost: { inputPerMTok: 1.4, outputPerMTok: 4.4 }, capability: { tier: 'strong', contextTokens: null } }],
     accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'opencode-default', credential: { host: HOST, home: join(directory, 'opencode-a') }, enabled: true, maxSessions: null }],
-    roles: [{ name: 'worker', accounts: ['opencode-a'], concurrency: 4 }],
-    reason: 'fixture',
-  }, { actor: 'operator', at: '2026-11-01T00:00:00.000Z' }).registry;
+    roles: [{ name: 'worker', accounts: ['opencode-a'], concurrency: 4 }], at: '2026-11-01T00:00:00.000Z' });
   assert.equal(selectedModel(), 'opencode-default');
   assert.equal(interactiveModel(), null, 'an id-less model selection reaches no launch: OpenCode runs its own default, the free model');
   await registryArgs('account', 'set', 'opencode-a', '--runtime', 'opencode', '--model', 'glm-5.3', '--reason', 'the operator pays for the Z.AI coding plan');

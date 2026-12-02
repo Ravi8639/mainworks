@@ -12,8 +12,8 @@ import { observeAccount } from '../src/fleet.js';
 import { hostAccountUsage, hostAccountsVariable } from '../src/host-accounts.js';
 import { loadMasterConfig, setupMaster } from '../src/master/config.js';
 import { selectAccount } from '../src/master/environments.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes } from '../src/model/registry.js';
+import { proposedRuntimes } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import type { MasterConfig } from '../src/master/profiles.js';
 import type { Principal } from '../src/model.js';
 
@@ -49,11 +49,9 @@ test('integration:one-usage-read-per-host — the provider is read once per home
   process.env[hostAccountsVariable] = await temporaryDirectory('host-accounts', scratch);
   const home = await claudeHome(scratch);
   // Two installs name the same login home under their own account names.
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [claudeRuntime()], models: [{ name: 'fixture', id: null }],
+  const registry = registryDocFixture({ runtimes: ['claude'], models: [{ name: 'fixture', id: null }],
     accounts: [{ name: 'claude-one', runtime: 'claude', model: 'fixture', credential: { host: 'host', home } }, { name: 'claude-two', runtime: 'claude', model: 'fixture', credential: { host: 'host', home } }],
-    roles: [{ name: 'worker', accounts: ['claude-one', 'claude-two'], concurrency: 1 }], reason: 'GY-3500 fixture',
-  }, { actor: 'operator', at: iso(start - 86_400_000) }).registry;
+    roles: [{ name: 'worker', accounts: ['claude-one', 'claude-two'], concurrency: 1 }], reason: 'GY-3500 fixture', at: iso(start - 86_400_000) });
   const endpoint = usageEndpoint();
   const observe = (name: string, at: number) => observeAccount(registry.accounts.find(account => account.name === name)!, registry.runtimes[0]!, { fetch: endpoint.fetch, smoke, now: () => at, opencodeAuth: null, opencodeModels: null }, registry.accounts);
   const readings = [];

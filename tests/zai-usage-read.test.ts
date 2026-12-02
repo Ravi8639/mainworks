@@ -6,8 +6,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { parseZaiUsage } from '../src/model/provider-usage.js';
 import { observeAccount } from '../src/fleet.js';
 import { runtimeResetTime } from '../src/master/runtime-prompt.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, foldObservation } from '../src/model/registry.js';
+import { foldObservation } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 
 // GY-3495: each Z.AI account reads its own key's allowance, with the provider's windows and its own reset time.
 const fiveHourReset = Date.parse('2030-01-01T03:00:00Z'), weeklyReset = Date.parse('2030-01-05T00:00:00Z'), monthReset = Date.parse('2030-01-20T00:00:00Z');
@@ -74,11 +74,8 @@ test('integration:zai-usage-read — a key answering no limits stays unknown aft
 
 function zaiRegistry(accounts: { name: string; runtime: string; home: string }[]) {
   const launch = (kind: string) => ({ kind, args: [], environment: {}, homeVariable: 'HOME_DIR', modelFlag: '--model', login: null, loginFile: null });
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [{ name: 'opencode', launch: launch('opencode') }, { name: 'pi', launch: launch('pi') }],
+  return registryDocFixture({ runtimes: [{ name: 'opencode', launch: launch('opencode') }, { name: 'pi', launch: launch('pi') }],
     models: [{ name: 'glm', id: 'zai/glm-5.1', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } }],
     accounts: accounts.map(account => ({ name: account.name, runtime: account.runtime, model: 'glm', credential: { host: 'host', home: account.home }, enabled: true })),
-    roles: [{ name: 'worker', accounts: accounts.map(account => account.name), concurrency: 2 }],
-    reason: 'test setup',
-  }, { actor: 'operator', at: '2026-01-01T00:00:00Z' }).registry;
+    roles: [{ name: 'worker', accounts: accounts.map(account => account.name), concurrency: 2 }], reason: 'test setup', at: '2026-01-01T00:00:00Z' });
 }

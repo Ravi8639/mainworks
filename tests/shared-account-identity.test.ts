@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loopConfig } from './helpers/loop-fixture.js';
-import { memoryRegistry } from './helpers/registry-fixture.js';
+import { memoryRegistry, registryDocFixture } from './helpers/registry-fixture.js';
 import { selectAccount } from '../src/master/environments.js';
 import { recordObservedExhaustion } from '../src/master/environments.js';
-import { accountIneligibility, chooseSession, emptyRegistry, fleetView, foldObservations, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { accountIneligibility, chooseSession, fleetView, foldObservations, type AgentRegistry } from '../src/model/registry.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -20,11 +20,9 @@ const notice = `You've hit your weekly limit · resets Oct 10, 10pm (America/Los
 const shared = 'claude:' + 'a'.repeat(32), other = 'claude:' + 'b'.repeat(32);
 
 function registryOf(accounts: { name: string; home?: string | null }[]): AgentRegistry {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')!], models: [{ name: 'opus', id: 'claude-opus-5' }],
+  return registryDocFixture({ runtimes: ['claude'], models: [{ name: 'opus', id: 'claude-opus-5' }],
     accounts: accounts.map(account => ({ name: account.name, runtime: 'claude', model: 'opus', credential: { host: HOST, home: account.home ?? `/home/operator/.coding_agents/${account.name}` } })),
-    roles: [{ name: 'worker', accounts: accounts.map(account => account.name), concurrency: 4 }], reason: 'fixture',
-  }, { actor: 'operator', at: new Date(spentAt - 3_600_000).toISOString() }).registry;
+    roles: [{ name: 'worker', accounts: accounts.map(account => account.name), concurrency: 4 }], at: new Date(spentAt - 3_600_000).toISOString() });
 }
 const observe = (registry: AgentRegistry, observations: { account: string; state: 'available' | 'exhausted' | 'unknown'; resetsAt?: string | null; reason?: string | null; identity?: string | null }[], at: number) =>
   foldObservations(registry, { host: HOST, observations: observations.map(({ account, state, resetsAt = null, reason = null, identity }) => ({ account, quota: { loggedIn: true, state, usage: [], resetsAt, reason, ...state === 'exhausted' ? { since: new Date(at).toISOString() } : {}, ...identity === undefined ? {} : { identity } } })) },

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reportedModel } from '../src/master/runtimes.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, recordSessionModel, wrongModel, type AgentRegistry } from '../src/model/registry.js';
+import { fleetView, foldObservation, recordSessionModel, wrongModel } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { wrongModelAttention } from '../src/cli/master-status.js';
 import { usageRows } from '../src/usage-capture.js';
 
@@ -26,11 +26,9 @@ test('unit:session-model-is-read-per-runtime — each adapter reads the model it
 });
 
 function registry(id: string | null) {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(runtime => runtime.name === 'opencode'), models: [{ name: 'glm', id }],
+  return registryDocFixture({ runtimes: ['opencode'], models: [{ name: 'glm', id }],
     accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host: 'host', home: '/homes/opencode-a' } }],
-    roles: [{ name: 'worker', accounts: ['opencode-a'], concurrency: 1 }], reason: 'fixture',
-  }, { actor: 'operator', at: new Date().toISOString() }).registry as AgentRegistry;
+    roles: [{ name: 'worker', accounts: ['opencode-a'], concurrency: 1 }] });
 }
 
 test('unit:wrong-model-marks-the-account-broken — a session on another model marks its account broken, naming both', () => {

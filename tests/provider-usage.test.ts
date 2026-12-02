@@ -16,8 +16,8 @@ import {
   setCachedPlanUsage,
   deriveAccountPlan,
 } from '../src/provider-usage.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservation, accountIneligibility, chooseSession } from '../src/model/registry.js';
+import { fleetView, foldObservation, accountIneligibility, chooseSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { FleetOverview } from '../web/pages/fleet.js';
 
 const HOST = 'agents-host';
@@ -138,7 +138,7 @@ test('unit:accounts-page-groups-by-plan — accounts that draw on one plan are g
   // - cursor-1 (Cursor plan, not reported)
   // - muse-1 (Muse plan, not reported)
   // - agy-1 (Antigravity plan, not reported)
-  const initial = applyRegistryMutation(emptyRegistry(), 'apply', {
+  const initial = registryDocFixture({
     runtimes: [
       { name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } },
       { name: 'codex', launch: { kind: 'codex', args: [], environment: {}, homeVariable: 'CODEX_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } },
@@ -148,25 +148,18 @@ test('unit:accounts-page-groups-by-plan — accounts that draw on one plan are g
       { name: 'muse', launch: { kind: 'muse', args: [], environment: {}, homeVariable: 'MUSE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } },
       { name: 'antigravity', launch: { kind: 'antigravity', args: [], environment: {}, homeVariable: 'AGY_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } },
     ],
-    models: [
-      { name: 'opus', id: 'claude-opus-5', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'frontier', contextTokens: null } },
+    models: [{ name: 'opus', id: 'claude-opus-5', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'frontier', contextTokens: null } },
       { name: 'o3', id: 'o3-mini', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } },
-      { name: 'glm-flash', id: 'zai/glm-5.3-flash', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } },
-    ],
-    accounts: [
-      { name: 'claude-1', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-1' }, enabled: true },
+      { name: 'glm-flash', id: 'zai/glm-5.3-flash', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'fast', contextTokens: null } }],
+    accounts: [{ name: 'claude-1', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-1' }, enabled: true },
       { name: 'codex-1', runtime: 'codex', model: 'o3', credential: { host: HOST, home: '/agents/codex-1' }, enabled: true },
       { name: 'pi-a', runtime: 'pi', model: 'glm-flash', credential: { host: HOST, home: '/agents/pi-a', key: { file: 'zai.key', variable: 'ZAI_API_KEY' } }, enabled: true },
       { name: 'opencode-a', runtime: 'opencode', model: 'glm-flash', credential: { host: HOST, home: '/agents/opencode-a', key: { file: 'zai.key', variable: 'ZAI_API_KEY' } }, enabled: true },
       { name: 'cursor-1', runtime: 'cursor', model: 'opus', credential: { host: HOST, home: '/agents/cursor-1' }, enabled: true },
       { name: 'muse-1', runtime: 'muse', model: 'opus', credential: { host: HOST, home: '/agents/muse-1' }, enabled: true },
-      { name: 'agy-1', runtime: 'antigravity', model: 'opus', credential: { host: HOST, home: '/agents/agy-1' }, enabled: true },
-    ],
-    roles: [
-      { name: 'worker', accounts: ['pi-a', 'opencode-a', 'claude-1'], concurrency: 2 },
-    ],
-    reason: 'test setup',
-  }, { actor: 'operator', at: iso(-hour) }).registry;
+      { name: 'agy-1', runtime: 'antigravity', model: 'opus', credential: { host: HOST, home: '/agents/agy-1' }, enabled: true }],
+    roles: [{ name: 'worker', accounts: ['pi-a', 'opencode-a', 'claude-1'], concurrency: 2 }], reason: 'test setup', at: iso(-hour),
+  });
 
   // Add observations for Claude and Z.AI
   const claudeAccount = initial.accounts.find(a => a.name === 'claude-1')!;

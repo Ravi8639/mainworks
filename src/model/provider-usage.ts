@@ -59,6 +59,46 @@ function notReportedUsage(provider: string): ProviderUsageResult {
   };
 }
 
+function latestReset(windows: UsageWindow[]): string | null {
+  return windows.map(w => w.resetsAt).filter((r): r is string => !!r).sort().at(-1) ?? null;
+}
+
+function reportedUsage(
+  windows: UsageWindow[],
+  resetsAt: string | null = latestReset(windows),
+  reason: string | null = null,
+): ProviderUsageResult {
+  return { reported: true, status: 'reported', windows, resetsAt, reason };
+}
+
+function parseResetTimestamp(raw: unknown): string | null {
+  if (typeof raw === 'number') return new Date(raw < 1e11 ? raw * 1000 : raw).toISOString();
+  if (typeof raw === 'string' && !Number.isNaN(Date.parse(raw))) return new Date(raw).toISOString();
+  return null;
+}
+
+function parseUsageResponse(
+  provider: string,
+  response: unknown,
+  parseObject: (body: Record<string, any>) => ProviderUsageResult,
+  parseText?: (text: string) => ProviderUsageResult,
+): ProviderUsageResult {
+  if (!response) return notReportedUsage(provider);
+  if (typeof response === 'string') {
+    try {
+      return parseUsageResponse(provider, JSON.parse(response), parseObject, parseText);
+    } catch {
+      return parseText ? parseText(response) : notReportedUsage(provider);
+    }
+  }
+  const body = response as Record<string, any>;
+  if (Array.isArray(body.windows) && body.windows.length > 0) {
+    const windows = body.windows as UsageWindow[];
+    return reportedUsage(windows, (body.resetsAt as string | null) ?? latestReset(windows));
+  }
+  return parseObject(body);
+}
+
 /**
  * Claude Code usage adapter: parses Anthropic OAuth usage windows (5h, 7d).
  */
@@ -72,7 +112,7 @@ const claudeWindowNames: Record<string, string | null> = { session: 'session', w
 export function claudeLimitWindows(body: any): UsageWindow[] {
   return (Array.isArray(body?.limits) ? body.limits : []).flatMap((entry: any) => {
     if (typeof entry?.percent !== 'number') return [];
-    const resetsAt = typeof entry?.resets_at === 'string' && !Number.isNaN(Date.parse(entry.resets_at)) ? new Date(entry.resets_at).toISOString() : null;
+    const resetsAt = typeof entry?.resets_at === 'string' ? parseResetTimestamp(entry.resets_at) : null;
     const window = entry?.kind === 'weekly_scoped' ? `${typeof entry?.scope?.model === 'string' && entry.scope.model ? entry.scope.model : 'model'} weekly`
       : claudeWindowNames[entry?.kind] ?? null;
     return window ? [{ window, percent: entry.percent, resetsAt, limitList: true as const }] : [];
@@ -83,128 +123,76 @@ export function claudeSpendLine(spend: any): string | null {
   return spend?.enabled === true && typeof spend.used === 'number' && typeof spend.limit === 'number'
     ? `extra usage on: $${(spend.used / 100).toFixed(2)} of $${(spend.limit / 100).toFixed(2)} used` : null;
 }
-export function parseClaudeUsage(response: unknown): ProviderUsageResult {
-  if (!response) {
-    return notReportedUsage('Claude');
-  }
-  if (typeof response === 'string') {
-    try {
-      const parsed = JSON.parse(response);
-      return parseClaudeUsage(parsed);
-    } catch {
-      // Regex parsing for text output
-      const windows: UsageWindow[] = [];
-      const fiveHourMatch = /(?:5-?hour|5h)[^0-9]*?(\d+(?:\.\d+)?)%/i.exec(response);
-      const sevenDayMatch = /(?:weekly|7-?day|7d)[^0-9]*?(\d+(?:\.\d+)?)%/i.exec(response);
-      const reset5hMatch = /(?:5-?hour|5h)[^]*?resets?\s+(?:at\s+)?([^\s,)]+)/i.exec(response);
-      const reset7dMatch = /(?:weekly|7-?day|7d)[^]*?resets?\s+(?:at\s+)?([^\s,)]+)/i.exec(response);
+function parseClaudeText(response: string): ProviderUsageResult {
+  const windows: UsageWindow[] = [];
+  const fiveHourMatch = /(?:5-?hour|5h)[^0-9]*?(\d+(?:\.\d+)?)%/i.exec(response);
+  const sevenDayMatch = /(?:weekly|7-?day|7d)[^0-9]*?(\d+(?:\.\d+)?)%/i.exec(response);
+  const reset5hMatch = /(?:5-?hour|5h)[^]*?resets?\s+(?:at\s+)?([^\s,)]+)/i.exec(response);
+  const reset7dMatch = /(?:weekly|7-?day|7d)[^]*?resets?\s+(?:at\s+)?([^\s,)]+)/i.exec(response);
 
-      if (fiveHourMatch) {
-        const resetsAt = reset5hMatch && !isNaN(Date.parse(reset5hMatch[1])) ? new Date(reset5hMatch[1]).toISOString() : null;
-        windows.push({ window: '5h', percent: Number(fiveHourMatch[1]), resetsAt });
+  if (fiveHourMatch) {
+    windows.push({ window: '5h', percent: Number(fiveHourMatch[1]), resetsAt: parseResetTimestamp(reset5hMatch?.[1]) });
+  }
+  if (sevenDayMatch) {
+    windows.push({ window: '7d', percent: Number(sevenDayMatch[1]), resetsAt: parseResetTimestamp(reset7dMatch?.[1]) });
+  }
+  return windows.length ? reportedUsage(windows) : notReportedUsage('Claude');
+}
+
+export function parseClaudeUsage(response: unknown): ProviderUsageResult {
+  return parseUsageResponse('Claude', response, (body) => {
+    const container = (body.usage && typeof body.usage === 'object') ? body.usage : body;
+    const usage: UsageWindow[] = claudeLimitWindows(container);
+    // The list stands on its own when the answer carries one, empty or not (GY-3497); five_hour/seven_day are the answer with no list.
+    const entries: [string, any][] = Array.isArray(container?.limits) ? [] : [
+      ['5h', container.five_hour ?? container.fiveHour ?? container.fiveHourWindow ?? container['5h']],
+      ['7d', container.seven_day ?? container.sevenDay ?? container.sevenDayWindow ?? container['7d'] ?? container.weekly],
+    ];
+    for (const [window, entry] of entries) {
+      if (!entry) continue;
+      const percent = typeof entry === 'number' ? entry
+        : typeof entry.utilization === 'number' ? entry.utilization
+        : typeof entry.percent === 'number' ? entry.percent
+        : typeof entry.percentage === 'number' ? entry.percentage
+        : typeof entry.used_percent === 'number' ? entry.used_percent : null;
+      if (percent !== null) {
+        const resetsAt = parseResetTimestamp(entry.resets_at ?? entry.resetsAt ?? entry.reset_time);
+        usage.push({ window, percent, resetsAt });
       }
-      if (sevenDayMatch) {
-        const resetsAt = reset7dMatch && !isNaN(Date.parse(reset7dMatch[1])) ? new Date(reset7dMatch[1]).toISOString() : null;
-        windows.push({ window: '7d', percent: Number(sevenDayMatch[1]), resetsAt });
-      }
-      if (windows.length) {
-        const resets = windows.map(u => u.resetsAt).filter((r): r is string => !!r).sort();
-        return { reported: true, status: 'reported', windows, resetsAt: resets.at(-1) ?? null, reason: null };
-      }
-      return notReportedUsage('Claude');
     }
-  }
-  const body = response as Record<string, any>;
-  if (Array.isArray(body.windows) && body.windows.length > 0) {
-    const windows = body.windows as UsageWindow[];
-    const resets = windows.map(w => w.resetsAt).filter((r): r is string => !!r).sort();
-    return { reported: true, status: 'reported', windows, resetsAt: (body.resetsAt as string | null) ?? resets.at(-1) ?? null, reason: null };
-  }
-  const container = (body.usage && typeof body.usage === 'object') ? body.usage : body;
-  const usage: UsageWindow[] = claudeLimitWindows(container);
-  // The list stands on its own when the answer carries one, empty or not (GY-3497); five_hour/seven_day are the answer with no list.
-  const entries: [string, any][] = Array.isArray(container?.limits) ? [] : [
-    ['5h', container.five_hour ?? container.fiveHour ?? container.fiveHourWindow ?? container['5h']],
-    ['7d', container.seven_day ?? container.sevenDay ?? container.sevenDayWindow ?? container['7d'] ?? container.weekly],
-  ];
-  for (const [window, entry] of entries) {
-    if (!entry) continue;
-    const percent = typeof entry === 'number' ? entry
-      : typeof entry.utilization === 'number' ? entry.utilization
-      : typeof entry.percent === 'number' ? entry.percent
-      : typeof entry.percentage === 'number' ? entry.percentage
-      : typeof entry.used_percent === 'number' ? entry.used_percent : null;
-    if (percent !== null) {
-      const rawReset = entry.resets_at ?? entry.resetsAt ?? entry.reset_time;
-      const resetsAt = typeof rawReset === 'string' && !isNaN(Date.parse(rawReset)) ? new Date(rawReset).toISOString()
-        : typeof rawReset === 'number' ? new Date(rawReset < 1e11 ? rawReset * 1000 : rawReset).toISOString()
-        : null;
-      usage.push({ window, percent, resetsAt });
-    }
-  }
-  if (!usage.length) {
-    return notReportedUsage('Claude');
-  }
-  const resets = usage.map(u => u.resetsAt).filter((r): r is string => !!r).sort();
-  return { reported: true, status: 'reported', windows: usage, resetsAt: resets.at(-1) ?? null, reason: null };
+    return usage.length ? reportedUsage(usage) : notReportedUsage('Claude');
+  }, parseClaudeText);
 }
 
 /**
  * Codex / ChatGPT usage adapter: parses session rate-limit windows.
  */
 export function parseCodexUsage(response: unknown): ProviderUsageResult {
-  if (!response) {
-    return notReportedUsage('Codex');
-  }
-  if (typeof response === 'string') {
-    try {
-      const parsed = JSON.parse(response);
-      return parseCodexUsage(parsed);
-    } catch {
+  return parseUsageResponse('Codex', response, (obj) => {
+    const limits = obj.rate_limits ?? obj.payload?.rate_limits ?? obj.payload?.info?.rate_limits ?? obj;
+    if (!limits || typeof limits !== 'object') {
       return notReportedUsage('Codex');
     }
-  }
-  const obj = response as Record<string, any>;
-  if (Array.isArray(obj.windows) && obj.windows.length > 0) {
-    const windows = obj.windows as UsageWindow[];
-    const resets = windows.map(w => w.resetsAt).filter((r): r is string => !!r).sort();
-    return { reported: true, status: 'reported', windows, resetsAt: (obj.resetsAt as string | null) ?? resets.at(-1) ?? null, reason: null };
-  }
-  const limits = obj.rate_limits ?? obj.payload?.rate_limits ?? obj.payload?.info?.rate_limits ?? obj;
-  if (!limits || typeof limits !== 'object') {
-    return notReportedUsage('Codex');
-  }
-  const windows: UsageWindow[] = [];
-  if (Array.isArray(limits)) {
-    for (const entry of limits) {
-      if (!entry || typeof entry !== 'object') continue;
-      const percent = typeof entry.percent === 'number' ? entry.percent
-        : typeof entry.used_percent === 'number' ? entry.used_percent : null;
-      if (percent === null) continue;
-      const window = entry.window ?? (typeof entry.window_minutes === 'number' ? windowName(entry.window_minutes) : 'window');
-      const rawReset = entry.resets_at ?? entry.resetsAt;
-      const resetsAt = typeof rawReset === 'number' ? new Date(rawReset < 1e11 ? rawReset * 1000 : rawReset).toISOString()
-        : typeof rawReset === 'string' && !isNaN(Date.parse(rawReset)) ? new Date(rawReset).toISOString()
-        : null;
-      windows.push({ window, percent, resetsAt });
+    const windows: UsageWindow[] = [];
+    if (Array.isArray(limits)) {
+      for (const entry of limits) {
+        if (!entry || typeof entry !== 'object') continue;
+        const percent = typeof entry.percent === 'number' ? entry.percent
+          : typeof entry.used_percent === 'number' ? entry.used_percent : null;
+        if (percent === null) continue;
+        const window = entry.window ?? (typeof entry.window_minutes === 'number' ? windowName(entry.window_minutes) : 'window');
+        windows.push({ window, percent, resetsAt: parseResetTimestamp(entry.resets_at ?? entry.resetsAt) });
+      }
+    } else {
+      for (const key of ['primary', 'secondary']) {
+        const entry = limits[key];
+        if (!entry || typeof entry.used_percent !== 'number') continue;
+        const window = typeof entry.window_minutes === 'number' ? windowName(entry.window_minutes) : key === 'primary' ? '5h' : '7d';
+        windows.push({ window, percent: entry.used_percent, resetsAt: parseResetTimestamp(entry.resets_at ?? entry.resetsAt) });
+      }
     }
-  } else {
-    for (const key of ['primary', 'secondary']) {
-      const entry = limits[key];
-      if (!entry || typeof entry.used_percent !== 'number') continue;
-      const window = typeof entry.window_minutes === 'number' ? windowName(entry.window_minutes) : key === 'primary' ? '5h' : '7d';
-      const resetsAt = typeof entry.resets_at === 'number' ? new Date(entry.resets_at * 1000).toISOString()
-        : typeof entry.resets_at === 'string' ? new Date(entry.resets_at).toISOString()
-        : typeof entry.resetsAt === 'string' ? new Date(entry.resetsAt).toISOString()
-        : null;
-      windows.push({ window, percent: entry.used_percent, resetsAt });
-    }
-  }
-  if (!windows.length) {
-    return notReportedUsage('Codex');
-  }
-  const resets = windows.map(u => u.resetsAt).filter((r): r is string => !!r).sort();
-  return { reported: true, status: 'reported', windows, resetsAt: resets.at(-1) ?? null, reason: null };
+    return windows.length ? reportedUsage(windows) : notReportedUsage('Codex');
+  });
 }
 
 function parseZaiMessage(message: string): ProviderUsageResult {
@@ -219,111 +207,62 @@ function parseZaiMessage(message: string): ProviderUsageResult {
     const parsed = Date.parse(raw.includes('Z') || /[+-]\d{2}:?\d{2}$/.test(raw) || !raw.includes('T') ? raw : raw + '+08:00');
     if (!Number.isNaN(parsed)) resetsAt = new Date(parsed).toISOString();
   }
-  const is5h = /5-?hour|hourly|prompt|tokens?/i.test(message);
-  const window = is5h ? '5h' : '7d';
-  return {
-    reported: true,
-    status: 'reported',
-    windows: [{ window, percent: 100, resetsAt }],
-    resetsAt,
-    reason: message,
-  };
+  const window = /5-?hour|hourly|prompt|tokens?/i.test(message) ? '5h' : '7d';
+  return reportedUsage([{ window, percent: 100, resetsAt }], resetsAt, message);
 }
 
 /**
  * Z.AI GLM Coding Plan usage adapter: parses quota API limit endpoint or 429/prompt limit notices.
  */
 export function parseZaiUsage(response: unknown): ProviderUsageResult {
-  if (!response) {
+  return parseUsageResponse('Z.AI', response, (obj) => {
+    if (obj.code === 1310 || (obj.message && /limit exhausted|resets? at/i.test(String(obj.message)))) {
+      return parseZaiMessage(String(obj.message ?? JSON.stringify(obj)));
+    }
+    const limits = obj.data?.limits ?? obj.limits ?? (Array.isArray(obj) ? obj : null);
+    if (Array.isArray(limits) && limits.length > 0) {
+      const windows: UsageWindow[] = [];
+      for (const limit of limits) {
+        if (!limit || typeof limit !== 'object') continue;
+        const percent = typeof limit.percentage === 'number' ? limit.percentage
+          : typeof limit.percent === 'number' ? limit.percent
+          : typeof limit.used_percent === 'number' ? limit.used_percent : null;
+        if (percent === null) continue;
+        // The provider's own type and unit name the window (GY-3495): unit 3 is five-hour, 6 weekly. The monthly
+        // TIME_LIMIT counts tool calls, not model use, so it never holds a launch.
+        if (limit.type === 'TIME_LIMIT') continue;
+        const window = limit.window ?? (limit.unit === 3 ? '5h' : limit.unit === 6 ? '7d' : String(limit.type || 'window').toLowerCase());
+        const resetsAt = parseResetTimestamp(limit.nextResetTime ?? limit.resetsAt ?? limit.resets_at);
+        windows.push({ window, percent, resetsAt });
+      }
+      if (windows.length) return reportedUsage(windows);
+    }
     return notReportedUsage('Z.AI');
+  }, parseZaiMessage);
+}
+
+function usageAdapter(kind: ProviderPlanKind, parse?: (response: unknown) => ProviderUsageResult): ProviderUsageAdapter {
+  const name = providerPlanLabels[kind];
+  if (parse) {
+    return { kind, name, parse, getUsage: (res) => (res !== undefined ? parse(res) : notReportedUsage(name)) };
   }
-  if (typeof response === 'string') {
-    try {
-      const parsed = JSON.parse(response);
-      return parseZaiUsage(parsed);
-    } catch {
-      return parseZaiMessage(response);
-    }
-  }
-  const obj = response as Record<string, any>;
-  if (Array.isArray(obj.windows) && obj.windows.length > 0) {
-    const windows = obj.windows as UsageWindow[];
-    const resets = windows.map(w => w.resetsAt).filter((r): r is string => !!r).sort();
-    return { reported: true, status: 'reported', windows, resetsAt: (obj.resetsAt as string | null) ?? resets.at(-1) ?? null, reason: null };
-  }
-  if (obj.code === 1310 || (obj.message && /limit exhausted|resets? at/i.test(String(obj.message)))) {
-    return parseZaiMessage(String(obj.message ?? JSON.stringify(obj)));
-  }
-  const limits = obj.data?.limits ?? obj.limits ?? (Array.isArray(obj) ? obj : null);
-  if (Array.isArray(limits) && limits.length > 0) {
-    const windows: UsageWindow[] = [];
-    for (const limit of limits) {
-      if (!limit || typeof limit !== 'object') continue;
-      const percent = typeof limit.percentage === 'number' ? limit.percentage
-        : typeof limit.percent === 'number' ? limit.percent
-        : typeof limit.used_percent === 'number' ? limit.used_percent : null;
-      if (percent === null) continue;
-      // The provider's own type and unit name the window (GY-3495): unit 3 is five-hour, 6 weekly. The monthly
-      // TIME_LIMIT counts tool calls, not model use, so it never holds a launch.
-      if (limit.type === 'TIME_LIMIT') continue;
-      const window = limit.window ?? (limit.unit === 3 ? '5h' : limit.unit === 6 ? '7d' : String(limit.type || 'window').toLowerCase());
-      const rawReset = limit.nextResetTime ?? limit.resetsAt ?? limit.resets_at;
-      const resetsAt = typeof rawReset === 'number' ? new Date(rawReset < 1e11 ? rawReset * 1000 : rawReset).toISOString()
-        : typeof rawReset === 'string' ? new Date(rawReset).toISOString()
-        : null;
-      windows.push({ window, percent, resetsAt });
-    }
-    if (windows.length) {
-      const resets = windows.map(u => u.resetsAt).filter((r): r is string => !!r).sort();
-      return { reported: true, status: 'reported', windows, resetsAt: resets.at(-1) ?? null, reason: null };
-    }
-  }
-  return notReportedUsage('Z.AI');
+  return {
+    kind,
+    name,
+    parse: (res) => (res && typeof res === 'object' && Array.isArray((res as any).windows) && (res as any).windows.length
+      ? reportedUsage((res as any).windows, (res as any).resetsAt ?? null)
+      : notReportedUsage(name)),
+    getUsage: () => notReportedUsage(name),
+  };
 }
 
 export const providerUsageAdapters: Record<ProviderPlanKind, ProviderUsageAdapter> = {
-  claude: {
-    kind: 'claude',
-    name: 'Claude',
-    parse: parseClaudeUsage,
-    getUsage: (res) => (res !== undefined ? parseClaudeUsage(res) : notReportedUsage('Claude')),
-  },
-  codex: {
-    kind: 'codex',
-    name: 'Codex',
-    parse: parseCodexUsage,
-    getUsage: (res) => (res !== undefined ? parseCodexUsage(res) : notReportedUsage('Codex')),
-  },
-  zai: {
-    kind: 'zai',
-    name: 'Z.AI',
-    parse: parseZaiUsage,
-    getUsage: (res) => (res !== undefined ? parseZaiUsage(res) : notReportedUsage('Z.AI')),
-  },
-  cursor: {
-    kind: 'cursor',
-    name: 'Cursor',
-    parse: (res) => (res && typeof res === 'object' && Array.isArray((res as any).windows) && (res as any).windows.length
-      ? { reported: true, status: 'reported', windows: (res as any).windows, resetsAt: (res as any).resetsAt ?? null, reason: null }
-      : notReportedUsage('Cursor')),
-    getUsage: () => notReportedUsage('Cursor'),
-  },
-  muse: {
-    kind: 'muse',
-    name: 'Muse',
-    parse: (res) => (res && typeof res === 'object' && Array.isArray((res as any).windows) && (res as any).windows.length
-      ? { reported: true, status: 'reported', windows: (res as any).windows, resetsAt: (res as any).resetsAt ?? null, reason: null }
-      : notReportedUsage('Muse')),
-    getUsage: () => notReportedUsage('Muse'),
-  },
-  antigravity: {
-    kind: 'antigravity',
-    name: 'Antigravity',
-    parse: (res) => (res && typeof res === 'object' && Array.isArray((res as any).windows) && (res as any).windows.length
-      ? { reported: true, status: 'reported', windows: (res as any).windows, resetsAt: (res as any).resetsAt ?? null, reason: null }
-      : notReportedUsage('Antigravity')),
-    getUsage: () => notReportedUsage('Antigravity'),
-  },
+  claude: usageAdapter('claude', parseClaudeUsage),
+  codex: usageAdapter('codex', parseCodexUsage),
+  zai: usageAdapter('zai', parseZaiUsage),
+  cursor: usageAdapter('cursor'),
+  muse: usageAdapter('muse'),
+  antigravity: usageAdapter('antigravity'),
 };
 
 /**
@@ -460,13 +399,7 @@ export function groupAccountsByPlan(
     }
     // 2. From account's own observed usage windows
     if (group.usageWindows.length > 0) {
-      const usage: ProviderUsageResult = {
-        reported: true,
-        status: 'reported',
-        windows: group.usageWindows,
-        resetsAt: group.resetsAt,
-        reason: null,
-      };
+      const usage = reportedUsage(group.usageWindows, group.resetsAt);
       setCachedPlanUsage(group.id, usage, now);
       return { id: group.id, name: group.name, kind: group.kind, usage, accounts: group.accounts };
     }

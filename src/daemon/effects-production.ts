@@ -234,7 +234,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     stopOrphanedProcesses: () => stopOrphansOfRemovedWorktrees(workingCopyRoots()),
     diskVolumes: () => mainworksVolumes([root, dataDirectory(), worktreeRoot(root, current()), ...trialCheckoutRoots(), durableTemporaryRoot()], run),
     diskUseByKind: () => measureDiskUseByKind({ worktrees: workingCopyRoots(), trialRuns: [trialRunsDirectory(root)], cliReleases: [dirname(cliReleasePath(installDirectory(installIdFor(current().repository)), 'x'))] }, run),
-    reclaimDisk: () => reclaimMainworksLeftovers(run),
+    reclaimDisk: () => reclaimMainworksLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }),
     // GY-3553: the readings that clear environment blockers, the stamp repair, and the unblock itself.
     repairCliStamp: () => repairCliStamp(installDirectory(installIdFor(current().repository))),
     environmentReadings: async () => {
@@ -312,7 +312,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     refreshHostHelper: (host, login) => refreshHostHelper(host, { run, login }),
     stopOrphanTrials: () => stopOrphanTrialContainers(run, trialContainerMaxAgeMs(current().run)),
     // GY-3188: hourly, so the builder and Docker are not asked every cycle.
-    reclaimJobLeftovers: async () => { if (Date.now() - leftoversSweptAt < 3_600_000) return null; leftoversSweptAt = Date.now(); return reclaimJobLeftovers(run); },
+    reclaimJobLeftovers: async () => { if (Date.now() - leftoversSweptAt < 3_600_000) return null; leftoversSweptAt = Date.now(); return reclaimJobLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }); },
     usage: master => collectUsage(root, current(), master),
     // GY-3334: hourly, like the job leftovers: the walk reads /proc and every release copy.
     sweepCliReleases: async () => {

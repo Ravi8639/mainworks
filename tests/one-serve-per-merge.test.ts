@@ -37,7 +37,7 @@ test('unit:one-serve-per-merge — one merge of a static-site head starts one se
     try {
       const e2e = await runTrialE2eCases({ worktree, mergeSha: input.mergeSha, proofs: input.e2eProofs ?? [], env: { PATH: process.env.PATH!, HOME: home }, scratch: root, budgetMs: 30_000,
         holds: async path => existsSync(join(worktree, path)), log: () => {} });
-      return mergeTrialRunFixture({ tests: { passed: 0, failed: [], files: 0 }, proofs: Object.fromEntries(e2e.map(entry => [entry.proof, { executed: entry.executed, failed: entry.failed }])) } as unknown as MergeTrialRun);
+      return mergeTrialRunFixture({ e2e, tests: { passed: 0, failed: [], files: 0 }, proofs: Object.fromEntries(e2e.map(entry => [entry.proof, { executed: entry.executed, failed: entry.failed }])) } as unknown as MergeTrialRun);
     } finally { git(repo, 'worktree', 'remove', '--force', worktree); }
   };
   const config = loopConfig({ cliPath: '/bin/graphyard' });

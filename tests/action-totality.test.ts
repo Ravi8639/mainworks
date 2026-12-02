@@ -248,10 +248,10 @@ test('unit:actionless-item-visible — an item with no action and nothing moving
 
   const dashboard = baseDashboard({ token: 'test', work: computed, status: null, lastUpdated: null, observedAt: now.getTime(), api: async () => ({}) });
   const markup = renderToStaticMarkup(createElement(WorkPage, dashboard));
-  // GY-3600: the Work list shows it as a stuck row saying what is missing, with how long it has held its state.
+  // GY-3600 / GY-4652: the Work list shows it in the board's blocked group saying what is missing, with how long it has held its state; GY-4652 reserves Blocked and data-stuck for recorded blockers, holds and refused heads.
   const row = (key: string) => markup.slice(markup.indexOf(`data-row="${key}"`), markup.indexOf('</tr>', markup.indexOf(`data-row="${key}"`)));
-  assert.match(row('GY-MUTE'), /data-stuck="true"/);
-  assert.match(row('GY-MUTE'), /Blocked 3h: its .*reports a problem without saying what it is; the master picks the next step\./, 'the page says what is missing');
+  assert.match(row('GY-MUTE'), /class="task-row group-blocked"/);
+  assert.match(row('GY-MUTE'), /Its .*reports a problem without saying what it is; the master picks the next step\./, 'the page says what is missing');
   assert.match(row('GY-MUTE'), /data-col="time">(<span[^>]*>)*(<span[^>]*>▲ <\/span>)?3h/, 'and how long it has held its gate');
-  for (const key of ['GY-DEP', 'GY-BUILD', 'GY-BACKLOG']) assert.match(row(key), /data-stuck="false"/, `${key} is counted apart from the items nothing is moving`);
+  for (const key of ['GY-DEP', 'GY-BUILD', 'GY-BACKLOG']) assert.doesNotMatch(row(key), /class="task-row group-blocked"/, `${key} is counted apart from the items nothing is moving`);
 });

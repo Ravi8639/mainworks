@@ -153,24 +153,26 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     // GY-2963: a merge whose trial is advancing names its step and how long it has run.
     const merging = group === 'moving' ? currentMergeStep(item, now) : null;
     if (merging?.fresh) return `Merging: ${merging.step}, ${minutes(merging.atMs, now)}`;
+    if (entry?.who === 'Nobody yet') return entry.does;
     const age = minutes(Date.parse(entry?.since ?? item.stageEnteredAt), now);
-    // GY-3558: a blocked row is its state, its age and one next step.
-    const waiting = state === 'Waiting for review' || state === 'Queued for testing';
-    if (blocked || (group === 'blocked' && !waiting)) {
+    // GY-3558 / GY-4652: only genuinely blocked rows carry 'Blocked <age>:'; non-blocked board.groups.blocked rows still name what is wrong without calling them Blocked.
+    if (blocked) {
       const why = (item.blocker ? blockerSummary(item.blocker, now, item).sentence : null) ?? (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainWords(entry?.does ?? '');
       return `Blocked ${age}: ${/^[A-Z](?![A-Z0-9])/.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why}`;
     }
-    if (entry?.who === 'Nobody yet') return entry.does;
+    if (group === 'blocked' && state !== 'Waiting for review' && state !== 'Queued for testing') {
+      const why = (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainWords(entry?.does ?? '');
+      return why.charAt(0).toUpperCase() + why.slice(1);
+    }
     return group === 'up-next' ? `Waiting for a worker · ${age}` : group === 'backlog' ? 'Not released yet' : plainWords(entry?.does ?? '');
   };
   const table = (list: Row[]) => <table className="sessions-table work-table">
     <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th><th scope="col"><Term term="pull request" focusable={false}>PR</Term></th><th scope="col">Time</th></tr></thead>
     <tbody>{list.map(row => {
       const { item, group, entry, state, blocked } = row;
-      const waiting = state === 'Waiting for review' || state === 'Queued for testing';
       const doing = doingNow(row);
       const since = group === 'shipped' ? mergedAt(item) : Date.parse(entry?.since ?? item.stageEnteredAt);
-      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked || (group === 'blocked' && !waiting)} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
+      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
         <td data-col="task"><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
         <td data-col="now">{doing}</td>

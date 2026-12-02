@@ -22,6 +22,8 @@ const rowOf = (html: string, key: string) => {
   return html.slice(start, html.indexOf('</tr>', start));
 };
 const stateOf = (html: string, key: string) => /data-col="state">([^<]+)</.exec(rowOf(html, key))?.[1];
+const nowOf = (html: string, key: string) => /data-col="now">([^<]+)</.exec(rowOf(html, key))?.[1];
+const stuckOf = (html: string, key: string) => /data-stuck="([^"]+)"/.exec(rowOf(html, key))?.[1];
 const rowsIn = (html: string) => [...html.matchAll(/data-row="([^"]+)"/g)].map(match => match[1]).sort();
 const filterCount = (html: string, filter: string) => Number(new RegExp(`data-filter="${filter}">[^<]*<span class="count">(\\d+)</span>`).exec(html)?.[1]);
 const badgeOf = (html: string) => /<span class="badge [^"]*" data-status-badge="[^"]+"><span class="badge-dot"[^>]*><\/span>([^<]+)<\/span>/.exec(html)?.[1];
@@ -112,7 +114,20 @@ function stateScenario(): Work[] {
     gates: refusing({ test: [`merge writer has not trialled ${sha('7').slice(0, 12)} on ${sha('b').slice(0, 12)}`] }),
   });
 
-  return [withBlocker, withHold, refusedIdle, refusedActive, waitingReview, queuedTesting, queuedTrial];
+  // 8. Not blocked: board puts it in blocked group because of a violation, with no blocker/hold/refused head
+  const withViolation = make(508, 'Task with violation only', {
+    stage: 'build', stageEnteredAt: at(-9 * minute), violations: ['Branch diverged from base'],
+    gates: refusing({ build: ['Worker has not submitted implementation for this attempt'] }),
+  });
+
+  // 9. Not blocked: board puts it in blocked group because of a stall card (mute gate), with no blocker/hold/refused head
+  const stallCard = make(509, 'Task with mute review gate', {
+    stage: 'review', stageEnteredAt: at(-18 * minute), nextAction: null,
+    candidate: candidate(509, '9'), submission: { epoch: 1, pr: 509 },
+    gates: allPassed().map(gate => gate.name === 'review' ? { ...gate, passed: false, reasons: [] } : gate),
+  });
+
+  return [withBlocker, withHold, refusedIdle, refusedActive, waitingReview, queuedTesting, queuedTrial, withViolation, stallCard];
 }
 
 test('unit:work-state-labels — Work table, filter and task page distinguish Blocked, Waiting for review and Queued for testing with no Stuck label', () => {
@@ -133,6 +148,18 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   assert.equal(stateOf(page, 'GY-505'), 'Waiting for review', 'waiting for reviewer -> Waiting for review');
   assert.equal(stateOf(page, 'GY-506'), 'Queued for testing', 'waiting for test slot -> Queued for testing');
   assert.equal(stateOf(page, 'GY-507'), 'Queued for testing', 'queued for merge trial -> Queued for testing');
+  assert.equal(stateOf(page, 'GY-508'), 'Building', 'violation without blocker/hold/refused head -> Building, not Blocked');
+  assert.equal(stateOf(page, 'GY-509'), 'In review', 'stall card without blocker/hold/refused head -> In review, not Blocked');
+
+  // AC-1: Now column and data-stuck reflect only real blocked items, never non-blocked board.groups.blocked items
+  for (const key of ['GY-501', 'GY-502', 'GY-503']) assert.equal(stuckOf(page, key), 'true', `${key} is tinted as blocked`);
+  for (const key of ['GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']) {
+    assert.equal(stuckOf(page, key), 'false', `${key} is not tinted as blocked`);
+    assert.doesNotMatch(nowOf(page, key) ?? '', /^Blocked\b/, `${key} Now column never says Blocked`);
+  }
+  assert.match(nowOf(page, 'GY-502') ?? '', /^On hold/, 'held item Now column states the hold without duplicating Blocked');
+  assert.match(nowOf(page, 'GY-508') ?? '', /Branch diverged from base/, 'violation item Now column still shows what is wrong');
+  assert.match(nowOf(page, 'GY-509') ?? '', /reports a problem without saying what it is/, 'stall card Now column still says what is missing');
 
   // AC-1: exact state labels on Task page
   assert.equal(badgeOf(renderTask('GY-501')), 'Blocked', 'task page: recorded blocker');
@@ -142,6 +169,8 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   assert.equal(badgeOf(renderTask('GY-505')), 'Waiting for review', 'task page: waiting for reviewer');
   assert.equal(badgeOf(renderTask('GY-506')), 'Queued for testing', 'task page: waiting for test slot');
   assert.equal(badgeOf(renderTask('GY-507')), 'Queued for testing', 'task page: queued for trial');
+  assert.notEqual(badgeOf(renderTask('GY-508')), 'Blocked', 'task page: violation only is not Blocked');
+  assert.notEqual(badgeOf(renderTask('GY-509')), 'Blocked', 'task page: stall card only is not Blocked');
 
   // AC-1: the word 'Stuck' no longer appears on Work or any Task page
   assert.doesNotMatch(visibleText(page), /\bStuck\b/, 'Work page never shows Stuck');
@@ -153,13 +182,13 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   assert.deepEqual([...workFilters], ['in-flight', 'blocked', 'up-next', 'shipped-today']);
   assert.match(page, /data-filter="blocked">Blocked <span class="count">3<\/span>/);
   assert.equal(filterCount(page, 'blocked'), 3);
-  assert.equal(filterCount(page, 'in-flight'), 7);
+  assert.equal(filterCount(page, 'in-flight'), 9);
 
   const blockedOnly = renderWork('blocked');
   assert.deepEqual(rowsIn(blockedOnly), ['GY-501', 'GY-502', 'GY-503']);
 
   const inFlight = renderWork('in-flight');
-  assert.deepEqual(rowsIn(inFlight), ['GY-501', 'GY-502', 'GY-503', 'GY-504', 'GY-505', 'GY-506', 'GY-507']);
+  assert.deepEqual(rowsIn(inFlight), ['GY-501', 'GY-502', 'GY-503', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']);
   assert.equal(stateOf(inFlight, 'GY-505'), 'Waiting for review');
   assert.equal(stateOf(inFlight, 'GY-506'), 'Queued for testing');
   assert.equal(stateOf(inFlight, 'GY-507'), 'Queued for testing');

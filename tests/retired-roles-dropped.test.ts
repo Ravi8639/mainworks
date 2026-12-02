@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { AgentRegistry, readRegistry } from '../src/agent-registry.js';
-import { emptyRegistry, unobservedQuota, fleetRoles, proposedConcurrency, proposedRuntimeRoles, chooseSession, type AgentRegistry as Registry } from '../src/model/registry.js';
+import { unobservedQuota, fleetRoles, proposedConcurrency, proposedRuntimeRoles, chooseSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { accountSchema, modelSchema, runtimeSchema, roleSchema, selectionRequestSchema } from '../src/model-boundary/registry.js';
 import { registryCommand } from '../src/cli/master-registry.js';
 import { masterConfigSchema, forwardTolerant } from '../src/master/profiles.js';
@@ -28,10 +29,10 @@ useTestStore('retired-escalation', {}, ctx => { engine = ctx.engine; });
 
 test('e2e:retired-roles-dropped — legacy registry migrates once on a successful CLI mutation, with audit and live reservations retained', async () => {
   const api = new AgentRegistry(store), now = new Date().toISOString();
-  const legacy = { ...emptyRegistry(), runtimes: [runtimeSchema.parse({ name: 'claude', launch: { kind: 'claude' } })], models: [modelSchema.parse({ name: 'default' })],
+  const legacy = registryDocFixture({ runtimes: [runtimeSchema.parse({ name: 'claude', launch: { kind: 'claude' } })], models: [modelSchema.parse({ name: 'default' })],
     accounts: [{ ...accountSchema.parse({ name: 'legacy', runtime: 'claude', model: 'default', credential: { host: 'fixture' }, maxSessions: 1 }), quota: { ...unobservedQuota, loggedIn: true } }], roles: ['worker', 'reviewer', 'producer', 'master', ...retired].map(name => ({ name, accounts: ['legacy'], concurrency: 1 })),
     sessions: [{ id: 'old-live', role: 'approver', account: 'legacy', runtime: 'claude', model: 'default', host: 'fixture', work: null, principal: null,
-      selectedAt: now, selectedBy: 'old-master', reason: 'historical', skipped: [], endedAt: null, endReason: null }] } as unknown as Registry;
+      selectedAt: now, selectedBy: 'old-master', reason: 'historical', skipped: [], endedAt: null, endReason: null }] as any });
   await store.pool.query("INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,'agent-registry.apply',$2)", [admin.id, JSON.stringify({ registry: legacy, change: {} })]);
   assert.equal((await api.document(admin)).roles.length, 10, 'legacy document loads');
   assert.deepEqual(fleetRoles, ['worker', 'reviewer', 'producer', 'master', 'caretaker']);

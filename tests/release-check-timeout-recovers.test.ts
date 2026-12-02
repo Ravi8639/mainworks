@@ -1,4 +1,4 @@
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -54,8 +54,7 @@ test('e2e:release-check-timeout-recovers — on a running test install a release
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       selections.push(proofs);
       assert.deepEqual(files, ['app.ts'], 'the release check runs the affected files');
-      return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     merge: async () => { throw new Error('unused'); }, holds: async () => true,
     gate: { root: checkout, repository },

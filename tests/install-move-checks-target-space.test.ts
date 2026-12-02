@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { launcher, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
+import { moveDeps, launcher, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 import { installIdFor } from '../src/install/types.js';
 
@@ -83,11 +83,7 @@ exit 0`,
     FAKE_COPY_LOG: copyLog,
     FAKE_STOP_LOG: stopLog,
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedShort.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedShort.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 space refusal, got: ${JSON.stringify(plan.refusals)}`);
     assertNamesBothSizes(plan.refusals[0]!);
@@ -95,11 +91,7 @@ exit 0`,
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: stoppedShort.stop,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: stoppedShort.stop })),
         (error: Error) => {
           assertNamesBothSizes(error.message);
           return true;
@@ -135,11 +127,7 @@ exit 0`,
     FAKE_TARGET_BIN: readyBin,
     FAKE_DF_AVAIL_KB: '10240',
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'target with enough headroom has no refusals');
   });
@@ -151,11 +139,7 @@ exit 0`,
     FAKE_TARGET_BIN: noRsyncBin,
     FAKE_DF_AVAIL_KB: '10240',
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.refusals.length, 1, `expected only rsync refusal, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /rsync/i);
   });
@@ -164,11 +148,7 @@ exit 0`,
     FAKE_TARGET_BIN: noRsyncBin,
     FAKE_DF_AVAIL_KB: '512',
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.refusals.length, 2, `expected rsync + space refusals, got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /rsync/i.test(line)));
     const spaceLine = plan.refusals.find(line => !/rsync/i.test(line));
@@ -189,21 +169,13 @@ exit 0`,
     FAKE_VOLUME_SIZE: '50MB',
     FAKE_DF_AVAIL_KB: '51200', // 50 MiB (~52.4 MB) free < 50 MB + 20% (~60 MB)
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedCompose.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedCompose.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 space refusal for compose volume, got: ${JSON.stringify(plan.refusals)}`);
     assertNamesBothSizes(plan.refusals[0]!);
 
     await assert.rejects(
-      moveInstall(root, { to: 'target-host' }, {
-        configHome,
-        unitDirectory: units,
-        stop: stoppedCompose.stop,
-      }),
+      moveInstall(root, { to: 'target-host' }, moveDeps(configHome, units, { stop: stoppedCompose.stop })),
       (error: Error) => {
         assertNamesBothSizes(error.message);
         return true;
@@ -220,11 +192,7 @@ exit 0`,
     FAKE_VOLUME_SIZE: '50MB',
     FAKE_DF_AVAIL_KB: '102400', // 100 MiB free > ~60 MB needed
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'compose install with enough target headroom has no refusals');
   });

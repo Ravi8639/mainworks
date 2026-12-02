@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runGate } from '../src/batch-gate.js';
@@ -122,8 +123,7 @@ test('e2e:gate-settles-fast — a gate with three failing checks, two with open 
       const proofs = trialItem.criteria.flatMap(criterion => criterion.proofs);
       trials.push({ commit, proofs });
       const failing = ['e2e:flaky-a', 'e2e:flaky-b', ...broken(commit) ? ['e2e:smoke'] : []];
-      return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.filter(proof => proof.startsWith('e2e:')).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: failing.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ e2e: proofs.filter(proof => proof.startsWith('e2e:')).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: failing.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun);
     },
     push: async (commit, baseTip) => { run('push', '-q', `--force-with-lease=main:${baseTip}`, 'origin', `${commit}:main`); return 'pushed'; },
     createWork: async () => ({ key: 'GY-90' }),

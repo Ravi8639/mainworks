@@ -4,7 +4,7 @@ import { mergeOne, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { advanceFailureRuns, diagnosisSection, repeatedFailureCause } from '../src/daemon/repeated-failure.js';
 import type { DaemonState } from '../src/daemon/state.js';
 import type { Work } from '../src/model.js';
-import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergePortsFixture } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3423: a feature or bug whose proofs already pass on the base tip is refused in plain words that
@@ -15,9 +15,7 @@ const proofs = ['unit:widget-fix', 'e2e:widget-shows-fix'];
 
 /** The merge writer's ports, its trial answering as a run whose proofs also passed on the base tip does. */
 function ports() {
-  const run: MergeTrialRun = { build: 'pass', tests: { passed: 2, failed: [], files: 2 }, durationMs: 1000, logTail: '', files: ['tests/widget.test.ts'],
-    proofs: { 'unit:widget-fix': { executed: 1, failed: 0 }, 'e2e:widget-shows-fix': { executed: 1, failed: 0 } },
-    notReproduced: { proofs, tip, files: ['tests/widget.test.ts', 'e2e/cases/widget-shows-fix.json'] } } as MergeTrialRun;
+  const run: MergeTrialRun = mergeTrialRunFixture({ tests: { passed: 2, failed: [], files: 2 }, durationMs: 1000, files: ['tests/widget.test.ts'], proofs: { 'unit:widget-fix': { executed: 1, failed: 0 }, 'e2e:widget-shows-fix': { executed: 1, failed: 0 } }, notReproduced: { proofs, tip, files: ['tests/widget.test.ts', 'e2e/cases/widget-shows-fix.json'] } } as Partial<MergeTrialRun>);
   return mergePortsFixture({ now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => tip,
     merge: async head => ({ mergeSha: `${head.slice(0, 20)}${'c'.repeat(20)}`, files: ['src/widget.ts'] }), trial: async () => run });
 }

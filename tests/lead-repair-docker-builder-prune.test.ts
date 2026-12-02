@@ -13,6 +13,7 @@ import { trialImageKey } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { assertDispatchable } from '../src/master/dispatch.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { daemonActionFixture } from './helpers/loop-fixture.js';
 import type { Work } from '../src/model.js';
 import { repairKinds, repairCommand, parseRepairArgs, faultFingerprintFor } from '../src/model/lead-repair.js';
 import { leadRepairStep, leadRepairAttention } from '../src/daemon/lead-repair.js';
@@ -139,11 +140,7 @@ test('e2e:lead-repair-docker-builder-prune — AC-1 & AC-2: operator-agent only,
     assert.equal(dpAfterPass?.failed, null, 'passing deploy-restart rerun clears deploy.json failed');
 
     // 4. Passing trial-image repair:
-    state.actions[trialImageKey] = {
-      kind: 'attention', work: null, principal: null, state: 'failed',
-      detail: 'Trial-host fault: the trial image mainworks-trial is missing on this host and could not be provisioned: lease does not exist',
-      attempts: 1, epoch: null, cycle: 1, at: new Date().toISOString(),
-    };
+    state.actions[trialImageKey] = daemonActionFixture({ detail: 'Trial-host fault: the trial image mainworks-trial is missing on this host and could not be provisioned: lease does not exist' });
     const queuedTrial = await api(baseUrl, 'lead/repair', leadOpToken, {
       kind: 'docker-builder-prune', step: 'trial-image', reason: 'Trial image build hit BuildKit lease error',
     });

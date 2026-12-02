@@ -5,10 +5,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import type { Work } from '../src/model.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, proposedRuntimes, type FleetSession } from '../src/model/registry.js';
 import { exactApproval } from '../src/model/review.js';
-import { memoryRegistry as createMemoryRegistry } from './helpers/registry-fixture.js';
+import { memoryRegistry as createMemoryRegistry, registryDocFixture } from './helpers/registry-fixture.js';
 import { loadMasterConfig } from '../src/master/config.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { workerProfileSchema, type MasterConfig } from '../src/master/profiles.js';
@@ -406,13 +405,9 @@ test('unit:orphaned-registry-sessions — GY-3012 submitted epoch 4 frees its wo
 // never saw the done items, and the orphan sweep needed a pane to miss.
 test('unit:review-session-released-after-merge — a closed review record with no pane releases its registry session on the next tick, though its item is done and absent', async () => {
   const host = 'vishrog', at = Date.now();
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'),
-    models: [{ name: 'opus', id: 'claude-opus-5' }],
+  const registry = registryDocFixture({ runtimes: ['claude'], models: [{ name: 'opus', id: 'claude-opus-5' }],
     accounts: [{ name: 'reviewer-account', runtime: 'claude', model: 'opus', credential: { host, home: null } }],
-    roles: [{ name: 'reviewer', accounts: ['reviewer-account'], concurrency: 4 }],
-    reason: 'fixture reviewer fleet',
-  }, { actor: 'operator', at: new Date(at).toISOString() }).registry;
+    roles: [{ name: 'reviewer', accounts: ['reviewer-account'], concurrency: 4 }], reason: 'fixture reviewer fleet', at: new Date(at).toISOString() });
   const session = (id: string, work: string): FleetSession => ({ id, role: 'reviewer', account: 'reviewer-account', runtime: 'claude', model: 'opus', host, work, principal: 'reviewer',
     selectedAt: new Date(at - 30 * 60_000).toISOString(), selectedBy: 'coordinator', reason: 'fixture', skipped: [], endedAt: null, endReason: null });
   // The incident's records: GY-3090's post-merge review completed with no pane recorded, its item

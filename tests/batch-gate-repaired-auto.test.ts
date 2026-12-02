@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeGateRecord } from '../src/batch-gate.js';
@@ -32,8 +33,7 @@ test('integration:batch-gate-repaired-auto — after a batch gate verifies a tip
     trial: async (commit, _files, trialItem) => {
       const proofs = trialItem.criteria.flatMap(criterion => criterion.proofs);
       const broken = run('ls-tree', '-r', '--name-only', commit, 'src').split('\n').filter(file => file && run('show', `${commit}:${file}`) === 'broken').map(file => `e2e:case-${/f(\d+)/.exec(file)![1]}`);
-      return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: broken.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: broken.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun);
     },
     push: async (sha, baseTip) => { run('push', '-q', `--force-with-lease=main:${baseTip}`, 'origin', `${sha}:main`); return 'pushed'; },
     createWork: async () => ({ key: 'GY-99' }),

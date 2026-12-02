@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './merge-writer-cycle.js';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -315,9 +316,7 @@ export async function runRefusedIntentRecoveryTest(advanceBase: boolean) {
           const { executed, failed } = countProofCases(tap, 'integration:recovery-fixture');
           assert.ok(executed > 0 && failed === 0);
           await waiting;
-          return { build: 'pass', tests: { passed: 2, failed: [], files: 2 }, files: ['tests/app.test.ts', 'tests/recovery.test.ts'], durationMs: Date.now() - trialStarted, logTail: tap,
-            proofs: { 'integration:recovery-fixture': { executed, failed }, 'e2e:fixture': { executed: 1, failed: 0 } },
-            e2e: [{ proof: 'e2e:fixture', case: 'fixture', executed: 1, failed: 0 }] };
+          return mergeTrialRunFixture({ tests: { passed: 2, failed: [], files: 2 }, files: ['tests/app.test.ts', 'tests/recovery.test.ts'], durationMs: Date.now() - trialStarted, logTail: tap, proofs: { 'integration:recovery-fixture': { executed, failed }, 'e2e:fixture': { executed: 1, failed: 0 } }, e2e: [{ proof: 'e2e:fixture', case: 'fixture', executed: 1, failed: 0 }] });
         } finally { pendingCleanups.push(gitAsync(fx.checkout, 'worktree', 'remove', '--force', tree).catch(() => {})); }
       },
     });

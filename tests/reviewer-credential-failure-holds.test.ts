@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { chooseSession, emptyRegistry, foldObservations, proposedRuntimes } from '../src/model/registry.js';
+import { chooseSession, foldObservations } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { detectLoggedOut } from '../src/master/logged-out.js';
 
 // GY-3441: on lumina-investor muse spent every reviewer attempt on GY-22 failing with missing Meta
@@ -13,13 +13,10 @@ const said = 'bwrap exited with code 1: missing meta credentials: run `muse logi
 const diversity = { work: 'GY-22', provider: 'anthropic' };
 
 function fleet(at: string) {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(entry => entry.name === 'muse' || entry.name === 'claude'),
-    models: [{ name: 'meta', id: 'meta-default', provider: 'meta' }, { name: 'opus', id: 'opus', provider: 'anthropic' }],
+  return registryDocFixture({ runtimes: ['muse', 'claude'], models: [{ name: 'meta', id: 'meta-default', provider: 'meta' }, { name: 'opus', id: 'opus', provider: 'anthropic' }],
     accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/home/claude-a' } },
       { name: 'muse', runtime: 'muse', model: 'meta', credential: { host: HOST, home: '/home/muse' } }],
-    roles: [{ name: 'reviewer', accounts: ['claude-a', 'muse'], concurrency: 2 }], reason: 'fixture',
-  }, { actor: 'operator', at }).registry;
+    roles: [{ name: 'reviewer', accounts: ['claude-a', 'muse'], concurrency: 2 }], at });
 }
 const quota = (loggedIn: boolean | null, identity?: string | null) => ({ loggedIn, state: 'available' as const, usage: [], resetsAt: null, reason: null as string | null, ...(identity === undefined ? {} : { identity }) });
 

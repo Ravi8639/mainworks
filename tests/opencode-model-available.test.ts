@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAgentEnvironment } from '../src/master/environments.js';
 import { observeAccount } from '../src/fleet.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { chooseSession, emptyRegistry, foldObservations, proposedRuntimes } from '../src/model/registry.js';
+import { chooseSession, foldObservations } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { opencodeHome } from './helpers/opencode-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 const scratch = await temporaryDirectory('opencode-model-available');
@@ -25,13 +25,10 @@ test('integration:opencode-model-available — a listed model, or a listed provi
 
 test('integration:opencode-model-available — an account whose model is unavailable is not dispatched', async () => {
   const now = new Date().toISOString();
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(entry => entry.name === 'opencode'),
-    models: [{ name: 'glm', id: 'zai-coding-plan/glm-4.6' }, { name: 'pickle', id: 'opencode/big-pickle' }],
+  const registry = registryDocFixture({ runtimes: ['opencode'], models: [{ name: 'glm', id: 'zai-coding-plan/glm-4.6' }, { name: 'pickle', id: 'opencode/big-pickle' }],
     accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host: HOST, home: await opencodeHome('opencode-a2', scratch) } },
       { name: 'opencode-b', runtime: 'opencode', model: 'pickle', credential: { host: HOST, home: await opencodeHome('opencode-b2', scratch) } }],
-    roles: [{ name: 'reviewer', accounts: ['opencode-a', 'opencode-b'], concurrency: 1 }], reason: 'fixture',
-  }, { actor: 'operator', at: now }).registry;
+    roles: [{ name: 'reviewer', accounts: ['opencode-a', 'opencode-b'], concurrency: 1 }], at: now });
   const observations = await Promise.all(registry.accounts.map(async account => ({ account: account.name,
     quota: (await observeAccount(account, registry.runtimes[0]!, probe, registry.accounts, registry.models.find(model => model.name === account.model)!.id!)).quota })));
   assert.equal(observations[0]!.quota.reason, 'opencode-a is not ready: model unavailable: zai-coding-plan/glm-4.6');

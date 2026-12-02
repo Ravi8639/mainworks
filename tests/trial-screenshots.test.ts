@@ -18,7 +18,7 @@ import { mergeRecordBodySchema } from '../src/server/merge-record.js';
 import { keepTrialScreenshots, readTrialScreenshot, trialScreenshotRetentionDays } from '../src/server/trial-screenshots.js';
 import type { StepRecord } from '../src/e2e/steps.js';
 import { listen } from './helpers/http-server.js';
-import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergePortsFixture } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3267: an item that changes the dashboard shows before and after screenshots of the changed
@@ -131,8 +131,7 @@ test('integration:merge-one-posts-trial-screenshots — the trial record carries
   const tip = sha('main-tip');
   const ports = mergePortsFixture({
     now: () => start, fetch: async () => tip, merge: async () => ({ mergeSha: sha('merge'), files: ['src/app.ts'] }),
-    trial: async () => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 100, logTail: '', files: ['src/app.ts'], proofs: { 'e2e:plays': { executed: 1, failed: 0 } },
-      e2e: [{ proof: 'e2e:plays', case: 'plays', executed: 1, failed: 0, screenshot: 'after-png' }], screenshots: [{ case: 'plays', after: 'after-png' }] } as MergeTrialRun),
+    trial: async () => (mergeTrialRunFixture({ durationMs: 100, files: ['src/app.ts'], proofs: { 'e2e:plays': { executed: 1, failed: 0 } }, e2e: [{ proof: 'e2e:plays', case: 'plays', executed: 1, failed: 0, screenshot: 'after-png' }], screenshots: [{ case: 'plays', after: 'after-png' }] } as Partial<MergeTrialRun>)),
     holds: async () => true, record: async (_item, event) => { recorded.push(event); },
   });
   const work = workFixture({ id: 'w1', stage: 'build', type: 'chore', epoch: 1, submission: { epoch: 1, pr: 1 },

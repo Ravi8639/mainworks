@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { launcher, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
+import { moveDeps, launcher, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 
 const execFileAsync = promisify(execFile);
@@ -67,11 +67,7 @@ test('integration:install-move-checks-linger — refuses before stopping anythin
     FAKE_COPY_LOG: copyLog,
     FAKE_LOGINCTL_LOG: loginctlLog,
   }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedOff.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedOff.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for Linger=no, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /linger/i);
@@ -81,11 +77,7 @@ test('integration:install-move-checks-linger — refuses before stopping anythin
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: stoppedOff.stop,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: stoppedOff.stop })),
         (error: Error) => {
           assert.match(error.message, /linger/i);
           assert.match(error.message, /loginctl enable-linger/);
@@ -127,11 +119,7 @@ test('integration:install-move-checks-linger — refuses before stopping anythin
   const lingerOnBin = join(scratch, 'target-linger-on');
   await lingerTarget(lingerOnBin, { linger: 'yes' });
   await withEnv({ PATH: `${sourceBin}:${basePath}`, FAKE_TARGET_BIN: lingerOnBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'target with Linger=yes has no refusals');
   });
@@ -141,11 +129,7 @@ test('integration:install-move-checks-linger — refuses before stopping anythin
   await lingerTarget(lingerFailBin, { linger: 'fail' });
   const stoppedFail = stopRecorder();
   await withEnv({ PATH: `${sourceBin}:${basePath}`, FAKE_TARGET_BIN: lingerFailBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedFail.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedFail.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal when loginctl fails, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /loginctl enable-linger/);
@@ -157,11 +141,7 @@ test('integration:install-move-checks-linger — refuses before stopping anythin
   const missingRsyncAndLingerBin = join(scratch, 'target-no-rsync-no-linger');
   await lingerTarget(missingRsyncAndLingerBin, { linger: 'no', rsync: false });
   await withEnv({ PATH: `${sourceBin}:${basePath}`, FAKE_TARGET_BIN: missingRsyncAndLingerBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 2, `expected rsync + linger refusals, got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /rsync/i.test(line)), 'rsync refusal present');

@@ -110,7 +110,11 @@ export function boundedMasterUxWorkers(options: {
  * Delays `/api/*` HTTP responses on `http` by a fixed `delayMs` (idle timer, no CPU load)
  * so browser tests can exercise slow API responses deterministically (GY-4420).
  */
-export function delayApiResponses(http: Server, delayMs: number): void {
+export function delayApiResponses(
+  http: Server,
+  delayMs: number,
+  onDelay?: (entry: { method: string; url: string; delayMs: number }) => void,
+): void {
   if (delayMs <= 0) return;
   const listeners = http.listeners('request') as Array<(req: IncomingMessage, res: ServerResponse) => void>;
   http.removeAllListeners('request');
@@ -121,6 +125,7 @@ export function delayApiResponses(http: Server, delayMs: number): void {
     }
     const timer = setTimeout(() => {
       if (res.destroyed) return;
+      onDelay?.({ method: req.method ?? 'GET', url: req.url ?? '', delayMs });
       for (const listener of listeners) listener(req, res);
     }, delayMs);
     res.on('close', () => clearTimeout(timer));
@@ -140,6 +145,7 @@ export function createInProcessHerdrStream(
     skipScrollbackPanes?: ReadonlySet<string>;
     delayFirstFrameMs?: (pane: string, attachCount: number) => number;
     delayEmitMs?: number;
+    onDelay?: (event: { kind: 'emit' | 'firstFrame'; delayMs: number; type?: string; pane?: string }) => void;
     beforeOpening?: (pane: string) => Promise<void>;
     beforeHello?: (pane: string | null) => Promise<void>;
   } = {},
@@ -169,7 +175,9 @@ export function createInProcessHerdrStream(
       if (delayMs > 0) {
         const emitTimer = setTimeout(() => {
           emitTimers.delete(emitTimer);
-          if (!stopped) handlers.line(line);
+          if (stopped) return;
+          options.onDelay?.({ kind: 'emit', delayMs, type: (value as { type?: string }).type });
+          handlers.line(line);
         }, delayMs);
         emitTimers.add(emitTimer);
         return;
@@ -217,7 +225,14 @@ export function createInProcessHerdrStream(
               for (const command of pendingInput.splice(0)) handleCommand(command);
             };
             const delayMs = options.delayFirstFrameMs?.(pane, attachCount) ?? 0;
-            if (delayMs > 0) frameTimer = setTimeout(emitOpening, delayMs);
+            if (delayMs > 0) {
+              const targetPane = pane;
+              frameTimer = setTimeout(() => {
+                if (stopped || activePane !== targetPane) return;
+                options.onDelay?.({ kind: 'firstFrame', delayMs, pane: targetPane });
+                void emitOpening();
+              }, delayMs);
+            }
             else emitOpening();
           }
         }

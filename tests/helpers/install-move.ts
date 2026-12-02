@@ -12,11 +12,17 @@ import { masterConfigSchema } from '../../src/master/profiles.js';
 import { proposedRuntimes } from '../../src/model/registry.js';
 import { installDirectory } from '../../src/install/secrets.js';
 import { installIdFor } from '../../src/install/types.js';
+import type { MoveDependencies } from '../../src/install/move.js';
 import { deployUnitOf, proposedInstallUnits, recordInstallUnits } from '../../src/install/units.js';
 
 export const launcher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
 export const which = (name: string) => execFileSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim();
 export const sh = which('sh');
+
+/** Install paths shared by move tests, with only the hooks each workload needs. */
+export function moveDeps(configHome: string, unitDirectory: string, overrides: MoveDependencies = {}): MoveDependencies {
+  return { configHome, unitDirectory, ...overrides };
+}
 
 /** Every prerequisite install move checks on the target, answering as a ready host does. */
 export const readyTools: Record<string, string> = {

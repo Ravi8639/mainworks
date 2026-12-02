@@ -11,7 +11,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
 import { withEnv } from './helpers/env.js';
-import { healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
+import { moveDeps, healthCurl, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import { installDirectory } from '../src/install/secrets.js';
@@ -215,15 +215,7 @@ services:
       FAKE_EXPECTED_COMMIT: movedCommit,
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          stop: source.stop,
-          start: source.start,
-          disable: source.disable,
-          healthTimeoutMs: 400,
-          healthIntervalMs: 100,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: source.stop, start: source.start, disable: source.disable, healthTimeoutMs: 400, healthIntervalMs: 100 })),
         (error: Error) => {
           assert.match(error.message, /health/i, `error should name failed health step: ${error.message}`);
           assert.match(error.message, /still runs on old-host/i, `error should confirm source restored: ${error.message}`);
@@ -274,15 +266,7 @@ services:
       FAKE_TARGET_CONTAINERS: targetContainers,
       FAKE_HEALTH_MODE: 'healthy',
       FAKE_EXPECTED_COMMIT: movedCommit,
-    }, () => moveInstall(root, { to: 'target-host', start: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: retrySource.stop,
-      start: retrySource.start,
-      disable: retrySource.disable,
-      healthTimeoutMs: 2_000,
-      healthIntervalMs: 100,
-    }));
+    }, () => moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: retrySource.stop, start: retrySource.start, disable: retrySource.disable, healthTimeoutMs: 2_000, healthIntervalMs: 100 })));
     assert.equal(retryResult.applied, true);
     assert.equal(retryResult.started, true);
     assert.equal(existsSync(join(targetVolumes, volume)), true, 'retried move creates target volume');
@@ -309,13 +293,7 @@ services:
       FAKE_EXPECTED_COMMIT: movedCommit,
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          stop: source.stop,
-          start: source.start,
-          disable: source.disable,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: source.stop, start: source.start, disable: source.disable })),
         (error: Error) => {
           assert.ok(error.message.includes(volume), `error must name pre-existing volume: ${error.message}`);
           return true;
@@ -346,13 +324,7 @@ services:
       FAKE_EXPECTED_COMMIT: movedCommit,
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          stop: source.stop,
-          start: source.start,
-          disable: source.disable,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: source.stop, start: source.start, disable: source.disable })),
         (error: Error) => {
           assert.match(error.message, /restore database volume/i);
           assert.ok(error.message.includes(`removed Docker volume ${volume}`), `undo list must report volume removal: ${error.message}`);

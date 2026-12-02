@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { healthCurl, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
+import { moveDeps, healthCurl, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 import { installIdFor } from '../src/install/types.js';
 import { localUnit } from '../src/install/local.js';
@@ -52,9 +52,7 @@ async function moveWithStart(withTailscale: boolean) {
     FAKE_HEALTH_COUNT: join(scratch, 'count.txt'),
     FAKE_HEALTH_MODE: 'second-try',
     FAKE_EXPECTED_COMMIT: movedCommit,
-  }, () => moveInstall(root, { to: 'target-host', start: true }, {
-    configHome, unitDirectory: units, stop: async () => {}, start: async () => {}, disable: async () => {}, healthTimeoutMs: 2_000, healthIntervalMs: 100,
-  }));
+  }, () => moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { stop: async () => {}, start: async () => {}, disable: async () => {}, healthTimeoutMs: 2_000, healthIntervalMs: 100 })));
   return { result, log: await readLines(targetLog) };
 }
 

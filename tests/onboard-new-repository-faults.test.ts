@@ -11,7 +11,7 @@ import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { emptyDaemonState, writeDaemonState, type DaemonState } from '../src/daemon/state.js';
 import { masterLaunchBackoffAfter, masterLaunchKey, masterLaunchRetryMs, runCycle } from '../src/daemon/cycle.js';
-import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
+import { daemonActionFixture, loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { type MasterConfig } from '../src/master/profiles.js';
 import { awaitRuntimeStart, SessionStartError, startAgentSession } from '../src/master/launch.js';
@@ -157,11 +157,7 @@ test('e2e:onboard-new-repository-faults — master status shows one attention li
     await writeFile(credentialFile, `coordinator-token-`.padEnd(40, 'x'), { mode: 0o600 });
     const config: MasterConfig = loopConfig({ credentialFile, cliPath: launcher, repository, hostId: 'rexera-remote', masterAgentName: 'graphyard-master-lumina' }) as MasterConfig;
     const state = emptyDaemonState(config);
-    const entry = state.actions[fetchRefusalKey] = {
-      kind: 'attention', work: null, principal: null, state: 'failed',
-      detail: `The remote refuses the fetch of main for ${repository}: "ERROR: The 'InspectHOA' organization has enabled or enforced SAML SSO. Your SSH key is not authorized for this organization. Visit https://github.com/settings/ssh to authorize.". The owner must authorise the merge writer's access — for a SAML organization, authorise the SSH key for it on GitHub (Settings → SSH and GPG keys → Configure SSO → Authorize), or reinstall with --push-auth gh so the merge writer fetches over https with the gh login — and the loop retries with backoff until then.`,
-      attempts: 2, epoch: null, cycle: 4, at: new Date().toISOString(),
-    };
+    const entry = state.actions[fetchRefusalKey] = daemonActionFixture({ detail: `The remote refuses the fetch of main for ${repository}: "ERROR: The 'InspectHOA' organization has enabled or enforced SAML SSO. Your SSH key is not authorized for this organization. Visit https://github.com/settings/ssh to authorize.". The owner must authorise the merge writer's access — for a SAML organization, authorise the SSH key for it on GitHub (Settings → SSH and GPG keys → Configure SSO → Authorize), or reinstall with --push-auth gh so the merge writer fetches over https with the gh login — and the loop retries with backoff until then.`, attempts: 2, cycle: 4 });
     await writeDaemonState(config, state);
 
     const report = await masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), async () => { throw new Error('no git in the fixture'); });

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
+import { moveDeps, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { atomicPrivateWrite } from '../src/master/config.js';
 import { moveInstall } from '../src/install/move.js';
 
@@ -42,11 +42,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   await nodeGitTarget(noGitBin, { git: false, node: 'v24.0.0' });
   const stoppedNoGit = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noGitBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedNoGit.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedNoGit.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing git, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /git/i);
@@ -55,11 +51,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
     assert.deepEqual(stoppedNoGit.calls, [], '--plan stops nothing');
 
     await assert.rejects(
-      moveInstall(root, { to: 'target-host' }, {
-        configHome,
-        unitDirectory: units,
-        stop: stoppedNoGit.stop,
-      }),
+      moveInstall(root, { to: 'target-host' }, moveDeps(configHome, units, { stop: stoppedNoGit.stop })),
       (error: Error) => {
         assert.match(error.message, /git/i);
         assert.match(error.message, /install/i);
@@ -76,11 +68,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   await nodeGitTarget(noNodeBin, { git: true, node: false });
   const stoppedNoNode = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noNodeBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedNoNode.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedNoNode.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing node, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /node/i);
@@ -89,11 +77,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
     assert.ok(!plan.refusals[0]!.includes('\n'), 'missing node refusal is a single line');
 
     await assert.rejects(
-      moveInstall(root, { to: 'target-host' }, {
-        configHome,
-        unitDirectory: units,
-        stop: stoppedNoNode.stop,
-      }),
+      moveInstall(root, { to: 'target-host' }, moveDeps(configHome, units, { stop: stoppedNoNode.stop })),
       (error: Error) => {
         assert.match(error.message, /node/i);
         assert.match(error.message, /24/);
@@ -110,11 +94,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   await nodeGitTarget(oldNodeBin, { git: true, node: 'v20.18.0' });
   const stoppedOldNode = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: oldNodeBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedOldNode.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedOldNode.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for too-old node, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /node/i);
@@ -123,11 +103,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
     assert.ok(!plan.refusals[0]!.includes('\n'), 'too-old node refusal is a single line');
 
     await assert.rejects(
-      moveInstall(root, { to: 'target-host' }, {
-        configHome,
-        unitDirectory: units,
-        stop: stoppedOldNode.stop,
-      }),
+      moveInstall(root, { to: 'target-host' }, moveDeps(configHome, units, { stop: stoppedOldNode.stop })),
       (error: Error) => {
         assert.match(error.message, /node/i);
         assert.match(error.message, /20\.18\.0/);
@@ -144,11 +120,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   await nodeGitTarget(missingBothBin, { git: false, node: false });
   const stoppedBoth = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: missingBothBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedBoth.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedBoth.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 2, `expected 2 refusals (git and node), got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /git/i.test(line)), `expected git refusal in ${JSON.stringify(plan.refusals)}`);
@@ -161,11 +133,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   const readyBin = join(scratch, 'target-ready');
   await nodeGitTarget(readyBin, { git: true, node: 'v24.0.0' });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'ready target with git and node v24 has no refusals');
   });
@@ -177,11 +145,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   await writeFile(join(customRelease, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
   await writeMaster(join(customRelease, 'bin', 'graphyard.mjs'));
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.refusals.length, 1, `expected refusal for v24.0.0 against >=26, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /26/);
     assert.match(plan.refusals[0]!, /24\.0\.0/);
@@ -189,11 +153,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   const node26Bin = join(scratch, 'target-node-26');
   await nodeGitTarget(node26Bin, { git: true, node: 'v26.1.0' });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: node26Bin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.deepEqual(plan.refusals, [], 'v26.1.0 satisfies >=26');
   });
 });

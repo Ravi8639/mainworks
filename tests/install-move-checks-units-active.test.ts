@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
+import { moveDeps, launcher, moveFixture, standInSource, standInTarget, trackingSystemctl } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 import { installIdFor } from '../src/install/types.js';
 import { deployUnitOf } from '../src/install/units.js';
@@ -101,13 +101,7 @@ exit 0`,
       FAKE_JOURNAL_LINE: journalLine,
     }, async () => {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          healthTimeoutMs: 2_000,
-          healthIntervalMs: 100,
-          unitSettleMs: 150,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { healthTimeoutMs: 2_000, healthIntervalMs: 100, unitSettleMs: 150 })),
         (error: Error) => {
           assert.ok(error.message.includes(recorded.master), `error should name the inactive unit ${recorded.master}: ${error.message}`);
           assert.ok(error.message.includes(journalLine), `error should include the unit's last journal line: ${error.message}`);

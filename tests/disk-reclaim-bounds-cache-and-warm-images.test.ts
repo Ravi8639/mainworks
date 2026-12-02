@@ -32,7 +32,7 @@ const fs = require('node:fs'), a = process.argv.slice(2), file = ${JSON.stringif
 const s = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : { images: {}, cache: [], containers: {}, clock: 0, calls: [], refused: [] };
 s.calls.push(a);
 const flag = k => a[a.indexOf(k) + 1];
-const save = () => fs.writeFileSync(file, JSON.stringify(s));
+const save = () => { fs.writeFileSync(file + '.next', JSON.stringify(s)); fs.renameSync(file + '.next', file); };
 const bytes = () => Object.values(s.images).reduce((n, i) => n + i.size, 0) + s.cache.reduce((n, i) => n + i.size, 0);
 let out = '';
 if (a[0] === 'build') { const cached = s.cache.find(i => i.id === a.at(-1)); if (cached) cached.at = s.clock; else s.cache.push({ id: a.at(-1), builder: flag('--builder'), size: +flag('--size'), at: s.clock, used: a.includes('--in-use') }); }
@@ -70,7 +70,14 @@ else if ((a[0] === 'builder' || a[0] === 'buildx') && a[1] === 'prune') {
 else if (a[0] === 'system' && a[1] === 'df') out = JSON.stringify({ Images: Object.entries(s.images).map(([n, i]) => ({ Repository: n.split(':')[0], Size: i.size + 'B' })), BuildCache: s.cache.map(i => ({ Size: i.size + 'B' })) });
 save(); console.log(out);
 `);
-  const run: ChildRun = (cmd, args, options) => defaultChildRun(cmd === 'docker' ? process.execPath : cmd, cmd === 'docker' ? [executable, ...args] : args, options);
+  // Compose discovery queries run concurrently. Serialize the fake daemon's inventory updates.
+  let dockerQueue = Promise.resolve('');
+  const run: ChildRun = (cmd, args, options) => {
+    if (cmd !== 'docker') return defaultChildRun(cmd, args, options);
+    const next = dockerQueue.then(() => defaultChildRun(process.execPath, [executable, ...args], options));
+    dockerQueue = next.catch(() => '');
+    return next;
+  };
   const docker = (...args: string[]) => run('docker', args);
   const inventory = async () => JSON.parse(await readFile(file, 'utf8')) as { images: Record<string, { size: number }>; cache: { id: string; size: number }[]; calls: string[][] };
   const fs = await statfs(directory), capacity = Number(fs.blocks) * Number(fs.bsize);

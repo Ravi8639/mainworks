@@ -8,7 +8,7 @@ import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
 import { withEnv } from './helpers/env.js';
-import { moveFixture, standInSource } from './helpers/install-move.js';
+import { moveDeps, moveFixture, standInSource } from './helpers/install-move.js';
 import { proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import type { CommandResult, Transport } from '../src/install/transport.js';
@@ -149,15 +149,7 @@ test('integration:install-move-disables-source — successful --start disables s
     {
       const env = makeMoveEnv(movedCommit, 'never', localAllUnits);
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          run: env.run,
-          transport: env.transport,
-          healthTimeoutMs: 1,
-          healthIntervalMs: 1,
-          unitSettleMs: 0,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { run: env.run, transport: env.transport, healthTimeoutMs: 1, healthIntervalMs: 1, unitSettleMs: 0 })),
         /still runs on old-host/i,
       );
 
@@ -170,15 +162,7 @@ test('integration:install-move-disables-source — successful --start disables s
     // 2. Local-provider install: successful --start move disables and stops all source units and names them in output.
     {
       const env = makeMoveEnv(movedCommit, 'healthy', localAllUnits);
-      const parsed = await moveInstall(root, { to: 'target-host', start: true }, {
-        configHome,
-        unitDirectory: units,
-        run: env.run,
-        transport: env.transport,
-        healthTimeoutMs: 2_000,
-        healthIntervalMs: 100,
-        unitSettleMs: 0,
-      });
+      const parsed = await moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { run: env.run, transport: env.transport, healthTimeoutMs: 2_000, healthIntervalMs: 100, unitSettleMs: 0 }));
 
       assert.equal(parsed.applied, true);
       assert.equal(parsed.started, true);
@@ -211,15 +195,7 @@ services:
     {
       const env = makeMoveEnv(movedCommit, 'never', composeSystemdUnits);
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start: true }, {
-          configHome,
-          unitDirectory: units,
-          run: env.run,
-          transport: env.transport,
-          healthTimeoutMs: 1,
-          healthIntervalMs: 1,
-          unitSettleMs: 0,
-        }),
+        moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { run: env.run, transport: env.transport, healthTimeoutMs: 1, healthIntervalMs: 1, unitSettleMs: 0 })),
         /still runs on old-host/i,
       );
 
@@ -232,15 +208,7 @@ services:
     // 3b. Compose-provider install: successful --start move disables loop/deploy units, rewrites source compose.yaml to restart: no, and names all disabled units.
     {
       const env = makeMoveEnv(movedCommit, 'healthy', composeSystemdUnits);
-      const result = await moveInstall(root, { to: 'target-host', start: true }, {
-        configHome,
-        unitDirectory: units,
-        run: env.run,
-        transport: env.transport,
-        healthTimeoutMs: 2_000,
-        healthIntervalMs: 100,
-        unitSettleMs: 0,
-      });
+      const result = await moveInstall(root, { to: 'target-host', start: true }, moveDeps(configHome, units, { run: env.run, transport: env.transport, healthTimeoutMs: 2_000, healthIntervalMs: 100, unitSettleMs: 0 }));
 
       assert.equal(result.applied, true);
       assert.equal(result.started, true);

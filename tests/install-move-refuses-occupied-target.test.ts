@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { moveFixture, standInSource, standInTarget } from './helpers/install-move.js';
+import { moveDeps, moveFixture, standInSource, standInTarget } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 import { installIdFor } from '../src/install/types.js';
 
@@ -88,12 +88,7 @@ test('integration:install-move-refuses-occupied-target — refuses before stoppi
   await occupiedTarget(volumeExistsBin, { existingVolume: volume });
   const recVolume = recorders();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: volumeExistsBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: recVolume.stop,
-      run: recVolume.run,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: recVolume.stop, run: recVolume.run }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for existing volume, got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals[0]!.includes(volume), `refusal must name volume ${volume}: ${plan.refusals[0]}`);
@@ -104,12 +99,7 @@ test('integration:install-move-refuses-occupied-target — refuses before stoppi
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: recVolume.stop,
-          run: recVolume.run,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: recVolume.stop, run: recVolume.run })),
         (error: Error) => {
           assert.ok(error.message.includes(volume), `error must name volume ${volume}: ${error.message}`);
           assert.match(error.message, /remove|rename/i);
@@ -131,12 +121,7 @@ test('integration:install-move-refuses-occupied-target — refuses before stoppi
   const releasePort = await occupyPort(movedPort);
   try {
     await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: cleanVolumeBin }, async () => {
-      const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-        configHome,
-        unitDirectory: units,
-        stop: recPort.stop,
-        run: recPort.run,
-      });
+      const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: recPort.stop, run: recPort.run }));
       assert.equal(plan.applied, false);
       assert.equal(plan.refusals.length, 1, `expected 1 refusal for occupied port ${movedPort}, got: ${JSON.stringify(plan.refusals)}`);
       assert.ok(plan.refusals[0]!.includes(String(movedPort)), `refusal must name port ${movedPort}: ${plan.refusals[0]}`);
@@ -147,12 +132,7 @@ test('integration:install-move-refuses-occupied-target — refuses before stoppi
 
       for (const start of [false, true]) {
         await assert.rejects(
-          moveInstall(root, { to: 'target-host', start }, {
-            configHome,
-            unitDirectory: units,
-            stop: recPort.stop,
-            run: recPort.run,
-          }),
+          moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: recPort.stop, run: recPort.run })),
           (error: Error) => {
             assert.ok(error.message.includes(String(movedPort)), `error must name port ${movedPort}: ${error.message}`);
             assert.match(error.message, /stop|free|port/i);
@@ -169,12 +149,7 @@ test('integration:install-move-refuses-occupied-target — refuses before stoppi
     // 3. Target has BOTH the database volume and something listening on the port: one line each, nothing stopped.
     const recBoth = recorders();
     await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: volumeExistsBin }, async () => {
-      const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-        configHome,
-        unitDirectory: units,
-        stop: recBoth.stop,
-        run: recBoth.run,
-      });
+      const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: recBoth.stop, run: recBoth.run }));
       assert.equal(plan.applied, false);
       assert.equal(plan.refusals.length, 2, `expected 2 refusals (volume and port), got: ${JSON.stringify(plan.refusals)}`);
       assert.ok(plan.refusals.some(line => line.includes(volume)), `expected volume refusal in ${JSON.stringify(plan.refusals)}`);
@@ -189,11 +164,7 @@ test('integration:install-move-refuses-occupied-target — refuses before stoppi
 
   // 4. Free target (neither volume nor port taken): --plan has no refusals.
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: cleanVolumeBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'free target has no refusals');
   });

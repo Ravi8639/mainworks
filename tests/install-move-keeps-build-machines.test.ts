@@ -1,3 +1,4 @@
+import { moveDeps } from './helpers/install-move.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -98,14 +99,10 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
 
   // 1. Move to a fresh scratch target.
   const freshTarget = join(scratch, 'target-fresh');
-  const plan = await moveInstall(root, { to: 'target-host', into: freshTarget, plan: true }, {
-    configHome: sourceConfigHome, unitDirectory: units, stop: async () => {}, transport: fakeTransport(),
-  });
+  const plan = await moveInstall(root, { to: 'target-host', into: freshTarget, plan: true }, moveDeps(sourceConfigHome, units, { stop: async () => {}, transport: fakeTransport() }));
   assert.ok(plan.files.includes(sourceMachineDir), 'plan lists the owner machine directory');
 
-  const moved = await moveInstall(root, { to: 'target-host', into: freshTarget }, {
-    configHome: sourceConfigHome, unitDirectory: units, stop: async () => {}, transport: fakeTransport(),
-  });
+  const moved = await moveInstall(root, { to: 'target-host', into: freshTarget }, moveDeps(sourceConfigHome, units, { stop: async () => {}, transport: fakeTransport() }));
   assert.equal(moved.applied, true);
 
   const movedHome = join(freshTarget, sourceHome);
@@ -200,9 +197,7 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
   await writeFile(join(existingMachineDir, 'known_hosts'), `${existingKnownLine}\n`, { mode: 0o600 });
   await writeFile(join(existingMachineDir, 'existing-note.txt'), 'keep me\n', { mode: 0o644 });
 
-  const movedIntoExisting = await moveInstall(root, { to: 'target-host', into: existingTarget }, {
-    configHome: sourceConfigHome, unitDirectory: units, stop: async () => {}, transport: fakeTransport(),
-  });
+  const movedIntoExisting = await moveInstall(root, { to: 'target-host', into: existingTarget }, moveDeps(sourceConfigHome, units, { stop: async () => {}, transport: fakeTransport() }));
   assert.equal(movedIntoExisting.applied, true);
 
   const mergedHosts = await readHosts(join(existingMachineDir, 'hosts.json'));
@@ -244,12 +239,7 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
       },
     ],
   });
-  const movedSsh = await moveInstall(root, { to: 'target-host' }, {
-    configHome: sourceConfigHome,
-    unitDirectory: units,
-    stop: async () => {},
-    transport: sshTransport,
-    run: async (program, args) => {
+  const movedSsh = await moveInstall(root, { to: 'target-host' }, moveDeps(sourceConfigHome, units, { stop: async () => {}, transport: sshTransport, run: async (program, args) => {
       if (program === 'rsync') {
         rsyncCalls.push(args);
         const src = args.at(-2)!;
@@ -260,8 +250,7 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
           await writeFile(destPath, await readFile(src));
         }
       }
-    },
-  });
+    } }));
   assert.equal(movedSsh.applied, true);
   assert.ok(
     rsyncCalls.some(args => args.includes('--chmod=F600') && args.at(-2) === sourceKeyPath && args.at(-1) === `target-host:${join(sourceHome, '.config', 'mainworks', 'machine', 'helper-signing-key')}`),
@@ -281,16 +270,12 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
   await writeFile(join(conflictMachineDir, 'hosts.json'), `${JSON.stringify([existingHostEntry], null, 2)}\n`, { mode: 0o644 });
 
   let stoppedOnConflict = false;
-  const conflictPlan = await moveInstall(root, { to: 'target-host', into: conflictTarget, plan: true }, {
-    configHome: sourceConfigHome, unitDirectory: units, stop: async () => { stoppedOnConflict = true; }, transport: fakeTransport(),
-  });
+  const conflictPlan = await moveInstall(root, { to: 'target-host', into: conflictTarget, plan: true }, moveDeps(sourceConfigHome, units, { stop: async () => { stoppedOnConflict = true; }, transport: fakeTransport() }));
   assert.equal(conflictPlan.applied, false);
   assert.ok(conflictPlan.refusals.some(r => r.includes('helper-signing-key')), `expected helper-signing-key refusal in plan, got: ${JSON.stringify(conflictPlan.refusals)}`);
 
   await assert.rejects(
-    moveInstall(root, { to: 'target-host', into: conflictTarget }, {
-      configHome: sourceConfigHome, unitDirectory: units, stop: async () => { stoppedOnConflict = true; }, transport: fakeTransport(),
-    }),
+    moveInstall(root, { to: 'target-host', into: conflictTarget }, moveDeps(sourceConfigHome, units, { stop: async () => { stoppedOnConflict = true; }, transport: fakeTransport() })),
     /helper-signing-key/,
   );
   assert.equal(stoppedOnConflict, false, 'move refused before stopping anything');
@@ -322,13 +307,7 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
     ],
   });
   await assert.rejects(
-    moveInstall(root, { to: 'target-host' }, {
-      configHome: sourceConfigHome,
-      unitDirectory: units,
-      stop: async () => { stoppedOnConflict = true; },
-      transport: sshConflictTransport,
-      run: async () => { sshRanRsync = true; },
-    }),
+    moveInstall(root, { to: 'target-host' }, moveDeps(sourceConfigHome, units, { stop: async () => { stoppedOnConflict = true; }, transport: sshConflictTransport, run: async () => { sshRanRsync = true; } })),
     /helper-signing-key/,
   );
   assert.equal(stoppedOnConflict, false, 'SSH move refused before stopping anything');
@@ -342,9 +321,7 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
   await writeFile(join(sameKeyMachineDir, 'helper-signing-key'), sourceKeyText, { mode: 0o600 });
   await writeFile(join(sameKeyMachineDir, 'hosts.json'), `${JSON.stringify([existingHostEntry], null, 2)}\n`, { mode: 0o644 });
 
-  const movedSameKey = await moveInstall(root, { to: 'target-host', into: sameKeyTarget }, {
-    configHome: sourceConfigHome, unitDirectory: units, stop: async () => {}, transport: fakeTransport(),
-  });
+  const movedSameKey = await moveInstall(root, { to: 'target-host', into: sameKeyTarget }, moveDeps(sourceConfigHome, units, { stop: async () => {}, transport: fakeTransport() }));
   assert.equal(movedSameKey.applied, true);
   assert.equal(await readFile(join(sameKeyMachineDir, 'helper-signing-key'), 'utf8'), sourceKeyText, 'matching helper-signing-key is kept');
   assert.equal((await stat(join(sameKeyMachineDir, 'helper-signing-key'))).mode & 0o777, 0o600, 'matching helper-signing-key keeps mode 0600');

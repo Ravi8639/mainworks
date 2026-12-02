@@ -14,7 +14,7 @@ import { requiredProofFailure, runMergeTrial } from '../src/merge-writer/executo
 import type { Work } from '../src/model.js';
 import { mainworksRepository } from '../src/scenarios.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 
@@ -63,15 +63,7 @@ test('unit:repair-item-binds-a-producible-proof — a project with only declared
     trial: async () => {
       e2eRuns += 1;
       // First run: e2e:x05h fails once (flaky -> passes on rerun) and preMerge check `verify` fails on tip and verified (known red).
-      return {
-        build: 'pass',
-        tests: { passed: 0, failed: ['verify'], files: 1 },
-        durationMs: 1,
-        logTail: '',
-        files: [],
-        proofs: {},
-        e2e: [{ proof: 'e2e:x05h', executed: 1, failed: e2eRuns === 1 ? 1 : 0, missing: false, failingStep: null, output: [] }],
-      };
+      return mergeTrialRunFixture({ tests: { passed: 0, failed: ['verify'], files: 1 }, e2e: [{ proof: 'e2e:x05h', executed: 1, failed: e2eRuns === 1 ? 1 : 0, missing: false, failingStep: null, output: [] }] } as never);
     },
     createWork: async (item: ReturnType<typeof gateFiledItem>, key: string) => { filings.push({ item, key }); return { key: `GY-${filings.length + 10}` }; },
     gate: { root: coordinator, repository },

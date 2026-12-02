@@ -9,7 +9,7 @@ import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { commands } from '../src/engine/commands/schemas.js';
 import { git } from './helpers/git-repo.js';
 import { gateWorld } from './helpers/gate-world.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3568: a gate filing in a managed repository binds that repository's own E2E case, never
 // Mainworks's create-work-item, so the known red it names can be accepted where it was filed.
@@ -59,8 +59,7 @@ test('e2e:gate-filing-repository-catalog — a known red the gate files in a man
   const filings: { item: ReturnType<typeof gateFiledItem>; key: string }[] = [];
   const reads = yard.reads({
     now: () => Date.parse('2030-04-01T00:00:00Z'),
-    trial: async () => ({ build: 'pass', tests: { passed: 1, failed: ['tests/slow.test.ts'], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-      e2e: [{ proof: 'e2e:fixture-red', executed: 1, failed: 1, missing: false, failingStep: null, output: [] }] }) as unknown as MergeTrialRun,
+    trial: async () => (mergeTrialRunFixture({ tests: { passed: 1, failed: ['tests/slow.test.ts'], files: 1 }, e2e: [{ proof: 'e2e:fixture-red', executed: 1, failed: 1, missing: false, failingStep: null, output: [] }] } as never)) as unknown as MergeTrialRun,
     createWork: async (item, key) => { filings.push({ item: item as ReturnType<typeof gateFiledItem>, key }); return { key: 'GY-101' }; },
   }) as MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> };
   // A catalog the diagnostics measured cheap runs whole, so its catalog-only case is a check too.

@@ -29,6 +29,9 @@ export const iso = (at: number) => new Date(at).toISOString();
 export const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 export const base = sha('base');
 
+/** A passing trial result; overrides replace top-level fields. */
+export const mergeTrialRunFixture = (overrides: Partial<MergeTrialRun> = {}): MergeTrialRun => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {}, ...overrides });
+
 /** The loop config of the fixture install (tests/helpers/loop-fixture.ts) with the CLI at /bin/graphyard; `overrides` replace its top-level fields. */
 export const cycleConfig = (overrides: LoopConfigOverrides = {}) => loopConfig({ cliPath: '/bin/graphyard', ...overrides });
 

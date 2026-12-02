@@ -18,7 +18,7 @@ import { checkoutRepositoryPolicy } from '../src/model-boundary/repository-polic
 import type { Work } from '../src/model.js';
 import { deployPorts } from './helpers/deploy-ports.js';
 import { gatePortsFixture } from './helpers/gate-world.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git } from './helpers/git-repo.js';
@@ -156,8 +156,7 @@ function reads(coordinator: string, options: { gate?: { root: string; repository
       const proofs = trialItem.criteria.flatMap(criterion => criterion.proofs);
       trials.push({ commit, files, proofs });
       const failing = [...await brokenCases(commit), ...(options.failing?.(commit) ?? [])];
-      return { build: 'pass', tests: { passed: 1, failed: failing.filter(id => id.startsWith('test:')).map(id => id.slice(5)), files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: failing.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ tests: { passed: 1, failed: failing.filter(id => id.startsWith('test:')).map(id => id.slice(5)), files: 1 }, e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: failing.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun);
     },
     push: async (sha, baseTip) => { await run('push', '-q', `--force-with-lease=main:${baseTip}`, 'origin', `${sha}:main`); return 'pushed'; },
     holds: async () => true,
@@ -929,9 +928,7 @@ test('e2e:diagnostic-failure-details — a scheduled diagnostic through batchGat
     git: async args => args[0] === 'ls-tree' ? 'hard-math-smoke.json\nsmoke.json\nother.json' : '',
     trial: async (_commit, _files, trialItem) => {
       const proofs = trialItem.criteria.flatMap(criterion => criterion.proofs);
-      return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {},
-        e2e: proofs.map(proof => proof === 'e2e:smoke' ? { proof, case: 'smoke', executed: 1, failed: 0 }
-          : { proof, case: proof.slice(4), executed: 1, failed: 1, ...(steps[proof] ? { failingStep: steps[proof] } : {}) }) } as unknown as MergeTrialRun;
+      return mergeTrialRunFixture({ e2e: proofs.map(proof => proof === 'e2e:smoke' ? { proof, case: 'smoke', executed: 1, failed: 0 } : { proof, case: proof.slice(4), executed: 1, failed: 1, ...(steps[proof] ? { failingStep: steps[proof] } : {}) }) } as unknown as MergeTrialRun);
     },
     createWork: async (input, key) => { filed.push({ key, description: input.description }); return { key: `GY-${3262 + filed.length}` }; } });
   let clock = Date.parse('2026-11-10T00:00:00Z');

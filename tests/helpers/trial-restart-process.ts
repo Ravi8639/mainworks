@@ -1,3 +1,4 @@
+import { mergeTrialRunFixture } from './merge-writer-cycle.js';
 // Real loop and detached-run processes; only the trial's commands are fixture stubs. The slow tests
 // command runs until the unit writes `release` (or `release-KEY` for one item's trial) beside commands.jsonl, once its restarts are done (GY-3715).
 import { spawn } from 'node:child_process';
@@ -21,11 +22,7 @@ if (process.argv[2] === 'trial') {
       `import { appendFileSync, existsSync } from 'node:fs'; appendFileSync(process.argv[1], JSON.stringify({step: process.argv[2], key: process.argv[5], at: Date.now(), pid: process.pid})+'\\n'); if(process.argv[2]==='tests') while(!existsSync(process.argv[3]) && !existsSync(process.argv[4])) await new Promise(r=>setTimeout(r,50));`,
       join(spec.base, 'commands.jsonl'), step, join(spec.base, 'release'), join(spec.base, `release-${spec.key}`), spec.key]);
   }
-  await writeFile(files.result + '.tmp', JSON.stringify({ ok: true, run: {
-    build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 25000, logTail: '', files: ['proof.cjs'],
-    proofs: { 'unit:declared': { executed: 1, failed: 0 }, 'e2e:fixture': { executed: 1, failed: 0 } },
-    e2e: [{ proof: 'e2e:fixture', case: 'fixture', executed: 1, failed: 0 }],
-  } }));
+  await writeFile(files.result + '.tmp', JSON.stringify({ ok: true, run: mergeTrialRunFixture({ durationMs: 25000, files: ['proof.cjs'], proofs: { 'unit:declared': { executed: 1, failed: 0 }, 'e2e:fixture': { executed: 1, failed: 0 } }, e2e: [{ proof: 'e2e:fixture', case: 'fixture', executed: 1, failed: 0 }] }) }));
   await rename(files.result + '.tmp', files.result);
 } else {
   const where = JSON.parse(process.argv[2]!);

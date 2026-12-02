@@ -7,7 +7,7 @@ import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord } from '
 import { batchGateStep, fetchRefusalKey } from '../src/daemon/cycle-batch-gate.js';
 import { mergeWriterIdle, mergeWriterStep } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { cycleConfig, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, cycleConfig, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -19,15 +19,7 @@ import { workFixture } from './helpers/work-fixture.js';
 // attention entry and stalling the batch gate in a 60-second backoff.
 
 const repository = 'owner/pipeline';
-const passingTrial: MergeTrialRun = {
-  build: 'pass',
-  tests: { passed: 1, failed: [], files: 1 },
-  durationMs: 1,
-  logTail: '',
-  files: [],
-  proofs: {},
-  e2e: [],
-};
+const passingTrial: MergeTrialRun = mergeTrialRunFixture({ e2e: [] });
 
 test('unit:pipeline-gate-known-flaky-pinned — batchGateStep serializes its fetch with mergeWriterStep through sharedTurns so concurrent push and fetch never collide on refs/remotes/origin/main.lock', { timeout: 30_000 }, async () => {
   const root = await temporaryDirectory('pipeline-gate-known-flaky-pinned');

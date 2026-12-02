@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, statfs, mkdir, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { writeFile, statfs, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { patchEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { ChildProcessError, defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { diskHeadroomSummary } from '../src/daemon/disk-headroom.js';
@@ -26,60 +27,72 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
   const directory = await temporaryDirectory('bounded-docker');
   const slots = await temporaryDirectory('bounded-slots');
   patchEnv({ HOME: directory, XDG_CONFIG_HOME: directory, MAINWORKS_LOCK_ROOT: directory, GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: directory }, t);
-  const file = join(directory, 'docker.json'), executable = join(directory, 'docker.cjs');
-  await writeFile(executable, `#!${process.execPath}
-const fs = require('node:fs'), a = process.argv.slice(2), file = ${JSON.stringify(file)};
-const s = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : { images: {}, cache: [], containers: {}, clock: 0, calls: [], refused: [] };
-s.calls.push(a);
-const flag = k => a[a.indexOf(k) + 1];
-const save = () => { fs.writeFileSync(file + '.next', JSON.stringify(s)); fs.renameSync(file + '.next', file); };
-const bytes = () => Object.values(s.images).reduce((n, i) => n + i.size, 0) + s.cache.reduce((n, i) => n + i.size, 0);
-let out = '';
-if (a[0] === 'build') { const cached = s.cache.find(i => i.id === a.at(-1)); if (cached) cached.at = s.clock; else s.cache.push({ id: a.at(-1), builder: flag('--builder'), size: +flag('--size'), at: s.clock, used: a.includes('--in-use') }); }
-else if (a[0] === 'commit') { s.images[a.at(-1)] = { id: 'sha256:' + require('node:crypto').createHash('sha256').update(a.at(-1)).digest('hex'), size: +flag('--size'), created: s.clock }; }
-else if (a[0] === 'run') { s.containers[flag('--name')] = a.at(-1); }
-else if (a[0] === 'rm') { delete s.containers[a.at(-1)]; }
-else if (a[0] === 'untag') { s.images['graphyard-warm:<none>'] = s.images[a[1]]; delete s.images[a[1]]; }
-else if (a[0] === 'vanish-on-inspect') { s.vanish = a[1]; s.vanishFormat = a[2]; }
-else if (a[0] === 'clock') { s.clock += +a[1]; }
-else if (a[0] === 'release-cache') { s.cache.forEach(i => i.used = false); }
-else if (a[0] === 'refuse') { s.refused = a.slice(1); }
-else if (a[0] === 'info') out = ${JSON.stringify(directory)};
-else if (a[0] === 'ps' && a.includes('--quiet')) out = Object.keys(s.containers).join('\\n');
-else if (a[0] === 'inspect') out = a.slice(3).map(c => s.images[s.containers[c]].id).join('\\n');
-else if (a[0] === 'images') out = Object.entries(s.images).filter(([n]) => n.startsWith(a[1] + ':')).map(([n, i]) => flag('--format').replace('{{.CreatedAt}}', String(i.created).padStart(12, '0')).replace('{{.Repository}}', n.split(':')[0]).replace('{{.Tag}}', n.split(':')[1]).replace('{{.Size}}', i.size + 'B')).join('\\n');
-else if (a[0] === 'image' && a[1] === 'inspect') {
- if (a.at(-1) === s.vanish && flag('--format') === s.vanishFormat) delete s.images[a.at(-1)];
- const i = a.at(-1).endsWith(':<none>') ? undefined : s.images[a.at(-1)]; if (!i) { save(); process.exit(1); }
- out = flag('--format').replace('{{.Id}}', i.id).replace('{{.Size}}', i.size);
-}
-else if (a[0] === 'image' && a[1] === 'rm') {
- if (a.includes('--force') || Object.values(s.containers).includes(a[2]) || s.refused.includes(a[2])) { save(); process.exit(1); }
- delete s.images[a[2]];
-}
-else if ((a[0] === 'builder' || a[0] === 'buildx') && a[1] === 'prune') {
- const builder = a[0] === 'builder' ? 'default' : flag('--builder');
- if (s.refused.includes(builder)) { save(); process.exit(1); }
- const before = bytes(), keep = a.includes('--keep-storage') ? +flag('--keep-storage') : 0;
- for (const i of [...s.cache]) {
-  if (s.cache.filter(c => c.builder === builder).reduce((n, c) => n + c.size, 0) <= keep) break;
-  if (i.builder === builder && !i.used && (!a.includes('until=24h') || s.clock - i.at > 24)) s.cache.splice(s.cache.indexOf(i), 1);
- }
- out = (a[0] === 'builder' ? 'Total reclaimed space: ' : 'Total: ') + (before - bytes()) + 'B';
-}
-else if (a[0] === 'system' && a[1] === 'df') out = JSON.stringify({ Images: Object.entries(s.images).map(([n, i]) => ({ Repository: n.split(':')[0], Size: i.size + 'B' })), BuildCache: s.cache.map(i => ({ Size: i.size + 'B' })) });
-save(); console.log(out);
-`);
-  // Compose discovery queries run concurrently. Serialize the fake daemon's inventory updates.
-  let dockerQueue = Promise.resolve('');
-  const run: ChildRun = (cmd, args, options) => {
-    if (cmd !== 'docker') return defaultChildRun(cmd, args, options);
-    const next = dockerQueue.then(() => defaultChildRun(process.execPath, [executable, ...args], options));
-    dockerQueue = next.catch(() => '');
-    return next;
+  // Answer fake docker commands in-process through the ChildRun seam instead of spawning a Node subprocess per call.
+  const fakeDocker: {
+    images: Record<string, { id: string; size: number; created: number }>;
+    cache: { id: string; builder: string; size: number; at: number; used: boolean }[];
+    containers: Record<string, string>;
+    clock: number;
+    calls: string[][];
+    refused: string[];
+    vanish?: string;
+    vanishFormat?: string;
+  } = { images: {}, cache: [], containers: {}, clock: 0, calls: [], refused: [] };
+  const bytes = () => Object.values(fakeDocker.images).reduce((n, i) => n + i.size, 0) + fakeDocker.cache.reduce((n, i) => n + i.size, 0);
+  const runDocker = (a: string[]): Promise<string> => {
+    fakeDocker.calls.push([...a]);
+    const flag = (k: string) => a[a.indexOf(k) + 1] ?? '';
+    const fail = () => Promise.reject(new ChildProcessError('docker', a, { stdout: '', stderr: '', status: 1, signal: null, timedOut: false }));
+    let out = '';
+    if (a[0] === 'build') {
+      const id = a.at(-1)!;
+      const cached = fakeDocker.cache.find(i => i.id === id);
+      if (cached) cached.at = fakeDocker.clock;
+      else fakeDocker.cache.push({ id, builder: flag('--builder'), size: +flag('--size'), at: fakeDocker.clock, used: a.includes('--in-use') });
+    }
+    else if (a[0] === 'commit') {
+      const tag = a.at(-1)!;
+      fakeDocker.images[tag] = { id: 'sha256:' + createHash('sha256').update(tag).digest('hex'), size: +flag('--size'), created: fakeDocker.clock };
+    }
+    else if (a[0] === 'run') { fakeDocker.containers[flag('--name')] = a.at(-1)!; }
+    else if (a[0] === 'rm') { delete fakeDocker.containers[a.at(-1)!]; }
+    else if (a[0] === 'untag') { fakeDocker.images['graphyard-warm:<none>'] = fakeDocker.images[a[1]!]!; delete fakeDocker.images[a[1]!]; }
+    else if (a[0] === 'vanish-on-inspect') { fakeDocker.vanish = a[1]; fakeDocker.vanishFormat = a[2]; }
+    else if (a[0] === 'clock') { fakeDocker.clock += +a[1]!; }
+    else if (a[0] === 'release-cache') { fakeDocker.cache.forEach(i => { i.used = false; }); }
+    else if (a[0] === 'refuse') { fakeDocker.refused = a.slice(1); }
+    else if (a[0] === 'info') out = directory;
+    else if (a[0] === 'ps' && a.includes('--quiet')) out = Object.keys(fakeDocker.containers).join('\n');
+    else if (a[0] === 'inspect') out = a.slice(3).map(c => fakeDocker.images[fakeDocker.containers[c]!]!.id).join('\n');
+    else if (a[0] === 'images') out = Object.entries(fakeDocker.images).filter(([n]) => n.startsWith(a[1] + ':')).map(([n, i]) => flag('--format').replace('{{.CreatedAt}}', String(i.created).padStart(12, '0')).replace('{{.Repository}}', n.split(':')[0]!).replace('{{.Tag}}', n.split(':')[1]!).replace('{{.Size}}', i.size + 'B')).join('\n');
+    else if (a[0] === 'image' && a[1] === 'inspect') {
+      const target = a.at(-1)!;
+      if (target === fakeDocker.vanish && flag('--format') === fakeDocker.vanishFormat) delete fakeDocker.images[target];
+      const i = target.endsWith(':<none>') ? undefined : fakeDocker.images[target];
+      if (!i) return fail();
+      out = flag('--format').replace('{{.Id}}', i.id).replace('{{.Size}}', String(i.size));
+    }
+    else if (a[0] === 'image' && a[1] === 'rm') {
+      const target = a[2]!;
+      if (a.includes('--force') || Object.values(fakeDocker.containers).includes(target) || fakeDocker.refused.includes(target)) return fail();
+      delete fakeDocker.images[target];
+    }
+    else if ((a[0] === 'builder' || a[0] === 'buildx') && a[1] === 'prune') {
+      const builder = a[0] === 'builder' ? 'default' : flag('--builder');
+      if (fakeDocker.refused.includes(builder)) return fail();
+      const before = bytes(), keep = a.includes('--keep-storage') ? +flag('--keep-storage') : 0;
+      for (const i of [...fakeDocker.cache]) {
+        if (fakeDocker.cache.filter(c => c.builder === builder).reduce((n, c) => n + c.size, 0) <= keep) break;
+        if (i.builder === builder && !i.used && (!a.includes('until=24h') || fakeDocker.clock - i.at > 24)) fakeDocker.cache.splice(fakeDocker.cache.indexOf(i), 1);
+      }
+      out = (a[0] === 'builder' ? 'Total reclaimed space: ' : 'Total: ') + (before - bytes()) + 'B';
+    }
+    else if (a[0] === 'system' && a[1] === 'df') out = JSON.stringify({ Images: Object.entries(fakeDocker.images).map(([n, i]) => ({ Repository: n.split(':')[0], Size: i.size + 'B' })), BuildCache: fakeDocker.cache.map(i => ({ Size: i.size + 'B' })) });
+    return Promise.resolve(out + '\n');
   };
+  const run: ChildRun = (cmd, args, options) => cmd === 'docker' ? runDocker(args) : defaultChildRun(cmd, args, options);
   const docker = (...args: string[]) => run('docker', args);
-  const inventory = async () => JSON.parse(await readFile(file, 'utf8')) as { images: Record<string, { size: number }>; cache: { id: string; size: number }[]; calls: string[][] };
+  const inventory = async () => fakeDocker;
   const fs = await statfs(directory), capacity = Number(fs.blocks) * Number(fs.bsize);
   const small = Math.floor(capacity * .002), large = Math.floor(capacity * .025);
   const configRepository = 'owner/project';

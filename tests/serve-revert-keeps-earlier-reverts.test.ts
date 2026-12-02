@@ -9,6 +9,7 @@ import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3881 AC-2: reverting the newest landing takes back out only that landing. A plain revert
 // nothing owns, or a direct landing, that sits before the merge on main stays on main: the merge's
@@ -16,10 +17,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 
 const passTrial = { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {} } as unknown as MergeTrialRun;
 
-const item = (key: string, mergeSha: string) => ({
-  id: `work-${key}`, key, title: `${key} page`, description: '', type: 'feature', priority: 2,
-  criteria: [{ id: 'AC-1', text: 'works', proofs: [`e2e:case-${key}`] }], mergeLedger: { mergeSha },
-}) as unknown as Work;
+const item = (key: string, mergeSha: string) => workFixture({ id: `work-${key}`, key, title: `${key} page`, criteria: [{ id: 'AC-1', text: 'works', proofs: [`e2e:case-${key}`] }], mergeLedger: { mergeSha } } as never);
 
 async function repository(label: string) {
   const base = await temporaryDirectory(label);

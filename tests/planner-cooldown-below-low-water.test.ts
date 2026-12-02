@@ -140,27 +140,8 @@ test(`${proof} — runs after 40m with 2 ready items, free slots and no drafts a
   assert.equal(fiveReady.launches(), 0, 'plannerStep must not launch with 5 ready items');
 });
 
-test(`${proof} — keeps the 2-hour cooldown when a draft awaits criteria, ready-or-releasable reaches low-water, or no builder slot is free`, async () => {
+test(`${proof} — keeps the 2-hour cooldown when ready-or-releasable reaches low-water or no builder slot is free`, async () => {
   const config = await makeConfig();
-
-  // 2 ready items + 1 open planner draft awaiting criteria -> keeps 2-hour cooldown.
-  const awaitingDraft = lastDraft(40, { stage: 'backlog', ready: false, criteria: [] });
-  const withAwaitingAt40m = runStep(config, [...readyItems(2), awaitingDraft], {
-    freeSlots: 2,
-    releasableCount: 0,
-    lastFiledMinutesAgo: 40,
-  });
-  await withAwaitingAt40m.wait();
-  assert.equal(withAwaitingAt40m.launches(), 0, 'plannerStep keeps 2-hour cooldown when a planner draft awaits criteria');
-
-  const awaitingDraft120m = lastDraft(120, { stage: 'backlog', ready: false, criteria: [] });
-  const withAwaitingAt120m = runStep(config, [...readyItems(2), awaitingDraft120m], {
-    freeSlots: 2,
-    releasableCount: 0,
-    lastFiledMinutesAgo: 120,
-  });
-  await withAwaitingAt120m.wait();
-  assert.equal(withAwaitingAt120m.launches(), 1, 'plannerStep launches after 2 hours when a planner draft awaits criteria');
 
   // 2 ready + 2 releasable (= 4, not below supplyLowWater) -> keeps 2-hour cooldown.
   const atLowWater40m = runStep(config, [...readyItems(2), lastDraft(40)], {

@@ -4,6 +4,7 @@ import { emptyDaemonState, type DaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import type { WorkerProfile } from '../src/master/profiles.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { authorizedForProof, unauthorizedProofs, type Principal, type Work } from '../src/model.js';
 import { apiRoutes } from '../src/server/index.js';
 import { signInDatabase } from './helpers/sign-in-database.js';
@@ -16,11 +17,7 @@ const at = '2031-01-01T00:00:00.000Z', clock = Date.parse(at);
 const workers = Array.from({ length: 6 }, (_, index) => ({ name: `worker-${index + 1}`, principal: `worker-${index + 1}`, agentName: `agent-worker-${index + 1}`, mode: 'launch', kind: 'codex',
   credentialFile: '/nonexistent/worker.token', agentArgs: [], environment: {} }) as unknown as WorkerProfile);
 const config = loopConfig({ credentialFile: '/nonexistent/coordinator.token', workers });
-const ready = (index: number): Work => ({ id: `id-${index}`, key: `GY-${index}`, title: `Ready ${index}`, description: '', type: 'feature', priority: 1, dependencies: [],
-  criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], policy: { checks: ['test'], review: true }, stage: 'ready', revision: 1, policyRevision: 1,
-  createdAt: at, updatedAt: at, stageEnteredAt: at, ready: true, epoch: 0, lease: null, workspaces: [], candidate: null, submission: null, reworkRequested: false,
-  scenarioRequirements: [], evidence: [], observation: null, blocker: null, gates: [{ name: 'ready', passed: true, reasons: [] }], violations: [],
-   }) as unknown as Work;
+const ready = (index: number): Work => workFixture({ id: `id-${index}`, key: `GY-${index}`, title: `Ready ${index}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], createdAt: at, updatedAt: at, stageEnteredAt: at });
 
 test('unit:uncapped-dispatch-roster-proofs — six ready items with six free worker profiles all dispatch in one cycle, nothing is measured, and proof authority is the roster\'s alone', async () => {
   const work = Array.from({ length: 6 }, (_, index) => ready(index + 1)), dispatched: string[] = [], written: DaemonState[] = [];

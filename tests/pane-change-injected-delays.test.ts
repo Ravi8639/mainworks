@@ -10,8 +10,7 @@ import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import * as harness from './helpers/master-ux-harness.js';
 
 // Match opensDashboard's `playwright` pattern in code so cold trial shards prebuild dist/ before timing this file.
-async function runNodeTestFile(file: string, env: NodeJS.ProcessEnv): Promise<{ code: number; durationMs: number; stdout: string; stderr: string }> {
-  const startedAt = Date.now();
+async function runNodeTestFile(file: string, env: NodeJS.ProcessEnv): Promise<{ code: number; stdout: string; stderr: string }> {
   const childEnv = { ...env };
   delete childEnv.NODE_TEST_CONTEXT;
   return await new Promise(resolve => {
@@ -25,7 +24,7 @@ async function runNodeTestFile(file: string, env: NodeJS.ProcessEnv): Promise<{ 
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('close', (code, signal) => {
-      resolve({ code: code ?? (signal ? 1 : 0), durationMs: Date.now() - startedAt, stdout, stderr });
+      resolve({ code: code ?? (signal ? 1 : 0), stdout, stderr });
     });
   });
 }
@@ -40,29 +39,31 @@ test('unit:pane-change-injected-delays — delayApiResponses delays only /api/* 
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ url: req.url, method: req.method, body }));
   });
-  delayApiResponses(http, 250);
+  const delayed: Array<{ method: string; url: string; delayMs: number }> = [];
+  delayApiResponses(http, 250, (entry: { method: string; url: string; delayMs: number }) => {
+    delayed.push(entry);
+  });
   const { url, close } = await listen(http);
   try {
-    // Load fetch and open the connection before comparing response delays on a busy trial host.
-    await (await fetch(`${url}/index.html`)).arrayBuffer();
-    const staticStart = Date.now();
     const staticRes = await fetch(`${url}/index.html`);
-    const staticElapsed = Date.now() - staticStart;
     assert.equal(staticRes.status, 200);
+    assert.deepEqual(delayed, [], 'non-/api/ route must not be delayed');
 
-    const getStart = Date.now();
     const getRes = await fetch(`${url}/api/master`);
-    const getElapsed = Date.now() - getStart;
     assert.equal(getRes.status, 200);
-    assert.ok(getElapsed >= 210, `/api/ GET must be delayed by ~250 ms (took ${getElapsed} ms)`);
-    assert.ok(staticElapsed < getElapsed - 150, `non-/api/ route must not be delayed (static ${staticElapsed} ms vs /api/ ${getElapsed} ms)`);
+    assert.deepEqual(delayed, [{ method: 'GET', url: '/api/master', delayMs: 250 }], '/api/ GET must be delayed by 250 ms');
 
-    const postStart = Date.now();
     const postRes = await fetch(`${url}/api/sign-in-links`, { method: 'POST', body: '{"ok":true}' });
-    const postElapsed = Date.now() - postStart;
     assert.equal(postRes.status, 200);
     assert.deepEqual(await postRes.json(), { url: '/api/sign-in-links', method: 'POST', body: '{"ok":true}' });
-    assert.ok(postElapsed >= 210, `/api/ POST must be delayed by ~250 ms while preserving body (took ${postElapsed} ms)`);
+    assert.deepEqual(
+      delayed,
+      [
+        { method: 'GET', url: '/api/master', delayMs: 250 },
+        { method: 'POST', url: '/api/sign-in-links', delayMs: 250 },
+      ],
+      '/api/ POST must be delayed by 250 ms while preserving body and non-/api/ routes stay undelayed',
+    );
   } finally {
     await close();
   }
@@ -74,17 +75,25 @@ test('unit:pane-change-injected-delays — createInProcessHerdrStream delays ter
   const logFile = join(dir, 'herdr.log');
   await writeFile(stateFile, JSON.stringify({ master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'idle', gap: '' }));
 
+  const delays: Array<{ kind: 'emit' | 'firstFrame'; delayMs: number; type?: string; pane?: string }> = [];
   const streams = (harness.createInProcessHerdrStream as any)(stateFile, () => logFile, {
     delayEmitMs: 70,
     delayFirstFrameMs: () => 50,
+    onDelay: (event: { kind: 'emit' | 'firstFrame'; delayMs: number; type?: string; pane?: string }) => {
+      delays.push(event);
+    },
   });
 
-  const received: Array<{ at: number; type: string }> = [];
-  const startedAt = Date.now();
+  const received: Array<{ type: string }> = [];
+  let resolveFour!: () => void;
+  const fourReceived = new Promise<void>(resolve => { resolveFour = resolve; });
   const stream = streams.open(
     { master: true, control: true, cols: 80, rows: 24 },
     {
-      line: (raw: string) => { received.push({ at: Date.now() - startedAt, type: JSON.parse(raw).type }); },
+      line: (raw: string) => {
+        received.push({ type: JSON.parse(raw).type });
+        if (received.length >= 4) resolveFour();
+      },
       exit: () => {},
     },
     async () => ({ pane: 'w1:master', account: 'test-account', runtime: 'codex', state: 'idle', since: null }),
@@ -92,12 +101,25 @@ test('unit:pane-change-injected-delays — createInProcessHerdrStream delays ter
     20,
   );
 
-  await new Promise(resolve => setTimeout(resolve, 250));
+  await fourReceived;
   await stream.end();
   const types = received.map(entry => entry.type);
   assert.deepEqual(types.slice(0, 4), ['hello', 'scrollback', 'session', 'terminal.frame'], `expected ordered terminal messages, got ${JSON.stringify(types)}`);
-  assert.ok(received[0]!.at >= 55, `first terminal emission must be delayed by ~70 ms (arrived at ${received[0]!.at} ms)`);
-  assert.ok(received[3]!.at - received[1]!.at >= 35, `opening live frame must arrive after scrollback delay (delta ${received[3]!.at - received[1]!.at} ms)`);
+  const emitDelays = delays.filter(entry => entry.kind === 'emit');
+  assert.deepEqual(
+    emitDelays.slice(0, 4),
+    [
+      { kind: 'emit', delayMs: 70, type: 'hello' },
+      { kind: 'emit', delayMs: 70, type: 'scrollback' },
+      { kind: 'emit', delayMs: 70, type: 'session' },
+      { kind: 'emit', delayMs: 70, type: 'terminal.frame' },
+    ],
+    `expected terminal emissions to be delayed by 70 ms in order, got ${JSON.stringify(delays)}`,
+  );
+  const firstFrameIndex = delays.findIndex(entry => entry.kind === 'firstFrame' && entry.pane === 'w1:master' && entry.delayMs === 50);
+  const openingFrameIndex = delays.findIndex(entry => entry.kind === 'emit' && entry.type === 'terminal.frame');
+  assert.ok(firstFrameIndex >= 0, `expected opening live frame delay of 50 ms for w1:master, got ${JSON.stringify(delays)}`);
+  assert.ok(firstFrameIndex < openingFrameIndex, `opening live frame must emit after firstFrame delay, got ${JSON.stringify(delays)}`);
 
   // Inverse check: ending a stream before delayEmitMs elapses cancels pending delayed emissions.
   const slowStreams = (harness.createInProcessHerdrStream as any)(stateFile, () => logFile, { delayEmitMs: 500 });

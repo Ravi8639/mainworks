@@ -14,13 +14,11 @@ import { dispatchSort } from '../src/model/coordination.js';
 import { mergeQueue } from '../src/model/merge-queue.js';
 import type { Work } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3102: a yard-repair item takes its own route past a broken pipeline.
 
-const item = (key: string, extra: Record<string, unknown> = {}) => ({
-  criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }],
-  key, id: key, title: key, type: 'feature', priority: 2, createdAt: '2026-01-01T00:00:00Z', stageEnteredAt: '2026-01-01T00:00:00Z', ...extra,
-}) as unknown as Work;
+const item = (key: string, extra: Record<string, unknown> = {}) => workFixture({ id: key, key, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], createdAt: '2026-01-01T00:00:00Z', stageEnteredAt: '2026-01-01T00:00:00Z', ...extra });
 
 test('unit:yard-repair-route create accepts yardRepair', () => {
   const parsed = createSchema.parse({ title: 'Fix', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:x'] }], yardRepair: true });

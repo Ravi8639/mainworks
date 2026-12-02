@@ -17,7 +17,7 @@ import { components, workDescription } from './work.js';
 import { listRunDirectories, runsDirectory } from '../../src/runner/registry.js';
 import { trackedDocuments, lifecycleCounts, failureStack, receiptSession, serialReads } from './snapshot.js';
 import { codeRoot, benchmarkRoot, isolatedRepository, startPlane, credential, operator } from './isolation.js';
-import { verifyArtifact } from './artifact.js';
+import { verifyArtifact, type WarmBrowser } from './artifact.js';
 
 import { assertTrialHealth, enforceUsage, comparisonPreflight, assertUsageMeasurement } from './enforcement.js';
 
@@ -26,7 +26,7 @@ export interface RunContext {
   config:RunConfig; receipt:Receipt; directory:string; root:string;origin:string;install:string;
   plane:Plane;admin:string;coordinator:string;producer:string;operator:string;workers:{id:string;token:string}[];
   fixtureRuntime?:ChildRun;
-  oracleFile:string; oracle:OracleSession; signal:AbortSignal; panes:Set<string>; checkpoint():Promise<void>; snapshot():Promise<any[]>; certify(item:any):Promise<boolean>;
+  oracleFile:string; oracle:OracleSession; signal:AbortSignal; panes:Set<string>; checkpoint():Promise<void>; snapshot():Promise<any[]>; certify(item:any,options?:{warmBrowser?:Promise<WarmBrowser>}):Promise<boolean>;
 }
 async function frozenInputs() {
   const frozen=JSON.parse(await readFile(join(benchmarkRoot,'profiles/frozen-v1.json'),'utf8'));
@@ -58,20 +58,28 @@ export async function realPrerequisites(source:MasterConfig,commit:string) {
 export async function createItems(context:RunContext) {
   const ids=new Map<string,string>();
   const definitions=context.config.mode==='team'?components:[{id:'single',title:'Build complete certified exact roots workbench',depends:[] as string[],files:['src/','public/','tests/'],brief:components.map(c=>`${c.title}: ${workDescription(c.id)}`).join('\n')}];
-  for(const component of definitions) {
+  const remaining=[...definitions];
+  const created=new Map<string,typeof context.receipt.work[number]>();
+  while(remaining.length) {
     context.signal.throwIfAborted();
-    const final=component.id==='integration'||component.id==='single';
-    const criterion=component.id==='single'?'Complete all eight component requirements in the full description and CONTRACT.md: exact arithmetic, square-free multiplicities, certified isolation, CLI, HTTP batch API, browser UI and integration tests.':component.brief;
-    const item=await context.plane.call('work',context.operator,{
-      reason:`Run ${context.config.id}: create ${component.id} for the ${context.config.mode} frozen-v1 certified real-root workbench rebuild, seed ${context.config.seed}.`,
-      type:'chore',title:component.title,why:'The benchmark measures how well the factory delivers real work.',simplest:'One component of the frozen workbench, built to its contract.',description:component.id==='single'?`${component.brief}\nOne implementation agent only; do not delegate.`:workDescription(component.id),
-      criteria:[{id:'AC-1',text:`${criterion} Files: ${component.files.join(', ')}. Preserve CONTRACT.md.`,proofs:['unit:workbench-contract','e2e:workbench',...(final?['manual:certified-artifact']:[])]}],
-      dependencies:component.depends.map(id=>ids.get(id)),producerProofs:final?['manual:certified-artifact']:[],policy:{checks:['test'],review:true},
-    });
-    ids.set(component.id,item.id);
-    context.receipt.work.push({component:component.id,id:item.id,key:item.key,epoch:0,candidate:null,merge:null,attempts:0,reviews:0,repairs:0,record:item});
-    await context.plane.call(`work/${item.id}/ready`,context.operator,{expectedRevision:item.revision,reason:`Run ${context.config.id}: release ${component.id} under the frozen-v1 work plan; preserve its dependencies, independent proofs and review gates.`});
+    const wave=remaining.filter(c=>c.depends.every(dep=>ids.has(dep)));
+    if(!wave.length) throw new Error('Cyclic benchmark component dependencies');
+    for(const c of wave) remaining.splice(remaining.indexOf(c),1);
+    await Promise.all(wave.map(async component=>{
+      const final=component.id==='integration'||component.id==='single';
+      const criterion=component.id==='single'?'Complete all eight component requirements in the full description and CONTRACT.md: exact arithmetic, square-free multiplicities, certified isolation, CLI, HTTP batch API, browser UI and integration tests.':component.brief;
+      const item=await context.plane.call('work',context.operator,{
+        reason:`Run ${context.config.id}: create ${component.id} for the ${context.config.mode} frozen-v1 certified real-root workbench rebuild, seed ${context.config.seed}.`,
+        type:'chore',title:component.title,why:'The benchmark measures how well the factory delivers real work.',simplest:'One component of the frozen workbench, built to its contract.',description:component.id==='single'?`${component.brief}\nOne implementation agent only; do not delegate.`:workDescription(component.id),
+        criteria:[{id:'AC-1',text:`${criterion} Files: ${component.files.join(', ')}. Preserve CONTRACT.md.`,proofs:['unit:workbench-contract','e2e:workbench',...(final?['manual:certified-artifact']:[])]}],
+        dependencies:component.depends.map(id=>ids.get(id)),producerProofs:final?['manual:certified-artifact']:[],policy:{checks:['test'],review:true},
+      });
+      ids.set(component.id,item.id);
+      created.set(component.id,{component:component.id,id:item.id,key:item.key,epoch:0,candidate:null,merge:null,attempts:0,reviews:0,repairs:0,record:item});
+      await context.plane.call(`work/${item.id}/ready`,context.operator,{expectedRevision:item.revision,reason:`Run ${context.config.id}: release ${component.id} under the frozen-v1 work plan; preserve its dependencies, independent proofs and review gates.`});
+    }));
   }
+  for(const component of definitions) context.receipt.work.push(created.get(component.id)!);
 }
 export async function execute(configInput:unknown,fixture?: (context:RunContext)=>Promise<void>):Promise<Receipt> {
   const config=configSchema.parse(configInput),directory=resolve(config.runDirectory),install=resolve(config.credentialDirectory);
@@ -118,26 +126,37 @@ export async function execute(configInput:unknown,fixture?: (context:RunContext)
       try {receipt.sourceCapacity.push(sourceCapacity(status,registry,config.eligibleModels));} catch(error:any) {if(error.capacity) receipt.sourceCapacity.push(error.capacity);throw error;}
     }
     await mkdir(install,{recursive:false,mode:0o700});await chmod(install,0o700);
-    enforce();const repository=await isolatedRepository(directory,abort.signal);receipt.startingCommit=repository.startingCommit;
+    // Producer provisions the frozen oracle outside every implementation checkout and starts SymPy
+    // concurrently with repository init, control plane startup, operator setup and item creation (GY-4627).
+    const repositoryRoot=join(directory,'repository');
+    const oracleDirectory=resolve(config.oracleDirectory);
+    if(oracleDirectory.startsWith(repositoryRoot+'/') || oracleDirectory===repositoryRoot) throw new Error('Oracle must be outside implementation repository');
+    await mkdir(oracleDirectory,{recursive:false,mode:0o700});
+    await Promise.all([
+      cp(oracleSource,join(oracleDirectory,'verify.py')).then(()=>chmod(join(oracleDirectory,'verify.py'),0o400)),
+      writeFile(join(oracleDirectory,'freeze.json'),JSON.stringify({oracleDigest:receipt.oracleDigest,python:config.oraclePython,sympy:'1.14.0',mpmath:'1.3.0'}),{mode:0o400}),
+    ]);
+    oracleSession=openOracle(config.oraclePython,join(oracleDirectory,'verify.py'));
+    const baselinePromise=oracleSession.call([{request:generate(config.seed)[2],output:{roots:[]}}],abort.signal);
+    baselinePromise.catch(()=>{});
+    enforce();
     const admin=credential('benchmark-admin','admin'),coordinator=credential('benchmark-coordinator','coordinator'),producer=credential('benchmark-oracle','producer',['manual:certified-artifact','unit:workbench-contract']);
     const workers=Array.from({length:config.mode==='team'?3:1},(_,i)=>credential(`benchmark-worker-${i+1}`,'worker'));
     const producers=(source?.producers??[]).map((_,i)=>credential(`benchmark-proof-${i}`,'producer',['unit:*','integration:*']));
-    for(const c of [coordinator,producer,...workers,...producers]) await atomicPrivateText(join(install,`${c.id}.token`),c.token);
-    // Producer provisions the frozen oracle outside every implementation checkout.
-    const oracleDirectory=resolve(config.oracleDirectory);
-    if(oracleDirectory.startsWith(repository.root+'/') || oracleDirectory===repository.root) throw new Error('Oracle must be outside implementation repository');
-    await mkdir(oracleDirectory,{recursive:false,mode:0o700});
-    await cp(oracleSource,join(oracleDirectory,'verify.py'));await chmod(join(oracleDirectory,'verify.py'),0o400);
-    await writeFile(join(oracleDirectory,'freeze.json'),JSON.stringify({oracleDigest:receipt.oracleDigest,python:config.oraclePython,sympy:'1.14.0',mpmath:'1.3.0'}),{mode:0o400});
-    oracleSession=openOracle(config.oraclePython,join(oracleDirectory,'verify.py'));
-    const [baseline,startedPlane]=await Promise.all([
-      oracleSession.call([{request:generate(config.seed)[2],output:{roots:[]}}],abort.signal),
-      startPlane(install,repository.root,[admin,coordinator,producer,...workers,...producers],graphyardCommit),
-    ]);
+    const tokensWritten=Promise.all([coordinator,producer,...workers,...producers].map(c=>atomicPrivateText(join(install,`${c.id}.token`),c.token)));
+    const [repository,startedPlane]=process.env.GRAPHYARD_TEST_DATABASE_URL
+      ? await Promise.all([
+          isolatedRepository(directory,abort.signal),
+          startPlane(install,repositoryRoot,[admin,coordinator,producer,...workers,...producers],graphyardCommit),
+          tokensWritten,
+        ])
+      : await (async()=>{
+          const repo=await isolatedRepository(directory,abort.signal);
+          const [started]=await Promise.all([startPlane(install,repo.root,[admin,coordinator,producer,...workers,...producers],graphyardCommit),tokensWritten]);
+          return [repo,started] as const;
+        })();
+    receipt.startingCommit=repository.startingCommit;
     plane=startedPlane;
-    enforce();
-    if(baseline[0]?.pass!==false) throw new Error('Oracle accepted known-bad empty root baseline');
-    receipt.failures.push({at:new Date().toISOString(),component:'starter-baseline',head:receipt.startingCommit,reason:baseline[0].reason});
     enforce();
     const operatorToken=await operator(plane,admin.token);await atomicPrivateText(join(install,'operator.token'),operatorToken);
     const readSnapshot=serialReads(async()=>{
@@ -183,19 +202,24 @@ export async function execute(configInput:unknown,fixture?: (context:RunContext)
     };
     // A commit's passing certification is its artifact: walking the same tree again proves nothing new (GY-3950).
     const certified=new Map<string,NonNullable<Receipt['artifact']>>();
-    const certify=async(item:any)=>{
+    const certify=async(item:any,certifyOptions?:{warmBrowser?:Promise<WarmBrowser>})=>{
       const head=item.candidate?.sha;if(!head) return false;
       const binding=`${head}-${item.candidate.baseSha}-${item.policyRevision}`;
       const target=join(directory,`certify-${binding}`),scratch=join(directory,`scratch-${binding}`);
       await git(repository.root,'worktree','add','--detach','-q',target,head);
       let passed=false,reason='';
-      try {certified.set(head,await verifyArtifact({root:target,sha:head,seed:config.seed,python:config.oraclePython,oracleSource:join(oracleDirectory,'verify.py'),oracleDigest:receipt.oracleDigest,scratch,hidden:[install,repository.root,oracleDirectory,join(config.sourceRoot,'.graphyard')],signal:abort.signal,oracle:oracleSession}));passed=true;}
+      try {certified.set(head,await verifyArtifact({root:target,sha:head,seed:config.seed,python:config.oraclePython,oracleSource:join(oracleDirectory,'verify.py'),oracleDigest:receipt.oracleDigest,scratch,hidden:[install,repository.root,oracleDirectory,join(config.sourceRoot,'.graphyard')],signal:abort.signal,oracle:oracleSession,warmBrowser:certifyOptions?.warmBrowser}));passed=true;}
       catch(error){reason=String(error);receipt.failures.push({at:new Date().toISOString(),component:'integration',head,reason,stack:failureStack(error)});}
       await plane!.call(`work/${item.id}/evidence`,producer.token,{proof:'manual:certified-artifact',sha:head,baseSha:item.candidate.baseSha,policyRevision:item.policyRevision,result:passed?'pass':'fail',executed:generate(config.seed).length,skipped:0,exercise:{behaviour:'Empty-root starter solver, independently rejected before implementation',result:'fail',executed:1}});
       await checkpoint();return passed;
     };
     context={config,receipt,directory,...repository,install,plane,admin:admin.token,coordinator:coordinator.token,producer:producer.token,operator:operatorToken,workers,oracleFile:join(oracleDirectory,'verify.py'),oracle:oracleSession,signal:abort.signal,panes,checkpoint,snapshot,certify};
-    enforce();await createItems(context);
+    enforce();
+    const [baseline]=await Promise.all([baselinePromise,createItems(context)]);
+    enforce();
+    if(baseline[0]?.pass!==false) throw new Error('Oracle accepted known-bad empty root baseline');
+    receipt.failures.push({at:new Date().toISOString(),component:'starter-baseline',head:receipt.startingCommit,reason:baseline[0].reason});
+    enforce();
     const watchdogMs=Math.min(2000,Math.max(250,Math.floor(config.budget.maxAgentSeconds*100)));
     watchdog=watchBudget(abort.signal,async()=>{enforce();await snapshot();},watchdogMs).catch(error=>{limit(error instanceof Error?error:new Error(String(error)));});
     if(fixture) await fixture(context);

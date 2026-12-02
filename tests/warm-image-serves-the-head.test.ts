@@ -10,6 +10,7 @@ import { buildEntries, builtEntry } from '../bin/built-entry.mjs';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import {
   ensureWarmImage,
+  mirrorName,
   readShardHosts,
   remoteShardSession,
   warmCommitOnHosts,
@@ -116,19 +117,20 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
     }));
   })();
 
-  const [hosts, { root, base, base2, head, marker }, retentionSetup] = await Promise.all([
+  const retentionSetup = (async () => {
+    const [retentionHosts, { root: retRoot }] = await Promise.all([
+      shardHosts('warm-image-retention', ['box'], { [image]: digest }),
+      gitRepo({ label: 'warm-image-retention-repo' }),
+    ]);
+    await mkdir(join(retRoot, 'tests'), { recursive: true });
+    const commits: string[] = [];
+    for (const label of ['first', 'second', 'third']) commits.push(await commitFile(retRoot, 'tests/cli.test.ts', `// ${label} base\nexport {};\n`));
+    return { retentionHosts, retRoot, commits };
+  })();
+
+  const [hosts, { root, base, base2, head, marker }] = await Promise.all([
     shardHosts('warm-image-serves-the-head', ['box'], { [image]: digest }),
     cliRepository('warm-image-repo'),
-    (async () => {
-      const [retentionHosts, { root: retRoot }] = await Promise.all([
-        shardHosts('warm-image-retention', ['box'], { [image]: digest }),
-        gitRepo({ label: 'warm-image-retention-repo' }),
-      ]);
-      await mkdir(join(retRoot, 'tests'), { recursive: true });
-      const commits: string[] = [];
-      for (const label of ['first', 'second', 'third']) commits.push(await commitFile(retRoot, 'tests/cli.test.ts', `// ${label} base\nexport {};\n`));
-      return { retentionHosts, retRoot, commits };
-    })(),
   ]);
   const run = runWithHosts(hosts);
   const lockHash = warmLockHash((await readFile(join(root, 'package-lock.json'), 'utf8')).trim());
@@ -136,17 +138,19 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
   assert.match(expectedTag, /^graphyard-warm:362736273627-[0-9a-f]{12}-[0-9a-f]{12}$/, 'tag carries image digest, lockfile hash and commit');
   assert.ok(expectedTag.endsWith(`-${base.slice(0, 12)}`), `tag ${expectedTag} ends with base commit ${base.slice(0, 12)}`);
 
+  // Overlap host probing and git mirror seeding (head includes base and base2) with local warm-image build.
+  const readyReadingsPromise = readShardHosts([box], run, 2).then(readings =>
+    readings.map((reading, index) => ({ ...reading, cores: index ? 8 : 2, busy: 0, steal: 0, celsius: null, away: false })),
+  );
+  const mirrorReady = run('sh', ['-c', `printf '%s\\n' ${head} | git -C ${JSON.stringify(root)} pack-objects --revs --stdout -q | ssh ${box} 'receive-pack ${mirrorName(root)} ${head}'`], { timeoutMs: 60_000 });
+
   // 1. Release check verifies `base`: warm image is built once and pushed to each ready compute host.
-  let readyReadings: Awaited<ReturnType<typeof readShardHosts>> | undefined;
   const firstWarm = await warmCommitOnHosts({
     root,
     commit: base,
     image,
     hosts: [box],
-    read: async (named, transport) => {
-      readyReadings = (await readShardHosts(named, run, 2, transport)).map((reading, index) => ({ ...reading, cores: index ? 8 : 2, busy: 0, steal: 0, celsius: null, away: false }));
-      return readyReadings;
-    },
+    read: () => readyReadingsPromise,
     run,
     deadline: Date.now() + 120_000,
   });
@@ -156,23 +160,27 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
   assert.equal(dockerCount(hosts.localState, 'commit'), 1, 'warm image built once');
   assert.equal(dockerCount(hosts.state('box'), 'load'), 1, 'warm image loaded once on the ready host');
 
+  const [readyReadings] = await Promise.all([readyReadingsPromise, mirrorReady]);
+
   // Building again for the same verified commit is a no-op (at most once per verified commit).
-  const again = await ensureWarmImage({ root, commit: base, image, run, deadline: Date.now() + 60_000 });
-  assert.equal(again.tag, expectedTag);
-  assert.equal(again.built, false);
-  assert.equal(dockerCount(hosts.localState, 'commit'), 1, 'still built at most once per verified commit');
+  const againDone = (async () => {
+    const again = await ensureWarmImage({ root, commit: base, image, run, deadline: Date.now() + 60_000 });
+    assert.equal(again.tag, expectedTag);
+    assert.equal(again.built, false);
+    assert.equal(dockerCount(hosts.localState, 'commit'), 1, 'still built at most once per verified commit');
+  })();
 
   // AC-3(a): three successive verified commits leave the two newest warm images of this trial image and lockfile here; the host keeps those named within the hour.
   // Isolated host fixture and repo; runs concurrently with the base/head shard runs below (after `firstWarm` releases the host image lock).
   const retentionDone = (async () => {
-    const { retentionHosts, retRoot, commits } = retentionSetup;
+    const { retentionHosts, retRoot, commits } = await retentionSetup;
     const runRetention = runWithHosts(retentionHosts);
     const family = warmImageTag(digest, 'none');
     const warmImages = async (state: string) => Object.keys(JSON.parse(await readFile(join(state, 'state.json'), 'utf8')).images).filter(name => name.startsWith(`${family}-`)).sort();
     for (const commit of commits) {
       const warmed = await warmCommitOnHosts({
         root: retRoot, commit, image, hosts: [box], run: runRetention, deadline: Date.now() + 120_000,
-        read: async () => readyReadings!,
+        read: async () => readyReadings,
       });
       assert.deepEqual(warmed.pushed, [box]);
     }
@@ -264,5 +272,5 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
     }
   })();
 
-  await Promise.all([baseDone, headDone, retentionDone, signalsDone]);
+  await Promise.all([againDone, baseDone, headDone, retentionDone, signalsDone]);
 });

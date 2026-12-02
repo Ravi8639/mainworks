@@ -5,7 +5,7 @@
 // GY-4002: a merge trial's shard passes `screenshots` to keep each case's last screenshot; a shard that
 // cannot make its worktree or build marks its cases host failures, so a trial runs them on the coordinator.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { runTrialE2eCases } from '../src/merge-writer/e2e-trial.ts';
 import { npmCiEnvironment } from '../src/cli/test-isolation.ts';
@@ -63,7 +63,15 @@ if (build) {
   try { execFileSync(build[0], build.slice(1), { stdio: 'pipe', maxBuffer: 64 << 20 }); }
   catch (error) { refuse(`the build step ${build.join(' ')}`, error); }
 }
-const cases = await runTrialE2eCases({ worktree, mergeSha, proofs, env: { ...process.env }, scratch,
+const home = join(scratch, 'home'), tmp = join(scratch, 'tmp');
+mkdirSync(home, { recursive: true });
+mkdirSync(tmp, { recursive: true });
+const env = {
+  ...process.env,
+  HOME: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, TURBO_CACHE_DIR: join(tmp, 'turbo'), npm_config_cache: join(home, '.npm'),
+  XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state'),
+};
+const cases = await runTrialE2eCases({ worktree, mergeSha, proofs, env, scratch,
   budgetMs: Number(budget), holds: async path => existsSync(join(worktree, path)), log: line => console.log(line) });
 for (const entry of cases) appendFileSync(written, `${JSON.stringify(keep === 'screenshots' ? entry : { ...entry, screenshot: undefined })}\n`);
 finish(cases.some(entry => entry.failed > 0 || entry.missing || entry.executed === 0) ? 1 : 0);

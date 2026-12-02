@@ -60,6 +60,15 @@ case "$cmd" in
       exit 0
     fi
     ;;
+  run)
+    for arg; do
+      if [ "$arg" = --rm ]; then
+        printf 'run\\n' >> "$STATE/every-call.log"
+        printf 'check\\n' >> "$STATE/calls.log"
+        exit 0
+      fi
+    done
+    ;;
   start)
     for last; do :; done
     if [ -f "$STATE/containers/$last.sh" ]; then
@@ -192,10 +201,15 @@ elif command == 'load':
         s['image_ids'].append(data['id'])
     if data.get('warm') and os.path.isdir(data['warm']):
         import hashlib, shutil
+        def hardlink_or_copy(src, dst):
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
         dest = os.path.join(STATE, 'warm', hashlib.sha256(data['name'].encode()).hexdigest()[:16])
         if os.path.exists(dest):
             shutil.rmtree(dest)
-        shutil.copytree(data['warm'], dest, symlinks=True)
+        shutil.copytree(data['warm'], dest, symlinks=True, copy_function=hardlink_or_copy)
         # Stand-in Docker has no container rootfs, so /warm/dist/cli.mjs would change path across
         # host state dirs; keep dist/ pointing at the warmed realpath just as /warm/dist does in Docker.
         for entry in ('cli.mjs', 'server.mjs'):
@@ -275,10 +289,15 @@ elif command == 'commit':
     s['images'][tag] = 'sha256:' + hashlib.sha256(tag.encode()).hexdigest()
     warm_dir = s['containers'].get(cname, {}).get('warm')
     if warm_dir and os.path.isdir(warm_dir):
+        def hardlink_or_copy(src, dst):
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
         dest = os.path.join(STATE, 'warm', hashlib.sha256(tag.encode()).hexdigest()[:16])
         if os.path.exists(dest):
             shutil.rmtree(dest)
-        shutil.copytree(warm_dir, dest, symlinks=True)
+        shutil.copytree(warm_dir, dest, symlinks=True, copy_function=hardlink_or_copy)
         for entry in ('cli.mjs', 'server.mjs'):
             src = os.path.realpath(os.path.join(warm_dir, 'dist', entry))
             dst = os.path.join(dest, 'dist', entry)

@@ -9,8 +9,8 @@ import { caseTestsRemoteable, hostableTrialCase, splitLocalOnlyTests } from '../
 // storage a test machine lacks (GY-4036), but placement read only the test files, not their helpers.
 const repo = join(import.meta.dirname, '..');
 
-test('unit:e2e-headless-workers-pinned — a case whose tests reach setupMaster through a helper stays on the coordinator', async () => {
-  assert.equal(await hostableTrialCase(repo, 'headless-workers'), false, 'headless-workers needs durable managed worktrees');
+test('unit:e2e-headless-workers-pinned — test shards reaching setupMaster through a helper stay local while e2e shards run on build machines with durable scratch', async () => {
+  assert.equal(await hostableTrialCase(repo, 'headless-workers'), true, 'e2e shards provide durable HOME/TMPDIR on the build machine');
   const matrix = ['tests/headless-workers.test.ts', 'tests/headless-workers-registry-kinds.test.ts'];
   assert.deepEqual((await splitLocalOnlyTests(matrix, file => readFile(join(repo, file), 'utf8'))).localOnly, matrix, 'a merge trial keeps the matrix files on this machine too');
   const files: Record<string, string> = {

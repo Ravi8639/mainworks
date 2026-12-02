@@ -11,5 +11,5 @@ test('unit:e2e-quota-live-check-pinned — the live worker quota check runs wher
   const file = 'tests/quota-live-check.test.ts';
   const placement = await splitLocalOnlyTests([file], name => readFile(join(root, name), 'utf8'));
   assert.deepEqual(placement, { remoteable: [], localOnly: [file] }, 'the suite keeps the real worker fixture on durable storage');
-  assert.equal(await hostableTrialCase(root, 'quota-live-check'), false, 'the E2E case keeps the same host requirement');
+  assert.equal(await hostableTrialCase(root, 'quota-live-check'), true, 'e2e shards provide durable HOME/TMPDIR on the build machine');
 });

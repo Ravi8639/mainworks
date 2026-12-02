@@ -332,10 +332,11 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
     const handover = { files, back: login, conversation: input.loginHome?.conversation ? conversationPaths.map(name => join(input.loginHome!.home, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
-    let agentStarted = false, preparationError = '', printed = false, queue = Promise.resolve();
+    let agentStarted = false, preparationError = '', stdoutTail = '', printed = false, queue = Promise.resolve();
+    let exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
       stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`,
-      onStdout: chunk => { printed = true; output.write(chunk); },
+      onStdout: chunk => { printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); output.write(chunk); },
       onStderrLine: (line, write) => {
         if (!line.startsWith(marker)) { printed = true; preparationError = (preparationError + line + '\n').slice(-500); errors.write(`${line}\n`); return; }
         const space = line.indexOf(' '), kind = line.slice(marker.length, space), body = line.slice(space + 1);
@@ -356,9 +357,12 @@ async function runOnHost(input: RemoteSession): Promise<number> {
         }).catch(error => { errors.write(`mainworks relay: ${error instanceof Error ? error.message : String(error)}\n`); });
       },
       onError: error => { preparationError = error.message; },
+      onClose: (status, signal) => { exitStatus = status; exitSignal = signal; },
       beforeClose: () => queue,
     }));
-    if (code !== 0 && (!agentStarted || (!printed && code !== droppedExit))) throw new SessionPreparationError(preparationError.trim() || (agentStarted ? `the agent exited ${code} before writing any output` : `helper exited ${code} before the agent started`));
+    const tail = stdoutTail.trim().slice(-300);
+    const helperReason = `helper ${exitSignal ? `killed by ${exitSignal}` : `exited ${exitStatus ?? code}`} before the agent started${tail ? ` (stdout: ${tail})` : ''}`;
+    if (code !== 0 && (!agentStarted || (!printed && code !== droppedExit))) throw new SessionPreparationError(preparationError.trim() || (agentStarted ? `the agent exited ${code} before writing any output` : helperReason));
     if (code === droppedExit) errors.write(`The session on ${input.target} ended: the host dropped, so the attempt ends and the item returns to the queue\n`);
     return code;
   } finally {

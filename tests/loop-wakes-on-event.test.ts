@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
@@ -18,8 +19,7 @@ async function loop(intervalMs: number, script: (ledger: { seq: number; actor: s
     snapshot: async () => { cycles.push(Date.now() - started); return { work: [], now: new Date().toISOString() }; },
     persist: current => writeDaemonState(config, current),
   });
-  const run = runDaemon(config, loopState(config), effects, { intervalMs, identity: { pid: process.pid, host: 'machine-a' }, process: host, log: () => {},
-    events: { read: async () => [...ledger].reverse(), self: 'coordinator-loop', pollMs: 100 } });
+  const run = runDaemon(config, loopState(config), effects, daemonOptionsFixture({ intervalMs, process: host, events: { read: async () => [...ledger].reverse(), self: 'coordinator-loop', pollMs: 100 } }));
   await script(ledger, cycles);
   host.emit('SIGTERM');
   await run;

@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
@@ -35,9 +36,7 @@ test('unit:loop-restarts-stale-deploy-unit — the loop restarts the deploy unit
   await writeFile(join(root, '.graphyard', 'deploy.json'), JSON.stringify({ tip: served, failed: null, reason: null, at: new Date().toISOString() }));
   const effects = loopEffects({ persist: current => writeDaemonState(config, current) });
   const state = loopState(config), restarts: string[] = [], logs: string[] = [];
-  const cycle = (unit: DeployUnitProcess) => runDaemon(config, state, effects, { once: true, intervalMs: 60_000, identity: { pid: process.pid, host: 'machine-a' },
-    process: new EventEmitter() as unknown as NodeJS.Process, log: line => logs.push(line), root,
-    restartLoop: async () => {}, deployUnit: () => unit, restartDeploy: async name => { restarts.push(name); } });
+  const cycle = (unit: DeployUnitProcess) => runDaemon(config, state, effects, daemonOptionsFixture({ once: true, intervalMs: 60_000, process: new EventEmitter() as unknown as NodeJS.Process, log: line => logs.push(line), root, restartLoop: async () => {}, deployUnit: () => unit, restartDeploy: async name => { restarts.push(name); } }));
 
   await cycle({ unit: 'graphyard-deploy.service', commit: old, busy: true });
   assert.deepEqual(restarts, [], 'no restart while a deploy pass is in progress');

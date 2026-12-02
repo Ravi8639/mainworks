@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -272,15 +273,10 @@ test('integration:loop-liveness — an absent or stalled loop is the top attenti
   const simulation = plane([{ key: 'GY-600', rounds: ['pass'] }]);
   const notified: string[] = [];
   const supervised = emptyDaemonState(master);
-  await runDaemon(master, supervised, simulation.effects({ notify: signal => { notified.push(signal); } }), {
-    once: true, intervalMs, identity: { pid: process.pid, host: master.hostId }, now: simulation.now, log: () => {}, signals: [],
-    environment: { NOTIFY_SOCKET: '/run/user/1000/systemd/notify', WATCHDOG_USEC: String(180 * 1_000_000) },
-  });
+  await runDaemon(master, supervised, simulation.effects({ notify: signal => { notified.push(signal); } }), daemonOptionsFixture({ once: true, intervalMs, identity: { pid: process.pid, host: master.hostId }, now: simulation.now, signals: [], environment: { NOTIFY_SOCKET: '/run/user/1000/systemd/notify', WATCHDOG_USEC: String(180 * 1_000_000) } }));
   assert.deepEqual(notified, ['ready', 'alive']);
   const unsupervised: string[] = [];
-  await runDaemon(master, emptyDaemonState(master), simulation.effects({ notify: signal => { unsupervised.push(signal); } }), {
-    once: true, intervalMs, identity: { pid: process.pid, host: master.hostId }, now: simulation.now, log: () => {}, signals: [], environment: {},
-  });
+  await runDaemon(master, emptyDaemonState(master), simulation.effects({ notify: signal => { unsupervised.push(signal); } }), daemonOptionsFixture({ once: true, intervalMs, identity: { pid: process.pid, host: master.hostId }, now: simulation.now, signals: [], environment: {} }));
   assert.deepEqual(unsupervised, [], 'a loop nobody supervises talks to no supervisor');
 
   // A watchdog window that would restart a healthy loop mid-cycle is named, not obeyed silently.

@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -127,14 +128,7 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
   };
 
   const startedAt = Date.now();
-  const firstRun = await runDaemon(config, state, failingEffects, {
-    intervalMs,
-    identity: { pid: process.pid, host: 'test-host' },
-    signals: ['SIGUSR2'],
-    process: host,
-    environment,
-    log: () => {},
-  });
+  const firstRun = await runDaemon(config, state, failingEffects, daemonOptionsFixture({ intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: ['SIGUSR2'], process: host, environment }));
   if (watchdogTimer) clearTimeout(watchdogTimer);
   const elapsedMs = Date.now() - startedAt;
 
@@ -166,14 +160,7 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
     reportCycleFailure: async () => { await coordinationSnapshot(); },
     persist: async () => {},
     notify: async beat => { recoveryBeats.push(beat); },
-  }, {
-    once: true,
-    intervalMs,
-    identity: { pid: process.pid, host: 'test-host' },
-    signals: [],
-    environment,
-    log: () => {},
-  });
+  }, daemonOptionsFixture({ once: true, intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: [], environment }));
   assert.equal(recoveryRun.cycles.length, 1, 'one cycle completed after persist recovered');
   assert.deepEqual(recoveryBeats, ['ready', 'alive'], 'watchdog is fed once the cycle completes');
   const statusAfter = (await callApi(baseUrl, 'admin-1-token', 'status')).body;
@@ -213,19 +200,10 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
     ...baseEffects,
     snapshot: coordinationSnapshot,
     persist: async () => {},
-  }, {
-    intervalMs,
-    identity: { pid: process.pid, host: 'test-host' },
-    signals: ['SIGUSR2'],
-    process: restartHost,
-    root,
-    deployUnit: () => null,
-    restartLoop: async () => {
+  }, daemonOptionsFixture({ intervalMs, identity: { pid: process.pid, host: 'test-host' }, signals: ['SIGUSR2'], process: restartHost, root, deployUnit: () => null, restartLoop: async () => {
       loopRestartedByRequest += 1;
       restartHost.emit('SIGUSR2');
-    },
-    log: () => {},
-  });
+    } }));
   assert.equal(loopRestartedByRequest, 1, 'the loop restarted itself upon the Lead restart request');
   assert.ok(!existsSync(loopRestartRequestPath(config)), 'the restart request file was consumed');
 });

@@ -205,13 +205,13 @@ done < "$files_from"
     }, undefined, true);
     assert.deepEqual(slotHolders(slots), [], 'batch gate slot is released');
 
-    // A legacy/unstepped holder still reports null step and stepSince without breaking slotHolders.
+    // GY-4658: every slot holder names its step and stepSince, even when taken without an explicit step option.
     const unstepped = await acquireVerificationSlot({ directory: slots, label: 'legacy job' });
     try {
       const holders = slotHolders(slots) as Array<{ label: string; step?: string | null; stepSince?: string | null }>;
       assert.equal(holders[0]?.label, 'legacy job');
-      assert.equal(holders[0]?.step, null);
-      assert.equal(holders[0]?.stepSince, null);
+      assert.equal(holders[0]?.step, 'legacy job');
+      assert.ok(typeof holders[0]?.stepSince === 'string' && !Number.isNaN(Date.parse(holders[0].stepSince)));
     } finally {
       unstepped.release();
     }

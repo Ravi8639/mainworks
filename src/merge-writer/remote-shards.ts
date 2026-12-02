@@ -638,18 +638,19 @@ export async function catalogHosts(input: { root: string; commit: string; baseTi
   };
 }
 
-export async function hostableTrialCase(worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> {
-  if (name === featureMapCaseId) return false;
+const localOnlyTagReasons: Record<string, string> = { compose: 'needs the host Docker daemon to start a Compose stack', fixture: 'fixture-project preview case runs only against the local fixture', sandbox: 'tagged sandbox: needs host-verified nested bubblewrap confinement' };
+export async function localOnlyTrialCaseReason(worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<string | null> {
+  if (name === featureMapCaseId) return 'synthesized app-feature-map case has no e2e/cases file';
   const readSource = read ?? (file => readFile(join(worktree, file), 'utf8'));
-  let definition: Awaited<ReturnType<typeof loadCase>>['definition'];
-  try { definition = read ? parseCase(`e2e/cases/${name}.json`, await readSource(`e2e/cases/${name}.json`)) : (await loadCase(worktree, `e2e/cases/${name}.json`)).definition; } catch { return false; }
-  if (definition.environment !== localEnvironment || definition.secrets.length || definition.tags.some(tag => tag === 'compose' || tag === 'fixture' || tag === 'sandbox')) return false;
+  let def: Awaited<ReturnType<typeof loadCase>>['definition'];
+  try { def = read ? parseCase(`e2e/cases/${name}.json`, await readSource(`e2e/cases/${name}.json`)) : (await loadCase(worktree, `e2e/cases/${name}.json`)).definition; } catch { return 'case file could not be read or parsed'; }
+  const reason = def.environment !== localEnvironment ? `targets host-provisioned environment "${def.environment}"` : def.tags.map(tag => localOnlyTagReasons[tag]).find(Boolean) ?? (def.secrets.length ? 'declares install secrets withheld from build machines' : null);
+  if (reason) return reason;
   const declared = read ? declaredServeFromText(await readSource('graphyard.json').catch(() => null)) : declaredServe(worktree);
   const application = declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
-  if (application?.kind === 'compose') return false;
-  const runs = definition.steps.flatMap(step => step.kind === 'command' ? [step.run] : []).join('\n');
-  return !localOnlyTestPattern.test(runs) && caseTestsRemoteable([...new Set(runs.match(/tests\/[\w./-]+\.[cm]?[jt]s/g) ?? [])], readSource);
+  return application?.kind === 'compose' ? localOnlyTagReasons.compose! : null;
 }
+export const hostableTrialCase = async (worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> => (await localOnlyTrialCaseReason(worktree, name, read)) === null;
 
 /** Run hostable e2e proofs spread round-robin over the ready catalog hosts (most free cores first); host faults come back in `here` to run on this machine. */
 export async function trialE2eOnHosts(input: Parameters<typeof catalogHosts>[0] & { proofs: readonly string[]; hosts: readonly string[] }) {

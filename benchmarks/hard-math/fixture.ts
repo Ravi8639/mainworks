@@ -20,6 +20,7 @@ import { transform } from 'esbuild';
 import type { WarmBrowser } from './artifact.js';
 import { mergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
 import { mergeHeads, runMergeTrial } from '../../src/merge-writer/executor.js';
+import { runTrialE2eGroup } from '../../src/merge-writer/e2e-trial.js';
 import { trialHarness } from '../../src/merge-writer/trial-container.js';
 import { defaultChildRun } from '../../src/child-runner.js';
 import { git } from './process.js';
@@ -53,7 +54,12 @@ export async function writeControlledArtifact(root:string,python:string,oracleFi
  */
 export async function importTrialScript(script:string,input:string,sourceRoot:string):Promise<string> {
   const source=await readFile(script,'utf8'),stdin="readFileSync(0, 'utf8')",verdict='process.stdout.write(';
+  const e2eImport=`import { runTrialE2eGroup } from '${trialHarness}/src/merge-writer/e2e-trial.ts';`;
   if(!source.includes(stdin) || !source.includes(verdict)) throw new Error(`${script} no longer reads its nonce from stdin and writes its verdict to stdout`);
+  if(source.includes(e2eImport)) {
+    await writeFile(script,`${source.replace(e2eImport,'export async function run(runTrialE2eGroup) {').replaceAll(trialHarness,sourceRoot).replace(stdin,JSON.stringify(input)).replace(verdict,'return (')}\n}\n`);
+    return (await import(pathToFileURL(script).href)).run(runTrialE2eGroup);
+  }
   await writeFile(script,source.replaceAll(trialHarness,sourceRoot).replace(stdin,JSON.stringify(input)).replace(verdict,'export const output=('));
   return (await import(pathToFileURL(script).href)).output;
 }

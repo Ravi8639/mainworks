@@ -5,7 +5,7 @@
 // GY-4002: a merge trial's shard passes `screenshots` to keep each case's last screenshot; a shard that
 // cannot make its worktree or build marks its cases host failures, so a trial runs them on the coordinator.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { runTrialE2eCases } from '../src/merge-writer/e2e-trial.ts';
 import { npmCiEnvironment } from '../src/cli/test-isolation.ts';
@@ -20,9 +20,10 @@ writeFileSync(written, '');
 // own checkout of the commit: its own files and index, the clone's objects and packages.
 // GY-4114: a repository borrowing the clone's objects, not a worktree: git lists the clone's worktrees while it
 // adds one, so two shards adding at once failed reading the other's half-written .git/worktrees entry.
-// GY-4105, GY-4111: the checkout sits in the shard's run directory beside the clone on the host's disk:
-// the container's /tmp (and HOME=/tmp) is a tmpfs, where Mainworks refuses a managed worktree root (GY-88).
-const checkout = process.cwd(), scratch = mkdtempSync(join(dirname(checkout), 'e2e-shard-')), worktree = join(scratch, 'checkout');
+// GY-4105, GY-4111: the checkout sits on durable disk (never tmpfs /tmp, where Mainworks refuses a managed worktree root, GY-88).
+// GY-4685: build machines mount a short durable directory in MAINWORKS_E2E_ROOT so Unix sockets under the checkout stay within 108 bytes.
+const checkout = process.cwd(), root = process.env.MAINWORKS_E2E_ROOT || dirname(checkout), scratch = mkdtempSync(join(root, 's-')), worktree = join(scratch, 'c');
+chmodSync(scratch, 0o2770);
 const git = args => execFileSync('git', args, { stdio: 'pipe' });
 /** The shard ends with its checkout, as a trial does, leaving the clone as the shim made it. */
 const finish = code => {
@@ -63,7 +64,7 @@ if (build) {
   try { execFileSync(build[0], build.slice(1), { stdio: 'pipe', maxBuffer: 64 << 20 }); }
   catch (error) { refuse(`the build step ${build.join(' ')}`, error); }
 }
-const home = join(scratch, 'home'), tmp = join(scratch, 'tmp');
+const home = join(scratch, 'h'), tmp = join(scratch, 't');
 mkdirSync(home, { recursive: true });
 mkdirSync(tmp, { recursive: true });
 const env = {

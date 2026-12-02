@@ -37,8 +37,8 @@ before(async () => {
   ranLog = join(scratch, 'ran.jsonl');
   const recordStep = (id: string, ref: string) =>
     `node -e "const fs=require('fs'),cp=require('child_process'),path=require('path');`
-    + `const gitDir=path.resolve(String(cp.execFileSync('git',['rev-parse','--git-common-dir'])).trim());`
-    + `fs.appendFileSync(process.argv[1],JSON.stringify({id:'${id}',gitDir,home:process.env.HOME||null,tmpdir:process.env.TMPDIR||null})+'\\n')" ${JSON.stringify(ranLog)} # ${ref}`;
+    + `const gitDir=path.resolve(String(cp.execFileSync('git',['rev-parse','--git-common-dir'])).trim()),alt=path.join(gitDir,'objects','info','alternates');`
+    + `fs.appendFileSync(process.argv[1],JSON.stringify({id:'${id}',gitDir:fs.existsSync(alt)?fs.readFileSync(alt,'utf8').trim():gitDir,home:process.env.HOME||null,tmpdir:process.env.TMPDIR||null})+'\\n')" ${JSON.stringify(ranLog)} # ${ref}`;
 
   fixture = await trialE2eHosts('gy-4658-host-bound', { 'host-a': null }, () => ({
     'tests/setup-master-like.test.ts': '// setupMaster worktreeRoot docker\nexport const ok = true;\n',

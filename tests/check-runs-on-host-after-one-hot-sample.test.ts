@@ -1,13 +1,14 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { heatFallbacksInLastHour, heatRereadDelayMs, readHeatFallbacks, readShardHosts } from '../src/merge-writer/remote-shards.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import type { startCheckServices } from '../src/compose-preview.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { dockerCalls, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { freePort } from './helpers/http-server.js';
 import { patchEnv } from './helpers/env.js';
@@ -39,9 +40,7 @@ before(async () => {
   port = await freePort();
   ran = join(hosts.root, 'ran.jsonl');
   // The host's CPU sensor, which its probe samples five times, and its `sleep`, which records each wait.
-  sensor = join(hosts.root, 'hwmon', 'hwmon0');
-  await mkdir(sensor, { recursive: true });
-  await writeFile(join(sensor, 'name'), 'k10temp\n');
+  sensor = join(await hwmonFixture(join(hosts.root, 'hwmon'), [{ name: 'k10temp' }]), 'hwmon0');
   sampleWaits = join(hosts.root, 'sample-waits.log');
   await writeFile(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), `#!/bin/sh\necho "$1" >> ${JSON.stringify(sampleWaits)}\n`);
   await chmod(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), 0o755);

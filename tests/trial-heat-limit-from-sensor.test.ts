@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { trialContainerLaunch } from '../src/merge-writer/trial-container.js';
@@ -13,15 +14,12 @@ const proof = 'e2e:trial-heat-limit-from-sensor';
 // GY-3376: the real launcher against an injected hwmon tree, with stand-in docker and df CLIs.
 async function host(label: string, sensor: { name: string; celsius: number; crit?: number; max?: number }) {
   const base = await temporaryDirectory(label, process.cwd());
-  const bin = join(base, 'bin'), hwmon = join(base, 'hwmon'), log = join(base, 'docker.log'), dir = join(hwmon, 'hwmon0');
-  await mkdir(bin); await mkdir(dir, { recursive: true });
+  const bin = join(base, 'bin'), hwmon = join(base, 'hwmon'), log = join(base, 'docker.log');
+  await mkdir(bin);
   await writeFile(join(bin, 'docker'), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nexit 0\n`);
   await writeFile(join(bin, 'df'), '#!/bin/sh\necho Avail\necho 100000000000\n');
   await chmod(join(bin, 'docker'), 0o755); await chmod(join(bin, 'df'), 0o755);
-  await writeFile(join(dir, 'name'), `${sensor.name}\n`);
-  await writeFile(join(dir, 'temp1_input'), `${sensor.celsius * 1000}\n`);
-  if (sensor.crit) await writeFile(join(dir, 'temp1_crit'), `${sensor.crit * 1000}\n`);
-  if (sensor.max) await writeFile(join(dir, 'temp1_max'), `${sensor.max * 1000}\n`);
+  await hwmonFixture(hwmon, [{ name: sensor.name, temps: [{ celsius: sensor.celsius, crit: sensor.crit, max: sensor.max }] }]);
   const [program, ...words] = trialContainerLaunch({ image: 'mainworks-trial:local', mounts: [[base, '/scratch', false]], network: 'none',
     load: { slots: join(base, 'slots'), cap: 2, order: trialStartOrder.merge, hotCelsius: trialHotCelsius, floorBytes: 30e9, hwmon, pressureBoundSeconds: 600 } });
   const child: ChildProcess = spawn(program!, [...words, 'true'], { cwd: base, env: { PATH: `${bin}:/usr/bin:/bin` }, stdio: ['ignore', 'ignore', 'pipe'] });

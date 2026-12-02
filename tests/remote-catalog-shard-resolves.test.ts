@@ -8,6 +8,7 @@ import { catalogHosts, readShardHosts, remoteShardSession, type ShardSshSession 
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { patchEnv } from './helpers/env.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
@@ -28,10 +29,7 @@ let hosts: ShardHostsFixture, restoreEnv: (() => void) | undefined;
 before(async () => {
   hosts = await shardHosts('remote-catalog-shard-resolves', ['box'], { [image]: `sha256:${'3907'.repeat(16)}` });
   // The fixture machine is ready even when the physical test machine is hot.
-  const sensor = join(hosts.root, 'hwmon', 'hwmon0');
-  await mkdir(sensor, { recursive: true });
-  await writeFile(join(sensor, 'name'), 'coretemp\n');
-  await writeFile(join(sensor, 'temp1_input'), '40000\n');
+  await hwmonFixture(join(hosts.root, 'hwmon'), [{ name: 'coretemp', temps: [40] }]);
   // Keep all five real sensor reads, but record their half-second sleeps on a fake clock.
   sampleWaits = join(hosts.root, 'sample-waits.log');
   const sleep = join(hosts.root, 'hosts', 'box', 'bin', 'sleep');

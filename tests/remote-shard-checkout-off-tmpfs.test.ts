@@ -8,6 +8,7 @@ import { catalogHosts, readShardHosts, type HostReading, type ShardSshSession } 
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { patchEnv } from './helpers/env.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
@@ -33,9 +34,7 @@ before(async () => {
   // `plain`: the kernel refuses an unprivileged user and mount namespace, so the sandbox cannot start there.
   await writeFile(join(hosts.root, 'hosts', 'plain', 'bin', 'unshare'), '#!/bin/sh\ncase " $* " in *" -Urm "*) echo "unshare: Operation not permitted" >&2; exit 1;; esac\nexec /usr/bin/unshare "$@"\n', { mode: 0o755 });
   // Both fixture hosts read one cool sensor, whatever this machine's heat.
-  const sensor = join(hosts.root, 'hwmon', 'hwmon0');
-  await mkdir(sensor, { recursive: true });
-  await writeFile(join(sensor, 'name'), 'coretemp\n'); await writeFile(join(sensor, 'temp1_input'), '40000\n');
+  await hwmonFixture(join(hosts.root, 'hwmon'), [{ name: 'coretemp', temps: [40] }]);
   const config = await temporaryDirectory('remote-shard-off-tmpfs-config');
   await mkdir(join(config, 'machine'), { recursive: true });
   await writeFile(join(config, 'machine', 'hosts.json'), JSON.stringify([tmpfsHost, plainHost].map(target => ({ target, addedAt: '2026-11-27T00:00:00.000Z' }))));

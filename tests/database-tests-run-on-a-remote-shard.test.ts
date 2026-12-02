@@ -11,6 +11,7 @@ import { remoteableTestFile, type HostReading } from '../src/merge-writer/remote
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3612 AC-1: a real test file that calls withDatabase runs and passes on a remote shard:
 // the shard starts the shared pre-migrated Postgres cluster in its container, sets
@@ -31,20 +32,7 @@ test('integration:database-tests-run-on-a-remote-shard — a real withDatabase t
   const shardTmp = await temporaryDirectory('db-remote-shard-tmp');
   const repository = await shardRepository('db-remote-shard-repo', [], {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: { build: 'true' } }),
-    'graphyard.json': JSON.stringify({
-      delivery: {
-        mergeGate: {
-          perCandidate: [],
-          preMerge: [{
-            check: 'test',
-            command: `env TMPDIR=${shardTmp} node --import tsx ${join(source, 'tests/helpers/run-tests.ts')}`,
-            source: 'script',
-            reason: 'fixture',
-            selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' },
-          }],
-        },
-      },
-    }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: `env TMPDIR=${shardTmp} node --import tsx ${join(source, 'tests/helpers/run-tests.ts')}`, selection: { command: 'node scripts/select.mjs' } }]),
     [dbFile]: dbSource,
   });
   // Drop package-lock.json so the stand-in warm image uses `-none` and keeps the repo's linked node_modules.

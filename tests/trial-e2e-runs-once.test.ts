@@ -8,6 +8,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-4507: Merge trials whose e2e step ran past SSH ControlPersist (15m) hit a dead ControlMaster
 // socket on the next remote step, dropped the build host, fell back to Lead, and re-ran e2e a
@@ -51,18 +52,9 @@ async function makeFixtureRepo(label: string, eventsFile: string) {
       scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' },
     }),
     'package-lock.json': lockText,
-    'graphyard.json': JSON.stringify({
-      e2e: { serve: { command: 'node -e "setInterval(() => {}, 1e6)"', url: 'http://127.0.0.1:1', readySeconds: 5 } },
-      delivery: {
-        mergeGate: {
-          perCandidate: [],
-          preMerge: [
-            { check: 'browser-tests/', command: 'sh scripts/browser.mjs', source: 'script', reason: 'fixture' },
-            { check: 'test', command: 'sh scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'sh scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } },
-          ],
-        },
-      },
-    }),
+    'graphyard.json': mergeGateConfigFixture([
+      { check: 'browser-tests/', command: 'sh scripts/browser.mjs' }, { check: 'test', command: 'sh scripts/tests.mjs', selection: { command: 'sh scripts/select.mjs' } },
+    ], { top: { e2e: { serve: { command: 'node -e "setInterval(() => {}, 1e6)"', url: 'http://127.0.0.1:1', readySeconds: 5 } } } }),
     'e2e/cases/smoke.json': JSON.stringify({
       id: 'smoke',
       title: 'Local-only smoke',

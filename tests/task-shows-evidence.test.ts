@@ -13,6 +13,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { apiOk } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // The item this test files carries an e2e proof, so the policy in force says how a head is served for
 // it; the policy is read once per process, and nothing reads it ahead of this line.
@@ -125,8 +126,7 @@ test('e2e:task-shows-evidence — each test shard\'s end reports the trial\'s co
   mkdirSync(join(repo, 'tests'));
   const { head: mergeSha } = await gitRepo({ root: repo, message: 'fixture', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node -e ""' } }), 'scripts/ci-tests.mjs': '// fixture selection\n',
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { preMerge: [{ check: 'test', command: 'node tests/helpers/run-tests.ts', source: 'script', reason: 'fixture',
-      selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }], perCandidate: [] } } }) } });
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.ts', selection: { command: 'node scripts/ci-tests.mjs affected' } }]) } });
   // The selector names two files, each its own shard. Each shard's runner writes its records: one file fails, the other is slow.
   const quick = 'tests/b.test.ts';
   const run = (async (command: string, args: string[], options: never) => {

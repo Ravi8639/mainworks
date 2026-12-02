@@ -9,6 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { shardHosts } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-4529: In the burst trials after GY-4482 (GY-4496 seq 4612138, GY-4503 seq 4613102 and 4615838,
 // plus GY-4482 seq 4594852 and GY-4495), browser-tests/ ran on omarchypc-compute (32 cores) via a
@@ -33,28 +34,10 @@ async function seedDynamicHostLoad(root: string, name: string, cores: number, in
 }
 
 function browserCheckRepoConfig() {
-  return JSON.stringify({
-    delivery: {
-      mergeGate: {
-        perCandidate: [],
-        preMerge: [
-          {
-            check: 'build',
-            command: '/bin/true',
-            source: 'script',
-            reason: 'fixture',
-          },
-          {
-            check: 'browser-tests/',
-            command: '/bin/sh scripts/browser-check.sh',
-            source: 'script',
-            reason: 'Dashboard changes run the browser suite',
-            paths: ['web/'],
-          },
-        ],
-      },
-    },
-  });
+  return mergeGateConfigFixture([
+    { check: 'build', command: '/bin/true' },
+    { check: 'browser-tests/', command: '/bin/sh scripts/browser-check.sh', reason: 'Dashboard changes run the browser suite', paths: ['web/'] },
+  ]);
 }
 
 test('integration:browser-check-skips-overloaded-host — browser-tests/ avoids a remote trial host whose load exceeds its cores after checkout, and runs there when healthy', { timeout: 120_000 }, async () => {

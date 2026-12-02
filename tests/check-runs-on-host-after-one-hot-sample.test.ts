@@ -11,6 +11,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { dockerCalls, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { freePort } from './helpers/http-server.js';
 import { patchEnv } from './helpers/env.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3948 AC-1: a declared check with a host whose first probe is hot and second is cool runs on
 // that host; a host hot on both probes falls back to this machine with both values in the reason
@@ -45,20 +46,7 @@ before(async () => {
   await writeFile(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), `#!/bin/sh\necho "$1" >> ${JSON.stringify(sampleWaits)}\n`);
   await chmod(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), 0o755);
   repository = await shardRepository('gy-3948-check-repo', [], {
-    'graphyard.json': JSON.stringify({
-      delivery: {
-        mergeGate: {
-          perCandidate: [],
-          preMerge: [{
-            check: 'db',
-            command: 'node scripts/needs-postgres.mjs',
-            source: 'script',
-            reason: 'fixture',
-            services: [{ file: 'compose.json', service: 'postgres', port }],
-          }],
-        },
-      },
-    }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/needs-postgres.mjs', services: [{ file: 'compose.json', service: 'postgres', port }] }]),
     'compose.json': JSON.stringify({ services: { postgres: { image: 'postgres:16', expose: [port] } } }),
     'scripts/needs-postgres.mjs': `import { connect } from 'node:net';
 import { appendFileSync } from 'node:fs';

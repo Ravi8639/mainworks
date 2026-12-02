@@ -1,6 +1,6 @@
 {
   "kind": "command",
   "name": "All 18 multiline daemon options share defaults, remove at least 45 lines and retain their complete test workloads (GY-4683)",
-  "run": "node e2e/daemon-options-fixture.cjs && node --import tsx tests/helpers/run-tests.ts tests/failing-cycles-alarm-and-restart.test.ts tests/loop-adopts-new-cli.test.ts tests/loop-adopts-release-under-trials.test.ts tests/loop-compose-recovery.test.ts tests/loop-handover-window.test.ts tests/loop-restarts-stale-deploy-unit.test.ts tests/loop-survives-slow-host.test.ts tests/loop-wakes-on-event.test.ts tests/own-merge-events-wake-the-loop.test.ts tests/planner-restart-not-failure.test.ts tests/soak-cursor-forward-fields.test.ts tests/stale-update-service-is-repaired-and-reported.test.ts tests/unattended-cycle.test.ts",
+  "run": "node e2e/daemon-options-fixture.cjs && node --import tsx tests/helpers/run-tests.ts tests/failing-cycles-alarm-and-restart.test.ts tests/loop-adopts-new-cli.test.ts tests/loop-adopts-release-under-trials.test.ts tests/loop-compose-recovery.test.ts tests/loop-handover-window.test.ts tests/loop-restarts-stale-deploy-unit.test.ts tests/loop-survives-slow-host.test.ts tests/loop-wakes-on-event.test.ts tests/own-merge-events-wake-the-loop.test.ts tests/planner-restart-not-failure.test.ts tests/soak-cursor-forward-fields.test.ts tests/soak-cursor-forward-fields-pinned.test.ts tests/stale-update-service-is-repaired-and-reported.test.ts tests/unattended-cycle.test.ts",
   "timeoutSeconds": 120
 }

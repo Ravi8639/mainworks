@@ -962,7 +962,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     try { await removeTree(directory); } finally { await rm(tempOwnerMarker(directory), { force: true }).catch(() => {}); }
   };
   // GY-4176: acquire a Lead heavy-job slot only for local-only parts or host-drop fallbacks of a remote trial.
-  const withLocalFallbackSlot = async <T>(part: () => Promise<T>): Promise<T> => {
+  const withLocalFallbackSlot = async <T>(step: string, part: () => Promise<T>): Promise<T> => {
     if (!input.trialHost) return part();
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
@@ -971,7 +971,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       if (directory) {
         let waited = false;
         localFallbackSlot = await slots.acquireVerificationSlot({
-          directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable),
+          directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
           onWait: () => { const reason = slots.waitStep(directory); if (remoteTrial) log.push(`[remote] local part waiting: ${reason}`); else { waited = true; input.onStep?.(reason); } },
           signal: input.signal, drainable: true,
         });
@@ -982,8 +982,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     try { return await part(); }
     finally { if (--localFallbackSlotDepth === 0 && localFallbackSlot) { localFallbackSlot.release(); localFallbackSlot = null; } }
   };
-  const runLocalFallback = <T>(build: boolean, part: () => Promise<T>) =>
-    withLocalFallbackSlot(async () => { await ensureLocalReady({ build }); return part(); });
+  const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
+    withLocalFallbackSlot(step, async () => { await ensureLocalReady({ build }); return part(); });
   const prepare = async () => {
     if (localPrepared) return;
     checkout ??= await allocateSessionCheckout(input.base, 'trial', input.key ?? 'trial', input.mergeSha, randomUUID());
@@ -1156,7 +1156,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const checked = await readRemoteHost(transport, target, shortHost, reading => supportsNetworkedE2e(reading.verbs) ? null : 'helper lacks run-e2e:1');
       if ('why' in checked) { log.push(`[remote] trial host ${target} is not ready (${checked.why}); falling back to this machine`); await closeTransport(); return false; }
       if (input.changedFiles.includes(trialDockerfile) || await holds(trialDockerfile)) {
-        const imaged = await withLocalFallbackSlot(async () => { await prepare(); return image(); });
+        const imaged = await withLocalFallbackSlot('trial image build', async () => { await prepare(); return image(); });
         if (imaged) { await closeTransport(); return imaged; }
       } else await initDependencyCache(runImage ?? trialImage(), false);
       session = openRemoteSession(transport, [checked.reading], { onLog: onRemoteLog });
@@ -1423,7 +1423,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       return await runCheckOnHost(session, host.name, host.name, host.cores);
     } finally { await (session ? session.close() : transport.close()); }
   };
-  const onThisMachine = input.localSlot ? (await import('../master/verification-slots.js')).sharedHeavyJob(input.localSlot, { strictOnly: true }) : <T>(part: () => Promise<T>) => part();
+  const onThisMachine = input.localSlot ? (await import('../master/verification-slots.js')).sharedHeavyJob(input.localSlot, { strictOnly: true, step: 'local-only tests' }) : <T>(part: () => Promise<T>) => part();
   const withRestoredOverlay = async <T>(files: readonly string[], releaseLock: boolean, body: () => Promise<T>): Promise<T> => {
     if (!files.length) return body();
     await ensureLocalReady({ build: true });
@@ -1440,7 +1440,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       enterStep(stepLabelFor('tests: e2e'));
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']);
       const cpuBefore = cpu.sample();
-      const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, () => containerTrialE2e({
+      const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env, wrapper, origins: input.e2eOrigins,
         networkWrapper: boundary, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line),
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
@@ -1461,7 +1461,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
         return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
       });
-      const ran = overlay.length ? await withLocalFallbackSlot(runE2e) : await runE2e();
+      const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
       const failures = ran.filter(entry => entry.failed);
       cpu.finish(stepLabel, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
       const host = ran.find(entry => entry.hostFailure);
@@ -1470,7 +1470,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       e2eDone = true;
     }
     const edited = kept ? proofOverlay : await editedProofFiles(localPrepared ? worktree : input.root);
-    return !edited.length ? testChecks(checks) : withLocalFallbackSlot(() => withRestoredOverlay(edited, needsExclusive, () => testChecks(checks, true)));
+    return !edited.length ? testChecks(checks) : withLocalFallbackSlot('reproduce on base', () => withRestoredOverlay(edited, needsExclusive, () => testChecks(checks, true)));
   };
   const testChecks = async (checks: RepositoryTrialCheck[], localOnly = false): Promise<TrialRun> => {
     if (!checks.length) {
@@ -1507,7 +1507,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       enterStep(stepLabelFor(`tests: ${check.check}`, localOnly || !useRemoteCheck));
       const ran = useRemoteCheck
         ? await remoteStep('tests', check.argv, undefined, { network: true })
-        : (!localOnly && check.services?.length ? await onHost(check) : null) ?? await runLocalFallback(true, () => withServices(check, () => onThisMachine(() => child('tests', check.argv[0]!, check.argv.slice(1)))));
+        : (!localOnly && check.services?.length ? await onHost(check) : null) ?? await runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : `local-only check ${check.check}`, () => withServices(check, () => onThisMachine(() => child('tests', check.argv[0]!, check.argv.slice(1)))));
       if ('services' in ran) { failServices(check.check, ran.services); break; }
       if (hostEnded(ran)) throw runnerFailure('tests', ran);
       if (!ran.ok) {
@@ -1540,7 +1540,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       })());
       const selection = runSelectorRemotely
         ? await remoteStep('selection', [selector[0]!, ...selectorArgs, ...input.changedFiles], selectionEnv, { network: true })
-        : await runLocalFallback(false, async () => {
+        : await runLocalFallback(false, input.e2eFrom ? 'reproduce on base' : 'local-only selection', async () => {
             let selectorDirectory: string | null = null;
             const baseSelector = selectorScript ? await readBaseSelector() : null;
             if (selectorScript && baseSelector !== null) {
@@ -1697,9 +1697,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         let queuedWhileIdle = 0;
         const runSubset = (indices: number[], subsetHosts: PlacedHost<string>[], useRemote: boolean) =>
           runShardsOnHosts({ count: indices.length, hosts: subsetHosts, breadth, load: indices.map(index => load[index]!), browser: indices.map(index => browser[index]!), stopped: () => stopped !== null, run: (host, pos) => shard(indices[pos]!, useRemote ? host.remote : undefined) });
-        const runLocalSubset = async (indices: number[], build: boolean) => {
+        const runLocalSubset = async (indices: number[], build: boolean, step: string) => {
           if (!indices.length) return;
-          await runLocalFallback(build, async () => {
+          await runLocalFallback(build, step, async () => {
             const res = await runSubset(indices, [local], false);
             indices.forEach((shardIndex, pos) => { if (res.ran[pos]) ran[shardIndex] = res.ran[pos]!; });
           });
@@ -1711,9 +1711,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           for (const host of res.dropped) droppedHosts.add(host);
           const unfinished: number[] = [];
           remoteIndices.forEach((shardIndex, pos) => { if (settledShards[shardIndex]) ran[shardIndex] = res.ran[pos] ?? wholeRemote.host; else if (stopped === null) unfinished.push(shardIndex); });
-          await runLocalSubset(unfinished, true);
+          await runLocalSubset(unfinished, true, 'host-drop fallback');
         };
-        await Promise.all([runRemotePool(), runLocalSubset(localIndices, false)]);
+        await Promise.all([runRemotePool(), runLocalSubset(localIndices, false, input.e2eFrom ? 'reproduce on base' : 'local-only tests')]);
         return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...droppedHosts] };
       })();
       const fileDurations: { file: string; durationMs: number }[] = [];
@@ -1802,7 +1802,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           }
         }
       }
-      return await withLocalFallbackSlot(async () => { await prepare(); return await image() ?? await runBody(); });
+      return await withLocalFallbackSlot('host-drop fallback', async () => { await prepare(); return await image() ?? await runBody(); });
     } catch (error) {
       if (error instanceof TrialTimeoutError || error instanceof TrialRunnerError || trialOverloadFault(error)) throw error;
       log.push(`trial checkout failed: ${errorMessage(error)}`);

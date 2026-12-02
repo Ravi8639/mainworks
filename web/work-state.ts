@@ -3,6 +3,7 @@ import { assignment } from '../src/model/assignment';
 import { mergeWriterTrialPattern, unobservedCandidateRefusal } from '../src/model/gates';
 import { parkedOnHuman } from '../src/model/human-request';
 import { currentMergeStep, isReworkCause } from '../src/model/merge-ledger';
+import { settledPurpose } from '../src/model/session-state';
 import type { Group } from './groups';
 
 const stageWord: Partial<Record<Work['stage'], string>> = {
@@ -15,7 +16,7 @@ const stageWord: Partial<Record<Work['stage'], string>> = {
 };
 
 const builderWorking = (item: Work, now: number) =>
-  assignment(item, now).active || (item.sessions ?? []).some(session => session.kind === 'implementation' && session.state === 'running');
+  assignment(item, now).active || (item.sessions ?? []).some(session => session.kind === 'implementation' && session.state === 'running' && !settledPurpose(item, session, now));
 
 const reviewerWorking = (item: Work) =>
   (item.sessions ?? []).some(session => session.kind === 'review' && session.state === 'running');

@@ -74,13 +74,14 @@ for (const width of [1280, 390]) {
     await expect(header.getByRole('heading', { level: 1 })).toHaveText(item.title);
     // Its time in state counts from when the trial failed, two minutes ago, not from when the change was handed in; the badge says it is blocked.
     await expect(header.locator('[data-task-state]')).toHaveText(/^Blocked\s*Test merge failed · 2m$/);
+    await expect(header.locator('[data-task-state]')).not.toContainText('Stuck');
     await expect(header.getByRole('link', { name: /PR #412/ })).toHaveAttribute('href', 'https://github.com/fixture/repository/pull/412');
     await expect(header.locator('[data-builder]')).toHaveText(`Builder ${friendlyName(builder)}`);
     await expect(header.locator('[data-model], [data-task-ids]')).toHaveCount(0);
     await expect(header.locator('[data-diff-stats]')).toHaveText('+86 −31 · 3 files');
     await expect(header.getByRole('button')).toHaveCount(1);
     await expect(header.getByRole('button', { name: 'Hold task' })).toBeVisible();
-    // Stuck: one sentence why, one on what happens next.
+    // Blocked: one sentence why, one on what happens next.
     // The why gives the counts; the failing output is shown once, under Checks.
     await expect(task.locator('[data-stuck-why]')).toHaveText('Why: Its merge trial failed: 1 of 40 test files failed.');
     await expect(task.locator('[data-stuck-next]')).toHaveText(/^Next: It goes back to a Builder/);
@@ -231,7 +232,7 @@ test('e2e:task-shows-evidence — a moving task held past the bound is marked ov
     pipeline: { ...item.pipeline, submittedAt: at(31), resubmittedAt: at(31) } };
   await open(page, 390, late, { ...timings, trial: { ...timings.trial, steps: timings.trial.steps.map(step => ({ ...step, result: 'passed' })) } });
   const state = page.locator('article.item-page [data-task-state]');
-  await expect(state).toHaveText(/^Moving Testing · ▲ 31m overdue$/);
+  await expect(state).toHaveText(/^Queued for testing Testing · ▲ 31m overdue$/);
   expect(await state.locator('.status-age.overdue').count()).toBe(1);
   expect(await noSideScroll(page)).toBe(true);
 });

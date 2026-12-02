@@ -155,7 +155,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // Each moving row names its state (GY-3600: the Work list's State column); the todo item waits in Up next.
     await expect(page.locator('.task-row.group-moving')).toHaveCount(2);
     await expect(row(page, 'GY-3').locator('[data-col="state"]')).toHaveText('Building');
-    await expect(row(page, 'GY-4').locator('[data-col="state"]')).toHaveText('In review');
+    await expect(row(page, 'GY-4').locator('[data-col="state"]')).toHaveText('Waiting for review');
     await expect(row(page, 'GY-2')).toHaveClass(/group-up-next/);
     // Nothing clips at this width: the line wraps within the page.
     const clipped = await page.locator('.release-line').evaluateAll(nodes => nodes.map(element => element.scrollWidth > element.clientWidth + 1));
@@ -236,10 +236,11 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   await expect(filters.nth(0)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-row]')).toHaveCount(1);
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toBeVisible();
-  await filters.nth(1).click();
+  const blockedFilter = page.getByRole('button', { name: 'Blocked 0', exact: true });
+  await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(0);
   await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
-  await filters.nth(1).click();
+  await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(1);
 });
 

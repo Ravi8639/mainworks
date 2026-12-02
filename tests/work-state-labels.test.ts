@@ -220,3 +220,16 @@ test('unit:work-state-labels — guide and checklist text use Blocked and the wa
   assert.doesNotMatch(checklist, /\bStuck\b/, 'Checklist no longer mentions Stuck');
   assert.match(checklist, /Blocked filter/, 'Checklist names Blocked filter');
 });
+
+
+test('unit:work-state-labels — a submitted Builder session does not hide a refused head awaiting rework', () => {
+  const item = stateScenario().find(item => item.key === 'GY-503')!;
+  item.sessions = [{ id: 'worker-1:1', kind: 'implementation', principal: 'worker-1', epoch: 1, subject: item.key, runtime: 'claude', host: 'test', state: 'running', updatedAt: at(0) } as NonNullable<Work['sessions']>[number]];
+  const work = [item], served = buildBoard(work, NOW);
+  const props = dashboard({ work, board: served });
+  const page = renderToStaticMarkup(createElement(WorkPage, props));
+  const task = renderToStaticMarkup(createElement(WorkDetails, { ...props, item }));
+  assert.equal(stateOf(page, item.key), 'Blocked');
+  assert.equal(badgeOf(task), 'Blocked');
+  assert.equal(filterCount(page, 'blocked'), 1);
+});

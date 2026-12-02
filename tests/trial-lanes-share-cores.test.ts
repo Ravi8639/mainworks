@@ -15,6 +15,7 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import { cycleConfig, timingsFixtureRepo, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 const config = cycleConfig({ url: 'https://graphyard.example', credentialFile: '/outside/token', repository: 'fixture/lanes', hostId: 'fixture', masterAgentName: 'master' });
 const ample = async () => ({ totalBytes: 128 * 2 ** 30, availableBytes: 100 * 2 ** 30 });
@@ -80,10 +81,9 @@ for (const withGate of [false, true]) test(`e2e:trial-lanes-share-cores — ${wi
   try {
     for (let i = 1; i <= 6; i++) {
       const candidate = { sha: String(i).repeat(40), baseSha: baseTip, pr: i, branch: `graphyard/gy-${i}-1`, author: 'worker' };
-      const work = { id: randomUUID(), key: `GY-${i}`, title: `Candidate ${i}`, type: 'chore', description: '', priority: 1, dependencies: [], criteria: [], policy: { checks: ['test'], review: true }, revision: 1, policyRevision: 1, createdAt: at, updatedAt: at, stageEnteredAt: at, ready: true, epoch: 1, lease: null, workspaces: [], submission: { epoch: 1, pr: i }, candidate, reworkRequested: false, scenarioRequirements: [], evidence: [], blocker: null, violations: [], stage: 'build',
+      const work = workFixture({ id: randomUUID(), key: `GY-${i}`, title: `Candidate ${i}`, type: 'chore', priority: 1, criteria: [], createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, submission: { epoch: 1, pr: i }, candidate, stage: 'build',
         observation: { source: 'control-plane', candidate, files, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip, baseTipContained: true, at },
-        gates: ['ready', 'build', 'review'].map(name => ({ name, passed: true, reasons: [] })),
-      };
+        gates: ['ready', 'build', 'review'].map(name => ({ name, passed: true, reasons: [] })) } as never);
       await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
     }
     const work = (await store.pool.query('SELECT document FROM work_items ORDER BY document->>\'key\'')).rows.map(row => row.document as Work);

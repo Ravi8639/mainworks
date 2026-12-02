@@ -381,14 +381,14 @@ export function managedServePorts(input: { root: string; baseBranch: string; run
     fetch: fetchBranch(rootGit, input.baseBranch),
     declaration: async () => { const shown = await rootGit('show', `${ref}:graphyard.json`).catch(() => null); return shown === null ? null : servedApplication(shown); },
     checkout: commit => checkoutWorktree(checkout, commit),
-    install: () => withHeavyJob('serve install', () => installIn(checkout)),
-    build: application => withHeavyJob('serve build', () => buildIn(checkout, application)),
+    install: () => withHeavyJob('serve install', () => installIn(checkout), { step: 'serve install' }),
+    build: application => withHeavyJob('serve build', () => buildIn(checkout, application), { step: 'serve build' }),
     restart: (application, port) => serveAt(checkout, readServeRecord(serveRecordPath(input.root)) ?? undefined, application, port),
     answersFromRestart,
     baseline: async (commit, application, port) => {
       await checkoutWorktree(baselineCheckout, commit);
       await installIn(baselineCheckout);
-      await withHeavyJob('serve baseline build', () => buildIn(baselineCheckout, application));
+      await withHeavyJob('serve baseline build', () => buildIn(baselineCheckout, application), { step: 'serve baseline build' });
       return serveAt(baselineCheckout, readServeRecord(serveRecordPath(input.root))?.baseline ?? undefined, application, port);
     },
     check: (url, baselineUrl) => checkServedApp(checkout, url, setting('TOKEN') ?? '', baselineUrl ?? undefined),
@@ -455,7 +455,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
     verifiedUpstream: () => oneFetchAtATime(() => fetchVerifiedRef(gitIn)),
     busy: () => installInFlight(repoRoot, input.repository),
     hotfix: async (from, to) => /\bhotfix:/i.test(await gitIn('log', '--first-parent', '--format=%s', `${from}..${to}`)),
-    build: async commit => { await withHeavyJob(`deploy build ${commit.slice(0, 12)}`, () => prepareCliRelease(directory, cliRoot, commit, input.run), { reserved: true }); },
+    build: async commit => { await withHeavyJob(`deploy build ${commit.slice(0, 12)}`, () => prepareCliRelease(directory, cliRoot, commit, input.run), { reserved: true, step: 'deploy build' }); },
     // GY-4388: install --apply takes imageLock only around image provisioning, never around compose up or health waits.
     managesImageLock: true,
     restart: (commit, options) => withHeavyJob(`deploy restart ${commit.slice(0, 12)}`, async () => {
@@ -484,7 +484,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
       await invoke(args);
       const pulled = pullLine(readImagePulls(), started);
       if (pulled) console.error(`[graphyard-deploy] ${pulled}`);
-    }, { reserved: true }),
+    }, { reserved: true, step: 'deploy restart' }),
     head: async () => git(activeCliRoot(cliRoot), 'rev-parse', 'HEAD'),
     checkout: commit => publishCliRelease(directory, cliRoot, commit),
     health: deployHealth(cliRoot, url),

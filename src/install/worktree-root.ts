@@ -114,9 +114,16 @@ function assertManaged(base: string, directory: string) {
 export async function allocateSessionCheckout(base: string, kind: CheckoutKind, key: string, sha: string, id: string): Promise<SessionCheckout> {
   const checkout = sessionCheckout(base, kind, key, sha, id);
   assertManaged(base, checkout.directory);
-  await mkdir(base, { recursive: true, mode: 0o700 });
-  await mkdir(checkout.directory, { mode: 0o700 });
-  return checkout;
+  for (;;) {
+    try {
+      await mkdir(base, { recursive: true, mode: 0o700 });
+      await mkdir(checkout.directory, { mode: 0o700 });
+      return checkout;
+    } catch (error) {
+      // Cleanup can remove an empty root during either mkdir call.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
 }
 
 type Run = ChildRun;
@@ -180,8 +187,7 @@ export async function removeSessionCheckout(repository: string, base: string, di
   if (hadCheckout || await needsWorktreePrune(repository)) {
     try { await execute('git', ['-C', repository, 'worktree', 'prune']); } catch { /* a stale registration is harmless and pruned next time */ }
   }
-  // An installation with no session leaves nothing behind, not even its empty root.
-  await rmdir(base).catch(() => {});
+  await rmdir(base).catch(() => {}); // Only removes an empty root; live sessions keep it.
 }
 
 /**

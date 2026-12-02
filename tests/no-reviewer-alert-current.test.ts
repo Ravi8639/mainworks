@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from './helpers/loop-state.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import type { Work } from '../src/model.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { readReviewLedger, saveReviewLedger, type ReviewRecord } from '../src/reviewer.js';
 import { reviewLaunchAttention } from '../src/cli/master-status.js';
 import { emptyDispatchCursor } from '../src/dispatch/cursor.js';
@@ -14,9 +14,9 @@ import { emptyDispatchCursor } from '../src/dispatch/cursor.js';
 const head = 'a'.repeat(40), base = 'b'.repeat(40), older = 'c'.repeat(40);
 const now = new Date().toISOString();
 const requestId = randomUUID();
-const item = { key: 'GY-40', stage: 'review', policyRevision: 1, reworkRequested: false, submission: { epoch: 1, pr: 40 },
+const item = workFixture({ key: 'GY-40', stage: 'review', submission: { epoch: 1, pr: 40 },
   candidate: { sha: head, baseSha: base, pr: 40, branch: 'graphyard/gy-40-1', author: 'graphyard-claude-1' },
-  autoDispatch: { review: { id: requestId, kind: 'review', sha: head, baseSha: base, policyRevision: 1, state: 'requested', requestedAt: now, attempts: 1 }, producers: [], history: [] } } as unknown as Work;
+  autoDispatch: { review: { id: requestId, kind: 'review', sha: head, baseSha: base, policyRevision: 1, state: 'requested', requestedAt: now, attempts: 1 }, producers: [], history: [] } } as never);
 const record = (sha: string): ReviewRecord => ({ id: randomUUID(), key: item.key, pr: 40, sha, baseSha: base, policyRevision: 1, profile: 'cursor-reviewer', agentName: 'graphyard-cursor-reviewer',
   pane: null, sessionDirectory: '/tmp/session', requestedAt: now, tokenExpiresAt: now, requestId, attempt: 2, state: 'pending' });
 

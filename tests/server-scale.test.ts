@@ -13,6 +13,7 @@ import WorkDetails from '../web/pages/work-details.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
 import { dashboard as baseDashboard } from './helpers/dashboard-fixture.js';
 import { listen } from './helpers/http-server.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 /**
  * GY-422. On 2026-09-25, after a day of 2,000+ sessions, 180 new items and 137 closures, the routes
@@ -50,16 +51,16 @@ function document(index: number, settled: boolean, now: number): Work {
     producer: 'ci-runner', trusted: true, at: iso(created + n * hour), artifacts: Array.from({ length: 4 }, (_, a) => ({ name: `report-${a}.json`, sha256: sha(a, 'a'), bytes: 2048 })),
     scopeFiles: Array.from({ length: 6 }, (_, f) => ({ path: `src/module-${f}.ts`, digest: sha(f, 'd') })), provenance: { runner: 'github-actions', run: index * 10 + n, attempt: 1 } });
   const candidate = { sha: sha(index, 'c'), baseSha: sha(index, 'b'), pr: 1000 + index };
-  const base = {
-    id: uuid(index), key, title: `Item ${key} of the seeded history`, description: `What ${key} was for. `.repeat(20), type: 'feature', priority: 2, dependencies: index > 2 ? [uuid(index - 1)] : [],
-    criteria: [{ id: 'AC-1', text: `The behaviour ${key} asked for holds`, proofs: ['unit:proof-1'] }], policy: { checks: ['test'], review: true },
-    revision: 40, policyRevision: 1, createdAt: iso(created), updatedAt: iso(created + 5 * hour), stageEnteredAt: iso(created + 5 * hour), ready: true, epoch: SESSIONS_PER_SETTLED,
+  const base = workFixture({
+    id: uuid(index), key, title: `Item ${key} of the seeded history`, description: `What ${key} was for. `.repeat(20), dependencies: index > 2 ? [uuid(index - 1)] : [],
+    criteria: [{ id: 'AC-1', text: `The behaviour ${key} asked for holds`, proofs: ['unit:proof-1'] }],
+    revision: 40, createdAt: iso(created), updatedAt: iso(created + 5 * hour), stageEnteredAt: iso(created + 5 * hour), epoch: SESSIONS_PER_SETTLED,
     workspaces: Array.from({ length: 2 }, (_, w) => ({ host: 'machine-a', path: `/srv/worktrees/${key}-${w + 1}`, epoch: w + 1, owner: 'graphyard-worker-1', branch: `graphyard/${key.toLowerCase()}-${w + 1}` })),
-    candidate, submission: { epoch: SESSIONS_PER_SETTLED, pr: candidate.pr }, reworkRequested: false, scenarioRequirements: [], blocker: null, gates: [], violations: [],
+    candidate, submission: { epoch: SESSIONS_PER_SETTLED, pr: candidate.pr }, gates: [],
     observation: { prState: 'closed', merged: settled, mergeSha: settled ? sha(index, 'm') : null, mergedAt: settled ? iso(created + 5 * hour) : null, mergeable: true, protected: true, candidate, checks: [{ name: 'test', result: 'success', appId: 15368 }],
       reviews: [{ reviewer: 'reviewer[bot]', sha: candidate.sha, state: 'APPROVED' }], files: ['src/module-1.ts'], at: iso(created + 5 * hour), scopeFiles: Array.from({ length: 20 }, (_, f) => ({ path: `src/module-${f}.ts`, status: 'modified', digest: sha(f, 's') })) },
     pipeline: { attempts: Array.from({ length: SESSIONS_PER_SETTLED }, (_, a) => ({ epoch: a + 1, claimedAt: iso(created + a * hour), submittedAt: iso(created + (a + 1) * hour), outcome: 'rework' })), submittedAt: iso(created + hour), reworkRounds: 2, interventions: { blocked: 0, requirements: 0 }, backfill: { truncated: false, events: 10, fromEvent: 1, toEvent: 10, retained: 10, passes: 1 } },
-  };
+  } as never);
   if (settled) return {
     ...base, stage: 'done', lease: null, closure: index % 5 === 0 ? { reason: 'superseded by a later item', by: 'operator', at: iso(created + 5 * hour) } : null,
     delivery: index % 5 === 0 ? undefined : { mergedAt: iso(created + 5 * hour), mergeSha: sha(index, 'm'), authorizationRevision: 1 },

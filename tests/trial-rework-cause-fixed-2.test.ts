@@ -10,7 +10,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { git, gitRepo } from './helpers/git-repo.js';
-import { cycleConfig, gitIdentity, localNpmTestRunner, mergePortsFixture, trialPolicy } from './helpers/merge-writer-cycle.js';
+import { cycleConfig, gitIdentity, localNpmTestRunner, mergeGateConfigFixture, mergePortsFixture, trialPolicy } from './helpers/merge-writer-cycle.js';
 
 // GY-3982: GY-3957's fix added its regression case to an existing test file. The trial's base-tip run ran the
 // base's own copy of that file, whose older cases pass, and refused the head as "the proof already passes
@@ -54,20 +54,11 @@ test(`${proof} — a bug fix that adds its failing-on-base case to an existing p
 test(`${proof} — overlaid base-tip runs keep selected shards and Compose-backed checks local instead of offloading the un-overlaid base commit to remote hosts`, { timeout: 300_000 }, async () => {
   const root = await temporaryDirectory('trial-rework-cause-2-remote', tmpdir());
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
-  const selectedPolicy = {
-    mode: 'local',
-    mergeGate: {
-      preMerge: [
-        { check: 'selected', command: 'node run-selected.js', source: 'script', reason: 'fixture', selection: { command: 'node select.js', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } },
-        { check: 'compose-check', command: 'node test.js', source: 'script', reason: 'fixture', services: [{ file: 'compose.yaml', service: 'db', port: 5432 }] },
-      ],
-      perCandidate: [],
-    },
-    candidateSchedule: null,
-    deploy: { adapter: 'command', project: null, uat: null, production: null },
-  };
   write('package.json', JSON.stringify({ name: 'fixture', scripts: { build: 'true' } }));
-  write('graphyard.json', JSON.stringify({ delivery: selectedPolicy }));
+  write('graphyard.json', mergeGateConfigFixture([
+    { check: 'selected', command: 'node run-selected.js', selection: { command: 'node select.js' } },
+    { check: 'compose-check', command: 'node test.js', services: [{ file: 'compose.yaml', service: 'db', port: 5432 }] },
+  ], { delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } } }));
   write('compose.yaml', 'services:\n  db:\n    image: postgres:16\n');
   write('test.js', runner);
   write('run-selected.js', `const { existsSync, readFileSync, writeFileSync } = require('node:fs');

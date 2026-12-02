@@ -18,6 +18,7 @@ import { readShardHosts, warmImageTag, warmLockHash } from '../src/merge-writer/
 import { runTrial } from '../src/merge-writer/trial.js';
 import type { startCheckServices } from '../src/compose-preview.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCalls, dockerCreates, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { heldLocksVariable, imageLock } from '../src/host-lock.js';
 import { freePort } from './helpers/http-server.js';
@@ -41,8 +42,7 @@ async function createFixture(label: string) {
   const lockfile = JSON.stringify({ name: 'fixture', lockfileVersion: 3, packages: {} });
   const repository = await shardRepository(`declared-check-${label}-repo`, [], {
     'package-lock.json': lockfile,
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'db', command: 'node scripts/needs-postgres.mjs', source: 'script', reason: 'fixture',
-      services: [{ file: 'compose.json', service: 'postgres', port }] }] } } }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/needs-postgres.mjs', services: [{ file: 'compose.json', service: 'postgres', port }] }]),
     // A Compose file is YAML, and this JSON is YAML.
     'compose.json': JSON.stringify({ services: { postgres: { image: 'postgres:16', expose: [port] } } }),
     // The script needs its Postgres service: it connects where the service's variables point, and fails without an answer.

@@ -10,6 +10,7 @@ import { runTrial, trialMerge, type TrialRun } from '../src/merge-writer/trial.j
 import { dependencyImagesDirectory } from '../src/merge-writer/trial-caches.js';
 import { cpuPerMergedItem, cpuPressureStep } from '../src/daemon/cpu-pressure.js';
 import type { DaemonState } from '../src/daemon/state.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3418: trials redid the same work — an install on an unchanged lockfile, and the same tests on
 // the same tree in the merge trial and the batch gate. Two caches keyed by content spare it: the
@@ -30,8 +31,7 @@ async function repository() {
     '.gitignore': 'node_modules\n',
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node -e ""' } }),
     'package-lock.json': '{"lockfileVersion":3,"v":1}\n',
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/run-tests.mjs', source: 'script', reason: 'fixture',
-      selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
     'scripts/select.mjs': "import { readdirSync } from 'node:fs'; for (const file of readdirSync('tests')) console.log('tests/' + file);\n",
     'scripts/run-tests.mjs': `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 const files = readFileSync(process.argv[process.argv.indexOf('--files-from') + 1], 'utf8').split('\\n').filter(Boolean);

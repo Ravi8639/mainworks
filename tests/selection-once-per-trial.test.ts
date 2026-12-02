@@ -9,13 +9,12 @@ import { readTestSelections, testSelectionSummary } from '../src/merge-writer/te
 import { runTrial } from '../src/merge-writer/trial.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3787: a trial picks its tests once, and that step costs little more than the selector itself.
 
 const proof = 'integration:selection-once-per-trial';
 const identity = { GIT_AUTHOR_NAME: 'Someone', GIT_AUTHOR_EMAIL: 'someone@example.com', GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_EMAIL: 'someone@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-const policy = { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null }, mergeGate: { perCandidate: [], preMerge: [
-  { check: 'test', command: 'node runner.cjs', source: 'script', reason: 'fixture', selection: { command: 'node select.cjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } };
 const selectable = 300;
 
 /** A seeded repository: 300 selectable tests of 600, each importing the same 60 modules of 270 KB; tests/t0 holds the proof, and tests/t1 fails its first run on the head. */
@@ -25,7 +24,7 @@ async function fixture() {
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
   write('package.json', JSON.stringify({ name: 'fixture', scripts: {} }));
   write('package-lock.json', JSON.stringify({ name: 'fixture', lockfileVersion: 3, packages: {} }));
-  write('graphyard.json', JSON.stringify({ delivery: policy }));
+  write('graphyard.json', mergeGateConfigFixture([{ check: 'test', command: 'node runner.cjs', selection: { command: 'node select.cjs' } }], { delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } } }));
   // The selector counts its runs.
   write('select.cjs', `require('node:fs').appendFileSync(${JSON.stringify(join(state, 'selected'))}, 'x');
 console.log('affected: selected ${selectable} of 400 reachable: fixture');

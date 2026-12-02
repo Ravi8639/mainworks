@@ -1,9 +1,10 @@
 const fs = require('node:fs'), ts = require('typescript'), assert = require('node:assert/strict');
 assert.match(fs.readFileSync('tests/helpers/merge-writer-cycle.ts', 'utf8'), /export (?:const|function) mergeTrialRunFixture/);
 const pending = [];
-for (const file of fs.readdirSync('tests', { recursive: true }).filter(f => f.endsWith('.ts'))) {
- const source = ts.createSourceFile(file, fs.readFileSync('tests/' + file, 'utf8'), 99, true);
- function visit(node) { if (ts.isObjectLiteralExpression(node) && node.getText(source).includes('\n')) { const keys = node.properties.map(p => p.name?.getText(source)); if (['build', 'tests', 'durationMs'].every(k => keys.includes(k)) && !keys.includes('kind')) pending.push(file); } ts.forEachChild(node, visit); }
+const config = ts.parseJsonConfigFileContent(ts.readConfigFile('tsconfig.json', ts.sys.readFile).config, ts.sys, '.');
+const program = ts.createProgram(config.fileNames, config.options), checker = program.getTypeChecker();
+for (const source of program.getSourceFiles().filter(f => /^tests\//.test(f.fileName) && !f.isDeclarationFile)) {
+ function visit(node) { if (ts.isObjectLiteralExpression(node) && node.getText(source).includes('\n')) { const keys = checker.getTypeAtLocation(node).getProperties().map(p => p.name); if (['build', 'tests', 'durationMs', 'logTail', 'files', 'proofs'].every(k => keys.includes(k)) && !keys.includes('kind')) pending.push(source.fileName); } ts.forEachChild(node, visit); }
  visit(source);
 }
 assert.deepEqual(pending, []);

@@ -20,7 +20,7 @@ import { firstParentHolds, runTrial, trialCheckoutPrefix, trialMerge } from '../
 import type { MergeRecordEvent } from '../src/merge-writer/executor.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model/work.js';
-import { base, cycleConfig, iso, mergePortsFixture, mergeWriterReadsFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, base, cycleConfig, iso, mergePortsFixture, mergeWriterReadsFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
 import WorkPage from '../web/pages/work.js';
 import { boardFromStatus } from '../src/model/board.js';
@@ -342,13 +342,7 @@ test('integration:trial-step-timings — bound E2E success and failure have sepa
     return defaultChildRun(command, args, options);
   }) as never;
   const ports = timedMergePorts(mergePortsFixture({ now: () => clock,
-    trial: async (_sha, files, _item, _base, onStep, onTiming) => ({
-      ...await runTrial({ root: repo.root, base: scratch, mergeSha, changedFiles: files,
-        timeoutMs: 120_000, run, now: () => clock, retries: 0, e2eProofs: ['e2e:timed'],
-        environment: { PATH: process.env.PATH! }, temporaryRoots: [scratch], checkoutRoots: [scratch],
-        ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}),
-      }), files: [...files], proofs: {},
-    }),
+    trial: async (_sha, files, _item, _base, onStep, onTiming) => (mergeTrialRunFixture({ ...await runTrial({ root: repo.root, base: scratch, mergeSha, changedFiles: files, timeoutMs: 120_000, run, now: () => clock, retries: 0, e2eProofs: ['e2e:timed'], environment: { PATH: process.env.PATH! }, temporaryRoots: [scratch], checkoutRoots: [scratch], ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}), }), files: [...files], proofs: {}, })),
   }), state.mergeWriter, async () => {});
   const heads = [{ key: 'GY-1', head: mergeSha }];
   for (const failure of [false, true]) {

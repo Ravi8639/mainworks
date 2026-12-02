@@ -480,7 +480,17 @@ async function closeStep(cycle: Cycle) {
     const pending = new Promise<void>(resolve => { settled = resolve; });
     if (cycle.launcher.submit('leftovers:job-reclaim', [], async sink => {
       try {
+        const before = await effects.diskVolumes?.();
         const swept = await effects.reclaimJobLeftovers!() ?? null;
+        if (swept?.length && before) {
+          const volume = before.find(volume => volume.docker) ?? before[0];
+          const after = (await effects.diskVolumes!()).find(entry => entry.path === volume?.path);
+          if (volume?.freeBytes != null && after?.freeBytes != null) {
+            const reclaimed = { at: new Date(cycle.now()).toISOString(), bytes: Math.max(0, after.freeBytes - volume.freeBytes), freeBytes: after.freeBytes, removed: [...swept] };
+            state.diskUse = { at: reclaimed.at, readings: [], top: [], ...state.diskUse, freeBytes: after.freeBytes, reclaimed };
+            await effects.persist(state);
+          }
+        }
         if (!swept) return;
         const networks = swept.filter(entry => entry.startsWith('network ')).length;
         tallyLeftovers(state, 'reclaimed', swept.length - networks);

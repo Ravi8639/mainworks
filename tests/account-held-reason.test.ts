@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 
 // GY-3591 AC-1: a held account records the provider's own sentence and parsed reset time,
 // never raw JSON; non-JSON output falls back to the last non-empty line, at most 160 chars,
@@ -25,14 +24,9 @@ const claudeJsonFixture = JSON.stringify({
 async function fixtureAccount(runtimeName: string) {
   process.env[hostAccountsVariable] = await temporaryDirectory(`held-reason-host-${runtimeName}`);
   const home = await temporaryDirectory(`held-reason-${runtimeName}`);
-  const runtime = structuredClone(proposedRuntimes.find(entry => entry.name === runtimeName)!);
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [runtime],
-    models: [{ name: 'fixture', id: null }],
+  const registry = registryDocFixture({ runtimes: [runtimeName], models: [{ name: 'fixture', id: null }],
     accounts: [{ name: `${runtimeName}-a`, runtime: runtimeName, model: 'fixture', credential: { host: 'host', home } }],
-    roles: [{ name: 'worker', accounts: [`${runtimeName}-a`], concurrency: 1 }],
-    reason: 'GY-3591 fixture',
-  }, { actor: 'operator', at: new Date(now - 60_000).toISOString() }).registry;
+    roles: [{ name: 'worker', accounts: [`${runtimeName}-a`], concurrency: 1 }], reason: 'GY-3591 fixture', at: new Date(now - 60_000).toISOString() });
   return { account: registry.accounts[0]!, runtime: registry.runtimes[0]! };
 }
 

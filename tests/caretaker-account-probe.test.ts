@@ -14,8 +14,8 @@ import { caretakerPrompt } from '../src/master/caretaker-prompt.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { hostAccountsVariable, recordHostAccountCheck } from '../src/host-accounts.js';
 import { parseProbeFailure } from '../src/model/account-quota.js';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes } from '../src/model/registry.js';
+import { proposedRuntimes } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import type { Principal } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
 
@@ -65,14 +65,9 @@ test('integration:caretaker-account-probe — caretaker probes a held account ou
 
   process.env[hostAccountsVariable] = await temporaryDirectory('caretaker-probe-host-accounts');
   const codexHome = await temporaryDirectory('caretaker-probe-codex');
-  const codexRuntime = structuredClone(proposedRuntimes.find(entry => entry.name === 'codex')!);
-  const codexRegistry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [codexRuntime],
-    models: [{ name: 'codex-fixture', id: null }],
+  const codexRegistry = registryDocFixture({ runtimes: ['codex'], models: [{ name: 'codex-fixture', id: null }],
     accounts: [{ name: 'codex-a', runtime: 'codex', model: 'codex-fixture', credential: { host: 'care-host', home: codexHome } }],
-    roles: [{ name: 'worker', accounts: ['codex-a'], concurrency: 1 }],
-    reason: 'GY-3783 codex fixture',
-  }, { actor: 'operator', at: new Date(now - 60_000).toISOString() }).registry;
+    roles: [{ name: 'worker', accounts: ['codex-a'], concurrency: 1 }], reason: 'GY-3783 codex fixture', at: new Date(now - 60_000).toISOString() });
   const checkedCodex = await checkAccountLive(codexRegistry.accounts[0]!, codexRegistry.runtimes[0]!, {
     now: () => now,
     smoke: async () => ({ ok: false, error: `Reading additional input from stdin...\n${limitSentence}\nReading additional input from stdin...` }),

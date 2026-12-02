@@ -31,6 +31,7 @@ export class LaunchBoundError extends Error {
  * it may still start is the session report's and the pane sweep's to close like any unrecorded one.
  */
 export async function boundedLaunch<T>(start: () => Promise<T>, bound: { runtime: string; host: string; subject: string; boundMs: number }): Promise<T> {
+  if (!Number.isFinite(bound.boundMs)) return start();
   let timer: NodeJS.Timeout | undefined;
   const launch = start();
   launch.catch(() => { /* a late failure is past the bound already reported */ });

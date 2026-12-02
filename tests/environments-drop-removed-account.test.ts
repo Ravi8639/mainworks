@@ -7,7 +7,8 @@ import { setupAgentEnvironments } from '../src/master/environments.js';
 import { saveReviewerProfile } from '../src/reviewer.js';
 import { registryCommand } from '../src/cli/master-registry.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import type { AgentRegistry } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { patchEnv } from './helpers/env.js';
 
@@ -22,10 +23,8 @@ test('e2e:environments-drop-removed-account — environments --apply drops a rem
 
   // The control plane's registry, in memory, behind the same API the CLI writes to.
   const context = () => ({ actor: 'master', at: new Date().toISOString() });
-  let registry: AgentRegistry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'default', id: null }],
-    accounts: ['a', 'b'].map(name => ({ name, runtime: 'claude', model: 'default', credential: { host: 'host-1', home: null } })), roles: [], reason: 'fixture',
-  }, context()).registry;
+  let registry: AgentRegistry = registryDocFixture({ runtimes: ['claude'],
+    accounts: ['a', 'b'].map(name => ({ name, runtime: 'claude', model: 'default', credential: { host: 'host-1', home: null } })), ...context() });
   const api = {
     read: async (path: string) => { assert.equal(path, 'agent-registry/document'); return structuredClone(registry); },
     write: async (path: string, data: any) => {

@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChildProcess } from 'node:child_process';
 import type { ChildRun } from '../src/child-runner.js';
-import { emptyRegistry, proposedRuntimes, unobservedQuota, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { proposedRuntimes, unobservedQuota, type FleetSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import type { FleetClient } from '../src/fleet.js';
 import { masterMission, masterPrompt } from '../src/master/harness.js';
 import { launchMasterSession } from '../src/master/master-session.js';
@@ -63,10 +64,8 @@ test('e2e:master-mission-line — a started master session\'s first message cont
   const home = await temporaryDirectory('claude-a', homes);
   const account = { name: 'claude-a', runtime: 'claude', model: 'test', credential: { host: 'test-host', home }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };
   const config = loopConfig({ repository: 'owner/mission', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'mission-master', run: { launchStartSeconds: 10 } });
-  const registry: AgentRegistry = { ...emptyRegistry(), accounts: [account],
-    runtimes: proposedRuntimes.filter(entry => entry.name === 'claude').map(entry => ({ ...entry, launch: { ...entry.launch, args: [...entry.launch.args, '--setting-sources', 'user'], environment: { PATH: `${binary}:${process.env.PATH}`, GY_RUNTIME: entry.name } } })),
-    models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
-    roles: [{ name: 'master', accounts: ['claude-a'], concurrency: 1 }] };
+  const registry = registryDocFixture({ accounts: [account], runtimes: proposedRuntimes.filter(entry => entry.name === 'claude').map(entry => ({ ...entry, launch: { ...entry.launch, args: [...entry.launch.args, '--setting-sources', 'user'], environment: { PATH: `${binary}:${process.env.PATH}`, GY_RUNTIME: entry.name } } })),
+    models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }], roles: [{ name: 'master', accounts: ['claude-a'], concurrency: 1 }] });
   const client: FleetClient = { document: async () => registry, end: async () => {}, select: async () => {
     const fleetRuntime = registry.runtimes.find(entry => entry.name === account.runtime)!;
     const session: FleetSession = { id: 'allocation-1', role: 'master', account: account.name, runtime: fleetRuntime.name, model: 'test', host: 'test-host', work: null, principal: 'master', selectedAt: new Date().toISOString(), selectedBy: 'master', reason: 'fixture account', skipped: [], endedAt: null, endReason: null };

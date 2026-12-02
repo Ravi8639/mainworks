@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservation, type AgentRegistry, type FleetView } from '../src/model/registry.js';
+import { fleetView, foldObservation, type AgentRegistry, type FleetView } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { FleetOverview, probeStatus, quotaStaleThresholdMs } from '../web/pages/fleet.js';
 
 /**
@@ -20,26 +20,13 @@ const iso = (offset: number) => new Date(now + offset).toISOString();
 const minute = 60_000, hour = 60 * minute;
 
 function registryFixture(): AgentRegistry {
-  let registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [
-      { name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } },
-      { name: 'codex', launch: { kind: 'codex', args: [], environment: {}, homeVariable: null, modelFlag: null, login: null, loginFile: null } },
-    ],
-    models: [
-      { name: 'opus', id: 'claude-opus-5', cost: { inputPerMTok: 15, outputPerMTok: 75 }, capability: { tier: 'frontier', contextTokens: null } },
-      { name: 'gpt', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } },
-    ],
-    accounts: [
-      { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-a' }, maxSessions: 2 },
-      { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-b' } },
-      { name: 'codex-a', runtime: 'codex', model: 'gpt', credential: { host: 'other-host', home: '/agents/codex-a' } },
-    ],
-    roles: [
-      { name: 'worker', accounts: ['claude-a', 'claude-b', 'codex-a'], concurrency: 2 },
-      { name: 'reviewer', accounts: ['codex-a'], concurrency: 1 },
-    ],
-    reason: 'panel fixture',
-  }, { actor: 'operator', at: iso(-3 * hour) }).registry;
+  const registry = registryDocFixture({
+    runtimes: [{ name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } }, { name: 'codex', launch: { kind: 'codex', args: [], environment: {}, homeVariable: null, modelFlag: null, login: null, loginFile: null } }],
+    models: [{ name: 'opus', id: 'claude-opus-5', cost: { inputPerMTok: 15, outputPerMTok: 75 }, capability: { tier: 'frontier', contextTokens: null } }, { name: 'gpt', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
+    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-a' }, maxSessions: 2 }, { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: HOST, home: '/agents/claude-b' } }, { name: 'codex-a', runtime: 'codex', model: 'gpt', credential: { host: 'other-host', home: '/agents/codex-a' } }],
+    roles: [{ name: 'worker', accounts: ['claude-a', 'claude-b', 'codex-a'], concurrency: 2 }, { name: 'reviewer', accounts: ['codex-a'], concurrency: 1 }],
+    reason: 'panel fixture', at: iso(-3 * hour),
+  });
   // Quota windows as an executor's probe folds them (the same fold a selection records): the
   // exhausted account carries a reset per window where the provider states one, and each
   // observation carries the moment it was read and that a probe read it.
@@ -130,12 +117,9 @@ test('unit:fleet-panel-marks-stale-probe — each card shows when its quota was 
  */
 type Role = 'worker' | 'reviewer' | 'producer' | 'master';
 function declutterFleet(names: string[], roles: { name: Role; accounts: string[]; concurrency: number }[], spent: string[] = [], live: [Role, string, string][] = []): FleetView {
-  const registry = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [{ name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } }],
+  const registry = registryDocFixture({ runtimes: [{ name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } }],
     models: [{ name: 'opus', id: 'claude-opus-5', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'frontier', contextTokens: null } }],
-    accounts: names.map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: HOST, home: `/agents/${name}` } })),
-    roles, reason: 'declutter fixture',
-  }, { actor: 'operator', at: iso(-3 * hour) }).registry;
+    accounts: names.map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: HOST, home: `/agents/${name}` } })), roles, reason: 'declutter fixture', at: iso(-3 * hour) });
   for (const account of registry.accounts) foldObservation(account, spent.includes(account.name)
     ? { loggedIn: true, state: 'exhausted', usage: [{ window: '5h', percent: 4, resetsAt: null }, { window: '7d', percent: 100, resetsAt: spentUntil }], resetsAt: spentUntil, reason: 'weekly window spent', since: iso(-minute) }
     : { loggedIn: true, state: 'available', usage: account.name === 'unreported' ? [] : [{ window: '5h', percent: 31, resetsAt: iso(2 * hour) }], resetsAt: null, reason: null },

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservations, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { fleetView, foldObservations, type AgentRegistry } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { ConnectWizard, FleetOverview } from '../web/pages/fleet.js';
 import { useTestStore } from './helpers/test-store.js';
 import { api } from './helpers/api.js';
@@ -17,30 +18,14 @@ const now = Date.parse('2026-11-28T12:00:00Z');
 const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
 
 function buildRegistry(): AgentRegistry {
-  let doc = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [
-      ...proposedRuntimes.filter(r => ['claude', 'codex', 'pi', 'muse'].includes(r.name)),
-      { name: 'agy', launch: { kind: 'agy', args: [], environment: {}, homeVariable: 'AGY_HOME', modelFlag: '--model', toolsFlag: null, login: null, loginFile: null } },
-    ],
-    models: [
-      { name: 'opus', id: 'claude-opus-4-6' },
-      { name: 'gpt', id: 'gpt-5.4' },
-      { name: 'glm', id: 'zai/glm-5.1' },
-    ],
-    accounts: [
-      { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/claude-a' } },
-      { name: 'codex-a', runtime: 'codex', model: 'gpt', credential: { host: OTHER_HOST, home: '/home/owner/.coding_agents/codex-a' } },
-      { name: 'pi-a', runtime: 'pi', model: 'glm', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/pi-a' } },
-      { name: 'pi-b', runtime: 'pi', model: 'glm', credential: { host: OTHER_HOST, home: '/home/owner/.coding_agents/pi-b' } },
-      { name: 'muse-a', runtime: 'muse', model: 'opus', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/muse-a' } },
-      { name: 'agy-a', runtime: 'agy', model: 'opus', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/agy-a' } },
-    ],
-    roles: [
-      { name: 'worker', accounts: ['claude-a', 'codex-a', 'pi-a', 'pi-b', 'muse-a', 'agy-a'], concurrency: 4 },
-      { name: 'master', accounts: ['claude-a'], concurrency: 1 },
-    ],
-    reason: 'login home UI fixture',
-  }, { actor: 'operator', at: iso(-60_000) }).registry;
+  let doc = registryDocFixture({
+    runtimes: ['claude', 'codex', 'pi', 'muse', { name: 'agy', launch: { kind: 'agy', args: [], environment: {}, homeVariable: 'AGY_HOME', modelFlag: '--model', toolsFlag: null, login: null, loginFile: null } }],
+    models: [{ name: 'opus', id: 'claude-opus-4-6' }, { name: 'gpt', id: 'gpt-5.4' }, { name: 'glm', id: 'zai/glm-5.1' }],
+    accounts: [['claude-a', 'claude', 'opus', LOGIN_HOME], ['codex-a', 'codex', 'gpt', OTHER_HOST], ['pi-a', 'pi', 'glm', LOGIN_HOME], ['pi-b', 'pi', 'glm', OTHER_HOST], ['muse-a', 'muse', 'opus', LOGIN_HOME], ['agy-a', 'agy', 'opus', LOGIN_HOME]]
+      .map(([name, runtime, model, host]) => ({ name, runtime, model, credential: { host, home: `/home/owner/.coding_agents/${name}` } })),
+    roles: [{ name: 'worker', accounts: ['claude-a', 'codex-a', 'pi-a', 'pi-b', 'muse-a', 'agy-a'], concurrency: 4 }, { name: 'master', accounts: ['claude-a'], concurrency: 1 }],
+    reason: 'login home UI fixture', at: iso(-60_000),
+  });
 
   doc = applyRegistryMutation(doc, 'login-home.set', {
     loginHome: { host: LOGIN_HOME, target: 'http://100.64.0.1:4395' },

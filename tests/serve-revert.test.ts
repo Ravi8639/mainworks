@@ -42,7 +42,7 @@ const gitEnv = (cwd: string, args: string[], extra: Record<string, string>) =>
 const passTrial = { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {} } as unknown as MergeTrialRun;
 
 function item(key: string, title: string, proofs: string[], mergeSha: string | null): Work {
-  return workFixture({ id: `work-${key}`, key, title, description: `${title} change`, criteria: [{ id: 'AC-1', text: `${title} works`, proofs }], mergeLedger: { mergeSha } } as never);
+  return workFixture({ key, title, description: `${title} change`, criteria: [{ id: 'AC-1', text: `${title} works`, proofs }], mergeLedger: { mergeSha } } as never);
 }
 
 let historyBuilds = 0;

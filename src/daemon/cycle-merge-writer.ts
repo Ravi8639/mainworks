@@ -846,6 +846,7 @@ async function settleFlights(cycle: Cycle, reads: MergeWriterReads, live: Set<Fl
         } else if (error instanceof TrialCancelledError) {
           action('failed', `Merge of ${itemKey} head ${head} stopped: its trial was cancelled because ${error.reason}; the head is not refused to rework and, while it is still queued, is trialled again on the current base`);
         } else {
+          if (mergeRecordStatus(error) === 409 && !keyReusedRefusal(error)) keepRefusal(writer, { key: itemKey, id, head, reason: errorText(error), cause: 'stale' }, nowIso(cycle), false);
           action('failed', keyReusedRefusal(error)
             ? `Merge of ${itemKey} head ${head} was refused a record key reused with different input; that key is never sent again: the item's merge ledger is adopted and the head is tried again under a new attempt id`
             : `Merge of ${itemKey} head ${head} failed before it was recorded, so the head stays queued and is tried again: ${errorText(error)}`);
@@ -968,7 +969,15 @@ export async function mergeWriterStep(cycle: Cycle) {
         const landed = await pushPassedTrial({ ...reads, record }, item);
         if (!landed) continue;
         if (landed.untrialled) writer.untrialledLandings = (writer.untrialledLandings ?? 0) + 1;
-      } catch (error) { await persistUnconfirmed(error); }
+      } catch (error) {
+        if (mergeRecordStatus(error) !== 409) await persistUnconfirmed(error);
+        const head = item.candidate!.sha.toLowerCase(), reason = errorText(error);
+        keepRefusal(writer, { key: item.key, id: item.id, head, reason, cause: 'stale' }, at(), false);
+        writer.queue = writer.queue.filter(entry => entry.key !== item.key);
+        recordAction(cycle, mergeWriterActionKey(item.key, head), item.key, 'failed', `Merge of ${item.key} head ${head} was refused admission: ${reason}; dropped from this cycle so other items proceed`, 1);
+        changed = true; settledNow.add(item.key);
+        continue;
+      }
       writer.lastMergeAt = at();
       writer.queue = writer.queue.filter(entry => entry.key !== item.key);
       recordAction(cycle, mergeWriterActionKey(item.key, item.candidate!.sha), item.key, 'done', `Merged ${item.key} on its completed trial`, 1);
@@ -983,6 +992,11 @@ export async function mergeWriterStep(cycle: Cycle) {
     const reconciled = await reconcileIntents({ ...reads, record }, free, ledger).catch(persistUnconfirmed);
     for (const entry of reconciled) {
       if (entry.outcome === 'reconciled') writer.lastMergeAt = at();
+      if (entry.outcome === 'held') {
+        const heldItem = free.find(item => item.key === entry.key);
+        const heldHead = heldItem?.candidate?.sha.toLowerCase() ?? ledger[entry.key]?.head?.toLowerCase();
+        if (heldItem && heldHead) keepRefusal(writer, { key: heldItem.key, id: heldItem.id, head: heldHead, reason: entry.reason, cause: 'stale' }, at(), false);
+      }
       recordAction(cycle, `merge-writer-reconcile:${entry.key}:${entry.mergeSha}`, entry.key, entry.outcome === 'held' ? 'failed' : 'done', entry.outcome === 'held'
         ? `Recovery of ${entry.key} for ${entry.mergeSha} remains held: ${entry.reason}; original intent and trial retained, head excluded from fresh merges`
         : entry.outcome === 'reconciled' ? `Reconciled an open intent of ${entry.key}: ${reads.baseBranch} holds ${entry.mergeSha}, so it is recorded pushed and reconciled and the item delivered without a second push`
@@ -1002,8 +1016,9 @@ export async function mergeWriterStep(cycle: Cycle) {
     }
     if (reconciled.every(entry => entry.outcome === 'held')) {
       const held = new Set(reconciled.map(entry => entry.key));
-      const queue = mergeQueue(free.filter(item => !held.has(item.key)), ledger, now()), ordered = queue.queue;
-      const holding = await baseFailureHolds(reads, ledger, queue.due), gateHolding = await gateFailureHolds(reads, queue.due);
+      const remaining = free.filter(item => !held.has(item.key)), remainingLedger = snapshotLedger(remaining);
+      const queue = mergeQueue(remaining, remainingLedger, now()), ordered = queue.queue;
+      const holding = await baseFailureHolds(reads, remainingLedger, queue.due), gateHolding = await gateFailureHolds(reads, queue.due);
       const summary = ordered.slice(0, mergeWriterKeptQueue).map(entry =>
         holding.held.has(entry.id) ? { ...entry, waiting: `a green ${reads.baseBranch}: ${holding.reason}`.slice(0, 500) }
           : gateHolding.held.has(entry.id) ? { ...entry, waiting: `the batch gate on ${reads.baseBranch}: ${gateHolding.reason}`.slice(0, 500) } : entry);
@@ -1011,9 +1026,10 @@ export async function mergeWriterStep(cycle: Cycle) {
       const kept = writer.timeouts.filter(entry => busy.has(entry.key) || heldByUnconfirmed(entry.key) || ordered.some(queued => queued.key === entry.key && queued.head === entry.head));
       if (kept.length !== writer.timeouts.length) { writer.timeouts = kept; changed = true; }
       for (const work of queue.due.filter(entry => holding.held.has(entry.id))) {
-        const head = work.candidate!.sha.toLowerCase(), prior = ledger[work.key];
+        const head = work.candidate!.sha.toLowerCase(), prior = remainingLedger[work.key];
         if (prior?.state === 'refused' && prior.head === head && prior.refusal?.reason === holding.reason) continue;
-        await record(work, { kind: 'refused', head, reason: holding.reason, cause: 'host-fault' });
+        try { await record(work, { kind: 'refused', head, reason: holding.reason, cause: 'host-fault' }); }
+        catch (error) { if (mergeRecordStatus(error) !== 409) await persistUnconfirmed(error); continue; }
         recordAction(cycle, `merge-writer-base-hold:${work.key}:${head}`, work.key, 'done', `Held ${work.key} head ${head} without a trial: ${reads.baseBranch} fails and the trial slots go to its hotfixes and base repairs (${holding.reason.slice(0, 500)}); it waits for a green ${reads.baseBranch} and is trialled once ${reads.baseBranch} changes what fails`, 1);
         changed = true;
       }

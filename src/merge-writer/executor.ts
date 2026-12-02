@@ -918,15 +918,21 @@ export async function reconcileIntents(ports: MergePorts, work: readonly Work[],
     if (current === head && await ports.holds(mergeSha)) {
       try { await recordLanded(ports, item, mergeSha, state.state !== 'pushed', observedTip); }
       catch (error) {
-        if (state.state !== 'refused' || mergeRecordStatus(error) !== 409) throw error;
+        if (mergeRecordStatus(error) !== 409) throw error;
         outcomes.push({ key: state.key, mergeSha, outcome: 'held', reason: error instanceof Error ? error.message : String(error) });
         continue;
       }
       outcomes.push({ key: state.key, mergeSha, outcome: 'reconciled' });
     } else if (state.state !== 'refused') {
       // A resubmitted item's old head is superseded (GY-3039); the current head's intent was never pushed.
-      await ports.record(item, current !== head ? { kind: 'refused', head, reason: supersededIntentReason(state.key, head, current), cause: 'stale' }
-        : { kind: 'refused', head: state.head!, reason: unpushedIntentReason(mergeSha, ports.baseBranch), cause: 'stale' });
+      try {
+        await ports.record(item, current !== head ? { kind: 'refused', head, reason: supersededIntentReason(state.key, head, current), cause: 'stale' }
+          : { kind: 'refused', head: state.head!, reason: unpushedIntentReason(mergeSha, ports.baseBranch), cause: 'stale' });
+      } catch (error) {
+        if (mergeRecordStatus(error) !== 409) throw error;
+        outcomes.push({ key: state.key, mergeSha, outcome: 'held', reason: error instanceof Error ? error.message : String(error) });
+        continue;
+      }
       outcomes.push({ key: state.key, mergeSha, outcome: 'requeued' });
     }
   }

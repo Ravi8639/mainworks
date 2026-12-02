@@ -284,7 +284,7 @@ async function pruneTrialBuildCache(run: ChildRun, budget?: number): Promise<str
   // The default builder holds deploy builds; the dedicated builder holds trial builds.
   const keep = budget === undefined ? [] : ['--keep-storage', String(Math.floor(budget / 2))];
   const builders = [
-    { args: ['buildx', 'prune', '--builder', trialBuilder], label: 'trial build cache' },
+    { args: ['buildx', 'prune', '--builder', trialBuilder, ...(budget === undefined ? [] : ['--all'])], label: 'trial build cache' },
     ...(budget === undefined ? [] : [{ args: ['builder', 'prune', '--all'], label: 'Docker build cache' }]),
   ];
   for (const builder of builders) try {

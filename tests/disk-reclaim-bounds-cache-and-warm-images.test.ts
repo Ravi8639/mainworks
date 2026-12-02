@@ -135,6 +135,7 @@ save(); console.log(out);
   for (const args of s.calls.filter(a => a[1] === 'prune')) {
     if (args[0] !== 'builder' && args[0] !== 'buildx') continue;
     assert.ok(args.includes('until=24h'));
+    assert.ok(args.includes('--all'), 'include unused internal and frontend cache too');
     assert.ok(Number(args[args.indexOf('--keep-storage') + 1]) <= capacity * .01);
   }
   // Ending the workload and advancing the base makes the formerly protected image reclaimable.

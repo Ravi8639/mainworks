@@ -4,6 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Engine } from '../src/engine.js';
 import { useTestStore } from './helpers/test-store.js';
+import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import * as harness from './helpers/master-ux-harness.js';
 
 let engine: Engine;
@@ -26,6 +27,8 @@ test('unit:master-page-ux-harness-consolidated — master-page-ux test files set
   const startMasterUxServers = (harness as Record<string, any>).startMasterUxServers;
   assert.equal(typeof startMasterUxServers, 'function', 'startMasterUxServers must be exported from master-ux-harness');
 
+  // This check can run before any browser test publishes the dashboard on a cold shard.
+  await ensureDashboardBuilt(process.cwd());
   let hookedDrops = 0;
   const shared = await startMasterUxServers(engine, {
     count: 1,

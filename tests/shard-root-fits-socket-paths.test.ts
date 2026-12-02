@@ -1,8 +1,9 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, statfsSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { catalogHosts, readShardHosts } from '../src/merge-writer/remote-shards.js';
@@ -146,8 +147,16 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
 });
 
 test(`${proof} — fallback without MAINWORKS_E2E_ROOT aliases TMPDIR and HOME via /tmp onto durable storage and cleans up`, { timeout: 60_000 }, async () => {
-  // Model a real build machine's durable run directory even inside a trial container whose /tmp is tmpfs.
-  const durableRoot = await temporaryDirectory('gy-4685-fallback', '/var/tmp');
+  // Model a real build machine's durable run directory whether /tmp is tmpfs or /var/tmp is read-only (as in a --read-only trial container).
+  const isDurableWritable = (dir: string) => {
+    try {
+      accessSync(dir, constants.W_OK);
+      const fsType = Number(statfsSync(dir).type);
+      return fsType !== 0x01021994 && fsType !== 0x858458f6;
+    } catch { return false; }
+  };
+  const durableParent = isDurableWritable(tmpdir()) ? undefined : isDurableWritable('/var/tmp') ? '/var/tmp' : dirname(repository);
+  const durableRoot = await temporaryDirectory('gy-4685-fallback', durableParent);
   const longRun = join(durableRoot, 'runs', 'trial-long-run-directory-0123456789abcdef', 'repo');
   mkdirSync(longRun, { recursive: true });
   execFileSync('git', ['clone', '-q', repo.root, longRun]);

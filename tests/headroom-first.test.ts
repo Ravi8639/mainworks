@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { chooseSession, emptyRegistry, proposedRuntimes, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { chooseSession, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 
 // GY-3498: one account driven to its ceiling took every session on it down together while others
 // idled. Eligible accounts whose highest usage window is at or above 80% now trail the role's others.
@@ -12,11 +12,9 @@ const resetsAt = iso(clock + 4 * 3_600_000);
 
 /** Three claude accounts on their own plans, the role ordering a, b, c; `percent` seeds each one's 5h window (null: no reading). */
 function registry(percent: Record<string, number | null>): AgentRegistry {
-  const fleet = applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')!], models: [{ name: 'opus', id: 'claude-opus-5' }],
+  const fleet = registryDocFixture({ runtimes: ['claude'], models: [{ name: 'opus', id: 'claude-opus-5' }],
     accounts: ['a', 'b', 'c'].map(name => ({ name, runtime: 'claude', model: 'opus', plan: `plan-${name}`, credential: { host: HOST, home: `/agents/${name}` } })),
-    roles: [{ name: 'worker', accounts: ['a', 'b', 'c'], concurrency: 10 }], reason: 'fixture',
-  }, { actor: 'operator', at: iso(clock - 60_000) }).registry;
+    roles: [{ name: 'worker', accounts: ['a', 'b', 'c'], concurrency: 10 }], at: iso(clock - 60_000) });
   for (const account of fleet.accounts) {
     const used = percent[account.name];
     account.quota = { ...account.quota, loggedIn: true, state: 'available', usage: used === null ? [] : [{ window: '5h', percent: used, resetsAt }, { window: '7d', percent: Math.min(used, 10), resetsAt: iso(clock + 5 * 86_400_000) }] };

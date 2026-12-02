@@ -1,6 +1,6 @@
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { existsSync, statfsSync, type Dirent } from 'node:fs';
-import { chmod, lstat, mkdir, readdir, readFile, rm, statfs } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, rm, rmdir, statfs } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -114,9 +114,16 @@ function assertManaged(base: string, directory: string) {
 export async function allocateSessionCheckout(base: string, kind: CheckoutKind, key: string, sha: string, id: string): Promise<SessionCheckout> {
   const checkout = sessionCheckout(base, kind, key, sha, id);
   assertManaged(base, checkout.directory);
-  await mkdir(base, { recursive: true, mode: 0o700 });
-  await mkdir(checkout.directory, { mode: 0o700 });
-  return checkout;
+  for (;;) {
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    try {
+      await mkdir(checkout.directory, { mode: 0o700 });
+      return checkout;
+    } catch (error) {
+      // Cleanup can remove an empty root between these two mkdir calls.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
 }
 
 type Run = ChildRun;
@@ -180,7 +187,7 @@ export async function removeSessionCheckout(repository: string, base: string, di
   if (hadCheckout || await needsWorktreePrune(repository)) {
     try { await execute('git', ['-C', repository, 'worktree', 'prune']); } catch { /* a stale registration is harmless and pruned next time */ }
   }
-  // Keep the shared root: another allocator may be between creating it and creating its session.
+  await rmdir(base).catch(() => {}); // Only removes an empty root; live sessions keep it.
 }
 
 /**

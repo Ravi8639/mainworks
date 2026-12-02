@@ -19,12 +19,12 @@ import { loopRestartRequestPath } from '../src/daemon/state.js';
 import type { MasterConfig } from '../src/master/profiles.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { encodeLoopHosts, loopHostsHeader, loopPresenceHeader } from '../src/model/loop-presence.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { boardFromStatus } from '../src/model/board.js';
 import WorkPage from '../web/pages/work.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
 import type { Principal, Work } from '../src/model.js';
 import { api, apiOk } from './helpers/api.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const exec = promisify(execFile);
 const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
@@ -104,8 +104,7 @@ test('e2e:caretaker-report-on-home — a caretaker pass makes a held account tha
 
   // A held account, and a compute host that is away as the loop reads it.
   const home = join(await temporaryDirectory('caretaker-home'), 'claude-a'); await mkdir(home, { recursive: true });
-  await ok(token(operator), 'agent-registry/apply', { runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')], models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: 'care-host', home } }], roles: [{ name: 'caretaker', accounts: ['claude-a'], concurrency: 1 }], reason: 'The caretaker fleet' });
+  await ok(token(operator), 'agent-registry/apply', registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: 'care-host', accounts: [{ name: 'claude-a', home }], roles: { caretaker: ['claude-a'] }, reason: 'The caretaker fleet' }));
   await ok(token(operator), 'agent-registry/accounts/claude-a/quota', { quota: { state: 'exhausted', resetsAt: new Date(Date.now() + 2 * 86_400_000).toISOString() }, reason: 'You\'ve hit your weekly limit' });
   const held = (await ok(token(operator), 'agent-registry')).accounts.find((account: any) => account.name === 'claude-a');
   assert.notEqual(held.quota, 'available', 'the account starts held');

@@ -11,12 +11,12 @@ import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { observedExhaustions, recordObservedExhaustion, selectAccount } from '../src/master/environments.js';
 import { type HerdrAgent } from '../src/master/herdr.js';
 import type { Principal, Work } from '../src/model.js';
-import { proposedRuntimes } from '../src/model/registry.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // Fixture filings obey the same E2E contract as real work.
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { apiOk } from './helpers/api.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
 // GY-1708 AC-2: mid-attempt exhaustion hold never launches a second session on the spent account,
@@ -66,11 +66,8 @@ test('unit:capacity-hold-respects-machine-bounds — a held account is not re-se
   // GY-3030: the control-plane registry is the only authority for accounts and their exhaustion,
   // so the executor's two accounts are this control plane's registry, read with its coordinator token.
   await writeFile(config.credentialFile, token(coordinator), { mode: 0o600 });
-  await ok(operator, 'POST', 'agent-registry/apply', {
-    runtimes: proposedRuntimes.filter(runtime => ['claude', 'codex'].includes(runtime.name)), models: [{ name: 'default', id: null }],
-    accounts: [{ name: 'env-a', runtime: 'claude', model: 'default', credential: { host: 'loop-host', home: join(home, 'env-a') } }, { name: 'env-b', runtime: 'codex', model: 'default', credential: { host: 'loop-host', home: join(home, 'env-b') } }],
-    roles: [{ name: 'worker', accounts: ['env-a', 'env-b'], concurrency: 4 }], reason: 'The executor\'s two accounts',
-  });
+  await ok(operator, 'POST', 'agent-registry/apply', registryApplyFixture({ host: 'loop-host', roles: { worker: 4 }, reason: 'The executor\'s two accounts',
+    accounts: [{ name: 'env-a', runtime: 'claude', home: join(home, 'env-a') }, { name: 'env-b', runtime: 'codex', home: join(home, 'env-b') }] }));
 
   await recordObservedExhaustion(config, 'env-a', {
     at: new Date(now).toISOString(), resetsAt, reason: "You've hit your weekly limit",

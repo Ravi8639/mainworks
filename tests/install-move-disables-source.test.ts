@@ -9,12 +9,13 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
 import { withEnv } from './helpers/env.js';
 import { moveDeps, moveFixture, standInSource } from './helpers/install-move.js';
-import { proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { type AgentRegistry } from '../src/model/registry.js';
 import { moveInstall } from '../src/install/move.js';
 import type { CommandResult, Transport } from '../src/install/transport.js';
 import { installIdFor } from '../src/install/types.js';
 import { deployUnitOf } from '../src/install/units.js';
 import { localUnit } from '../src/install/local.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const admin = 'move-disable-admin-'.padEnd(40, 'a');
 const token = 'move-disable-coordinator-'.padEnd(40, 'x');
@@ -131,15 +132,7 @@ test('integration:install-move-disables-source — successful --start disables s
   await writeFile(join(units, localSvc), '[Service]\n');
 
   const resetAccount = async () => {
-    await apiOk(url, admin, 'agent-registry/apply', {
-      body: {
-        runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'),
-        models: [{ name: 'default', id: null }],
-        accounts: [{ name: 'claude-a', runtime: 'claude', model: 'default', credential: { host: 'old-host', home: null } }],
-        roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 1 }],
-        reason: 'fixture',
-      },
-    });
+    await apiOk(url, admin, 'agent-registry/apply', { body: registryApplyFixture({ host: 'old-host', accounts: ['claude-a'] }) });
   };
 
   const basePath = process.env.PATH ?? '';

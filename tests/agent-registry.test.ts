@@ -40,6 +40,7 @@ import { dispatchKey } from '../src/daemon/reconcile.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { api, apiOk } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 // Time-bomb allowance (GY-1694): the 2026-09-20 at/now/resetsAt trio is the fixed clock handed to fleetView, chooseSession and sessionEnded; Date.now() only builds relative expiries and reset times.
 
 const operator: Principal = { id: 'operator', role: 'admin' };
@@ -297,17 +298,14 @@ test('integration:registry-driven-selection — an executor\'s action runs on th
   const homes = await temporaryDirectory('homes', scratch);
   const spent = await login(homes, 'claude-spent', 'claude'), out = await login(homes, 'claude-out', null), fresh = await login(homes, 'claude-fresh', 'claude');
   const probe = network({ 'claude-spent-oauth-token': { five: 20, seven: 100 }, 'claude-fresh-oauth-token': { five: 5, seven: 10 } });
-  await ok('agent-registry/apply', operator, {
-    runtimes: proposedRuntimes,
-    models: [{ name: 'opus', id: 'claude-opus-5', capability: { tier: 'frontier' } }, { name: 'muse-default' }],
+  await ok('agent-registry/apply', operator, registryApplyFixture({
+    runtimes: proposedRuntimes, models: [{ name: 'opus', id: 'claude-opus-5', capability: { tier: 'frontier' } }, { name: 'muse-default' }], host: HOST,
     accounts: [
-      ...([['claude-spent', spent, HOST], ['claude-out', out, HOST], ['claude-remote', join(homes, 'elsewhere'), 'build-host-2'], ['claude-fresh', fresh, HOST]] as const).map(([name, home, host]) => ({ name, runtime: 'claude', model: 'opus', credential: { host, home }, maxSessions: name === 'claude-fresh' ? 1 : null })),
-      { name: 'claude-off', runtime: 'claude', model: 'opus', credential: { host: HOST, home: fresh }, enabled: false },
-      { name: 'muse-a', runtime: 'muse', model: 'muse-default', credential: { host: HOST, home: null } },
+      ...([['claude-spent', spent, HOST], ['claude-out', out, HOST], ['claude-remote', join(homes, 'elsewhere'), 'build-host-2'], ['claude-fresh', fresh, HOST]] as const).map(([name, home, host]) => ({ name, host, home, maxSessions: name === 'claude-fresh' ? 1 : null })),
+      { name: 'claude-off', home: fresh, enabled: false }, { name: 'muse-a', model: 'muse-default' },
     ],
-    roles: [{ name: 'worker', accounts: ['claude-off', 'claude-spent', 'claude-out', 'claude-remote', 'claude-fresh'], concurrency: 2 }, { name: 'producer', accounts: ['muse-a'], concurrency: 1 }],
-    reason: 'fixture',
-  });
+    roles: { worker: { accounts: ['claude-off', 'claude-spent', 'claude-out', 'claude-remote', 'claude-fresh'], concurrency: 2 }, producer: ['muse-a'] },
+  }));
 
   // The profile is a Mainworks identity and nothing else here: it says codex, with Codex-only
   // arguments, and names no account. The registry decides what actually runs.
@@ -426,8 +424,8 @@ test('integration:registry-live-capacity — capacity is a registry change with 
   const homes = await temporaryDirectory('homes', scratch);
   const homeA = await login(homes, 'claude-a', 'claude'), homeB = await login(homes, 'claude-b', 'claude'), codexHome = await login(homes, 'codex-a', 'codex');
   const probe = network({ 'claude-a-oauth-token': { five: 1, seven: 1 }, 'claude-b-oauth-token': { five: 1, seven: 1 } });
-  await ok('agent-registry/apply', operator, { runtimes: [runtimeNamed('claude')], models: [{ name: 'opus', id: 'claude-opus-5' }], accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: HOST, home: homeA } }],
-    roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 50 }, { name: 'reviewer', accounts: ['claude-a'], concurrency: 50 }], reason: 'The fleet at the start of the run' });
+  await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: HOST, accounts: [{ name: 'claude-a', home: homeA }],
+    roles: { worker: 50, reviewer: 50 }, reason: 'The fleet at the start of the run' }));
 
   // One run: the executor's configuration is loaded once and never again, and its file is never written.
   const { root, config } = await master([{ name: 'worker-a', principal: 'implementer', kind: 'claude' }]);
@@ -454,8 +452,8 @@ test('integration:registry-live-capacity — capacity is a registry change with 
   assert.equal((await next()).account, 'claude-a');
 
   // A whole runtime joins mid-run at the head of two roles, serves the next action, and is then removed entirely.
-  await ok('agent-registry/apply', operator, { runtimes: [runtimeNamed('codex')], models: [{ name: 'gpt', id: 'gpt-5.2-codex' }], accounts: [{ name: 'codex-a', runtime: 'codex', model: 'gpt', credential: { host: HOST, home: codexHome } }],
-    roles: [{ name: 'worker', accounts: ['codex-a', 'claude-b', 'claude-a'], concurrency: 50 }, { name: 'reviewer', accounts: ['codex-a', 'claude-a'], concurrency: 50 }], reason: 'Codex joins the fleet' });
+  await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'gpt', id: 'gpt-5.2-codex' }], host: HOST, accounts: [{ name: 'codex-a', home: codexHome }],
+    roles: { worker: { accounts: ['codex-a', 'claude-b', 'claude-a'], concurrency: 50 }, reviewer: { accounts: ['codex-a', 'claude-a'], concurrency: 50 } }, reason: 'Codex joins the fleet' }));
   const codex = await next();
   assert.deepEqual([codex.account, codex.kind, codex.tab.CODEX_HOME], ['codex-a', 'codex', codexHome]);
   assert.equal((await selectAccount(config, 'reviewer', { name: 'review-a' }, { ...probe, work: 'GY-960' })).account!.name, 'codex-a');
@@ -479,9 +477,8 @@ test('e2e:single-account-exhaustion-keeps-pipeline-running — worker, reviewer,
   await reset();
   const homes = await temporaryDirectory('homes', scratch);
   const homeA = await login(homes, 'claude-one', 'claude'), homeB = await login(homes, 'claude-two', 'claude');
-  await ok('agent-registry/apply', operator, { runtimes: [runtimeNamed('claude')], models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'claude-one', runtime: 'claude', model: 'opus', credential: { host: HOST, home: homeA } }, { name: 'claude-two', runtime: 'claude', model: 'opus', credential: { host: HOST, home: homeB } }],
-    roles: fleetRoles.map(name => ({ name, accounts: ['claude-one'], concurrency: 5 })), reason: 'Every role on one account; a second account in no role' });
+  await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: HOST, accounts: [{ name: 'claude-one', home: homeA }, { name: 'claude-two', home: homeB }],
+    roles: Object.fromEntries(fleetRoles.map(name => [name, { accounts: ['claude-one'], concurrency: 5 }])), reason: 'Every role on one account; a second account in no role' }));
   const { root, config } = await master([{ name: 'worker-a', principal: 'implementer', kind: 'claude' }]);
   const before: Registry = await ok('agent-registry/document', operator);
   const spent = network({ 'claude-one-oauth-token': { five: 10, seven: 100 }, 'claude-two-oauth-token': { five: 1, seven: 1 } });
@@ -625,13 +622,7 @@ async function fullWorkerRole() {
   await reset();
   const homes = await temporaryDirectory('homes', scratch);
   const home = await login(homes, 'claude-w', 'claude');
-  await ok('agent-registry/apply', operator, {
-    runtimes: [runtimeNamed('claude')],
-    models: [{ name: 'opus', id: 'claude-opus-5', capability: { tier: 'frontier' } }],
-    accounts: [{ name: 'claude-w', runtime: 'claude', model: 'opus', credential: { host: HOST, home } }],
-    roles: [{ name: 'worker', accounts: ['claude-w'], concurrency: 2 }],
-    reason: 'fixture',
-  });
+  await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5', capability: { tier: 'frontier' } }], host: HOST, accounts: [{ name: 'claude-w', home }], roles: { worker: 2 } }));
   const keys = [`GY-${++items + 900}`, `GY-${++items + 900}`];
   for (const key of keys)
     await store.pool.query('INSERT INTO work_items(id,document) VALUES($1,$2)', [randomUUID(), JSON.stringify({ ...readyWork(key), stage: 'build', epoch: 1, lease: { owner: 'implementer', epoch: 1, expiresAt: future() } })]);
@@ -697,13 +688,8 @@ test('unit:settled-sessions-end-without-a-launch — the loop\'s registry read s
 
 test('integration:reviewer-provider-diversity — the select route reads the implementer\'s provider from the retained worker session, else the ledger\'s selected events, and records the reviewer choice', async () => {
   await reset();
-  await ok('agent-registry/apply', operator, {
-    runtimes: [runtimeNamed('claude'), runtimeNamed('codex')],
-    models: [{ name: 'opus', provider: 'anthropic' }, { name: 'gpt', provider: 'openai' }],
-    accounts: [{ name: 'codex-r', runtime: 'codex', model: 'gpt', credential: { host: HOST, home: null } }, { name: 'claude-r', runtime: 'claude', model: 'opus', credential: { host: HOST, home: null } }],
-    roles: [{ name: 'worker', accounts: ['codex-r'], concurrency: 5 }, { name: 'reviewer', accounts: ['codex-r', 'claude-r'], concurrency: 5 }],
-    reason: 'fixture',
-  });
+  await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', provider: 'anthropic' }, { name: 'gpt', provider: 'openai' }], host: HOST,
+    accounts: [{ name: 'codex-r', model: 'gpt' }, 'claude-r'], roles: { worker: { accounts: ['codex-r'], concurrency: 5 }, reviewer: 5 } }));
   const select = (role: string, work: string) => ok('agent-registry/select', coordinator, { role, host: HOST, work, principal: role === 'worker' ? 'implementer' : null, observations: [] });
 
   // A retained worker session on openai: the reviewer passes over codex-r for claude-r.
@@ -729,13 +715,8 @@ for (const proof of ['integration:normal-capacity-wait', 'e2e:normal-capacity-wa
   await reset();
   const homes = await temporaryDirectory('normal-capacity', scratch);
   const home = await login(homes, 'capacity-worker', 'claude');
-  await ok('agent-registry/apply', operator, {
-    runtimes: [runtimeNamed('claude')],
-    models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'capacity-worker', runtime: 'claude', model: 'opus', credential: { host: HOST, home }, maxSessions: 5 }],
-    roles: [{ name: 'worker', accounts: ['capacity-worker'], concurrency: 2 }],
-    reason: 'fixture',
-  });
+  await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: HOST,
+    accounts: [{ name: 'capacity-worker', runtime: 'claude', home, maxSessions: 5 }], roles: { worker: 2 } }));
   const { root, config } = await master([{ name: 'queued-worker', principal: 'implementer', kind: 'claude' }]);
   const probe = network({ 'capacity-worker-oauth-token': { five: 5, seven: 10 } });
   const occupied = [];
@@ -788,13 +769,7 @@ for (const proof of ['integration:normal-capacity-wait', 'e2e:normal-capacity-wa
 
 test('integration:registry-unchanged-observation-no-receipt — AgentRegistry.observe writes no receipt when foldObservations reports unchanged, writes one for a real change, and replays a real change from its receipt', async () => {
   await reset();
-  await ok('agent-registry/apply', operator, {
-    runtimes: [runtimeNamed('claude')],
-    models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'claude-obs', runtime: 'claude', model: 'opus', credential: { host: HOST, home: null } }],
-    roles: [{ name: 'worker', accounts: ['claude-obs'], concurrency: 2 }],
-    reason: 'fixture',
-  });
+  await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: HOST, accounts: ['claude-obs'], roles: { worker: 2 } }));
 
   const receiptCount = async () => Number((await store.pool.query('SELECT count(*) AS count FROM receipts')).rows[0].count);
   const available = { host: HOST, observations: [{ account: 'claude-obs', quota: { loggedIn: true, state: 'available' as const } }] };

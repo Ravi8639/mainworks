@@ -8,6 +8,7 @@ import { Store } from '../src/store.js';
 import { AgentRegistry } from '../src/agent-registry.js';
 import { proposedRuntimes, type AgentRegistry as Registry } from '../src/model/registry.js';
 import type { Principal, Work } from '../src/model.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 // GY-3096: the hold a provider limit notice places lives in the control-plane registry, not in the
 // loop process that read the notice, so a freshly started loop's next selection skips the account.
@@ -25,9 +26,8 @@ useTestStore('limit-notice-hold', { leaseSeconds: 7200, repository: 'owner/limit
 
 test('unit:limit-notice-hold-persists — a session ended on its provider limit notice marks its account exhausted in the registry with the notice and reset, and a fresh loop\'s next selection for any role skips it', async () => {
   const runtime = proposedRuntimes.find(entry => entry.name === 'claude')!;
-  await ok(operator, 'agent-registry/apply', { runtimes: [runtime], models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: ['claude-c', 'claude-d'].map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: HOST, home: `/home/fixture/${name}` } })),
-    roles: [{ name: 'worker', accounts: ['claude-c', 'claude-d'], concurrency: 10 }, { name: 'reviewer', accounts: ['claude-c', 'claude-d'], concurrency: 10 }], reason: 'Two subscriptions' });
+  await ok(operator, 'agent-registry/apply', registryApplyFixture({ runtimes: [runtime], models: [{ name: 'opus', id: 'claude-opus-5' }], host: HOST,
+    accounts: ['claude-c', 'claude-d'].map(name => ({ name, home: `/home/fixture/${name}` })), roles: { worker: 10, reviewer: 10 }, reason: 'Two subscriptions' }));
   const loggedIn = ['claude-c', 'claude-d'].map(account => ({ account, quota: { loggedIn: true, state: 'available' } }));
   const select = (registry: AgentRegistry, role: 'worker' | 'reviewer', work: string) =>
     registry.select(coordinator, { role, host: HOST, work, principal: worker.id, observations: loggedIn }, randomUUID()) as Promise<{ session: { id: string; account: string } | null; skipped: { account: string; reason: string }[] }>;

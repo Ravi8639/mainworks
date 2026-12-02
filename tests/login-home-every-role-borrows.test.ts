@@ -16,6 +16,7 @@ import type { HeadlessExec } from '../src/headless-session.js';
 import type { Principal } from '../src/model.js';
 import { withEnv } from './helpers/env.js';
 import { credentialMaskFor, masterCredentialMask, credentialMaskWords, readOnlyMountWrapper, sessionMountNamespaceWorks } from '../src/master/confinement.js';
+import { registryApplyFixture } from './helpers/registry-fixture.js';
 const operator: Principal = { id: 'operator', role: 'admin' };
 const coordinator: Principal = { id: 'master', role: 'coordinator' };
 const tokens = new Map([['operator', 'operator-' + 'r'.repeat(40)], ['master', 'master-' + 'r'.repeat(40)]]);
@@ -48,13 +49,11 @@ test('integration:login-home-every-role-borrows — caretaker and planner on hos
     });
     closeLoginHome = loginHomeSrv.close;
 
-    await ok('agent-registry/apply', operator, {
+    await ok('agent-registry/apply', operator, registryApplyFixture({
       runtimes: [{ name: 'claude', launch: { kind: 'claude', args: ['--permission-mode', 'bypassPermissions'], environment: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: '.credentials.json' } }],
       models: [{ name: 'opus', id: 'claude-opus-4-6', cost: { inputPerMTok: 15, outputPerMTok: 75 }, capability: { tier: 'frontier', contextTokens: 200000 } }],
-      accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: 'host-a', home: hostAHome } }],
-      roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 2 }, { name: 'caretaker', accounts: ['claude-a'], concurrency: 1 }],
-      reason: 'seed claude-a on host-a',
-    });
+      host: 'host-a', accounts: [{ name: 'claude-a', home: hostAHome }], roles: { worker: 2, caretaker: 1 }, reason: 'seed claude-a on host-a',
+    }));
     await ok('agent-registry/observe', coordinator, {
       host: 'host-a',
       observations: [{ account: 'claude-a', quota: { state: 'available', loggedIn: true, reason: null, resetsAt: null } }],

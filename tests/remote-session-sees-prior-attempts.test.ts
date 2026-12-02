@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runRemoteSession } from '../src/remote-session.js';
 import { patchEnv } from './helpers/env.js';
+import { remoteSessionFixture } from './helpers/fake-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
@@ -190,29 +191,12 @@ git cherry-pick graphyard/gy-4581-1
 `, { mode: 0o755 });
 
   const restoreCheckout = patchEnv({ STUB_REMOTE_CHECKOUT: remoteCheckout });
-  const output: string[] = [];
-  const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
+  const { options, output } = remoteSessionFixture({
+    target, worktree, hostsFile, noLocal: true, cli, argv: [runtimeScript], image, run: makeRun('trial-prior02'),
+    env: { PATH: process.env.PATH!, EPOCH1_HEAD: gy4581Epoch1, OTHER_ITEM_HEAD: otherItemHead, HIGHER_EPOCH_HEAD: gy4581Epoch3, UNRELATED_HEAD: unrelatedHead },
+  });
   try {
-    const code = await runRemoteSession({
-      target,
-      worktree,
-      hostsFile,
-      noLocal: true,
-      homes: [],
-      cli,
-      argv: [runtimeScript],
-      env: {
-        PATH: process.env.PATH!,
-        EPOCH1_HEAD: gy4581Epoch1,
-        OTHER_ITEM_HEAD: otherItemHead,
-        HIGHER_EPOCH_HEAD: gy4581Epoch3,
-        UNRELATED_HEAD: unrelatedHead,
-      },
-      image,
-      run: makeRun('trial-prior02'),
-      output: sink,
-      errors: sink,
-    });
+    const code = await runRemoteSession(options);
     assert.equal(code, 0, output.join(''));
     assert.equal((await readFile(join(worktree, 'gy4581-e1.txt'), 'utf8')).trim(), 'gy-4581 epoch 1 work', 'cherry-picked file mirrored back to coordinator worktree');
     assert.equal(git(worktree, 'log', '-1', '--format=%s'), 'gy-4581 epoch 1 commit');
@@ -240,29 +224,12 @@ if git cat-file -e "$OTHER_ITEM_HEAD" 2>/dev/null; then echo "other item leaked"
 `, { mode: 0o755 });
 
   const restoreCheckout = patchEnv({ STUB_REMOTE_CHECKOUT: remoteCheckout });
-  const output: string[] = [];
-  const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
+  const { options, output } = remoteSessionFixture({
+    target, worktree: worktree3, hostsFile, noLocal: true, cli, argv: [runtimeScript], image, run: makeRun('trial-prior04'),
+    env: { PATH: process.env.PATH!, EPOCH1_HEAD: epoch1Head, EPOCH2_HEAD: epoch2Head, EPOCH3_HEAD: higherEpochHead, OTHER_ITEM_HEAD: otherItemHead },
+  });
   try {
-    const code = await runRemoteSession({
-      target,
-      worktree: worktree3,
-      hostsFile,
-      noLocal: true,
-      homes: [],
-      cli,
-      argv: [runtimeScript],
-      env: {
-        PATH: process.env.PATH!,
-        EPOCH1_HEAD: epoch1Head,
-        EPOCH2_HEAD: epoch2Head,
-        EPOCH3_HEAD: higherEpochHead,
-        OTHER_ITEM_HEAD: otherItemHead,
-      },
-      image,
-      run: makeRun('trial-prior04'),
-      output: sink,
-      errors: sink,
-    });
+    const code = await runRemoteSession(options);
     assert.equal(code, 0, output.join(''));
   } finally {
     restoreCheckout();
@@ -280,23 +247,12 @@ test "$(git rev-parse graphyard/gy-4588-1)" = "$BASE_TIP"
 `, { mode: 0o755 });
 
   const restoreEmpty = patchEnv({ STUB_REMOTE_CHECKOUT: remoteEmpty });
-  const emptyOut: string[] = [];
-  const emptySink = { write: (text: string) => { emptyOut.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
+  const { options: emptyOptions, output: emptyOut } = remoteSessionFixture({
+    target, worktree: worktreeEmpty, hostsFile, noLocal: true, cli, argv: [emptyScript],
+    env: { PATH: process.env.PATH!, BASE_TIP: baseTip }, image, run: makeRun('trial-prior05'),
+  });
   try {
-    const code = await runRemoteSession({
-      target,
-      worktree: worktreeEmpty,
-      hostsFile,
-      noLocal: true,
-      homes: [],
-      cli,
-      argv: [emptyScript],
-      env: { PATH: process.env.PATH!, BASE_TIP: baseTip },
-      image,
-      run: makeRun('trial-prior05'),
-      output: emptySink,
-      errors: emptySink,
-    });
+    const code = await runRemoteSession(emptyOptions);
     assert.equal(code, 0, emptyOut.join(''));
   } finally {
     restoreEmpty();

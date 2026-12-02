@@ -6,6 +6,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { sessionCooldown } from '../src/hosts.js';
 import { runRemoteSession } from '../src/remote-session.js';
 import { withEnv } from './helpers/env.js';
+import { remoteSessionFixture } from './helpers/fake-hosts.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -34,27 +35,14 @@ ${sshBody}
   };
 
   let local = false;
-  let printed = '';
-  const sink = { write(text: string) { printed += text; return true; } } as NodeJS.WritableStream;
+  const { options, output } = remoteSessionFixture({
+    target, worktree: root, cli: join(directory, 'cli'),
+    localArgv: [process.execPath, '-e', 'process.exit(0)'],
+    run, hostsFile: file, onLocal: () => { local = true; },
+  });
+  const code = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runRemoteSession(options));
 
-  const code = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
-    runRemoteSession({
-      target,
-      worktree: root,
-      homes: [],
-      cli: join(directory, 'cli'),
-      argv: [process.execPath, '-e', 'process.exit(0)'],
-      localArgv: [process.execPath, '-e', 'process.exit(0)'],
-      env: {},
-      run,
-      hostsFile: file,
-      onLocal: () => { local = true; },
-      output: sink,
-      errors: sink,
-    }),
-  );
-
-  return { code, local, printed, cooldown: await sessionCooldown(target, file) };
+  return { code, local, printed: output.join(''), cooldown: await sessionCooldown(target, file) };
 }
 
 test(`${proof} — SIGKILL with no stderr records signal and last 300 chars of stdout instead of exit 255`, async () => {

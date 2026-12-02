@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runRemoteSession } from '../src/remote-session.js';
 import { patchEnv } from './helpers/env.js';
+import { remoteSessionFixture } from './helpers/fake-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
@@ -184,21 +185,11 @@ test(`${proof} — a remote Builder session sees origin/main, the base commit an
     }
     return defaultChildRun(command, args, options);
   };
-  const output: string[] = [];
-  const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
-  const code = await runRemoteSession({
-    target,
-    worktree,
-    hostsFile,
-    homes: [],
-    cli,
-    argv: [join(remoteCheckout, 'bin', 'codex')],
-    env: { PATH: process.env.PATH!, EXPECTED_BASE_TIP: baseTip },
-    image,
-    run,
-    output: sink,
-    errors: sink,
+  const { options, output } = remoteSessionFixture({
+    target, worktree, hostsFile, cli, argv: [join(remoteCheckout, 'bin', 'codex')],
+    env: { PATH: process.env.PATH!, EXPECTED_BASE_TIP: baseTip }, image, run,
   });
+  const code = await runRemoteSession(options);
   assert.equal(code, 0, output.join(''));
   const head = git(worktree, 'rev-parse', 'HEAD');
   assert.equal(git(worktree, 'rev-parse', 'HEAD^2'), baseTip, 'the submitted commit merges the moved origin/main');

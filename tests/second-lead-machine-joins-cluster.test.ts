@@ -13,7 +13,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { slotsDirectoryVariable } from '../src/master/verification-slots.js';
 import { remoteSessionHost, runRemoteSession } from '../src/remote-session.js';
 import { patchEnv, withEnv } from './helpers/env.js';
-import { fakeHosts } from './helpers/fake-hosts.js';
+import { fakeHosts, remoteSessionFixture } from './helpers/fake-hosts.js';
 import { dockerCreates, fixtureShim, git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -344,34 +344,12 @@ git add work.txt && git commit -qm "lead B builder work"
       (async () => {
         const chosenHost = await remoteSessionHost('claude', () => [], idleRunB, hostsFileB);
         assert.equal(chosenHost, target, 'Lead B places Builder session on box');
-        const exitCode = await runRemoteSession({
-          target: chosenHost!,
-          worktree,
-          hostsFile: hostsFileB,
-          homes: [],
+        const exitCode = await runRemoteSession(remoteSessionFixture({
+          target: chosenHost!, worktree, hostsFile: hostsFileB, cli: fakeCli, argv: ['claude'], run: runB, image,
           onLocal: () => { fellBackLocally = true; },
-          loginHome: {
-            client: lhClient,
-            account: 'claude-a',
-            home: loginHomeDir,
-            sessionId: 'lead-b-session-1',
-            holder: 'lead-b',
-            factory: 'owner/project-b',
-            homeVariable: 'CLAUDE_CONFIG_DIR',
-          },
-          cli: fakeCli,
-          argv: ['claude'],
-          env: {
-            PATH: `${worktree}/bin:/usr/bin:/bin`,
-            CLAUDE_CONFIG_DIR: loginHomeDir,
-            GIT_AUTHOR_NAME: 'Builder',
-            GIT_AUTHOR_EMAIL: 'builder@example.com',
-            GIT_COMMITTER_NAME: 'Builder',
-            GIT_COMMITTER_EMAIL: 'builder@example.com',
-          },
-          run: runB,
-          image,
-        });
+          loginHome: { client: lhClient, account: 'claude-a', home: loginHomeDir, sessionId: 'lead-b-session-1', holder: 'lead-b', factory: 'owner/project-b', homeVariable: 'CLAUDE_CONFIG_DIR' },
+          env: { PATH: `${worktree}/bin:/usr/bin:/bin`, CLAUDE_CONFIG_DIR: loginHomeDir, GIT_AUTHOR_NAME: 'Builder', GIT_AUTHOR_EMAIL: 'builder@example.com', GIT_COMMITTER_NAME: 'Builder', GIT_COMMITTER_EMAIL: 'builder@example.com' },
+        }).options);
         return { chosenHost, exitCode };
       })(),
     ]));

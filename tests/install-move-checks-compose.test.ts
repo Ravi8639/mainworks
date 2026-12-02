@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
+import { moveDeps, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { moveInstall } from '../src/install/move.js';
 
 const admin = 'move-compose-admin-'.padEnd(40, 'a');
@@ -41,11 +41,7 @@ test('integration:install-move-checks-compose — verifies docker compose versio
   await composeTarget(noComposeBin, { compose: false });
   const stoppedNoCompose = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noComposeBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedNoCompose.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedNoCompose.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing compose plugin, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /compose plugin/i);
@@ -55,11 +51,7 @@ test('integration:install-move-checks-compose — verifies docker compose versio
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: stoppedNoCompose.stop,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: stoppedNoCompose.stop })),
         (error: Error) => {
           assert.match(error.message, /compose plugin/i);
           assert.match(error.message, /install/i);
@@ -76,11 +68,7 @@ test('integration:install-move-checks-compose — verifies docker compose versio
   const readyBin = join(scratch, 'target-with-compose');
   await composeTarget(readyBin, { compose: true });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'ready target with compose plugin has no refusals');
   });
@@ -89,11 +77,7 @@ test('integration:install-move-checks-compose — verifies docker compose versio
   // existing target checks are unchanged and do not require docker compose.
   await mkdir(join(directory, 'postgres'), { recursive: true });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noComposeBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'local install does not require docker compose plugin');
   });

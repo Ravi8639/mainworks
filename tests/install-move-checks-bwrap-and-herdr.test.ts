@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
-import { moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
+import { moveDeps, moveFixture, standInSource, standInTarget, stopRecorder } from './helpers/install-move.js';
 import { atomicPrivateWrite } from '../src/master/config.js';
 import { moveInstall } from '../src/install/move.js';
 
@@ -43,11 +43,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   await bwrapTarget(failingBwrapBin, { bwrap: 'fail', herdr: 'missing' });
   const stoppedBwrapFail = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: failingBwrapBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedBwrapFail.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedBwrapFail.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal when bwrap fails, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /bubblewrap|bwrap/i);
@@ -57,11 +53,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: stoppedBwrapFail.stop,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: stoppedBwrapFail.stop })),
         (error: Error) => {
           assert.match(error.message, /bubblewrap|bwrap/i);
           assert.match(error.message, /install|namespace/i);
@@ -79,11 +71,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   await bwrapTarget(missingBwrapBin, { bwrap: 'missing', herdr: 'missing' });
   const stoppedBwrapMissing = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: missingBwrapBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedBwrapMissing.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedBwrapMissing.stop }));
     assert.equal(plan.refusals.length, 1, `expected 1 refusal when bwrap is missing, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /bubblewrap|bwrap/i);
     assert.match(plan.refusals[0]!, /install/i);
@@ -97,11 +85,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   await bwrapTarget(noHerdrBin, { bwrap: 'ok', herdr: 'missing' });
   const sshLog = join(scratch, 'ssh-no-herdr.log');
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noHerdrBin, FAKE_SSH_LOG: sshLog }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'install without Herdr has no refusals on target lacking herdr');
   });
@@ -113,11 +97,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   await writeMaster({ herdrWorkspace: 'ws-main' });
   const stoppedNoHerdr = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noHerdrBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedNoHerdr.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedNoHerdr.stop }));
     assert.equal(plan.applied, false);
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing herdr, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /herdr/i);
@@ -127,11 +107,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
 
     for (const start of [false, true]) {
       await assert.rejects(
-        moveInstall(root, { to: 'target-host', start }, {
-          configHome,
-          unitDirectory: units,
-          stop: stoppedNoHerdr.stop,
-        }),
+        moveInstall(root, { to: 'target-host', start }, moveDeps(configHome, units, { stop: stoppedNoHerdr.stop })),
         (error: Error) => {
           assert.match(error.message, /herdr/i);
           assert.match(error.message, /install/i);
@@ -148,11 +124,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   // both refusals appear, one line each, nothing stopped.
   const stoppedBoth = stopRecorder();
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: failingBwrapBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: stoppedBoth.stop,
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: stoppedBoth.stop }));
     assert.equal(plan.refusals.length, 2, `expected 2 refusals (bwrap and herdr), got: ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /bubblewrap|bwrap/i.test(line)), `expected bwrap refusal in ${JSON.stringify(plan.refusals)}`);
     assert.ok(plan.refusals.some(line => /herdr/i.test(line)), `expected herdr refusal in ${JSON.stringify(plan.refusals)}`);
@@ -165,11 +137,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   const readyHerdrBin = join(scratch, 'target-ready-herdr');
   await bwrapTarget(readyHerdrBin, { bwrap: 'ok', herdr: 'ok' });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyHerdrBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.refusals, [], 'ready target with bwrap and herdr has no refusals');
   });
@@ -177,11 +145,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   // 7. Install with legacy herdrInstance (no herdrWorkspace) also requires herdr on target.
   await writeMaster({ herdrInstance: { configHome: join(scratch, 'herdr-config'), session: 'mw-main' } });
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: noHerdrBin }, async () => {
-    const plan = await moveInstall(root, { to: 'target-host', plan: true }, {
-      configHome,
-      unitDirectory: units,
-      stop: async () => { assert.fail('--plan must not stop anything'); },
-    });
+    const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.refusals.length, 1, `expected 1 refusal for missing herdr with herdrInstance, got: ${JSON.stringify(plan.refusals)}`);
     assert.match(plan.refusals[0]!, /herdr/i);
   });

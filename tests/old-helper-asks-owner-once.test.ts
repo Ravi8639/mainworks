@@ -19,6 +19,7 @@ import { patchEnv } from './helpers/env.js';
 import { shardHosts } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { useTestStore } from './helpers/test-store.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-4278 AC-1 & AC-2: A helper update that fails because the machine's helper cannot read
 // MAINWORKS_SIGNERS (KeyError 'MAINWORKS_SIGNERS') raises one Needs-you entry naming the machine
@@ -103,20 +104,11 @@ async function updateAttempts(counterFile: string): Promise<number> {
   catch { return 0; }
 }
 
-const mergedWorkFixture = [{
-  id: 'work-merged-1',
-  key: 'GY-1',
-  title: 'Merged task',
-  stage: 'done',
-  type: 'feature',
-  priority: 2,
-  epoch: 1,
-  revision: 1,
-  createdAt: '2026-11-29T10:00:00.000Z',
-  updatedAt: '2026-11-29T11:00:00.000Z',
-  stageEnteredAt: '2026-11-29T11:00:00.000Z',
-  delivery: { outcome: 'merged', mergedAt: '2026-11-29T11:00:00.000Z', prNumber: 1, mergeCommit: 'a'.repeat(40) },
-}];
+const mergedWorkFixture = [workFixture({
+  id: 'work-merged-1', key: 'GY-1', title: 'Merged task', stage: 'done', epoch: 1,
+  createdAt: '2026-11-29T10:00:00.000Z', updatedAt: '2026-11-29T11:00:00.000Z', stageEnteredAt: '2026-11-29T11:00:00.000Z',
+  delivery: { outcome: 'merged', mergedAt: '2026-11-29T11:00:00.000Z', prNumber: 1, mergeCommit: 'a'.repeat(40) } as never,
+})];
 
 test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with host add command, stops hourly retries, updates status line, and clears once current`, async t => {
   patchEnv({ GRAPHYARD_CONFIG_HOME: await temporaryDirectory('old-helper-owner-once-config') }, t);

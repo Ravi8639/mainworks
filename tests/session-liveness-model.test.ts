@@ -16,6 +16,7 @@ import { herdrSessionListing } from '../src/dispatch/session-sweep.js';
 import { runDispatchTick } from '../src/dispatch/tick.js';
 import { runtimeEndedStates } from '../src/harness.js';
 import { loopConfig } from './helpers/loop-fixture.js';
+import { workFixture } from './helpers/work-fixture.js';
 // GY-3037: the fixtures here file items, and every item owes an e2e proof; they declare the serve one needs.
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
@@ -404,11 +405,11 @@ test('unit:session-liveness-model — GY-1532: after a hand-launched review of a
     prState: 'open', draft: false, baseTip: baseSha, baseTree: '7b'.padEnd(40, '0'), baseTipContained: true };
   const hand = { id: `review:${sha}`, kind: 'review', principal: 'reviewer-a', epoch: null, runtime: 'codex', host: 'host-1', workspace: 'wF', tab: null, pane: 'wF:p2', agentName: 'review-codex', role: 'review', head: sha,
     attach: null, transcript: null, subject: 'GY-1532: review', startedAt: ago(40 * 60_000), updatedAt: ago(20 * 60_000), endedAt: null, state: 'running', outcome: null, observed: 'working', observedAt: ago(20 * 60_000), missedReports: 1 } as unknown as SessionHandle;
-  const work = { id: 'w', key: 'GY-1532', title: 'Item', description: '', type: 'bug', priority: 0, dependencies: [], criteria: [{ id: 'AC-1', text: 'Review', proofs: ['unit:x'] }],
-    policy: { checks: [], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, policyRevision: 4, createdAt: ago(3_600_000), updatedAt: ago(60_000), stageEnteredAt: ago(60_000), ready: true, epoch: 1, lease: null,
-    workspaces: [], candidate, submission: { epoch: 1, pr: 995 }, reworkRequested: false, scenarioRequirements: [], observation, blocker: null, violations: [], sessions: [hand], autoDispatch: null,
+  const work = workFixture({ id: 'w', key: 'GY-1532', title: 'Item', type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Review', proofs: ['unit:x'] }],
+    policy: { checks: [], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, policyRevision: 4, createdAt: ago(3_600_000), updatedAt: ago(60_000), stageEnteredAt: ago(60_000), epoch: 1,
+    candidate, submission: { epoch: 1, pr: 995 }, observation, sessions: [hand], autoDispatch: null,
     evidence: [{ id: 'e1', proof: 'unit:x', sha, baseSha, policyRevision: 4, producer: 'ci-runner', trusted: true, result: 'pass', executed: 3, skipped: 0, at: ago(120_000) }],
-    gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }] } as unknown as Work;
+    gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }] } as never);
   const [ended] = observeSessions([work], [], now, { hostId: 'host-1' }).entries;
   assert.deepEqual([ended.observed, ended.closed], ['ended', 'lost'], 'the silent hand-launched review is recorded ended (closed same tick, cause vanished), never a lost record');
   reconcileAutoDispatch(work, [work], now);

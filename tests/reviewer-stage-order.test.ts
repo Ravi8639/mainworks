@@ -5,8 +5,8 @@ import { reviewStandard } from '../src/review-prompt.js';
 import { mergeOne, mergeQueue, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { trialAheadOfReviewReason } from '../src/model/merge-queue.js';
 import type { MergeLedgerState } from '../src/model/merge-ledger.js';
-import type { Work } from '../src/model.js';
 import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40), at = new Date(0).toISOString();
 // GY-3044 was held for results of these cases before the approval that starts their trial.
@@ -36,13 +36,13 @@ test('integration:reviewer-stage-order — GY-3044 briefs allow approval before 
 });
 
 test('integration:reviewer-stage-order — approval starts the GY-3044 trial without evidence, and each failed or missing E2E case still prevents a push', async () => {
-  const work = {
-    id: 'work-3044', key: binding.key, title: 'Create and inspect work', type: 'feature', risk: 'sensitive',
-    criteria, stage: 'build', createdAt: new Date(0).toISOString(), stageEnteredAt: new Date(0).toISOString(),
+  const work = workFixture({
+    id: 'work-3044', key: binding.key, title: 'Create and inspect work', risk: 'sensitive', criteria, stage: 'build',
+    createdAt: new Date(0).toISOString(), stageEnteredAt: new Date(0).toISOString(),
     submission: { epoch: 1, pr: 1 }, candidate: { sha: head, baseSha: base },
-    observation: { source: 'control-plane', merged: false, candidate: { sha: head }, files: ['src/store/schema.ts'] }, evidence: [],
+    observation: { source: 'control-plane', merged: false, candidate: { sha: head }, files: ['src/store/schema.ts'] },
     gates: [{ name: 'build', passed: true }, { name: 'review', passed: false }, { name: 'test', passed: false }],
-  } as unknown as Work;
+  } as never);
   // GY-3164: the queue takes the head on its build gate alone, so its trial runs beside the review;
   // the approval still gates the landing — a head whose trial already passed (kept on its ledger
   // with the settle's marker) is owed nothing until the review gate passes for that head.

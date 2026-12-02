@@ -237,8 +237,8 @@ async function fakeServer(item: () => any, blocked: any[]) {
 
 test('integration:environment-failure-attributed — a sync that fails on a read-only path records a blocker naming the sandbox and the path, and the item presents as the environment', async () => {
   const fixture = await linkedWorktree('GY-1-1');
-  const item = { id: 'w1', key: 'GY-1', stage: 'build', ready: true, dependencies: [], lease: { owner: 'worker-a', epoch: 1, expiresAt: new Date(Date.now() + 60_000).toISOString() },
-    workspaces: [{ epoch: 1, host: 'h', path: fixture.worktree, branch: 'graphyard/gy-1-1' }], observation: null, submission: null, blocker: null };
+  const item = workFixture({ id: 'w1', stage: 'build', lease: { owner: 'worker-a', epoch: 1, expiresAt: new Date(Date.now() + 60_000).toISOString() },
+    workspaces: [{ epoch: 1, host: 'h', path: fixture.worktree, branch: 'graphyard/gy-1-1' }] } as never);
   const blocked: any[] = [];
   const server = await fakeServer(() => item, blocked);
   // The merge refused as the Codex sandbox refused `git fetch` on GY-80 and GY-100 (sync fetches nothing now).

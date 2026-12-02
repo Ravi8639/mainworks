@@ -24,6 +24,7 @@ import {
 } from '../src/project-memory.js';
 import type { Work } from '../src/model/work.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
 // Time-bomb allowance (GY-1694): the 2026-10-01 `at` values only order fixture decisions and merges, and the 2026-10-03 `now` is handed explicitly to checkAgentEnvironment; Date.now() stamps other fixtures on the real clock.
 
 test('unit:review-followups-triaged — decisions are retained strictly by answer time rather than work-item order (Finding 2)', () => {
@@ -35,27 +36,11 @@ test('unit:review-followups-triaged — decisions are retained strictly by answe
   const items: Work[] = [];
   for (let i = 1; i <= 30; i++) {
     const at = new Date(baseTime + i * 60_000).toISOString();
-    items.push({
-      id: `id-${i}`,
-      key: `GY-${1000 + i}`,
-      title: `Item ${i}`,
-      stage: 'implementation',
-      humanRequests: [
-        {
-          id: `req-${i}`,
-          kind: 'scope',
-          needed: `Scope ${i}`,
-          by: 'graphyard-worker',
-          at: new Date(baseTime + (i - 0.5) * 60_000).toISOString(),
-          answer: {
-            text: `Answer for item ${i}`,
-            by: 'operator',
-            at,
-            outcome: 'provided',
-          },
-        },
-      ],
-    } as unknown as Work);
+    items.push(workFixture({
+      id: `id-${i}`, key: `GY-${1000 + i}`, title: `Item ${i}`, stage: 'implementation',
+      humanRequests: [{ id: `req-${i}`, kind: 'scope', needed: `Scope ${i}`, by: 'graphyard-worker',
+        at: new Date(baseTime + (i - 0.5) * 60_000).toISOString(), answer: { text: `Answer for item ${i}`, by: 'operator', at, outcome: 'provided' } }],
+    } as never));
   }
 
   // Shuffle or reverse item order in the snapshot
@@ -75,36 +60,16 @@ test('unit:review-followups-triaged — decisions are retained strictly by answe
   // Verify that an older answer on a high-numbered item never evicts a newer answer on a low-numbered item
   const memory2 = emptyProjectMemory(new Date().toISOString());
   const workMixed: Work[] = [
-    {
-      id: 'id-old-high',
-      key: 'GY-9999',
-      stage: 'implementation',
-      humanRequests: [
-        {
-          id: 'req-old',
-          kind: 'scope',
-          needed: 'Old request',
-          by: 'worker',
-          at: new Date(baseTime).toISOString(),
-          answer: { text: 'Old answer', by: 'operator', at: new Date(baseTime + 10_000).toISOString(), outcome: 'provided' },
-        },
-      ],
-    } as unknown as Work,
-    {
-      id: 'id-new-low',
-      key: 'GY-1',
-      stage: 'implementation',
-      humanRequests: [
-        {
-          id: 'req-new',
-          kind: 'scope',
-          needed: 'New request',
-          by: 'worker',
-          at: new Date(baseTime + 100_000).toISOString(),
-          answer: { text: 'New answer', by: 'operator', at: new Date(baseTime + 200_000).toISOString(), outcome: 'provided' },
-        },
-      ],
-    } as unknown as Work,
+    workFixture({
+      id: 'id-old-high', key: 'GY-9999', stage: 'implementation',
+      humanRequests: [{ id: 'req-old', kind: 'scope', needed: 'Old request', by: 'worker', at: new Date(baseTime).toISOString(),
+        answer: { text: 'Old answer', by: 'operator', at: new Date(baseTime + 10_000).toISOString(), outcome: 'provided' } }],
+    } as never),
+    workFixture({
+      id: 'id-new-low', key: 'GY-1', stage: 'implementation',
+      humanRequests: [{ id: 'req-new', kind: 'scope', needed: 'New request', by: 'worker', at: new Date(baseTime + 100_000).toISOString(),
+        answer: { text: 'New answer', by: 'operator', at: new Date(baseTime + 200_000).toISOString(), outcome: 'provided' } }],
+    } as never),
   ];
 
   updateProjectMemoryFromWork(memory2, workMixed, Date.now());
@@ -263,17 +228,8 @@ test('unit:review-followups-triaged — settled summary items preserve existing 
 
   // Settled work item as delivered summary in snapshot: summary=true, no humanRequests or researchBrief
   const settledSummaryWork: Work[] = [
-    {
-      id: 'settled-item-id',
-      key: 'GY-400',
-      title: 'Settled delivery item',
-      stage: 'done',
-      summary: true,
-      delivery: {
-        mergedAt: new Date(Date.now() - 3_600_000).toISOString(),
-        mergeSha: 'abcdef1234567890abcdef1234567890abcdef12',
-      },
-    } as unknown as Work,
+    workFixture({ id: 'settled-item-id', key: 'GY-400', title: 'Settled delivery item', stage: 'done', summary: true,
+      delivery: { mergedAt: new Date(Date.now() - 3_600_000).toISOString(), mergeSha: 'abcdef1234567890abcdef1234567890abcdef12' } } as never),
   ];
 
   updateProjectMemoryFromWork(memory, settledSummaryWork, Date.now());

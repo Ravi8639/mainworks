@@ -10,6 +10,7 @@ import { removeAttemptWorktree, worktreesDirectory } from '../src/master/worktre
 import { reworkWorktreePath } from '../src/cli/workspace-worktree.js';
 import type { Work } from '../src/model.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3689: a rework's next epoch reuses its Builder's worktree path (GY-3632). The close step that
 // reclaims ended attempts' worktrees runs before, and beside, that launch, so it must leave the path
@@ -27,9 +28,9 @@ async function yard(name: string) {
     const branch = `graphyard/${key.toLowerCase()}-1`, path = join(worktreesDirectory(root), `${key}-1`);
     git(root, 'worktree', 'add', '-q', '-b', branch, path);
     const endedAt = new Date(now - 60_000).toISOString();
-    return { id: key, key, stage: 'build', epoch: 1, lease: null, sessions: [], updatedAt: endedAt, attemptEnd: { epoch: 1, end: submitted ? 'submitted' : 'released', endedAt },
-      ...(submitted ? { submission: { epoch: 1, sha: 'a'.repeat(40) } } : {}),
-      workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch }] } as unknown as Work;
+    return workFixture({ id: key, key, stage: 'build', epoch: 1, sessions: [], updatedAt: endedAt,
+      attemptEnd: { epoch: 1, end: submitted ? 'submitted' : 'released', endedAt }, ...(submitted ? { submission: { epoch: 1, sha: 'a'.repeat(40) } } : {}),
+      workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch }] } as never);
   };
   const cycle = async (work: Work[]) => {
     const effects = loopEffects({

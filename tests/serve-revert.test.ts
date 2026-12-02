@@ -23,6 +23,7 @@ import type { Work } from '../src/model.js';
 import { archiveDaemonCursor, writeDaemonState, readDaemonState } from '../src/daemon/state.js';
 import type { MergeLedgerEvent } from '../src/model/merge-ledger.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
 // GY-2990: one failing item comes back out. With two merges since the last verified commit and a
@@ -41,10 +42,7 @@ const gitEnv = (cwd: string, args: string[], extra: Record<string, string>) =>
 const passTrial = { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {} } as unknown as MergeTrialRun;
 
 function item(key: string, title: string, proofs: string[], mergeSha: string | null): Work {
-  return { id: `work-${key}`, key, title, description: `${title} change`, type: 'feature', priority: 2,
-    criteria: [{ id: 'AC-1', text: `${title} works`, proofs }],
-    mergeLedger: { mergeSha } as unknown as Work['mergeLedger'],
-  } as unknown as Work;
+  return workFixture({ id: `work-${key}`, key, title, description: `${title} change`, criteria: [{ id: 'AC-1', text: `${title} works`, proofs }], mergeLedger: { mergeSha } } as never);
 }
 
 let historyBuilds = 0;

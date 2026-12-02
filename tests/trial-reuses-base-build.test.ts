@@ -7,8 +7,8 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { mergeOne, runMergeTrial, type MergeRecordEvent } from '../src/merge-writer/executor.js';
 import { keptBaseBuild, keptBaseBuildMarker, keptBaseBuildSha, keptBuildLimit, runTrialAttempt } from '../src/merge-writer/trial.js';
-import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { git as gitIn, gitRepo } from './helpers/git-repo.js';
 import { cycleConfig, gitIdentity, localNpmTestRunner, mergePortsFixture, trialPolicy } from './helpers/merge-writer-cycle.js';
 
@@ -74,8 +74,8 @@ async function merge(repo: { root: string; base: string }, key: string, head: st
     trial: (sha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => reads.trial(sha, files, item, baseTip,
       (step: string) => { steps.push(step); onStep?.(step); }, (step: string, durationMs: number) => { timings.push([step, durationMs]); onTiming?.(step, durationMs); }, heads, share, signal, timeoutMs),
     record: async (_work, event) => { events.push(event); } });
-  const work = { id: `w-3589-${key}`, key, type: 'bug', title: 'fix', candidate: { sha: head, baseSha: repo.base, pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' },
-    submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the fix holds', proofs: [proof] }] } as unknown as Work;
+  const work = workFixture({ id: `w-3589-${key}`, key, type: 'bug', candidate: { sha: head, baseSha: repo.base, pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' },
+    submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the fix holds', proofs: [proof] }] });
   return { outcome: await mergeOne(ports, work), trial: events.find(event => event.kind === 'trial') as TrialEvent | undefined, steps, timings };
 }
 

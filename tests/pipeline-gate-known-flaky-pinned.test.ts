@@ -9,9 +9,9 @@ import { mergeWriterIdle, mergeWriterStep } from '../src/daemon/cycle-merge-writ
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { cycleConfig, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import type { Work } from '../src/model.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 // GY-4378: batchGateStep called reads.fetch() directly instead of taking a turn through sharedTurns
 // with mergeWriterStep. When a merge flight's push and the batch gate's fetch overlapped on the
@@ -97,33 +97,14 @@ test('unit:pipeline-gate-known-flaky-pinned — batchGateStep serializes its fet
     run: { mergeWriter: { deployKeyFile: join(root, 'unused-key'), parallel: 1 } },
   });
   const state = emptyDaemonState(config);
-  const item = {
-    id: 'w2',
-    key: 'GY-2',
-    title: 'change',
-    description: 'change',
-    type: 'chore',
-    stage: 'test',
-    priority: 1,
-    epoch: 1,
-    policyRevision: 1,
-    ready: true,
-    risk: 'routine',
+  const item = workFixture({
+    id: 'w2', key: 'GY-2', type: 'chore', stage: 'test', priority: 1, epoch: 1, risk: 'routine',
     submission: { pr: 1, epoch: 1 },
     observation: { source: 'control-plane', merged: false, candidate: { sha: head, pr: 1, branch: 'graphyard/gy-2-1', baseSha: base, author: 'worker' }, reviews: [] },
     candidate: { sha: head, branch: 'graphyard/gy-2-1', baseSha: base, author: 'worker' },
-    gates: [
-      { name: 'ready', passed: true, reasons: [] },
-      { name: 'build', passed: true, reasons: [] },
-      { name: 'review', passed: true, reasons: [] },
-      { name: 'test', passed: false, reasons: ['waiting for trial'] },
-      { name: 'acceptance', passed: false, reasons: ['waiting for trial'] },
-      { name: 'merge', passed: false, reasons: ['waiting for trial'] },
-    ],
-    criteria: [{ id: 'AC-1', text: 'Works', proofs: [] }],
-    mergeLedger: null,
-    updatedAt: new Date().toISOString(),
-  } as unknown as Work;
+    gates: [...['ready', 'build', 'review'].map(name => ({ name, passed: true, reasons: [] })), ...['test', 'acceptance', 'merge'].map(name => ({ name, passed: false, reasons: ['waiting for trial'] }))],
+    criteria: [{ id: 'AC-1', text: 'Works', proofs: [] }], mergeLedger: null,
+  } as never);
 
   const cycle = {
     config,

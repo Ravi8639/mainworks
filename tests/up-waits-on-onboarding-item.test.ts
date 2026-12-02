@@ -6,6 +6,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import type { LoopCodeReading } from '../src/repository-setup.js';
 import { upExitCodes, type UpDependencies, type UpEvent, type UpRequest, type UpResult } from '../src/up.js';
 import { upDependenciesFixture } from './helpers/up-dependencies-fixture.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 /**
  * GY-2938: `up`'s onboarding wait reads the onboarding work item from the control plane and moves on
@@ -29,16 +30,12 @@ const cleanReading = (): LoopCodeReading => ({
 });
 
 /** The onboarding item as the control plane answers it: first in build, then done. */
-const building = {
-  key: 'GY-1', title: 'Add Mainworks onboarding', stage: 'build', createdAt: '2026-01-01T00:00:00Z', closure: null,
+const building = workFixture({
+  title: 'Add Mainworks onboarding', stage: 'build', createdAt: '2026-01-01T00:00:00Z', closure: null,
   workspaces: [{ epoch: 1, branch: 'graphyard/onboarding' }],
-  gates: [
-    { name: 'build', passed: true, reasons: [] },
-    { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] },
-    { name: 'test', passed: true, reasons: [] },
-    { name: 'merge', passed: false, reasons: ['The merge writer has not observed the current candidate'] },
-  ],
-};
+  gates: [{ name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] },
+    { name: 'test', passed: true, reasons: [] }, { name: 'merge', passed: false, reasons: ['The merge writer has not observed the current candidate'] }],
+} as never);
 const done = { ...building, stage: 'done', gates: building.gates.map(gate => ({ ...gate, passed: true, reasons: [] })) };
 
 interface UpWorld {

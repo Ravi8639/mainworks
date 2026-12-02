@@ -30,7 +30,8 @@ export function storedLoopState(store: Store, actor: Principal, scope: string): 
       // command) queue on its row lock. A wait that outlived the server's own timeout was answered 500;
       // a lost race is now answered as a conflict the client retries at once.
       await store.transaction(async db => {
-        await db.query(`SET LOCAL lock_timeout = '${loopStateLockWaitMs}ms'`);
+        // Bound the lock wait to at most loopStateLockWaitMs without loosening a tighter database/session lock_timeout.
+        await db.query(`SELECT set_config('lock_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), ${loopStateLockWaitMs}), ${loopStateLockWaitMs}) || 'ms', true) FROM pg_settings WHERE name = 'lock_timeout'`);
         const ids = parsed.map(record => kind === 'dispatch' ? 'cursor' : (record as { id: string }).id);
         const inserted: ReviewRecord[] = [];
         for (const [index, record] of parsed.entries()) {

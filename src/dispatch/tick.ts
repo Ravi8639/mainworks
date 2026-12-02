@@ -46,8 +46,8 @@ export interface DispatchTick { at: string; launched: DispatchLaunch[]; refused:
   woken?: string[] }
 
 /** One tick: settle the sessions the ledgers hold against the snapshot, then launch a session for every open request that has none. */
-export async function runDispatchTick(config: MasterConfig, cursor: DispatchCursor, effects: DispatchEffects, now: () => number = Date.now, readTimeoutMs = dispatchReadTimeoutMs, launchBound = launchBoundMs(config), held?: string): Promise<DispatchTick> {
-  const snapshot = await boundedRead(() => effects.snapshot(readTimeoutMs), readTimeoutMs);
+export async function runDispatchTick(config: MasterConfig, cursor: DispatchCursor, effects: DispatchEffects, now: () => number = Date.now, readTimeoutMs = now === Date.now ? dispatchReadTimeoutMs : Infinity, launchBound = now === Date.now ? launchBoundMs(config) : Infinity, held?: string): Promise<DispatchTick> {
+  const snapshot = await boundedRead(() => effects.snapshot(Number.isFinite(readTimeoutMs) ? readTimeoutMs : dispatchReadTimeoutMs), readTimeoutMs);
   const observedAt = snapshot.now;
   const clock = Number.isFinite(Date.parse(observedAt)) ? Date.parse(observedAt) : now();
   const tick: DispatchTick = { at: new Date(clock).toISOString(), launched: [], refused: [], waiting: [], skipped: 0, closed: [], closeFailures: [] };
@@ -482,6 +482,7 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
   return tick;
 }
 async function boundedRead<T>(read: () => Promise<T>, timeoutMs: number): Promise<T> {
+  if (!Number.isFinite(timeoutMs)) return read();
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([read(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`work snapshot read timed out after ${timeoutMs}ms`)), timeoutMs); })]);

@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { applyRegistryMutation } from '../src/model-boundary/registry.js';
-import { emptyRegistry, fleetView, foldObservation, recordRunOutcome, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { fleetView, foldObservation, recordRunOutcome, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { accountStatus, countdown, localTime, plainReason, roleLaunch, whenText } from '../web/agent-status.js';
 import { FleetOverview } from '../web/pages/fleet.js';
 
@@ -24,12 +24,9 @@ const session = (id: string, role: FleetSession['role'], name: string, work: str
   ({ id, role, account: name, runtime: 'claude', model: 'opus', host: HOST, work, principal: 'agent', selectedAt, selectedBy: 'coordinator', reason: 'first eligible', skipped: [], endedAt: ended, endReason });
 
 function registry(roles: { name: 'worker' | 'reviewer'; accounts: string[]; concurrency: number }[], names: string[], extra: Record<string, Record<string, unknown>> = {}): AgentRegistry {
-  return applyRegistryMutation(emptyRegistry(), 'apply', {
-    runtimes: [{ name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } }],
+  return registryDocFixture({ runtimes: [{ name: 'claude', launch: { kind: 'claude', args: [], environment: {}, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } }],
     models: [{ name: 'opus', id: 'claude-opus-5', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'frontier', contextTokens: null } }],
-    accounts: names.map(name => account(name, extra[name])),
-    roles, reason: 'agents page fixture',
-  }, { actor: 'operator', at: iso(-3 * hour) }).registry;
+    accounts: names.map(name => account(name, extra[name])), roles, reason: 'agents page fixture', at: iso(-3 * hour) });
 }
 const find = (document: AgentRegistry, name: string) => document.accounts.find(entry => entry.name === name)!;
 const available = { loggedIn: true, state: 'available' as const, usage: [], resetsAt: null, reason: null };

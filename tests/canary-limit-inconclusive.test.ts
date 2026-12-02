@@ -9,7 +9,8 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import type { WorkerProfile } from '../src/master/profiles.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import type { Work } from '../src/model.js';
-import type { AgentRegistry, CanaryOffer, FleetRuntime } from '../src/model/registry.js';
+import type { CanaryOffer, FleetRuntime } from '../src/model/registry.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
 
@@ -29,8 +30,7 @@ await writeFile(workerToken, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
 const profiles = Array.from({ length: 3 }, (_, index): WorkerProfile => ({ name: `opencode-${index}`, principal: `worker-${index}`, agentName: `agent-${index}`, mode: 'launch', kind: 'claude', credentialFile: workerToken, agentArgs: [], environment: {} }) as unknown as WorkerProfile);
 const config = loopConfig({ credentialFile: token, workers: profiles });
 const runtime: FleetRuntime = { name: 'opencode', launch: { kind: 'opencode', args: [], environment: { PATH: `${join(installs, '2.2.4', 'bin')}:/usr/bin:/bin` }, homeVariable: 'XDG_DATA_HOME', modelFlag: null, login: null, loginFile: null } } as unknown as FleetRuntime;
-const registry = { runtimes: [runtime], accounts: [{ name: 'oc-a', runtime: 'opencode' }, { name: 'oc-b', runtime: 'opencode' }] as AgentRegistry['accounts'],
-  roles: [{ name: 'worker', accounts: ['oc-a', 'oc-b'], concurrency: 5 }] as AgentRegistry['roles'] } as Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'>;
+const registry = registryDocFixture({ runtimes: [runtime], accounts: [{ name: 'oc-a', runtime: 'opencode' }, { name: 'oc-b', runtime: 'opencode' }], roles: [{ name: 'worker', accounts: ['oc-a', 'oc-b'], concurrency: 5 }] });
 const work = (id: string, key: string, overrides: Partial<Work> = {}) => workFixture({ id, key, priority: 1, createdAt: iso(t0 - 3_600_000), updatedAt: iso(t0), stageEnteredAt: iso(t0), ...overrides });
 const ended = (outcome: string) => ({ id: 'worker-0:1', kind: 'implementation', principal: 'worker-0', runtime: 'opencode', host: 'machine-b', epoch: 1, subject: 'GY-1',
   state: 'finished', startedAt: iso(t0), runtimeStartedAt: iso(t0), updatedAt: iso(t0 + 5_000), endedAt: iso(t0 + 5_000), initialHead: 'a'.repeat(40), outcome });

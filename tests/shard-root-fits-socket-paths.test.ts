@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
@@ -141,4 +142,41 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
 
   // Cleanup: the shard's short root directory is removed after the e2e shard ends.
   assert.equal(existsSync(shardRoot), false, `shard root ${shardRoot} must be removed after the shard finishes`);
+});
+
+test(`${proof} — fallback without MAINWORKS_E2E_ROOT aliases TMPDIR and HOME via /tmp onto durable storage and cleans up`, { timeout: 60_000 }, async () => {
+  const longRun = join(hosts.root, 'runs', 'trial-long-run-directory-0123456789abcdef', 'repo');
+  mkdirSync(longRun, { recursive: true });
+  execFileSync('git', ['clone', '-q', repo.root, longRun]);
+  const fallbackRecord = join(hosts.root, 'fallback-sockets.json');
+  const checkFallback = `
+    import { createServer } from 'node:net';
+    import { mkdirSync, statfsSync, writeFileSync } from 'node:fs';
+    import { dirname, join } from 'node:path';
+    const tmpSock = join(process.env.TMPDIR || '', 'gy123456/mainworks-move-skips-mask-abcdef/checkout/live.sock');
+    const homeSock = join(process.env.HOME || '', '.config/herdr/herdr.sock');
+    const listenOnce = (p) => new Promise((res, rej) => { mkdirSync(dirname(p), { recursive: true }); const s = createServer(); s.once('error', rej); s.listen(p, () => s.close(() => res())); });
+    await listenOnce(tmpSock);
+    await listenOnce(homeSock);
+    const fsType = Number(statfsSync(process.env.TMPDIR || '').type);
+    writeFileSync(${JSON.stringify(fallbackRecord)}, JSON.stringify({ tmp: process.env.TMPDIR, home: process.env.HOME, tmpSock, homeSock, onTmpfs: fsType === 0x01021994 || fsType === 0x858458f6 }));
+  `;
+  writeFileSync(join(longRun, 'scripts', 'check-fallback.mjs'), checkFallback);
+  writeFileSync(join(longRun, 'e2e', 'cases', 'fallback-sock.json'), JSON.stringify({
+    id: 'fallback-sock', title: 'Fallback TMPDIR socket fits', tags: ['api'], target: 'any', required: false,
+    steps: [{ kind: 'command', name: 'listen on TMPDIR socket', run: 'node scripts/check-fallback.mjs', timeoutSeconds: 30 }],
+  }));
+  execFileSync('git', ['-C', longRun, 'add', '.']);
+  execFileSync('git', ['-C', longRun, 'commit', '-q', '-m', 'add fallback-sock case']);
+  const listFile = join(hosts.root, 'fallback-list.txt'), recordsFile = join(hosts.root, 'fallback-records.jsonl');
+  writeFileSync(listFile, 'e2e/cases/fallback-sock.json\n');
+  const env = { ...process.env };
+  delete env.MAINWORKS_E2E_ROOT;
+  execFileSync(process.execPath, ['--import', import.meta.resolve('tsx'), join(repository, 'scripts', 'e2e-shard.mjs'), listFile, recordsFile, '60000'], { cwd: longRun, env, stdio: 'pipe' });
+
+  const info = JSON.parse(await readFile(fallbackRecord, 'utf8')) as { tmp: string; home: string; tmpSock: string; homeSock: string; onTmpfs: boolean };
+  assert.equal(info.onTmpfs, false, `fallback TMPDIR must resolve to durable storage (${info.tmp})`);
+  assert.ok(Buffer.byteLength(info.tmpSock) <= 107, `fallback tmp socket must fit 108-byte limit, got ${Buffer.byteLength(info.tmpSock)}: ${info.tmpSock}`);
+  assert.ok(Buffer.byteLength(info.homeSock) <= 107, `fallback home socket must fit 108-byte limit, got ${Buffer.byteLength(info.homeSock)}: ${info.homeSock}`);
+  assert.equal(existsSync(dirname(info.tmp)), false, `fallback /tmp alias ${dirname(info.tmp)} must be removed after the shard finishes`);
 });

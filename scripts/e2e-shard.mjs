@@ -5,8 +5,8 @@
 // GY-4002: a merge trial's shard passes `screenshots` to keep each case's last screenshot; a shard that
 // cannot make its worktree or build marks its cases host failures, so a trial runs them on the coordinator.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { runTrialE2eCases } from '../src/merge-writer/e2e-trial.ts';
 import { npmCiEnvironment } from '../src/cli/test-isolation.ts';
 import { buildArgv, buildStepFailure, declaredBuildArgv, installArgv, packageManager } from '../src/package-manager.ts';
@@ -25,8 +25,10 @@ writeFileSync(written, '');
 const checkout = process.cwd(), root = process.env.MAINWORKS_E2E_ROOT || dirname(checkout), scratch = mkdtempSync(join(root, 's-')), worktree = join(scratch, 'c');
 chmodSync(scratch, 0o2770);
 const git = args => execFileSync('git', args, { stdio: 'pipe' });
+let tmpAlias = null;
 /** The shard ends with its checkout, as a trial does, leaving the clone as the shim made it. */
 const finish = code => {
+  if (tmpAlias) try { unlinkSync(tmpAlias); } catch { /* best-effort cleanup */ }
   try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
   process.exit(code);
 };
@@ -64,9 +66,15 @@ if (build) {
   try { execFileSync(build[0], build.slice(1), { stdio: 'pipe', maxBuffer: 64 << 20 }); }
   catch (error) { refuse(`the build step ${build.join(' ')}`, error); }
 }
-const home = join(scratch, 'h'), tmp = join(scratch, 't');
-mkdirSync(home, { recursive: true });
-mkdirSync(tmp, { recursive: true });
+mkdirSync(join(scratch, 'h'), { recursive: true });
+mkdirSync(join(scratch, 't'), { recursive: true });
+// GY-4685: when an older host shim has not set MAINWORKS_E2E_ROOT and scratch sits under a long run directory,
+// symlink a short /tmp alias to scratch so TMPDIR/HOME stay short while resolving to durable disk.
+if (!process.env.MAINWORKS_E2E_ROOT && scratch.length > 36) {
+  const link = join('/tmp', `g-${basename(scratch).slice(2)}`);
+  try { symlinkSync(scratch, link); tmpAlias = link; } catch { /* direct durable path */ }
+}
+const home = join(tmpAlias ?? scratch, 'h'), tmp = join(tmpAlias ?? scratch, 't');
 const env = {
   ...process.env,
   HOME: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, TURBO_CACHE_DIR: join(tmp, 'turbo'), npm_config_cache: join(home, '.npm'),

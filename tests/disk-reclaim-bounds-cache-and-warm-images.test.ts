@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, chmod, statfs, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, statfs, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { patchEnv } from './helpers/env.js';
@@ -11,6 +11,10 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { diskHeadroomSummary } from '../src/daemon/disk-headroom.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
+import { atomicPrivateWrite } from '../src/master/config.js';
+import { stateDirectory } from '../src/install/layout.js';
+import { loopUnitText } from '../src/install/loop-unit.js';
+import { userUnitDirectory } from '../src/install/units.js';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
 import { trialBuilder } from '../src/install/trial-image.js';
 import { trialImage } from '../src/merge-writer/trial-container.js';
@@ -22,7 +26,7 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
   const directory = await temporaryDirectory('bounded-docker');
   const slots = await temporaryDirectory('bounded-slots');
   patchEnv({ HOME: directory, XDG_CONFIG_HOME: directory, MAINWORKS_LOCK_ROOT: directory, GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: directory }, t);
-  const file = join(directory, 'docker.json'), executable = join(directory, 'docker');
+  const file = join(directory, 'docker.json'), executable = join(directory, 'docker.cjs');
   await writeFile(executable, `#!${process.execPath}
 const fs = require('node:fs'), a = process.argv.slice(2), file = ${JSON.stringify(file)};
 const s = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : { images: {}, cache: [], containers: {}, clock: 0, calls: [], refused: [] };
@@ -31,7 +35,7 @@ const flag = k => a[a.indexOf(k) + 1];
 const save = () => fs.writeFileSync(file, JSON.stringify(s));
 const bytes = () => Object.values(s.images).reduce((n, i) => n + i.size, 0) + s.cache.reduce((n, i) => n + i.size, 0);
 let out = '';
-if (a[0] === 'build') { s.cache.push({ id: a.at(-1), builder: flag('--builder'), size: +flag('--size'), at: s.clock, used: a.includes('--in-use') }); }
+if (a[0] === 'build') { const cached = s.cache.find(i => i.id === a.at(-1)); if (cached) cached.at = s.clock; else s.cache.push({ id: a.at(-1), builder: flag('--builder'), size: +flag('--size'), at: s.clock, used: a.includes('--in-use') }); }
 else if (a[0] === 'commit') { s.images[a.at(-1)] = { id: 'sha256:' + require('node:crypto').createHash('sha256').update(a.at(-1)).digest('hex'), size: +flag('--size'), created: s.clock }; }
 else if (a[0] === 'run') { s.containers[flag('--name')] = a.at(-1); }
 else if (a[0] === 'rm') { delete s.containers[a.at(-1)]; }
@@ -63,7 +67,6 @@ else if ((a[0] === 'builder' || a[0] === 'buildx') && a[1] === 'prune') {
 else if (a[0] === 'system' && a[1] === 'df') out = JSON.stringify({ Images: Object.entries(s.images).map(([n, i]) => ({ Repository: n.split(':')[0], Size: i.size + 'B' })), BuildCache: s.cache.map(i => ({ Size: i.size + 'B' })) });
 save(); console.log(out);
 `);
-  await chmod(executable, 0o755);
   const run: ChildRun = (cmd, args, options) => defaultChildRun(cmd === 'docker' ? process.execPath : cmd, cmd === 'docker' ? [executable, ...args] : args, options);
   const docker = (...args: string[]) => run('docker', args);
   const inventory = async () => JSON.parse(await readFile(file, 'utf8')) as { images: Record<string, { size: number }>; cache: { id: string; size: number }[]; calls: string[][] };
@@ -77,6 +80,14 @@ save(); console.log(out);
   await writeGateRecord(gateRecordPath(repo.root), bootstrapGate(configRepository, repo.head));
   repo.git('commit', '--allow-empty', '-m', 'unverified tip'); repo.git('push', 'origin', 'main');
   const current = warmImageTag(digest, warmLockHash('{}'), repo.git('rev-parse', 'HEAD'));
+  const otherLock = '{"other":true}\n';
+  const other = await gitRepo({ label: 'bounded-other-install', branch: 'release', files: { 'package-lock.json': otherLock } });
+  const otherConfig = loopConfig({ repository: 'owner/other', baseBranch: 'release' });
+  await mkdir(stateDirectory(other.root), { recursive: true });
+  await atomicPrivateWrite(join(stateDirectory(other.root), 'master.json'), otherConfig);
+  await mkdir(userUnitDirectory(), { recursive: true });
+  await writeFile(join(userUnitDirectory(), 'mainworks-master-owner-other.service'), loopUnitText({ root: other.root, repository: otherConfig.repository, cliPath: otherConfig.cliPath, intervalSeconds: 30 }));
+  const otherCurrent = warmImageTag(digest, warmLockHash(otherLock), other.head);
   const marked = warmImageTag(digest, warmLockHash('{}'), 'd'.repeat(40));
   await mkdir(warmInUseDirectory(), { recursive: true });
   const marker = join(warmInUseDirectory(), `${marked.slice('graphyard-warm:'.length)}.${process.pid}.active`);
@@ -84,24 +95,26 @@ save(); console.log(out);
   const old = warmImageTag(digest, warmLockHash('{}'), 'a'.repeat(40));
   const refused = warmImageTag(digest, warmLockHash('{}'), 'b'.repeat(40));
   const running = warmImageTag(digest, warmLockHash('{}'), 'c'.repeat(40));
-  for (const tag of [old, refused, current, running, verified, marked]) await docker('commit', '--size', String(tag === old || tag === refused ? large : small), tag);
+  for (const tag of [old, refused, current, running, verified, marked, otherCurrent]) await docker('commit', '--size', String(tag === old || tag === refused ? large : small), tag);
   await docker('run', '--name', 'live-trial', running);
   for (const builder of ['default', trialBuilder]) {
     await docker('build', '--builder', builder, '--size', String(large), `${builder}-old`);
     await docker('build', '--builder', builder, '--size', String(small), '--in-use', `${builder}-live`);
+    await docker('build', '--builder', builder, '--size', String(small), `${builder}-recently-used`);
   }
   await docker('clock', '48');
+  for (const builder of ['default', trialBuilder]) await docker('build', '--builder', builder, '--size', String(small), `${builder}-recently-used`);
   await docker('build', '--builder', 'default', '--size', String(small), 'recent');
   await docker('refuse', refused);
   const config = loopConfig({ baseBranch: 'main', githubAppId: undefined });
   const production = () => daemonEffects(repo.root, config, { run, snapshot: async () => ({ work: [], now: new Date().toISOString() }), mutate: async () => ({}) });
   const state = emptyDaemonState(config);
   const used = async () => { const s = await inventory(); return Object.values(s.images).reduce((n, i) => n + i.size, 0) + s.cache.reduce((n, i) => n + i.size, 0); };
-  const pass = async () => {
+  const pass = async (lowDisk = false) => {
     const p = production();
     await runCycle(config, state, loopEffects({
-      reclaimJobLeftovers: p.reclaimJobLeftovers,
-      diskVolumes: async () => [{ path: directory, freeBytes: capacity - await used(), totalBytes: capacity, docker: true }],
+      ...(lowDisk ? { reclaimDisk: p.reclaimDisk } : { reclaimJobLeftovers: p.reclaimJobLeftovers }),
+      diskVolumes: async () => [{ path: directory, freeBytes: (lowDisk ? capacity * .1 : capacity) - await used(), totalBytes: capacity, docker: true }],
     }));
   };
   const before = await used();
@@ -112,8 +125,9 @@ save(); console.log(out);
   assert.ok(s.images[running], 'a container image is kept');
   assert.ok(s.images[marked], 'a live trial marker is kept even before its container starts');
   assert.ok(s.images[verified], 'the verified base is kept while main advances');
+  assert.ok(s.images[otherCurrent], 'another local install keeps its current base, with a different branch and lockfile');
   assert.ok(s.images[refused], 'a refused removal stays for retry');
-  assert.deepEqual(s.cache.map(i => i.id).sort(), [`${trialBuilder}-live`, 'default-live', 'recent'].sort(), 'old default and dedicated cache removed; live and recent cache kept');
+  assert.deepEqual(s.cache.map(i => i.id).sort(), [`${trialBuilder}-live`, 'default-live', `${trialBuilder}-recently-used`, 'default-recently-used', 'recent'].sort(), 'old default and dedicated cache removed; live and recent cache kept');
   const summary = diskHeadroomSummary(state.diskHeadroom, state.diskUse)! as any;
   assert.equal(summary.reclaimed.bytes, before - await used());
   assert.ok(summary.reclaimed.removed.includes(`image ${old}`));
@@ -133,10 +147,19 @@ save(); console.log(out);
   await docker('commit', '--size', String(large), warmImageTag(digest, 'none', 'e'.repeat(40)));
   repo.git('commit', '--allow-empty', '-m', 'next base'); repo.git('push', 'origin', 'main');
   await writeGateRecord(gateRecordPath(repo.root), bootstrapGate(configRepository, repo.git('rev-parse', 'HEAD')));
-  await pass();
+  await pass(true);
   s = await inventory();
   assert.ok(Object.values(s.images).reduce((n, i) => n + i.size, 0) <= capacity * .02, 'warm images finish below the fixed disk share');
   assert.ok(s.cache.reduce((n, i) => n + i.size, 0) <= capacity * .02, 'build cache finishes below the fixed disk share');
   assert.equal(s.images[refused], undefined, 'a failed deletion is retried');
+  assert.ok(s.images[otherCurrent], 'another install remains protected on the low-disk path too');
   for (const tag of [current, verified, running, marked]) assert.equal(s.images[tag], undefined, 'ending uses and advancing the base releases old warm images');
+  await docker('build', '--builder', 'default', '--size', String(large), 'retry-cache');
+  await docker('clock', '48');
+  await docker('refuse', 'default');
+  await pass();
+  assert.ok((await inventory()).cache.some(i => i.id === 'retry-cache'), 'a failed cache prune keeps its data');
+  await docker('refuse');
+  await pass();
+  assert.ok(!(await inventory()).cache.some(i => i.id === 'retry-cache'), 'the next scheduled pass retries a failed cache prune');
 });

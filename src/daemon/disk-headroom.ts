@@ -1,7 +1,7 @@
 // Concern: disk headroom (GY-3122) — the close step measures the volumes Mainworks writes; below the
-// floor it reclaims only its own leftovers, and while still below it no new merge trial or worker starts.
+// floor it reclaims its leftovers and unused build cache, and while still below it no new merge trial or worker starts.
 import { existsSync } from 'node:fs';
-import { stat, statfs } from 'node:fs/promises';
+import { readFile, stat, statfs } from 'node:fs/promises';
 import type { ChildRun } from '../child-runner.js';
 import type { MasterConfig } from '../master/profiles.js';
 import { freeBytes } from '../master/worktrees.js';
@@ -20,17 +20,21 @@ import { composeProjectPrefix, pruneComposePreviewImages, sweepComposePreviews }
 import { trialShareAllowance } from './cycle-merge-writer.js';
 import { defaultMergeWriterParallel } from '../master/merge-writer-settings.js';
 import { hostInstallCheckouts } from '../install/units.js';
-import { loadStoredMasterConfig } from '../master/config.js';
+import { join } from 'node:path';
+import { stateDirectory } from '../install/layout.js';
 import { readGateRecord, gateRecordPath } from '../batch-gate.js';
 
 /** Each kind may retain 2% of Docker's disk; active uses and cache used within a day win over the target. */
 const dockerDiskShare = 0.02;
 
 /** Resolve exact warm tags for every local install, not every image made from the same base digest. */
-export async function diskReclaimRoots(root: string, baseBranch: string, run: ChildRun): Promise<ReclaimRoots> {
+async function diskReclaimRoots(root: string, baseBranch: string, run: ChildRun): Promise<ReclaimRoots> {
   const repositories = new Map([[root, baseBranch]]);
   for (const checkout of hostInstallCheckouts()) {
-    if (!repositories.has(checkout)) repositories.set(checkout, (await loadStoredMasterConfig(checkout)).baseBranch ?? 'main');
+    if (!repositories.has(checkout)) {
+      const config = JSON.parse(await readFile(join(stateDirectory(checkout), 'master.json'), 'utf8')) as Pick<MasterConfig, 'baseBranch'>;
+      repositories.set(checkout, config.baseBranch ?? 'main');
+    }
   }
   const protectedImages: string[] = [];
   for (const image of new Set([trialImage(), trialContainerImage])) {
@@ -124,7 +128,7 @@ export function diskHeadroomSummary(shortage: DaemonState['diskHeadroom'], use: 
 /**
  * One cycle's headroom check. Records free bytes and the five largest kinds of Mainworks disk use
  * at most once an hour (keeping the last 48 readings). Above the floor it holds nothing. Below it,
- * Mainworks's own leftovers are reclaimed and the volumes measured again; a shortage that remains
+ * Mainworks's leftovers and unused build cache are reclaimed and the volumes measured again; a shortage that remains
  * is kept on the cursor (`state.diskHeadroom`, which dispatch, the merge writer and master status
  * read) and as the failed `disk-headroom` attention row that wakes the master. The row names the
  * volumes and the floor, never the free bytes, so a shortage that only moves wakes the master once.
@@ -167,8 +171,8 @@ export async function diskHeadroomStep(cycle: { config: Pick<MasterConfig, 'run'
     }
     const at = new Date(now()).toISOString();
     state.diskHeadroom = { at, floorBytes: floor, volumes: currentLow.map(volume => ({ path: volume.path, freeBytes: volume.freeBytes })),
-      shortage: `${currentLow.map(volume => `${volume.path} has ${gb(volume.freeBytes)} free`).join('; ')}, below the ${gb(floor)} floor after reclaiming Mainworks's own leftovers: no new merge trial or worker starts until space is freed` };
-    const detail = `Disk headroom: ${currentLow.map(volume => volume.path).join(', ')} below the ${gb(floor)} free-space floor after reclaiming Mainworks's own leftovers; no new merge trial or worker starts. Free space outside Mainworks (or raise the volume) — Mainworks never deletes what it did not create`;
+      shortage: `${currentLow.map(volume => `${volume.path} has ${gb(volume.freeBytes)} free`).join('; ')}, below the ${gb(floor)} floor after reclaiming unused images and build cache: no new merge trial or worker starts until space is freed` };
+    const detail = `Disk headroom: ${currentLow.map(volume => volume.path).join(', ')} below the ${gb(floor)} free-space floor after reclaiming unused images and build cache; no new merge trial or worker starts. Free space outside Mainworks (or raise the volume) — active images and cache are kept`;
     const standing = state.actions[diskHeadroomKey];
     if (standing?.state === 'failed' && standing.detail === detail) { standing.at = at; return; }
     sink.push(await record(state, diskHeadroomKey, { kind: 'attention', work: null, principal: null, state: 'failed', attempts: (standing?.attempts ?? 0) + 1, cycle: state.cycle, detail }, now(), effects.persist));
@@ -250,7 +254,7 @@ const trialNetworkPrefix = `${composeProjectPrefix}trial-`;
  * checkout directories and worker verification allocations whose owner marker names a process
  * that is gone (a running one's are kept), stopped `mainworks-trial-` containers with their
  * anonymous volumes, preview and trial Compose projects whose owner is gone, trial networks no container uses, and Mainworks's own
- * trial-image build cache older than a day (its dedicated builder only). What was removed, by name.
+ * build cache older than a day, split between the default and dedicated trial builders. What was removed, by name.
  */
 export async function reclaimJobLeftovers(run: ChildRun, roots: ReclaimRoots = {}): Promise<Reclaimed> {
   const removed = await leftoversBesideImages(run, roots);

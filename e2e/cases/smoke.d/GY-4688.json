@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "one item's merge-admission refusal (an unfinished dependency) is recorded on that item and drops it from the cycle, while the other approved item is trialled in the same cycle and the merge-writer step succeeds (GY-4688)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/admission-refusal-skips-one-item.test.ts",
+  "timeoutSeconds": 120
+}

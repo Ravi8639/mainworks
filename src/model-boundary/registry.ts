@@ -100,13 +100,13 @@ export const quotaObservationSchema = z.object({
   spend: text(120).optional(),
 }).strict();
 
+/** An account's login home: an absolute path on its host; absent or null, the runtime's own default login. */
+const homePath = z.string().min(1).max(500).refine(isAbsolute, 'An account home is an absolute path on its host').refine(value => !/[\u0000-\u001f\u007f]/.test(value), 'Control characters are not allowed');
 /**
  * One login of a runtime. The credential is held by reference: the host whose filesystem holds
  * the login and the home directory it lives in (null for a runtime's own default login). That
  * host is also the account's placement — a session can only start where the login is.
  */
-/** An account's login home: an absolute path on its host; absent or null, the runtime's own default login. */
-const homePath = z.string().min(1).max(500).refine(isAbsolute, 'An account home is an absolute path on its host').refine(value => !/[\u0000-\u001f\u007f]/.test(value), 'Control characters are not allowed');
 export const accountSchema = z.object({
   name: entryName,
   runtime: entryName,

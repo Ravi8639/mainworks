@@ -365,7 +365,7 @@ export async function machineLogins(probe: FleetProbe = {}): Promise<MachineLogi
   if (probe.cacheMs !== 0 && !probe.logins && machineLoginsAt !== null && now >= machineLoginsAt && now - machineLoginsAt < machineLoginsIntervalMs) return null;
   machineLoginsAt = now;
   const found = await (probe.logins ?? (() => discoverHostLogins()))();
-  return found.filter(login => login.home).map(({ name, runtime, home, loggedIn, quota, reason }) => ({ name, runtime, home: home!, loggedIn, quota, reason }));
+  return found.filter(login => login.home).map(({ name, runtime, home, loggedIn, quota, reason }) => ({ name, runtime, home: home!, loggedIn, quota, reason: reason?.trim().slice(0, 500) || null }));
 }
 
 // ---------------------------------------------------------------------------

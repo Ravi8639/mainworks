@@ -59,6 +59,8 @@ export interface MergeWriterReads extends MergePorts {
   serveRecord?(): Promise<{ commit: string; check: { verified: boolean; case: string | null; step: string | null; reason: string | null } | null } | null>;
   createWork?(input: RelandInput, idempotencyKey: string): Promise<{ key?: string } | null>;
   attest?(work: Work, proof: string, reason: string, idempotencyKey: string): Promise<unknown>;
+  /** GY-4732: record a completed batch-gate E2E case run with step evidence and screenshots. */
+  recordCaseRun?(id: string, body: unknown, idempotencyKey: string): Promise<unknown>;
   gate?: { root: string; repository: string; environments?: ReturnType<typeof import('../app-environments.js').environmentLifecycle>; previews?(commit: string): Promise<PreviewCaseRun[]>; onboarding?(commit: string): Promise<import('../onboarding-time.js').OnboardingRun>; slots?: string; warmImage?(commit: string): Promise<unknown>; deploy?(commit: string): Promise<import('../deploy-commands.js').DeployAttempt>; catalogHosts?(commit: string, deadline: number): Promise<{ hosts: import('../merge-writer/remote-shards.js').HostReading[]; run(host: string, index: number, cases: readonly string[]): Promise<import('../merge-writer/e2e-trial.js').TrialE2eCase[]>; close(): Promise<void> }> };
   pushVerified?(commit: string): Promise<void>;
   pushReleaseTag?(commit: string): Promise<string>;

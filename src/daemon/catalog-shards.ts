@@ -18,6 +18,24 @@ export const caseDetails = (entries: readonly TrialE2eCase[]): Record<string, st
 export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, string[]> =>
   Object.fromEntries(entries.filter(entry => entry.output?.length).map(entry => [entry.proof, entry.output!.slice(-outputLines)]));
 
+/** GY-4732: persist completed batch-gate E2E case runs with their step evidence and PNG screenshots (best-effort; never blocks gating). */
+export async function recordGateE2eRuns(reads: Pick<MergeWriterReads, 'recordCaseRun' | 'now'>, commit: string, entries: readonly TrialE2eCase[] | undefined, durationMs = 0) {
+  if (!reads.recordCaseRun || !entries?.length) return;
+  for (const entry of entries) {
+    if (entry.executed <= 0 || entry.hostFailure) continue;
+    const runId = `gate-${commit.slice(0, 12)}-${entry.case}-${reads.now()}`.replace(/[^a-zA-Z0-9._:-]/g, '-').slice(0, 100);
+    const failedStep = entry.steps?.find(step => step.outcome === 'fail');
+    const failingStep = entry.failed > 0 ? { index: failedStep?.index ?? 0, name: (failedStep?.name ?? entry.case).slice(0, 500), reason: (entry.failingStep ?? 'failed').slice(0, 1000) } : null;
+    await reads.recordCaseRun(entry.case, {
+      runId, baseUrl: 'https://batch-gate.local', sha: commit, environment: 'batch-gate',
+      durationMs: Math.max(0, Math.round(durationMs)), outcome: entry.failed === 0 ? 'pass' : 'fail',
+      executed: entry.executed, failingStep,
+      ...(entry.steps?.length ? { steps: entry.steps } : {}),
+      ...(entry.screenshot ? { screenshots: [{ name: `${entry.case.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80)}.png`, data: entry.screenshot }] } : {}),
+    }, `gate-run:${commit}:${entry.case}:${runId}`).catch(() => {});
+  }
+}
+
 /**
  * GY-3874: the daily catalog's cases split into shards across the ready test machines and this
  * machine, as a merge trial splits its test files; the cases a remote shard cannot run (Docker,

@@ -392,6 +392,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
         // GY-4436: three or more cleared checks on one trial's rerun file one burst item.
         fileFlakeBurst: async (trial: string, checks: readonly string[], machines?: Parameters<typeof fileFlakeBurst>[3]['machines']) =>
           fileFlakeBurst({ ...reads, createWork, note }, config.repository, (await deps.snapshot()).work, { trial, checks, machines: machines?.length ? machines : (hostsLatest ?? []) }),
+        // GY-4732: record completed batch-gate E2E case runs with step evidence and screenshots.
+        recordCaseRun: (id: string, body: unknown, key: string) => mutate(`scenarios/${encodeURIComponent(id)}/runs`, body, key),
         serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
         ...(createWork ? { createWork,
           attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),

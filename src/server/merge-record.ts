@@ -19,7 +19,8 @@ import { checkoutRoot, gitRunnerFor, type GitRunner } from '../merge-writer/loca
 import { firstParentHolds, trialAuthor } from '../merge-writer/trial.js';
 import { trialScreenshotBytesMax, trialScreenshotCasesMax } from '../merge-writer/e2e-trial.js';
 import { mergeCandidateObsolete, mergeRecordKinds, orphanRefusal, unpushedIntentReason } from '../merge-writer/executor.js';
-import { keepTrialScreenshots } from './trial-screenshots.js';
+import { keepTestRunScreenshots, keepTrialScreenshots } from './trial-screenshots.js';
+import { runStepEvidenceSchema } from '../scenarios.js';
 import { trialPhases, type TrialPhase } from '../merge-writer/trial.js';
 import type { Engine } from '../engine.js';
 import { recordDispatch } from '../engine/evaluate.js';
@@ -63,7 +64,8 @@ export const mergeRecordBodySchema = z.discriminatedUnion('kind', [
       phases: trialPhaseDurations.optional(), attempts: trialAttempts,
       // GY-2965: how each bound E2E case ran against the served head; a run of one becomes a trusted record on the item and a run in the case's history.
       e2e: z.array(z.object({ proof: z.string().regex(/^e2e:[a-zA-Z0-9._/-]+$/).max(200), case: z.string().max(200), executed: z.number().int().min(0), failed: z.number().int().min(0),
-        missing: z.boolean().optional(), failingStep: z.string().max(2000).nullable().optional(), host: z.string().max(200).optional() }).strict()).max(trialE2eResultLimit).optional(),
+        missing: z.boolean().optional(), failingStep: z.string().max(2000).nullable().optional(), host: z.string().max(200).optional(),
+        steps: z.array(runStepEvidenceSchema).max(50).optional() }).strict()).max(trialE2eResultLimit).optional(),
       // GY-3267: each browser case's kept screenshots (after the candidate, before the base tip), base64 PNGs within the trial's capture bound.
       screenshots: z.array(z.object({ case: z.string().min(1).max(200),
         before: z.string().max(Math.ceil(trialScreenshotBytesMax / 3) * 4).optional(), after: z.string().max(Math.ceil(trialScreenshotBytesMax / 3) * 4).optional() }).strict()).max(trialScreenshotCasesMax).optional(),
@@ -245,12 +247,15 @@ export async function recordMergeEvent(services: Services, actor: Principal, id:
     const original = data.kind === 'trial' && data.outcome === 'verdict' && data.e2e?.length
       ? (await db.query(`SELECT ${eventWorkSql()} AS work FROM events WHERE work_id=$1 AND kind='merge-writer.intent' ORDER BY seq DESC LIMIT 1`, [work!.id])).rows[0]?.work as Work | undefined : undefined;
     if (data.kind === 'trial' && data.outcome === 'verdict' && data.e2e?.length && original && !mergeCandidateObsolete(work!, original)) {
+      const shotsByCase = new Map((data.screenshots ?? []).map(shot => [shot.case, shot]));
       for (const entry of data.e2e) {
         if (entry.executed === 0) continue;
         const evidence: Evidence = { id: randomUUID(), proof: entry.proof, sha: data.mergeSha, baseSha: data.baseTip, policyRevision: work!.policyRevision,
           producer: trialAuthor, trusted: true, result: entry.failed === 0 ? 'pass' : 'fail', executed: entry.executed, skipped: 0, at: now.toISOString(),
           environment: 'merge-writer-trial' };
-        await appendEvidence(work!, evidence, db);
+        const shot = shotsByCase.get(entry.case);
+        const screenshots = shot?.after ? await keepTestRunScreenshots(db, evidence.id, [{ name: 'after.png', data: shot.after }]) : [];
+        await appendEvidence(work!, evidence, db, { ...(entry.steps?.length ? { steps: entry.steps } : {}), ...(screenshots.length ? { screenshots } : {}) });
       }
     }
     // GY-3267: each verdict trial replaces the earlier trial's kept browser-case screenshots; one that kept none clears them.

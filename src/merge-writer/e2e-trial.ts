@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadCase, parseCase, type CaseFile } from '../e2e/case.js';
 import { projectCaseSuite } from '../release-project.js';
-import type { CaseOutcome, E2eReport } from '../e2e/runner.js';
+import { summarizeStepEvidence, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
+import type { RunStepEvidence } from '../model/test-cases.js';
 import { confinedSession } from '../e2e/steps.js';
 import { composeProjectName } from '../compose-preview.js';
 import { checkoutRepositoryPolicy, parseRepositoryPolicyText } from '../model-boundary/repository-policy.js';
@@ -36,6 +37,8 @@ export interface TrialE2eCase {
    * absent when the run kept none — an item whose cases drove no browser shows no screenshot.
    */
   screenshot?: string;
+  /** GY-4732: compact per-step evidence summaries captured during the case's last attempt. */
+  steps?: RunStepEvidence[];
 }
 
 /** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. */
@@ -246,17 +249,18 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         const outcome = ran?.cases.find((item: { id: string }) => item.id === entry.proof.slice(4));
         // GY-3267: the case's last screenshot rides the result whatever its verdict, so the item page shows the changed page.
         const screenshot = outcome && outcome.verdict !== 'unrun' ? await keptScreenshot(outcome) : undefined;
+        const stepSummaries = outcome && outcome.verdict !== 'unrun' ? summarizeStepEvidence(outcome.attemptResults.at(-1)?.steps) : [];
         if (outcome?.attemptResults?.at(-1)?.hostFailure)
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: outcome.failingStep?.reason ?? 'the case could not start' });
         else if (!outcome || outcome.verdict === 'unrun')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, failingStep: outcome?.stoppedBy ? `the run stopped at required case ${outcome.stoppedBy}` : 'the case never ran' });
         else if (outcome.verdict === 'passed')
-          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, ...(screenshot ? { screenshot } : {}) });
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         else {
           const step = outcome.failingStep;
           const output = step && outcome.attemptResults.findLast(attempt => attempt.failingStep)?.steps?.find(record => record.index === step.index)?.output;
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1,
-            failingStep: step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one', ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}) });
+            failingStep: step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one', ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         }
       }
     }

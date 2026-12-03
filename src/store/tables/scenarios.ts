@@ -18,4 +18,17 @@ CREATE INDEX IF NOT EXISTS scenario_runs_scenario ON scenario_runs(scenario, seq
 ${appendOnly('scenario_runs')}`,
 });
 
-export const scenarioTables = [scenarios, scenarioRuns];
+/**
+ * GY-4732: PNG screenshots captured during completed E2E test runs, served at
+ * GET /api/tests/runs/:runId/screenshots/:name and kept for the screenshot retention window.
+ */
+const testRunScreenshots = defineTable({
+  name: 'test_run_screenshots', orderBy: 'run_id,name',
+  ddl: `CREATE TABLE IF NOT EXISTS test_run_screenshots (
+  run_id text NOT NULL, name text NOT NULL, bytes bytea NOT NULL,
+  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(run_id, name)
+);`,
+});
+
+export const scenarioTables = [scenarios, scenarioRuns, testRunScreenshots];

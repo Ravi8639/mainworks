@@ -694,3 +694,13 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .infra-actions{list-style:none;margin:0;padding:0;display:grid;gap:4px}.infra-actions li{font-size:var(--type-small);overflow-wrap:anywhere;min-width:0}.infra-actions time{color:var(--text-3);font-size:11px}
 .slack-steps{list-style:none;padding:0;margin:12px 0;display:grid;gap:12px}.slack-step h3{margin:0 0 6px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.slack-step label{display:block;margin:8px 0;overflow-wrap:anywhere}.slack-step label.inline{display:inline-flex;gap:6px;margin:4px 12px 4px 0}.slack-step input[type=password],.slack-step select{display:block;width:100%;max-width:100%;box-sizing:border-box;margin-top:4px}.slack-step fieldset{border:0;padding:0;margin:8px 0;min-width:0}
 .slack-step select{margin-bottom:8px}
+
+.run-evidence{margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);max-width:100%;box-sizing:border-box}
+.run-evidence>summary{cursor:pointer;font-size:12px;font-weight:500}
+.run-screenshots{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;max-width:100%}
+.run-screenshot{margin:0;max-width:100%}
+.run-screenshot-thumb{display:block;max-width:min(280px,100%);max-height:180px;width:auto;height:auto;padding:4px}
+.run-screenshot figcaption{font-size:11px;margin-top:4px;overflow-wrap:anywhere}
+.run-steps{margin:8px 0 0;padding-left:18px;display:grid;gap:6px;max-width:100%}
+.run-step{font-size:12px;overflow-wrap:anywhere}
+.run-step-output{margin:4px 0 0;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;font-size:11px;max-width:100%;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

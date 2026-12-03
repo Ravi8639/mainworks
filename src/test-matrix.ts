@@ -27,7 +27,7 @@ export const caseCategory = (tags: readonly string[] | undefined) => tags?.[0] ?
 /** The newest Trial and Served run of every case, withdrawn runs left out. A UAT run of a release candidate is neither. */
 export async function placedRuns(db: Queryable, withdrawn: string[]): Promise<Map<string, CaseMatrix>> {
   const rows = (await db.query(`SELECT DISTINCT ON (scenario, place) scenario, place, document FROM (
-      SELECT seq, scenario, document, CASE WHEN document->'run'->>'kind' <> 'e2e' THEN 'trial' WHEN document->>'environment' <> 'uat' THEN 'served' END AS place
+      SELECT seq, scenario, document, CASE WHEN document->'run'->>'kind' <> 'e2e' THEN 'trial' WHEN document->>'environment' NOT IN ('uat', 'batch-gate') THEN 'served' END AS place
       FROM scenario_runs WHERE NOT (COALESCE(document->>'evidenceId', '') = ANY($1::text[]))) runs
     WHERE place IS NOT NULL ORDER BY scenario, place, seq DESC`, [withdrawn])).rows as { scenario: string; place: 'trial' | 'served'; document: ScenarioRun & { e2e?: { failingStep: { name: string; reason: string } | null } } }[];
   const matrix = new Map<string, CaseMatrix>();

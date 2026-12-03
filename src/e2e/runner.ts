@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describeStep, registeredRevision, scenarioDefinition, type Api, type CaseFile, type E2eStep, type ReleaseContract } from './case.js';
@@ -7,6 +8,7 @@ import { type RepositoryPolicy } from '../model/repository-policy.js';
 import { E2eHostError, installSecretsDirectory, loadSecrets, redact, redactValues, runAgentStep, runCommandStep, runProcess, stepEnvironment, type CompareJudge, type ProcessRunner, type StepRecord } from './steps.js';
 import type { ExternalEvidence, ExternalRunResult, ExternalVerdict } from '../runner-report.js';
 import { importedEvidenceArtifacts, type EvidenceArtifact } from '../model/evidence.js';
+import type { RunStepEvidence } from '../model/test-cases.js';
 
 /**
  * E2E case runner (GY-1351, GY-1378, GY-1536): runs repository cases against one target URL with
@@ -271,11 +273,12 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       executed++;
       try {
         const record = await withTimeout(runStep(step, index, context), timeoutOf(step, context) + 1_000, `step ${index + 1}`);
-        if (record) steps.push({ index, name: name(step), ...record });
+        steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'pass', output: [] });
       } catch (error) {
         const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
-        if (record) steps.push({ index, name: name(step), ...record });
-        failingStep = { index, name: name(step), reason: redactedMessage(error, secrets) }; hostFailure = error instanceof E2eHostError; break;
+        const reason = redactedMessage(error, secrets);
+        steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'fail', output: [reason] });
+        failingStep = { index, name: name(step), reason }; hostFailure = error instanceof E2eHostError; break;
       }
     }
   } finally {
@@ -375,14 +378,54 @@ export function importedRunVerdict(run: ExternalRunResult, acceptances: readonly
 }
 
 const pendingNote = '; recorded pending: its outcome has no delivered item yet, so it does not block the candidate';
+const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const runScreenshotBytesMax = 512 * 1024, runScreenshotsMax = 10;
 
-const recordScenarioRun = (
+/** Compact per-step evidence summaries (step index, name, kind, outcome, truncated output) for storage on a test run (GY-4732). */
+export function summarizeStepEvidence(steps?: readonly StepRecord[]): RunStepEvidence[] {
+  if (!steps?.length) return [];
+  return steps.slice(0, 50).map(step => ({
+    index: step.index,
+    name: step.name.slice(0, 500),
+    kind: step.kind,
+    outcome: step.outcome,
+    output: (step.output ?? []).slice(-20).map(line => line.slice(0, 500)),
+    ...(step.verdict ? { verdict: step.verdict.slice(0, 500) } : {}),
+  }));
+}
+
+/** Read valid PNG screenshots captured by a run's steps, within the byte and count caps (GY-4732). */
+export async function collectStepScreenshots(caseId: string, steps?: readonly StepRecord[]): Promise<{ name: string; data: string; stepIndex: number }[]> {
+  if (!steps?.length) return [];
+  const safeCase = caseId.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 60) || 'case';
+  const collected: { name: string; data: string; stepIndex: number }[] = [];
+  for (const step of steps) {
+    if (!step.screenshots?.length) continue;
+    let shotIndex = 0;
+    for (const file of step.screenshots) {
+      if (collected.length >= runScreenshotsMax) return collected;
+      try {
+        const bytes = await readFile(file);
+        if (!bytes.length || bytes.length > runScreenshotBytesMax || !bytes.subarray(0, pngSignature.length).equals(pngSignature)) continue;
+        shotIndex++;
+        const suffix = shotIndex > 1 ? `-${shotIndex}` : '';
+        collected.push({ name: `${safeCase}-step-${step.index + 1}${suffix}.png`, data: bytes.toString('base64'), stepIndex: step.index });
+      } catch { /* unreadable screenshot file is skipped */ }
+    }
+  }
+  return collected;
+}
+
+const recordScenarioRun = async (
   api: Api, report: E2eReport, id: string, revision: number, runId: string,
-  attempt: Pick<AttemptResult, 'durationMs' | 'outcome' | 'executed' | 'failingStep'>, pending?: boolean,
+  attempt: Pick<AttemptResult, 'durationMs' | 'outcome' | 'executed' | 'failingStep' | 'steps'>, pending?: boolean,
 ) => {
   const failingStep = attempt.failingStep && pending ? { ...attempt.failingStep, reason: `${attempt.failingStep.reason}${pendingNote}`.slice(0, 1000) } : attempt.failingStep;
+  const steps = summarizeStepEvidence(attempt.steps);
+  const screenshots = await collectStepScreenshots(id, attempt.steps);
   return api(`scenarios/${encodeURIComponent(id)}/runs`, { revision, runId, baseUrl: report.url, sha: report.sha, environment: report.environment,
-    durationMs: attempt.durationMs, outcome: attempt.outcome, executed: attempt.executed, failingStep }, `e2e-run:${runId}:${id}`);
+    durationMs: attempt.durationMs, outcome: attempt.outcome, executed: attempt.executed, failingStep,
+    ...(steps.length ? { steps } : {}), ...(screenshots.length ? { screenshots } : {}) }, `e2e-run:${runId}:${id}`);
 };
 
 /** Append each attempt of each executed case as a run of its registered scenario revision. */

@@ -1,12 +1,13 @@
-import { defineScenario, recordCaseRun, scenarios, trackedCases } from '../../scenarios.js';
+import { defineScenario, recordCaseRun, scenarios, testRunScreenshotBodyLimit, trackedCases } from '../../scenarios.js';
 import { runHistory } from '../../test-runs.js';
 import { caseDirectory } from '../../e2e/case.js';
 import type { Engine } from '../../engine.js';
 import { gitRunnerFor } from '../../merge-writer/local-observation.js';
-import { defineRoutes, parseJson } from '../routes.js';
+import { defineRoutes, parseJson, Sent } from '../routes.js';
 import { gateRecordPath, readGateRecord } from '../../batch-gate.js';
 import { environmentRows } from '../../app-environments.js';
 import { setting } from '../../setting.js';
+import { readTestRunScreenshot } from '../trial-screenshots.js';
 
 /** The case ids with a file under e2e/cases/ on the base branch the checkout serves, or null with no checkout to read (GY-3278). */
 async function mainCases(engine: Engine): Promise<Set<string> | null> {
@@ -34,12 +35,19 @@ function servedGate(repository: string | null | undefined) {
 export const scenarioRoutes = defineRoutes('scenarios', [
   { method: 'GET', path: '/api/scenarios', handle: ({ services }) => scenarios(services.engine.store, services.repository) },
   { method: 'POST', path: '/api/scenarios', handle: async context => defineScenario(context.services.engine.store, context.actor, await parseJson(context), context.idempotencyKey(), context.services.engine.operatorAuthorizer) },
-  { method: 'POST', path: /^\/api\/scenarios\/([^/]+)\/runs$/, handle: async (context, [id]) => recordCaseRun(context.services.engine.store, context.actor, decodeURIComponent(id), await parseJson(context), context.services.engine.operatorAuthorizer, context.services.repository) },
+  { method: 'POST', path: /^\/api\/scenarios\/([^/]+)\/runs$/, handle: async (context, [id]) => recordCaseRun(context.services.engine.store, context.actor, decodeURIComponent(id), await parseJson(context, testRunScreenshotBodyLimit), context.services.engine.operatorAuthorizer, context.services.repository) },
   { method: 'GET', path: '/api/tests', handle: async ({ services }) => {
     const gate = servedGate(services.repository);
     // GY-3296: where the app under test runs, beside the cases: local and each declared environment.
     return { ...await trackedCases(services.engine.store.pool, services.repository, await mainCases(services.engine), gate),
       environments: environmentRows(setting('REPOSITORY_ROOT') ?? process.cwd(), gate?.lastOutcome ? { ...gate.lastOutcome, tip: gate.lastOutcome.tip ?? null, reason: gate.lastOutcome.reason ?? null } : null) };
+  } },
+  // GY-4732: serve PNG screenshots captured for a completed test run to any authenticated reader.
+  { method: 'GET', path: /^\/api\/tests\/runs\/([^/]+)\/screenshots\/([^/]+)$/, handle: async ({ res, services }, [runId, name]) => {
+    const bytes = await readTestRunScreenshot(services, decodeURIComponent(runId), decodeURIComponent(name));
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': bytes.length, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'no-store' });
+    res.end(bytes);
+    return Sent;
   } },
   { method: 'GET', path: /^\/api\/tests\/([^/]+)\/runs$/, handle: ({ services, url }, [id]) => runHistory(services.engine.store.pool, decodeURIComponent(id), url.searchParams) },
 ]);

@@ -1,6 +1,6 @@
 import type { Evidence, Work } from './model.js';
 import { demand } from './model.js';
-import { flakiness, flakyWindow, runKey, scenarioRun, type ScenarioRun } from './model/test-cases.js';
+import { flakiness, flakyWindow, runKey, scenarioRun, type RunScreenshotMeta, type RunStepEvidence, type ScenarioRun } from './model/test-cases.js';
 import type { Scenario } from './scenarios.js';
 
 type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> };
@@ -10,9 +10,15 @@ type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: 
  * it. Only trusted records project, so a worker's own assertion is never a run; a retried publish
  * of the same lane run on the same commit is the same row.
  */
-export async function recordScenarioRun(db: Queryable, work: Pick<Work, 'id' | 'key' | 'candidate'>, evidence: Evidence) {
-  const run = scenarioRun(work, evidence);
-  if (!run) return;
+export async function recordScenarioRun(
+  db: Queryable,
+  work: Pick<Work, 'id' | 'key' | 'candidate'>,
+  evidence: Evidence,
+  extra?: { steps?: RunStepEvidence[]; screenshots?: RunScreenshotMeta[] },
+) {
+  const base = scenarioRun(work, evidence);
+  if (!base) return;
+  const run = { ...base, ...(extra?.steps?.length ? { steps: extra.steps } : {}), ...(extra?.screenshots?.length ? { screenshots: extra.screenshots } : {}) };
   await db.query('INSERT INTO scenario_runs(scenario,run_key,document) VALUES($1,$2,$3) ON CONFLICT (run_key) DO NOTHING', [run.scenarioId, runKey(run), JSON.stringify(run)]);
 }
 

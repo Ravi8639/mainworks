@@ -10,7 +10,7 @@ import { notCovered, servedPreviewCases } from '../merge-writer/served-previews.
 import { onboardingCase } from '../onboarding-time.js';
 import { baseStillFails, relandItemFor, revertMergeCommit, serveLandings, serveRangeCommits, trialAndPushRevert, type ServeRevertPorts } from '../merge-writer/serve-revert.js';
 import { gateTrialKey as gateKey, trialStartOwner, trialStartWaiting } from '../merge-writer/trial-load.js';
-import { caseDetails, caseFailed, caseOutputs, lines, outputLines, shardedCatalog, type CatalogRun } from './catalog-shards.js';
+import { caseDetails, caseFailed, caseOutputs, lines, outputLines, recordGateE2eRuns, shardedCatalog, type CatalogRun } from './catalog-shards.js';
 import { heavyTrial, oweServeRevertRecord, sharedTurns, trialShareAllowance, type MergeWriterReads } from './cycle-merge-writer.js';
 import { criterionProofs, e2eProofsOf, openFlakyItem } from '../merge-writer/executor.js';
 import type { Cycle } from './cycle.js';
@@ -101,7 +101,7 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
       return nest(index + 1, origins, [...skipped, ...proofs]);
     }
   };
-  const run = await nest(0, {}, []);
+  const run = await nest(0, {}, []); await recordGateE2eRuns(reads, commit, run.e2e, run.durationMs);
   const failed = [...Object.keys(environments.unknown), ...(run.build === 'fail' ? ['build'] : []),
     ...(run.e2e ?? []).filter(caseFailed).map(entry => entry.proof),
     ...run.tests.failed.map(file => `test:${file}`)];

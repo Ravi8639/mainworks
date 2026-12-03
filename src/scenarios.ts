@@ -4,6 +4,8 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { admin, demand, type Principal } from './model.js';
 import { flakiness, type RunIdentity, type ScenarioRun } from './model/test-cases.js';
+import { trialScreenshotBytesMax, trialScreenshotCasesMax } from './merge-writer/e2e-trial.js';
+import { keepTestRunScreenshots } from './server/trial-screenshots.js';
 import { judgedProofs, testSummary, withdrawnEvidence, type CaseSummary, type JudgedProof } from './test-runs.js';
 import { caseCategory, filedItems, gateCells, placedRuns, type CaseMatrix } from './test-matrix.js';
 import type { GateRecord } from './batch-gate.js';
@@ -212,9 +214,28 @@ export async function defineScenario(store: Store, actor: Principal, input: unkn
   });
 }
 
-/** One E2E case run (GY-1351) as `mainworks e2e run` reports it against a registered revision. */
+/** Compact per-step summary schema for completed test runs (GY-4732). */
+export const runStepEvidenceSchema = z.object({
+  index: z.number().int().min(0).max(499),
+  name: z.string().min(1).max(500),
+  kind: z.enum(['http', 'browser', 'command', 'agent']),
+  outcome: z.enum(['pass', 'fail']),
+  output: z.array(z.string().max(500)).max(20).default([]),
+  verdict: z.string().max(500).optional(),
+}).strict();
+
+const runScreenshotInputSchema = z.object({
+  name: z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/),
+  data: z.string().max(Math.ceil(trialScreenshotBytesMax / 3) * 4),
+  stepIndex: z.number().int().min(0).max(499).optional(),
+}).strict();
+
+/** Maximum JSON body size for POST /api/scenarios/:id/runs when carrying captured PNG screenshots (GY-4732). */
+export const testRunScreenshotBodyLimit = trialScreenshotCasesMax * Math.ceil(trialScreenshotBytesMax / 3) * 4 + 500_000;
+
+/** One E2E case run (GY-1351) as `mainworks e2e run` or the batch gate reports it against a registered revision. */
 const caseRunSchema = z.object({
-  revision: z.number().int().min(1),
+  revision: z.number().int().min(1).optional(),
   runId: z.string().regex(/^[a-zA-Z0-9._:-]+$/).max(100),
   baseUrl: z.string().url().max(500),
   /** The commit the target's /healthz reported serving, or null when it reported none. */
@@ -225,6 +246,8 @@ const caseRunSchema = z.object({
   /** The steps that ran, the failing one included. */
   executed: z.number().int().min(0).max(500),
   failingStep: z.object({ index: z.number().int().min(0).max(499), name: z.string().min(1).max(500), reason: z.string().min(1).max(1000) }).strict().nullable(),
+  steps: z.array(runStepEvidenceSchema).max(50).optional(),
+  screenshots: z.array(runScreenshotInputSchema).max(trialScreenshotCasesMax).optional(),
 }).strict().refine(run => (run.outcome === 'fail') === (run.failingStep !== null), 'A failed run names its failing step, and a passing run names none');
 
 /** The detail an E2E case run adds to a scenario run: where it ran, how long it took, the step that failed. */
@@ -280,21 +303,28 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
  */
 export async function recordCaseRun(store: Store, actor: Principal, id: string, input: unknown, authorize?: OperatorAuthorizer, repository: string | null | undefined = mainworksRepository): Promise<CaseRun> {
   const recorder = caseRecorder(actor);
-  if (!recorder) admin(actor);
+  const coordinator = actor.role === 'coordinator';
+  if (!recorder && !coordinator) admin(actor);
   const data = caseRunSchema.parse(input);
+  if (!coordinator) demand(data.revision !== undefined, 'revision is required', 400);
   return store.transaction(async (db, now) => {
     if (recorder) await revalidateRecorder(db, now, actor, authorize);
     // GY-1708: a shipped revision must be a real row before lookup, so a fresh install can record
     // a case run without a prior sync (or a create that happened to persist it). Only Mainworks's
     // own repository install ships them (GY-2964).
     await ensureShippedScenarios(db, repository);
-    const scenario: Scenario | undefined = (await db.query('SELECT document FROM scenarios WHERE id=$1 AND revision=$2', [id, data.revision])).rows[0]?.document;
+    const scenario: Scenario | undefined = data.revision !== undefined
+      ? (await db.query('SELECT document FROM scenarios WHERE id=$1 AND revision=$2', [id, data.revision])).rows[0]?.document
+      : (await db.query('SELECT document FROM scenarios WHERE id=$1 ORDER BY revision DESC LIMIT 1', [id])).rows[0]?.document;
     if (recorder && scenario) repositoryCase(scenario.runner);
-    demand(scenario, `Scenario ${id} has no revision ${data.revision}; run mainworks e2e sync first`, 404);
-    const run: Omit<CaseRun, 'seq'> = { scenarioId: id, proof: `e2e:${id}`, result: data.outcome, scenarioRevision: data.revision, environment: data.environment,
+    demand(scenario, data.revision !== undefined ? `Scenario ${id} has no revision ${data.revision}; run mainworks e2e sync first` : `Scenario ${id} is not registered; run mainworks e2e sync first`, 404);
+    const screenshots = await keepTestRunScreenshots(db, data.runId, data.screenshots ?? []);
+    const run: Omit<CaseRun, 'seq'> = { scenarioId: id, proof: `e2e:${id}`, result: data.outcome, scenarioRevision: scenario.revision, environment: data.environment,
       executed: data.executed, skipped: 0, sha: data.sha ?? 'unknown', baseSha: '', policyRevision: 0, workId: '', workKey: '', pr: null,
       run: { kind: 'e2e', id: data.runId, attempt: null, url: null }, evidenceId: '', producer: actor.id, at: now.toISOString(),
-      e2e: { baseUrl: data.baseUrl, durationMs: data.durationMs, failingStep: data.failingStep } };
+      e2e: { baseUrl: data.baseUrl, durationMs: data.durationMs, failingStep: data.failingStep },
+      ...(data.steps?.length ? { steps: data.steps } : {}),
+      ...(screenshots.length ? { screenshots } : {}) };
     // The key a trusted run's would be (src/model/test-cases.ts runKey), in the e2e lane: one row per reported run.
     const key = [run.proof, run.sha, run.baseSha, run.run.kind, run.run.id, 0].join(':');
     const inserted = (await db.query('INSERT INTO scenario_runs(scenario,run_key,document) VALUES($1,$2,$3) ON CONFLICT (run_key) DO NOTHING RETURNING seq', [id, key, JSON.stringify(run)])).rows[0];
@@ -302,7 +332,7 @@ export async function recordCaseRun(store: Store, actor: Principal, id: string, 
       const existing = (await db.query('SELECT seq, document FROM scenario_runs WHERE run_key=$1', [key])).rows[0];
       return { ...existing.document, seq: Number(existing.seq) };
     }
-    await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.run-recorded', JSON.stringify({ scenario: id, revision: data.revision, runId: data.runId, outcome: data.outcome, sha: data.sha, environment: data.environment })]);
+    await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.run-recorded', JSON.stringify({ scenario: id, revision: scenario.revision, runId: data.runId, outcome: data.outcome, sha: data.sha, environment: data.environment })]);
     return { ...run, seq: Number(inserted.seq) };
   });
 }

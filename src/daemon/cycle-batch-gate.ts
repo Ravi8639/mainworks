@@ -103,9 +103,7 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
   };
   const run = await nest(0, {}, []);
   await recordGateE2eRuns(reads, commit, run.e2e);
-  const failed = [...Object.keys(environments.unknown), ...(run.build === 'fail' ? ['build'] : []),
-    ...(run.e2e ?? []).filter(caseFailed).map(entry => entry.proof),
-    ...run.tests.failed.map(file => `test:${file}`)];
+  const failed = [...Object.keys(environments.unknown), ...(run.build === 'fail' ? ['build'] : []), ...(run.e2e ?? []).filter(caseFailed).map(entry => entry.proof), ...run.tests.failed.map(file => `test:${file}`)];
   // GY-3305: a failing test check keeps its own identity in the record's detail — the browser
   // suite's failing spec, test and error from the trial's verdict — and one whose run named no
   // failing test says so explicitly: teardown warnings can neither crowd it out of the tail nor

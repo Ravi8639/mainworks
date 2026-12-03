@@ -3,25 +3,13 @@
 // reads such an account as logged in and every launch on it fails the same way. The agent's own
 // message is the evidence: the account is held in the registry under it, and the launch moves to
 // the role's next eligible account.
-import { httpFleetClient, type FleetClient, type FleetProbe } from '../fleet.js';
+import { recordLoggedOut, type FleetProbe } from '../fleet.js';
 import type { MasterConfig } from './profiles.js';
 import { selectAccount, type LaunchSelection } from './environments.js';
 
 export { detectLoggedOut } from './runtime-prompt.js';
 
 type HoldConfig = Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>;
-/**
- * Hold `account` in the registry as not logged in, with the agent's message as the reason. A probe
- * reading the same login does not lift the hold, since the probe is what misread it; a probe reading
- * another login, a passing smoke test, `master registry account quota NAME available` and changing
- * the account (`master registry account set`) do (GY-3441).
- */
-export async function recordLoggedOut(config: HoldConfig, account: string, reason: string, registry?: Pick<FleetClient, 'observe'>, now = Date.now()) {
-  const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
-  if (!client?.observe || !config.hostId) throw new Error('Holding a logged-out account requires the control-plane registry');
-  await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: reason.slice(0, 500), session: 'login', since: new Date(now).toISOString() } }] });
-}
-
 /**
  * How a headless launch leaves a logged-out account: hold it, give its registry session back, and
  * choose the role's next eligible account, which `launchOn` turns into the run's new launch.

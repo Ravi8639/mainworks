@@ -108,7 +108,7 @@ test('integration:expired-login-fails-over — a Lead login prompt holds the acc
 
 test('integration:expired-login-fails-over — no alternate account leaves the Lead absent without opening another pane, and a failed registry write leaves its session intact', async () => {
   const master = await config(), registry = await registryFixture(true), observed = fixture();
-  observed.screen = 'Login expired · Please run /login';
+  observed.screen = '\x1b[31mLogin expired · Please run /login\x1b[0m' + '\n'.repeat(40);
   const agents = [{ name: MASTER, pane_id: 'pM', agent_status: 'working' }];
   const state = loopState(master);
   state.master = { ...state.master, agentName: MASTER, pane: 'pM', runtime: 'claude', account: 'claude-c', session: 'session-claude-c', startedAt: iso(clock - 1000) };

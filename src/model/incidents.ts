@@ -206,7 +206,7 @@ export function signedOutLines(fleet: { accounts?: StatusAccount[]; roles?: { ro
 
 /** Every open incident, by the six timers and the public link. */
 export function incidentsFromStatus(status: StatusSnapshot, work: Work[], now: number): Incident[] {
-  const incidents: Incident[] = signedOutLines(status.fleet).map(({ text }) => ({ kind: 'login', broke: text, impact: '', doing: '', action: null }));
+  const incidents: Incident[] = [];
   const waiting = Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0;
 
   // 1. The release check has not passed in 30 minutes of trying.
@@ -276,6 +276,7 @@ export function incidentsFromStatus(status: StatusSnapshot, work: Work[], now: n
       action: { label: 'Ask the Lead', open: 'lead' },
     });
   }
+  incidents.push(...signedOutLines(status.fleet).map(({ text }): Incident => ({ kind: 'login', broke: text, impact: '', doing: '', action: null })));
   return incidents;
 }
 

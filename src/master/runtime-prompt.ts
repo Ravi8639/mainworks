@@ -256,7 +256,7 @@ export const runtimeResetTime = (text: string, runtime: string, now: number) => 
 
 /** A pane's current login refusal, without its scrollback or terminal colour codes. */
 export function detectPaneLoggedOut(output: string): ExhaustionSignal | null {
-  const tail = output.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').slice(-12);
+  const tail = output.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').filter(line => line.trim()).slice(-12);
   const line = tail.map(line => line.trim().replace(/^[●✻❯>!⚠\s]+/u, '')).find(line =>
     /^(?:login expired|not logged in|not authenticated|authentication required|invalid api key|please run .{0,20}login|no api key found|missing \w+ credentials)\b/i.test(line));
   const reason = line && detectLoggedOut(line);

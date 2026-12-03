@@ -1,5 +1,4 @@
 import { watchInstantExit } from '../dispatch/launch-failover.js';
-import { recordLoggedOut } from './logged-out.js';
 
 import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { dispatchCauses, deploymentCauses, batchGateCauses, type MasterCause } from '../daemon/master-stalled-delivery.js';
@@ -10,7 +9,7 @@ import { type ChildRun, defaultChildRun } from '../child-runner.js';
 import { nameForLaunch } from '../session-name.js';
 import { masterHarness, masterPrompt } from './harness.js';
 import { writeHarnessPermissions } from '../harness.js';
-import { type FleetProbe, httpFleetClient, selectFleetSession } from '../fleet.js';
+import { type FleetProbe, httpFleetClient, recordLoggedOut, selectFleetSession } from '../fleet.js';
 import { accountLaunch, readEnvironmentLog } from './environments.js';
 import { closeFailedLaunch, launchStartMs, type RequestDelivery, deliverPrompt, launchSession, withLaunchClose } from './launch.js';
 import { type HerdrAgent, herdrCall, herdrSessionPaths, observeHerdrAgents, type HerdrInstance } from './herdr.js';

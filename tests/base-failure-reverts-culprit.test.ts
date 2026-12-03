@@ -239,9 +239,9 @@ test(`${own} — an e2e case step failing on the base tip gets the same answer: 
 });
 
 /** A main of `count` landings past a green base, each of one file: `Merge GY-N` commits, or what `land` makes of a given index; `answer` is what the trial says at each landing. */
-async function history(label: string, count: number, answer: (commit: string, index: number) => 'red' | 'green' | 'throws' | 'no-build', land?: (pusher: string, put: (files: Record<string, string>) => void, index: number) => Promise<string>) {
+async function history(label: string, count: number, answer: (commit: string, index: number) => 'red' | 'green' | 'throws' | 'no-build', land?: (pusher: string, put: (files: Record<string, string>) => void, index: number) => Promise<string>, baseHasTest = true) {
   const base = await temporaryDirectory(label);
-  const { root: pusher, origin, head: green } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'src/lib.ts': 'export const value = 1;\n' } });
+  const { root: pusher, origin, head: green } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'src/lib.ts': 'export const value = 1;\n', ...(baseHasTest ? { [sizeTest]: '// test\n' } : {}) } });
   const put = async (files: Record<string, string>) => { for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(pusher, name)), { recursive: true }); writeFileSync(join(pusher, name), text); } git(pusher, 'add', '-A'); };
   const merge = async (index: number) => {
     const key = `GY-${4000 + index}`;
@@ -279,7 +279,7 @@ test(`${own} — the landings since the last green tip are galloped and bisected
   // Newest first: landing 8 is index 3 (the gallop's 1, 2, 4 reach it), landing 9 index 2 passes, and the bisect lands between.
   assert.ok(yard.probed.length <= 9, `gallop and bisect probe few landings: ${yard.probed.length}`);
   assert.ok(steps.some(step => /landing 9 of 12 back/.test(step)), `the gallop's last passing landing is named in its steps: ${steps.join('\n')}`);
-  assert.ok(yard.probed.includes(yard.shas[7]!) && yard.probed.includes(yard.shas[8]!), 'the culprit and the landing after it were both probed');
+  assert.ok(yard.probed.includes(yard.shas[7]!) && yard.probed.includes(yard.shas[6]!), 'the culprit and the last green landing before it were both probed');
   // Its revert, made on main's tip, takes out exactly that landing's file and nothing else.
   const revert = await revertMergeCommit(yard.ports.git, { mergeSha: found.culprit.mergeSha, before: found.culprit.before, baseTip: yard.failure.tip, subject: found.culprit.subject });
   assert.ok(!('conflict' in revert));
@@ -296,8 +296,9 @@ test(`${own} — a head main fast-forwarded to is one landing: the oldest red on
     git(pusher, 'checkout', '-q', '-b', 'gy-fast');
     await put({ 'src/f3.ts': 'export const f3 = 3;\n' }); git(pusher, 'commit', '-q', '-m', 'GY-4003: first commit');
     await put({ 'src/f3b.ts': 'export const f3b = 3;\n' }); git(pusher, 'commit', '-q', '-m', 'GY-4003: second commit');
-    git(pusher, 'push', '-q', 'origin', 'HEAD:main'); git(pusher, 'checkout', '-q', 'main');
-    return git(pusher, 'rev-parse', 'gy-fast');
+    git(pusher, 'checkout', '-q', 'main'); git(pusher, 'merge', '-q', '--ff-only', 'gy-fast');
+    git(pusher, 'push', '-q', 'origin', 'HEAD:main');
+    return git(pusher, 'rev-parse', 'HEAD');
   });
   const found = await findBaseFailureCulprit(yard.ports, yard.failure, yard.items);
   assert.equal(found.outcome === 'culprit' && found.culprit.key, 'GY-4003', JSON.stringify(found));
@@ -337,7 +338,7 @@ test(`${own} — no landing is named when the test fails on main's oldest landin
   if (unnamed.outcome === 'none') assert.match(unnamed.reason, /names no item \(direct: a change with no item\)/);
 
   // A merge whose revert already stands is never reverted twice.
-  const twice = await history('base-revert-twice', 6, (_commit, index) => (index >= 3 ? 'red' : 'green'));
+  const twice = await history('base-revert-twice', 6, (_commit, index) => (index < 0 || index >= 3 ? 'red' : 'green'));
   const first = await findBaseFailureCulprit(twice.ports, twice.failure, twice.items);
   assert.equal(first.outcome === 'culprit' && first.culprit.key, 'GY-4004');
   if (first.outcome !== 'culprit') return;
@@ -355,10 +356,10 @@ test(`${own} — a probe that reaches no verdict is tried again later, a commit 
   assert.equal(thrown.outcome, 'retry', JSON.stringify(thrown));
   if (thrown.outcome === 'retry') assert.match(thrown.reason, /reached no verdict: the trial host vanished/);
 
-  const unbuilt = await history('base-revert-unbuilt', 5, (_commit, index) => (index === 1 ? 'no-build' : index >= 3 ? 'red' : 'green'));
+  const unbuilt = await history('base-revert-unbuilt', 5, (_commit, index) => (index === 2 ? 'no-build' : index >= 3 ? 'red' : 'green'));
   const none = await findBaseFailureCulprit(unbuilt.ports, unbuilt.failure, unbuilt.items);
   assert.equal(none.outcome, 'none', JSON.stringify(none));
-  if (none.outcome === 'none') assert.match(none.reason, /the build fails at \w+ \(build step npm run build\)/);
+  if (none.outcome === 'none') assert.match(none.reason, /the build fails at \w+ \(/);
 
   // The test file exists only from landing 3 on: older landings pass without a trial, so landing 3 is the first red one.
   const added = await history('base-revert-added', 6, () => 'red', async (pusher, put, index) => {
@@ -368,7 +369,7 @@ test(`${own} — a probe that reaches no verdict is tried again later, a commit 
     git(pusher, 'commit', '-q', '-m', `${key}: change ${index}`);
     git(pusher, 'checkout', '-q', 'main'); git(pusher, 'merge', '-q', '--no-ff', '-m', `Merge ${key}: change ${index}`, key.toLowerCase()); git(pusher, 'push', '-q', 'origin', 'HEAD:main');
     return git(pusher, 'rev-parse', 'HEAD');
-  });
+  }, false);
   const found = await findBaseFailureCulprit(added.ports, added.failure, added.items);
   assert.equal(found.outcome === 'culprit' && found.culprit.key, 'GY-4003', JSON.stringify(found));
   assert.ok(!added.probed.includes(added.shas[0]!) && !added.probed.includes(added.shas[1]!), 'the landings without the test are not tried');

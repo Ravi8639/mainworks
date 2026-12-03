@@ -20,7 +20,7 @@ export function dashboardWork(work: Work): Work {
 
 // Closed counts read the stored index summary, not observation/review/trial documents.
 // Only submittedAt lives outside that index; it is selected in SQL, never sent as a whole document.
-const fields = ['id', 'key', 'revision', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest'];
+const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'exclusiveResources', 'workspaces', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest'];
 const compactClosed = `jsonb_build_object(${fields.map(k => `'${k}', d->'${k}'`).join(',')}, 'summary', true, 'gates', '[]'::jsonb, 'evidence', '[]'::jsonb,
   'pipeline', jsonb_build_object('submittedAt', w.document->'pipeline'->'submittedAt', 'reworkRounds', w.document->'pipeline'->'reworkRounds'),
   'observation', jsonb_build_object('source', d->'observation'->'source', 'mergedAt', d->'observation'->'mergedAt', 'mergeSha', d->'observation'->'mergeSha'))`;

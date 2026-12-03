@@ -106,9 +106,10 @@ export function FlowLine({ flow }: { flow?: FlowReport | null }) {
 
 /**
  * Work (GY-3600): one list of real tasks, grouped by goal, with Needs you pinned on top. The groups
- * are the board's (`GET /api/board`), never derived here; a task's goal is its own `goal` field. Hook-free, so unit tests render it.
+ * are the board's (`GET /api/board`), never derived here; a task's goal is its own `goal` field. Historical rows load when the list opens.
  */
-export default function WorkPage({ work: openWork, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api }: Dashboard) {
+export default function WorkPage(props: Dashboard) {
+  const { work: openWork, counts: totals, query, observedAt, filter, api } = props;
   const [closed, setClosed] = useState<Work[]>([]), [closedError, setClosedError] = useState('');
   const work = [...openWork, ...closed.filter(w => !openWork.some(o => o.id === w.id))];
   const dayStart = new Date(Number.isNaN(observedAt) ? Date.now() : observedAt).setHours(0, 0, 0, 0);
@@ -119,6 +120,10 @@ export default function WorkPage({ work: openWork, counts: totals, board, status
     void api(`work-snapshot?view=closed${after}`).then(result => { if (active) { setClosed(result.work); setClosedError(''); } }, () => { if (active) setClosedError('Could not load shipped tasks. Reload to try again.'); });
     return () => { active = false; };
   }, [api, filter, query, dayStart, totals?.delivered, totals?.closed]);
+  return <WorkList {...props} work={work} closedError={closedError}/>;
+}
+
+export function WorkList({ work, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api, closedError = '' }: Dashboard & { closedError?: string }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status), serve = serveView(status);
   const byId = new Map(work.map(item => [item.id, item]));

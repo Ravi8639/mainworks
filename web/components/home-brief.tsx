@@ -19,8 +19,8 @@ const decisions = (work: Work[], since: number) => [
 ].sort((a, b) => b.at.localeCompare(a.at));
 
 export default function HomeBrief({ work: openWork, counts, status, now, api }: Props) {
-  const [closed, setClosed] = useState<Work[]>([]);
-  const work = [...openWork, ...closed.filter(w => !openWork.some(o => o.id === w.id))];
+  const [closed, setClosed] = useState<Work[] | null>(null);
+  const work = [...openWork, ...(closed ?? []).filter(w => !openWork.some(o => o.id === w.id))];
   const [since, setSince] = useState<number | null | undefined>(undefined), [failed, setFailed] = useState(false);
   // Only the operator may message the Lead from here; a teammate steers from the Lead page.
   const operator = status?.actor?.role === 'admin';
@@ -49,7 +49,7 @@ export default function HomeBrief({ work: openWork, counts, status, now, api }: 
   return <>
     {since !== undefined && <section className="panel since-looked" aria-label="Since you last looked" data-since={since ?? 'first'}>
       <h2>Since you last looked{since ? <small className="muted"> · {formatDuration((now - since) / 60000)} ago</small> : null}</h2>
-      {since === null ? <p className="muted">This is your first look. Next time this shows what changed.</p> : <>
+      {since !== null && counts && closed === null ? (!failed && <p className="muted">Reading recent changes…</p>) : since === null ? <p className="muted">This is your first look. Next time this shows what changed.</p> : <>
         <p data-since-counts>{live.length} went live · {releasing.length} in release · {plural(led.length, 'Lead decision')} · {plural(spend, 'spend approval')}</p>
         {bullets.length > 0 && <ul>{bullets.map(b => <li key={b.text}>{b.text}{operator && 'decision' in b && <> <button type="button" className="text-button" onClick={() => setDraft(b.decision.ask)}>Ask why</button> · <button type="button" className="text-button" onClick={() => setDraft(b.decision.other)}>Do it differently</button></>}</li>)}</ul>}
       </>}
@@ -58,7 +58,7 @@ export default function HomeBrief({ work: openWork, counts, status, now, api }: 
       <ul>{goals.map(({ goal, shipped, total }) => <li key={goal} data-goal={goal}><strong>{goal}</strong> <span className="muted">{shipped} of {plural(total, 'task')} shipped</span></li>)}</ul>
     </section>}
     {building.length > 0 && <p className="building-now" data-building-now>Now: {building.slice(0, 3).map(t => t.title).join(', ')}{building.length > 3 && ` and ${building.length - 3} more`}</p>}
-    {failed && <p className="muted" role="alert">Could not load your last visit. Reload to try again.</p>}
+    {failed && <p className="muted" role="alert">Could not load recent activity. Reload to try again.</p>}
     {operator && <form className="panel tell-lead" aria-label="Tell the Lead" onSubmit={event => { event.preventDefault(); if (draft.trim()) void send(); }}>
       <label htmlFor="tell-lead">Tell the Lead</label>
       <div className="tell-lead-row"><textarea id="tell-lead" rows={2} value={draft} onChange={event => { setDraft(event.target.value); setSent(''); }} placeholder="What should the team do next?"/>

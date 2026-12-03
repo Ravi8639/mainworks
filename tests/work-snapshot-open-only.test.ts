@@ -1,4 +1,8 @@
 import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import WorkPage from '../web/pages/work.js';
+import { dashboard } from './helpers/dashboard-fixture.js';
 import assert from 'node:assert/strict';
 import { recordReviewLaunch, recordReviewVerdict, tokenHashOf } from '../src/server/review-verdict.js';
 import { recordMergeEvent } from '../src/server/merge-record.js';
@@ -77,10 +81,13 @@ test('integration:work-snapshot-open-only — first load stays below 2 MB with 4
   const first = await read();
   t.diagnostic(`First dashboard snapshot: ${first.bytes} bytes, ${first.body.work.length} open items`);
   const legacy = await read('?view=bounded');
+  t.diagnostic(`Unchanged bounded snapshot: ${legacy.bytes} bytes`);
   assert.ok(legacy.bytes > 2_000_000, `the unchanged base read is ${legacy.bytes} bytes`);
   assert.ok(first.bytes < 2_000_000, `first snapshot is ${first.bytes} bytes`);
   assert.deepEqual(first.body.work.map((w: Work) => w.id).sort(), open.map(w => w.id).sort());
   assert.equal(first.body.counts.delivered, 4000);
+  const board = await apiOk(url, token, 'board');
+  assert.deepEqual(Object.values(board.groups).flat().map((w: any) => w.id).sort(), open.map(w => w.id).sort());
   const detail = await apiOk(url, token, `work/${delivered.key}`);
   assert.equal(detail.stage, 'done');
   assert.equal(detail.observation.reviews[0].body, review);
@@ -90,6 +97,14 @@ test('integration:work-snapshot-open-only — first load stays below 2 MB with 4
   assert.ok(first.body.work.every((w: any) => !w.reviewLaunch && !w.reviewLaunches && !w.mergeLedger?.trial && !w.observation?.reviews));
   assert.equal((await api(url, token, 'work/GY-999999')).status, 404);
   const target = open[0]!;
+  const priority = (target.priority + 1) % 4;
+  await apiOk(url, token, `work/${target.id}/priority`, { body: { priority, source: 'dashboard' } });
+  assert.equal((await read(`?since=${encodeURIComponent(first.body.cursor)}`)).body.work.find((w: Work) => w.id === target.id).priority, priority);
+  await apiOk(url, token, `work/${target.id}/priority`, { body: { priority: target.priority, source: 'dashboard' } });
+  assert.equal((await read(`?since=${encodeURIComponent(first.body.cursor)}`)).body.work.find((w: Work) => w.id === target.id).priority, target.priority);
+  assert.equal((await api(url, token, `work/${target.id}/priority`, { body: { priority: 99, source: 'dashboard' } })).status, 400);
+  const history = await apiOk(url, token, `events?work=${delivered.id}&kind=merge-writer.delivered&payload=details`);
+  assert.equal(history.length, 1, 'the full details still have their actual delivery history');
   await apiOk(url, token, `work/${target.id}/close`, { body: { kind: 'obsolete', reason: 'No longer needed' } });
   assert.equal((await api(url, token, `work/${target.id}/close`, { body: { kind: 'obsolete', reason: 'Again' } })).status, 409);
   const next = await read(`?since=${encodeURIComponent(first.body.cursor)}`);
@@ -100,10 +115,12 @@ test('integration:work-snapshot-open-only — first load stays below 2 MB with 4
   const closed = await read('?view=closed');
   assert.equal(closed.body.work.length, 4001);
   assert.ok(closed.body.work.some((w: Work) => w.id === delivered.id));
+  const rendered = renderToStaticMarkup(createElement(WorkPage, dashboard({ work: [...next.body.work, ...closed.body.work], observedAt: Date.parse(next.body.now), counts: next.body.counts, query: delivered.title })));
+  assert.ok(rendered.includes(delivered.title), 'the real closed-items response renders shipped rows');
   assert.equal((await read('?since=expired-cursor')).body.work.length, 19);
 });
 
-test('integration:work-snapshot-open-only — an empty snapshot declares its open and closed counts', async () => {
+test('integration:work-snapshot-open-only — the dashboard declares counts and contains no terminal items', async () => {
   const snapshot = await apiOk(url, token, 'work-snapshot?view=dashboard');
   assert.equal(typeof snapshot.counts.delivered, 'number');
   assert.equal(typeof snapshot.counts.closed, 'number');

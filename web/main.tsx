@@ -197,13 +197,13 @@ function App() {
   const [historical, setHistorical] = useState<Work[]>([]);
   useEffect(() => {
     setHistorical([]);
-    if (!status || !counts || !['workers', 'releases', 'needs-you', 'lead'].includes(view)) return;
+    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead'].includes(view))) return;
     let active = true; const epoch = sessionEpoch.current;
-    void api(`work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
+    void api(selected ? 'work-snapshot?view=coordination' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
     return () => { active = false; };
-  }, [view, !!status, api, counts?.delivered, counts?.closed]);
-  const pageWork = [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
-  const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError);
+  }, [view, !!status, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
+  const pageWork = selected && historical.length ? historical : [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
+  const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
   const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected, creating, setCreating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };

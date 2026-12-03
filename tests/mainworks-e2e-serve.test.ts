@@ -115,6 +115,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
     // shard's missing nested confinement fails, so the shard split must keep this file local.
     const pinned = t.test('unit:graphyard-e2e-serve-pinned — the serve command answers on the port the run gives it, with the run\'s token, whatever holds the declared port, and this file never goes to a remote shard', async () => {
       assert.equal(remoteableTestFile(readFileSync(new URL(import.meta.url), 'utf8')), false, 'the delivery-pipeline case keeps this file on a local shard');
+      assert.notEqual(url.port, '4391', 'the retired shared default is never used');
       assert.equal(url.port, String(port), 'readiness uses the assigned port');
       const listed = await api(url.origin, token, 'scenarios');
       assert.equal(listed.status, 200, 'the server on the given port is this run\'s: it accepts the run\'s token');

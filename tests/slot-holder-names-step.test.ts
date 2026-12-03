@@ -18,6 +18,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { patchEnv } from './helpers/env.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
@@ -65,20 +66,7 @@ const machinesWithHost = (away = false): Machine[] => [
   { name: 'gy-compute@host-a', away, cores: 6, busy: 0, celsius: 50 },
 ];
 
-const shellConfigJson = JSON.stringify({
-  delivery: {
-    mergeGate: {
-      perCandidate: [],
-      preMerge: [{
-        check: 'test',
-        command: 'sh scripts/tests.mjs',
-        source: 'script',
-        reason: 'fixture',
-        selection: { command: 'sh scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' },
-      }],
-    },
-  },
-});
+const shellConfigJson = mergeGateConfigFixture([{ check: 'test', command: 'sh scripts/tests.mjs', selection: { command: 'sh scripts/select.mjs' } }]);
 
 test('integration:slot-holder-names-step — local fallback slot inside a remote trial records its step and start time in master status heavyJobs.holders', { timeout: 120_000 }, async () => {
   const images = preseededWarmImages();

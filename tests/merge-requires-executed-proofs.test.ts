@@ -18,6 +18,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
 import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Principal, Work } from '../src/model.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { apiOk } from './helpers/api.js';
 
@@ -50,13 +51,8 @@ test('unit:tests/merge-requires-executed-proofs.test.ts integration:merge-requir
       write('proof.cjs', `const { test } = require('node:test');\nconst assert = require('node:assert/strict');\ntest('unit:declared', () => { assert.equal(${mode === 'failed' ? '1, 2' : '1, 1'}); });\n`),
       // The trial serves the real head before running its bound command case.
       write('serve.cjs', `require('node:http').createServer((q,s)=>s.end('ok')).listen(${servePort}, '127.0.0.1');\n`),
-      write('graphyard.json', JSON.stringify({
-        delivery: { mergeGate: { perCandidate: [], preMerge: [
-          { check: 'build', command: 'true', source: 'script', reason: 'fixture' },
-          { check: 'test', command: 'npm test', source: 'script', reason: 'fixture' },
-        ] } },
-        e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.cjs', url: `http://127.0.0.1:${servePort}`, readySeconds: 1 } },
-      })),
+      write('graphyard.json', mergeGateConfigFixture([{ check: 'build', command: 'true' }, { check: 'test', command: 'npm test' }],
+        { top: { e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.cjs', url: `http://127.0.0.1:${servePort}`, readySeconds: 1 } } } })),
       write('e2e/cases/fixture.json', JSON.stringify({ id: 'fixture', title: 'Fixture', target: 'any', required: false, steps: [{ kind: 'command', name: 'served head command', run: 'true' }] })),
     ]);
     const gitAsync = (...args: string[]) => defaultChildRun('git', ['-C', checkout, ...args]).then(out => String(out).trim());

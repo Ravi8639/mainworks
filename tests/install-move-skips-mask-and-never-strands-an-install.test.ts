@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -24,8 +23,7 @@ let url = '';
 useTestStore('move_skips_mask', { credentials: [{ id: 'operator', role: 'admin', sessionKind: 'human', token: admin }, { id: 'coordinator', role: 'coordinator', token }] }, ctx => { url = ctx.url; });
 
 test('integration:install-move-skips-mask-and-never-strands-an-install — the mask file stays behind, an unreadable file changes nothing, a failed copy is undone', async t => {
-  // Exercise the long checkout paths used by merge-trial shards, beyond Unix's socket path limit.
-  const scratch = await temporaryDirectory(`move-skips-mask-${'nested-trial-'.repeat(8)}`);
+  const scratch = await temporaryDirectory('move-skips-mask');
   const root = join(scratch, 'checkout'), configHome = join(scratch, 'config'), units = join(scratch, 'units');
   const directory = installDirectory(installIdFor('owner/project'), configHome);
   await gitRepo({ root, files: { 'README.md': 'fixture' } });
@@ -42,10 +40,10 @@ test('integration:install-move-skips-mask-and-never-strands-an-install — the m
   await writeFile(mask, '', { mode: 0 }); await chmod(mask, 0);
   // A live listening socket and a FIFO in the copied trees: nothing can copy them, so they stay behind.
   const socket = join(root, 'live.sock'), fifo = join(directory, 'pipe');
-  // Bind relative to the checkout so the real listening socket works regardless of its absolute path length.
-  const listening = spawn(process.execPath, ['-e', "require('node:net').createServer().listen('live.sock', () => process.send('ready'))"], { cwd: root, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
-  t.after(async () => { const exited = once(listening, 'exit'); listening.kill(); await exited; });
-  await once(listening, 'message');
+  // GY-4686: bound by its relative name from a child in the checkout, since a trial's deep TMPDIR makes the absolute path exceed the 107-byte socket limit (listen EINVAL).
+  const listening = spawn(process.execPath, ['-e', "require('node:net').createServer().listen('live.sock', () => console.log('up'))"], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { listening.kill(); });
+  await new Promise<void>((accept, reject) => { listening.stdout.once('data', () => accept()); listening.once('exit', code => reject(new Error(`socket child exited ${code}`))); });
   execFileSync('mkfifo', [fifo]);
 
   const recorder = () => {

@@ -16,6 +16,7 @@ import { lifecycle } from './helpers/work-lifecycle.js';
 import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
 import type { Engine } from '../src/engine.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3283: a confined worker runs its item's declared preMerge check, with the check's Compose
 // services, on its own head through `mainworks check NAME`; the host loop runs it as the trial does.
@@ -67,10 +68,9 @@ socket.write(${JSON.stringify(sql)});
 `;
   writeFileSync(join(repository, '.gitignore'), '.graphyard/\n');
   writeFileSync(join(repository, 'compose.yml'), 'services:\n  db:\n    image: postgres:16-alpine\n');
-  writeFileSync(join(repository, 'graphyard.json'), JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [
-    { check: 'lint', command: 'node -e "process.exit(3)"', source: 'script', reason: 'fixture' },
-    { check: 'verify', command: 'node query.mjs', source: 'script', reason: 'fixture', paths: ['src/**'], services: [{ file: 'compose.yml', service: 'db', port }] },
-  ] } } }));
+  writeFileSync(join(repository, 'graphyard.json'), mergeGateConfigFixture([
+    { check: 'lint', command: 'node -e "process.exit(3)"' }, { check: 'verify', command: 'node query.mjs', paths: ['src/**'], services: [{ file: 'compose.yml', service: 'db', port }] },
+  ]));
   writeFileSync(join(repository, 'query.mjs'), query('select 1 as answer'));
   git(repository, 'add', '-A'); git(repository, 'commit', '-qm', 'a check with a postgres service');
   work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: repository, branch }, randomUUID());

@@ -7,6 +7,7 @@ import { listTestFiles } from '../scripts/ci-tests.mjs';
 import { refreshedDurationsPath, runTrial, shardTestFiles, trialShardLanes } from '../src/merge-writer/trial.js';
 import { shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3542: graphyard.json points the trial's shard planner at tests/helpers/timing-baseline.json, which
 // did not exist, so every file weighed the same and one shard of slow files set the trial's wall time.
@@ -63,8 +64,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
 
 test('unit:shard-timing-baseline e2e:shard-timing-baseline — a passing trial saves its per-file durations, and the next trial reports its slowest shard within 2x of its median shard', { timeout: 120_000 }, async () => {
   const { root, sha } = await shardRepository('shard-timing-repo', files, {
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture',
-      selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$', durations: baselinePath } }] } } }),
+    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/tests.mjs', selection: { command: 'node scripts/select.mjs', durations: baselinePath } }]),
     'scripts/select.mjs': `console.log(${JSON.stringify(files.join('\n'))});\n`,
     'scripts/tests.mjs': runner,
   });

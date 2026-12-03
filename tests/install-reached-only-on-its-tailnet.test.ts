@@ -61,13 +61,19 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     assert.equal((await readdir(join(root, 'web', 'components'))).some(name => /invite|public-link/.test(name)), false, 'no invite or public-link component');
 
     // AC-1, AC-2: the CLI has no invite, team-access or public-link command.
-    const env = { ...process.env, GRAPHYARD_URL: install.base, GRAPHYARD_TOKEN: install.operator };
-    for (const args of [['invite', 'ana@example.com', '--role', 'viewer'], ['team-access', 'status'], ['lead', 'public-link', 'off']]) {
-      const failed = await promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env }).then(() => null, (error: { code: number; stderr: string }) => error);
+    // Run the 4 CLI checks concurrently on the in-process compile-cache path, with handover retry off (GY-4733).
+    const env = { ...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(directory, 'compile-cache'), MAINWORKS_RELEASE_HANDOVER_MS: '0', GRAPHYARD_URL: install.base, GRAPHYARD_TOKEN: install.operator };
+    const [failedChecks, help] = await Promise.all([
+      Promise.all(([['invite', 'ana@example.com', '--role', 'viewer'], ['team-access', 'status'], ['lead', 'public-link', 'off']] as const).map(async args => ({
+        args,
+        failed: await promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env }).then(() => null, (error: { code: number; stderr: string }) => error),
+      }))),
+      promisify(execFile)(process.execPath, [cli, '--help'], { cwd: directory, env }).then(result => result.stdout),
+    ]);
+    for (const { args, failed } of failedChecks) {
       assert.ok(failed && failed.code !== 0, `mainworks ${args.join(' ')} is not a command`);
       assert.doesNotMatch(failed.stderr, /public link|invite link|Teammates/i, `mainworks ${args.join(' ')} prints no sharing output`);
     }
-    const help = (await promisify(execFile)(process.execPath, [cli, '--help'], { cwd: directory, env })).stdout;
     assert.doesNotMatch(help, /\binvite NAME|team-access|public-link/, 'help lists no sharing command');
 
     // AC-3: the owner's one-time sign-in link opens a human admin session once; a spent link is refused.
@@ -91,5 +97,5 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     assert.equal((await as(reader, 'typed-input')).status, 403, 'a reader never sees the Lead\'s pane');
     const filed = await as(reader, 'work', { type: 'chore', priority: 3, title: 'Filed by a reader', why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'x', proofs: ['e2e:smoke'] }] });
     assert.equal(filed.status, 403, `a reader files no work: ${JSON.stringify(filed.body)}`);
-  } finally { socket.close(); await install.close(); }
+  } finally { socket.closeAllConnections(); socket.close(); await install.close(); }
 });

@@ -6,7 +6,7 @@ import { api } from './api.js';
 
 /** One control plane with the owner's human admin credential and the loop's coordinator credential. */
 export async function servedInstall(label: string, options: { clock?: () => number; principals?: Parameters<typeof server>[1] } = {}) {
-  const store = await withDatabase(label);
+  const store = await withDatabase(label, { migrated: true });
   await store.init();
   const engine = new Engine(store, 120, `owner/${label}`);
   engine.gitRunner = null;

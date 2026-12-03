@@ -163,8 +163,18 @@ const flowFixture = {
   },
 };
 
-async function openConsole(page: Page, hash: string, { withOwnerAsk = true, viewport = { width: 1440, height: 900 } } = {}) {
-  const work = factoryWorkload({ withOwnerAsk });
+/** The same workload as a pull-request installation holds it: GitHub observed every candidate, so no observation names the control plane. */
+function asPullRequests(items: ReturnType<typeof factoryWorkload>) {
+  return items.map(item => {
+    const { observation } = item as { observation?: Record<string, unknown> | null };
+    if (!observation) return item;
+    const { source: _source, ...rest } = observation;
+    return { ...item, observation: rest };
+  });
+}
+
+async function openConsole(page: Page, hash: string, { withOwnerAsk = true, viewport = { width: 1440, height: 900 }, pullRequests = false } = {}) {
+  const work = pullRequests ? asPullRequests(factoryWorkload({ withOwnerAsk })) : factoryWorkload({ withOwnerAsk });
   await page.setViewportSize(viewport);
   await page.clock.setFixedTime(NOW);
   await serveXterm(page);
@@ -298,6 +308,25 @@ test('e2e:factory-console-declutter — AC-2: Work omits PR column in control-pl
   await noSideScroll(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await noSideScroll(page);
+});
+
+test('e2e:factory-console-declutter — AC-2 inverse: Work keeps its PR column for pull-request items, even when the visible rows have opened none yet', async ({ page }) => {
+  test.setTimeout(90_000);
+  await openConsole(page, '#work', { withOwnerAsk: false, pullRequests: true, viewport: { width: 1440, height: 900 } });
+  await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+
+  // A pull-request installation keeps the column, each row linking its pull request.
+  const prHeading = page.locator('.work-table thead th', { hasText: /^PR$/ });
+  await expect(prHeading).toHaveCount(1);
+  await expect(page.locator('[data-row="GY-506"] [data-col="pr"] a')).toHaveAttribute('href', 'https://github.com/fixture/repository/pull/506');
+
+  // Up next rows have opened no pull request yet: the column stays, a dash in each, rather than vanishing with the filter.
+  await page.locator('[data-filter="up-next"]').click();
+  const waiting = page.locator('.work-table [data-row]');
+  await expect(waiting).toHaveCount(5);
+  expect(await waiting.evaluateAll(rows => rows.map(row => row.getAttribute('data-row')))).toEqual(['GY-510', 'GY-511', 'GY-512', 'GY-508', 'GY-509']);
+  await expect(waiting.locator('[data-col="pr"]')).toHaveText(['—', '—', '—', '—', '—']);
+  await expect(prHeading).toHaveCount(1);
 });
 
 test('e2e:factory-console-declutter — AC-3: Lead displays unclipped full-height conversation beside a collapsible status rail', async ({ page }) => {

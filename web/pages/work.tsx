@@ -165,8 +165,9 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   const caretaker: string[] = status?.caretaker?.needsOwner ?? [];
   const ordered = [...shown].sort((a, b) => order[a.group] - order[b.group]);
   const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
-  // GY-4763 AC-2: omit the PR column when no item uses GitHub pull requests (control-plane mode).
-  const showPr = shown.some(({ item }) => Boolean(item.candidate && item.observation?.source !== 'control-plane'));
+  // GY-4763 AC-2: the merge writer opens no pull request, so an installation whose control plane has observed a
+  // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
+  const showPr = !work.some(item => item.observation?.source === 'control-plane');
   // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
   const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
   /** What a row's task is doing now, in plain words; a held task says what holds it. */
@@ -184,7 +185,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     if (entry?.who === 'Nobody yet') return entry.does;
     return group === 'up-next' ? `Waiting for a worker · ${age}` : group === 'backlog' ? 'Not released yet' : plainWords(entry?.does ?? '');
   };
-  const table = (list: Row[]) => <table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
+  const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
     <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}<th scope="col">Time</th></tr></thead>
     <tbody>{list.map(row => {
       const { item, group, entry } = row;
@@ -201,9 +202,9 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
         {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>}
         {/* Moving and stuck rows carry the step's clock; a row waiting for a worker says its age under Now, so not twice (GY-3558); marked overdue past the one threshold (GY-108); a head queued for its merge is never overdue for that wait. */}
         <td data-col="time">{timedGroups.has(group) ? <StatusAge held={{ ...stepHeld(item, now, null, release), ...(entry?.queue ? { overdue: false } : {}) }}/> : group === 'up-next' && entry?.who !== 'Nobody yet' ? '—' : minutes(since, now)}</td>
-      </tr>;
-    })}</tbody>
-  </table>;
+      </tr>; })}
+    </tbody>
+  </table></>;
 
   return <div className="work-console">
     <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p><Flow api={api}/><BuildLine/></div>

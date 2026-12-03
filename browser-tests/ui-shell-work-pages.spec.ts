@@ -64,9 +64,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const { code } = await (await fetch(`${http.url}/api/sign-in-links`, { method: 'POST', headers: operator })).json() as { code: string };
       await page.goto('/#sign-in=' + code + '&work');
       await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible(settled);
-      // GY-3600: with no goal set, every task sits in the 'No goal' group, open.
-      await expect(page.locator('[data-goal="none"]')).toBeVisible(settled);
-      const work = await shell(page, '[data-goal="none"]');
+      // GY-4763: one dense table of every task sits in one card under its own section heading.
+      await expect(page.locator('.work-table-panel')).toBeVisible(settled);
+      const work = await shell(page, '.work-table-panel');
 
       await page.locator(`[data-row="${backlog.key}"] .card-open`).click();
       // GY-3599: the page leads with the item's title; where it is now answers below it.

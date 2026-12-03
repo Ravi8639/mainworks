@@ -687,7 +687,8 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .goal-filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 .goal-chip{font-size:11px;padding:4px 9px}
 .goal-tag{flex:0 0 auto;font-size:10px;padding:1px 6px;border-radius:4px;background:var(--raised);border:1px solid var(--border);color:var(--text-2);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
-.work-table-panel{padding:4px 10px;gap:0}
+.work-table-panel{padding:8px 10px 4px;gap:2px}
+.work-table-panel h2{padding:0 8px}
 .needs-you-strip{border-color:color-mix(in srgb,var(--needs-you) 45%,var(--bg));margin-bottom:var(--space-3)}.needs-you-strip h2{display:flex;align-items:center}
 .need{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--space-3);align-items:center;padding:8px 0;border-top:1px solid var(--border)}
 .need-question{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.need>button{padding:7px 12px;font-size:var(--type-small)}

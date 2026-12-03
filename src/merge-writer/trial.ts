@@ -973,8 +973,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     if (!input.trialHost) return part();
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
-      localFallbackPreviousStep = stepLabel;
-      enterStep(`${step} on this machine`);
+      localFallbackPreviousStep = stepLabel; enterStep(`${step} on this machine`);
       const slots = await import('../master/verification-slots.js');
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
@@ -989,12 +988,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       localFallbackSlotDepth++;
     });
     try { return await part(); }
-    finally {
-      if (--localFallbackSlotDepth === 0) {
-        if (localFallbackSlot) { localFallbackSlot.release(); localFallbackSlot = null; }
-        enterStep(localFallbackPreviousStep);
-      }
-    }
+    finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
     withLocalFallbackSlot(step, async () => { await ensureLocalReady({ build }); return part(); });
@@ -1471,8 +1465,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
         for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
         for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);
-        if (input.signal?.aborted) throw input.signal.reason;
-        local.push(...await here(remote.here));
+        if (input.signal?.aborted) throw input.signal.reason; else local.push(...await here(remote.here));
         const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
         return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
       });

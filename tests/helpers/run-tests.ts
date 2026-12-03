@@ -359,7 +359,7 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
     const { buildLaunchTests, launchTestFiles } = await import('./compiled-launch-tests.js');
     const launchFiles = await launchTestFiles();
     if (resolve(cwd) === resolve(repository) && selection?.bounded && (selection.args.some(arg => /(?:upgrade-keeps-old-names|managed-worktree-root|trial-overload-timeout-retrial|merge-executor(?:-push-recovery|-base-advance)?|remote-skips-local-only|workers-follow-registry|passed-trial-requeued-after-acceptance|headless-workers|reporter-identity|headless-reviewers|helper-update-without-env)\.test\.ts$/.test(arg)) || selection.args.some(arg => launchFiles.some(file => arg.endsWith(file))))) {
-      environment.COMPILED_LAUNCH_TESTS = JSON.stringify(await buildLaunchTests(scratch));
+      environment.COMPILED_LAUNCH_TESTS = JSON.stringify(await buildLaunchTests(scratch, selection.args));
     }
 
     const browserWorkers = (options.browser || !selection) && !environment.PLAYWRIGHT_WORKERS && !args.some(arg => arg === '-j' || arg === '--workers' || arg.startsWith('--workers=') || arg.startsWith('-j'))

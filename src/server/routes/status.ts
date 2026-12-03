@@ -206,11 +206,11 @@ export const statusRoutes = defineRoutes('status', [
   {
     method: 'GET', path: '/api/work-snapshot',
     async handle({ actor, req, url, services, operatorVisible }) {
-      // Three views. The default (GY-422) is what every reader uses: open items whole, and each
+      // The default (GY-422) preserves CLI reads: open items whole, and each
       // settled delivery as its summary (key, stage, delivery; store/summary-sql.ts), whose history
       // `GET /api/work/:id` answers per item. The coordination view is the bounded read the master
       // loop and dispatcher poll (work-view.ts). `view=full` carries every document whole, for an
-      // export; no product reader asks for it, as it grows with the ledger.
+      // export. The dashboard opts into open board fields and counts; closed lists load separately.
       const requested = url.searchParams.get('view') ?? req.headers[coordinationViewHeader.toLowerCase()];
       const view = z.enum(['bounded', 'full', 'coordination', 'dashboard', 'closed']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
       // The loop's own read is its presence (GY-916): it merges while it lives, however long nothing is mergeable.

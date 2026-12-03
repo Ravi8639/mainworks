@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { detoasted } from './coordination-sql.js';
 import type { Work } from '../model.js';
 import { dashboardCounts } from '../model/dashboard-snapshot.js';
 import { noRelease, type ReleaseView } from '../model/release.js';
@@ -7,8 +8,8 @@ import { noRelease, type ReleaseView } from '../model/release.js';
 export function dashboardWork(work: Work): Work {
   const { description, why, simplest, containedFailures, productReview, validation, observation, reviewLaunch, reviewLaunches, mergeLedger, evidence, pipeline, gates, autoDispatch, actionQueue, sessions, ...rest } = work;
   return { ...rest, summary: true,
-    observation: observation && { source: observation.source, mergedAt: observation.mergedAt, mergeSha: observation.mergeSha, at: observation.at },
-    mergeLedger: mergeLedger && { key: mergeLedger.key, state: mergeLedger.state, head: mergeLedger.head, refusal: mergeLedger.refusal, intentAt: mergeLedger.intentAt, pushedAt: mergeLedger.pushedAt, trialStep: mergeLedger.trialStep },
+    observation: observation && { source: observation.source, merged: observation.merged, mergedAt: observation.mergedAt, mergeSha: observation.mergeSha, at: observation.at },
+    mergeLedger: mergeLedger && { key: mergeLedger.key, state: mergeLedger.state, head: mergeLedger.head, refusal: mergeLedger.refusal, intentAt: mergeLedger.intentAt, pushedAt: mergeLedger.pushedAt, trialStep: mergeLedger.trialStep, trial: mergeLedger.trial && { head: mergeLedger.trial.head } },
     evidence: (evidence ?? []).map(({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped }) => ({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped })),
     gates: (gates ?? []).map(({ name, passed, reasons }) => ({ name, passed, reasons })),
     pipeline: pipeline && { submittedAt: pipeline.submittedAt, resubmittedAt: pipeline.resubmittedAt, reworkRounds: pipeline.reworkRounds, attempts: pipeline.attempts.slice(-1).map(({ epoch, owner, claimedAt, endedAt, end }) => ({ epoch, owner, claimedAt, endedAt, end })) },
@@ -31,7 +32,7 @@ export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boole
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const visible = options.visible ?? null;
     const closed = (await client.query(`SELECT ${compactClosed} || ${options.sessions ? `jsonb_build_object('sessions', (SELECT COALESCE(jsonb_agg(s), '[]'::jsonb) FROM jsonb_array_elements(COALESCE(w.document->'sessions', '[]'::jsonb)) s WHERE graphyard_timestamptz(COALESCE(s->>'endedAt', s->>'updatedAt', s->>'startedAt')) >= statement_timestamp() - interval '24 hours'))` : "'{}'::jsonb"} AS document FROM work_index i JOIN work_items w ON w.id = i.id
-      CROSS JOIN LATERAL (SELECT COALESCE(i.summary, w.document) AS d) s
+      CROSS JOIN LATERAL (SELECT ${detoasted('COALESCE(i.summary, w.document)')} AS d OFFSET 0) s
       WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`, [visible])).rows.map(r => r.document as Work);
     const open = options.closed ? [] : (await client.query(`SELECT w.document FROM work_index i JOIN work_items w ON w.id = i.id
       WHERE i.stage <> 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`, [visible])).rows.map(r => r.document as Work);

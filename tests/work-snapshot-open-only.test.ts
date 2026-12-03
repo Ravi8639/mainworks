@@ -94,7 +94,11 @@ test('integration:work-snapshot-open-only — first load stays below 2 MB with 4
   assert.equal(detail.mergeLedger.state, 'reconciled');
   assert.deepEqual(detail.mergeLedger.trial.files, trialFiles);
   assert.equal(detail.reviewLaunch.changedAssertions.length, 150);
-  assert.ok(first.body.work.every((w: any) => !w.reviewLaunch && !w.reviewLaunches && !w.mergeLedger?.trial && !w.observation?.reviews));
+  assert.ok(first.body.work.every((w: any) => !w.reviewLaunch && !w.reviewLaunches && !w.mergeLedger?.trial?.files && !w.observation?.reviews));
+  for (const item of first.body.work) {
+    assert.equal(item.mergeLedger.trial.head, head, 'queue rendering retains the trial head without its records');
+    assert.equal(item.observation.merged, false);
+  }
   assert.equal((await api(url, token, 'work/GY-999999')).status, 404);
   const target = open[0]!;
   const priority = (target.priority + 1) % 4;

@@ -66,15 +66,16 @@ if (build) {
   try { execFileSync(build[0], build.slice(1), { stdio: 'pipe', maxBuffer: 64 << 20 }); }
   catch (error) { refuse(`the build step ${build.join(' ')}`, error); }
 }
-mkdirSync(join(scratch, 'h'), { recursive: true });
+const home = join(scratch, 'h');
+mkdirSync(home, { recursive: true });
 mkdirSync(join(scratch, 't'), { recursive: true });
 // GY-4685: when an older host shim has not set MAINWORKS_E2E_ROOT and scratch sits under a long run directory,
-// symlink a short /tmp alias to scratch so TMPDIR/HOME stay short while resolving to durable disk.
+// symlink a short /tmp alias to the durable tmp directory so TMPDIR stays short while HOME stays untouched.
 if (!process.env.MAINWORKS_E2E_ROOT && scratch.length > 36) {
   const link = join('/tmp', `g-${basename(scratch).slice(2)}`);
-  try { symlinkSync(scratch, link); tmpAlias = link; } catch { /* direct durable path */ }
+  try { symlinkSync(join(scratch, 't'), link); tmpAlias = link; } catch { /* direct durable path */ }
 }
-const home = join(tmpAlias ?? scratch, 'h'), tmp = join(tmpAlias ?? scratch, 't');
+const tmp = tmpAlias ?? join(scratch, 't');
 const env = {
   ...process.env,
   HOME: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, TURBO_CACHE_DIR: join(tmp, 'turbo'), npm_config_cache: join(home, '.npm'),

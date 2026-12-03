@@ -231,6 +231,7 @@ test(`${proof} — a detached trial flagged stalled on a build machine is cancel
     let expire: ((error: Error) => void) | undefined;
     const world = new CycleWorld(1, start), launched: { spec: TrialRunRequest; cancelled?: string }[] = [];
     const reads = mergeWriterReadsFixture({ ...world.ports(), parallel: 1, cores: 8, memory: async () => null,
+      withTrialSlot: (key, job, onStep, _heads, signal) => heavyTrial(key, onStep, signal, job),
       launchTrialRun: spec => {
         const record = { spec, cancelled: undefined as string | undefined };
         launched.push(record);

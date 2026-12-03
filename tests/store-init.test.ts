@@ -1,8 +1,9 @@
-import { before, describe, test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { databaseUrl } from './helpers/postgres.js';
+import { databaseUrl, startPostgres } from './helpers/postgres.js';
+import { templateDatabase } from '../src/e2e/warm-postgres.js';
 import { advisoryLocks, Store } from '../src/store.js';
 import { schemaVersion } from '../src/release.js';
 
@@ -11,27 +12,52 @@ import { schemaVersion } from '../src/release.js';
 
 const urls = new Map<string, string>();
 const url = (database: string) => urls.get(database)!;
+let deadlineCluster: Awaited<ReturnType<typeof startPostgres>> | undefined;
 
 before(async () => {
-  // Migrate one template database once, then clone it for the 9 pre-migrated cases over one admin
-  // connection instead of running 10 redundant full schema migrations and 11 separate connections.
-  const templateUrl = await databaseUrl('store-init-template');
-  const template = new Store(templateUrl);
-  try { await template.init(); } finally { await template.close(); }
-  const templateName = new URL(templateUrl).pathname.slice(1);
-  const adminUrl = new URL(templateUrl); adminUrl.pathname = '/postgres';
-  const admin = new pg.Client({ connectionString: adminUrl.href });
-  await admin.connect();
-  try {
-    const create = async (label: string, from?: string) => {
-      const name = `store_init_${label}_${randomUUID().replaceAll('-', '')}`;
-      await admin.query(`CREATE DATABASE "${name}"${from ? ` TEMPLATE "${from}"` : ''}`);
-      const next = new URL(templateUrl); next.pathname = `/${name}`;
-      urls.set(label, next.href);
-    };
-    for (const name of ['fresh', 'work']) await create(name);
-    for (const name of ['migrated', 'changed', 'pending', 'tables', 'deadline', 'statements', 'watchdog', 'deadlock', 'retired']) await create(name, templateName);
-  } finally { await admin.end(); }
+  // Migrate one template database once, then clone it for the pre-migrated cases over one admin
+  // connection instead of running redundant full schema migrations.
+  const prepareShared = async () => {
+    const templateUrl = await databaseUrl('store-init-template');
+    const template = new Store(templateUrl);
+    try { await template.init(); } finally { await template.close(); }
+    const templateName = new URL(templateUrl).pathname.slice(1);
+    const adminUrl = new URL(templateUrl); adminUrl.pathname = '/postgres';
+    const admin = new pg.Client({ connectionString: adminUrl.href });
+    await admin.connect();
+    try {
+      const create = async (label: string, from?: string) => {
+        const name = `store_init_${label}_${randomUUID().replaceAll('-', '')}`;
+        await admin.query(`CREATE DATABASE "${name}"${from ? ` TEMPLATE "${from}"` : ''}`);
+        const next = new URL(templateUrl); next.pathname = `/${name}`;
+        urls.set(label, next.href);
+      };
+      for (const name of ['fresh', 'work']) await create(name);
+      for (const name of ['migrated', 'changed', 'pending', 'tables', 'deadlock', 'retired']) await create(name, templateName);
+    } finally { await admin.end(); }
+  };
+  // GY-4769: the three shared-deadline subtests assert a tight 2,300 ms bound around a 1,500 ms
+  // lock-wait deadline, so they run sequentially on their own dedicated warm Postgres cluster
+  // rather than sharing GRAPHYARD_TEST_DATABASE_URL with concurrent DDL from sibling tests or
+  // other files in the shard.
+  const prepareDeadline = async () => {
+    deadlineCluster = await startPostgres();
+    const admin = new pg.Client({ connectionString: deadlineCluster.url });
+    await admin.connect();
+    try {
+      for (const label of ['deadline', 'statements', 'watchdog']) {
+        const name = `store_init_${label}_${randomUUID().replaceAll('-', '')}`;
+        await admin.query(`CREATE DATABASE "${name}" TEMPLATE "${templateDatabase}"`);
+        const next = new URL(deadlineCluster.url); next.pathname = `/${name}`;
+        urls.set(label, next.href);
+      }
+    } finally { await admin.end(); }
+  };
+  await Promise.all([prepareShared(), prepareDeadline()]);
+});
+
+after(async () => {
+  await deadlineCluster?.stop();
 });
 
 /** A second connection standing in for the live replica, holding its locks until released. */
@@ -126,7 +152,9 @@ test('integration:migration-lock-bounded a migration blocked on a table lock nam
     assert.match(boot.error.message, new RegExp(`Schema migration to generation ${schemaVersion} gave up after 500 ms waiting for a lock on table jobs`));
   } finally { await release(); await next.close(); await deployed.close(); }
 });
+});
 
+describe('store-init deadline', { concurrency: false }, () => {
 test('integration:migration-lock-bounded lock waits share one deadline: a lock released just before its timeout does not restart the budget for the next', async () => {
   const deployed = new Store(url('deadline'));
   await deployed.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
@@ -189,7 +217,9 @@ test('integration:migration-lock-bounded a migration whose watchdog loses its co
     assert.equal(await retry.schema(), schemaVersion);
   } finally { await retry.close(); await deployed.close(); }
 });
+});
 
+describe('store-init rest', { concurrency: true }, () => {
 test('integration:migration-lock-bounded a migration that cannot reserve its watchdog connection fails by its deadline without taking a lock', async () => {
   // The release's role is at its connection limit once the migration holds its own connection.
   const connection = new URL(await databaseUrl('reserve'));

@@ -18,7 +18,7 @@ import { until } from './helpers/until.js';
 // address graphyard.json declares, so a product review serving another item there failed with
 // "already answers before the serve command starts". A worker session now carries
 // GRAPHYARD_E2E_SERVE_PORT, a free port of its own, which scripts/e2e-serve.mjs serves on; reviews
-// and trials keep the declared address.
+// and trials allocate their own port per serve.
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 after(() => clearRuns());
@@ -28,7 +28,7 @@ const answers = (url: string) => fetch(url, { signal: AbortSignal.timeout(2_000)
 test('integration:worker-serve-own-port — a worker session\'s e2e serve binds its own free port, never 4391, and a review serves the declared address beside it', { timeout: 300_000 }, async () => {
   const serve = checkoutRepositoryPolicy(repo).e2e.serve;
   assert.ok(serve, 'graphyard.json declares e2e.serve');
-  assert.equal(new URL(serve.url).port, '4391', 'the declared address reviews and trials serve on');
+  assert.ok(serve.url.includes('{port}'), 'reviews and trials allocate their own port');
   const base = await temporaryDirectory('worker-serve-own-port');
   await mkdir(join(base, 'bin'));
   await writeFile(join(base, 'bin', 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
@@ -58,7 +58,7 @@ test('integration:worker-serve-own-port — a worker session\'s e2e serve binds 
 
     // A product review of another item serves its head on the declared address while the worker's serve runs.
     // A merge trial running this case holds 4391 itself, so the review's declared address here is a free port of the fixture's.
-    const declared = new URL(serve.url); declared.port = String(await freePort());
+    const declared = new URL(serve.url.replace('{port}', '1')); declared.port = String(await freePort());
     assert.notEqual(declared.port, port);
     const review = serveHead(base, commandApplication({ command: `node -e "require('http').createServer((q,r)=>r.end('ok')).listen(${declared.port},'127.0.0.1')"`, url: declared.href, readySeconds: 30 }),
       { sha: 'a'.repeat(40), env: trialEnvironment(process.env), budgetMs: 60_000, scratch: base });

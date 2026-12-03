@@ -51,7 +51,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
     || (hasWarmTemplate(tmpdir()) ? tmpdir() : hasWarmTemplate(dirname(tmpdir())) ? dirname(tmpdir()) : tmpdir());
   const startServe = async (label: string, token: string, port: number) => {
     const scratch = await temporaryDirectory(label);
-    const url = new URL(serve.url); url.port = String(port);
+    const url = new URL(serve.url.replace('{port}', String(port))); url.port = String(port);
     const child = spawn('sh', ['-c', serve.command], { cwd: checkout, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...trialEnvironment(process.env), TMPDIR: scratch, MAINWORKS_POSTGRES_TEMPLATE_ROOT: templateRoot, GRAPHYARD_E2E_TOKEN: token, GRAPHYARD_E2E_SERVE_PORT: String(port) } });
     let output = '';
@@ -115,7 +115,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
     // shard's missing nested confinement fails, so the shard split must keep this file local.
     const pinned = t.test('unit:graphyard-e2e-serve-pinned — the serve command answers on the port the run gives it, with the run\'s token, whatever holds the declared port, and this file never goes to a remote shard', async () => {
       assert.equal(remoteableTestFile(readFileSync(new URL(import.meta.url), 'utf8')), false, 'the delivery-pipeline case keeps this file on a local shard');
-      assert.notEqual(url.port, new URL(serve.url).port);
+      assert.equal(url.port, String(port), 'readiness uses the assigned port');
       const listed = await api(url.origin, token, 'scenarios');
       assert.equal(listed.status, 200, 'the server on the given port is this run\'s: it accepts the run\'s token');
       // The seed this run's cases read stays this serve's own after the other serve stops.

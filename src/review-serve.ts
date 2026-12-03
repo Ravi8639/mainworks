@@ -12,6 +12,7 @@ import type { E2eServe } from './model/repository-policy.js';
 import { ServeCommandError, serveTailLines } from './merge-writer/serve-head.js';
 import { attachContainedStep, unwrappedLaunchArgv } from './model/contained-step.js';
 import { stateDirectory } from './install/layout.js';
+import { resolveServePort } from './e2e/serve-port.js';
 import { freePort } from './serve-app.js';
 
 /** Where detached product-review serves keep their process meta and logs, beside headless-runs and trial-runs. */
@@ -40,6 +41,7 @@ export async function startReviewServe(input: {
   /** GY-3751: the declared address, also probed: a command that binds it instead of `serve.url` is served there. */
   declared?: string;
 }): Promise<{ url: string; directory: string }> {
+  input = { ...input, ...await resolveServePort(input.serve, input.env) };
   const { serve } = input;
   const urls = [serve.url, ...(input.declared ? [input.declared] : [])];
   const startedAt = Date.now(), deadline = startedAt + serve.readySeconds * 1000;
@@ -128,6 +130,10 @@ const discovering = new Map<string, Promise<unknown>>();
  * refused with ServeTurnTakenError — only when that head cannot serve on its own port.
  */
 export async function serveReviewHead(input: Parameters<typeof startReviewServe>[0] & { refuseTurn?: boolean }): Promise<{ url: string; directory: string; close(): Promise<void> }> {
+  if (input.serve.url.includes('{port}')) {
+    const served = await startReviewServe(input);
+    return { ...served, close: () => stopReviewServe(served.directory) };
+  }
   const declared = input.serve.url;
   const onOwnPort = async (probeDeclared: boolean) => {
     const port = String(await freePort()), target = new URL(declared);

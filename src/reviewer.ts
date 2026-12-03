@@ -745,7 +745,7 @@ export async function launchReview(root: string, work: Work, profileName: string
                 return serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, env: buildEnv, refuseTurn: dependencies.refuseServeTurn });
               };
               if (host) {
-                const port = String(await freePort()), target = new URL(declared.url);
+                const port = String(await freePort()), target = new URL(declared.url.replace('{port}', port));
                 target.port = port;
                 remoteServe = { url: target.origin, prefix: serveStarter(declared, target.href, port, await reviewBuildArgv(checkout.worktree)), prepareLocal: prepareLocalServe };
               } else serving = await prepareLocalServe();

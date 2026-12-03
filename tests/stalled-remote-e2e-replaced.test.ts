@@ -25,9 +25,9 @@ import { until } from './helpers/until.js';
 
 // GY-4709: a merge trial whose step on a build machine goes `mergeStallMs` without advancing reads
 // as stalled, and that flag now acts. The same cycle that flags it cancels the trial, benches the
-// host and marks it away, and the head is trialled again on another build machine at once, never
-// refused. Before, the trial ran on to its whole deadline and the head was placed on the same host
-// again: three trials on 12-02/03 spent 32-40 minutes each in `tests: e2e on vish-msi-compute`.
+// host and marks it away, and the head is trialled again on another build machine at once, with
+// no refusal for that first stall. A replacement that also hangs keeps the normal timeout bound.
+// Before, the trial ran on to its whole deadline and the head was placed on the same host again: three trials on 12-02/03 spent 32-40 minutes each in `tests: e2e on vish-msi-compute`.
 
 const proof = 'integration:stalled-remote-e2e-replaced';
 const start = Date.parse('2030-07-01T00:00:00Z');

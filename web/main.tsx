@@ -208,7 +208,7 @@ function App() {
   useEffect(() => {
     if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead'].includes(view))) { setHistorical([]); return; }
     let active = true; const epoch = sessionEpoch.current;
-    void api(selected ? 'work-snapshot?view=coordination' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
+    void api(selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
     return () => { active = false; };
   }, [view, !!status, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
   const pageWork = selected && historical.length ? historical : [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];

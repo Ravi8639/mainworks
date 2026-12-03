@@ -1,6 +1,6 @@
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
-import { dashboardSnapshot } from '../../store/dashboard-snapshot.js';
+import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
 import { newestCaretakerReport } from './caretaker.js';
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
@@ -212,7 +212,7 @@ export const statusRoutes = defineRoutes('status', [
       // loop and dispatcher poll (work-view.ts). `view=full` carries every document whole, for an
       // export. The dashboard opts into open board fields and counts; closed lists load separately.
       const requested = url.searchParams.get('view') ?? req.headers[coordinationViewHeader.toLowerCase()];
-      const view = z.enum(['bounded', 'full', 'coordination', 'dashboard', 'closed']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
+      const view = z.enum(['bounded', 'full', 'coordination', 'dashboard', 'closed', 'details']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
       // The loop's own read is its presence (GY-916): it merges while it lives, however long nothing is mergeable.
       const loopInterval = actor.role === 'coordinator' ? loopPresenceInterval(req.headers[loopPresenceHeader.toLowerCase()]) : null;
       if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]) }, new Date());
@@ -244,7 +244,7 @@ export const statusRoutes = defineRoutes('status', [
         const pageSize = pageSizeParam === null ? defaultPageSize : Number(pageSizeParam);
         demand(cursor === undefined || Number.isSafeInteger(cursor) && cursor >= 0, 'cursor must be a work item number', 400);
         demand(Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= maxPageSize, `pageSize must be an integer from 1 to ${maxPageSize}`, 400);
-        demand(view !== 'coordination', 'the coordination view is not paged; it is the bounded read the loop polls', 400);
+        demand(view !== 'coordination' && view !== 'details', 'the coordination view is not paged; it is the bounded read the loop polls', 400);
         // A scoped operator agent's page is chosen from its own work, so the cursor and `hasMore`
         // disclose nothing of the items outside its scope.
         const visible = actor.role === 'operator-agent' && !actor.scope?.workItems.includes('*') ? actor.scope?.workItems ?? [] : undefined;
@@ -262,6 +262,10 @@ export const statusRoutes = defineRoutes('status', [
         const cut = trimmed.get(work.id);
         if (cut) { trimmedView.omitted.evidence += cut.evidence; trimmedView.omitted.dispatchHistory += cut.dispatchHistory; trimmedView.omitted.queueHistory += cut.queueHistory; trimmedView.omitted.actionHistory += cut.actionHistory; trimmedView.omitted.sessions += cut.sessions; }
       }
+      if (view === 'details') return { ...trimmedView, work: trimmedView.work.map(work => {
+        const compact = dashboardWork(work);
+        return { ...compact, evidence: work.evidence, observation: { ...compact.observation, files: work.observation?.files } };
+      }), view };
       return trimmedView;
     },
   },

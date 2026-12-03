@@ -356,7 +356,7 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
     await Promise.all(readings.filter(reading => !reading.away).map(async ({ name, verbs }) => {
       try {
         const tag = supportsWarmImageV2(verbs) ? built.tag : await (v1Tag ??= warmBase({ root: input.root, sha: input.commit, image, run: input.run, deadline }, 'v1'));
-        await transport.session(name, words => sendInTurn(name, () => input.run('sh', ['-c', sshPipe(`docker save ${shellQuote(tag)}`, words, `receive-image ${tag}`)], { timeoutMs: remainingMs(deadline) }))); pushed.push(name);
+        await transport.session(name, words => sendInTurn(name, () => sendImagePipe(input.run, `docker save ${shellQuote(tag)}`, words, `receive-image ${tag}`, deadline))); pushed.push(name);
       } catch (error) { failed.push({ host: name, reason: (error instanceof Error ? error.message : String(error)).slice(-300) }); }
     }));
   } finally { await transport.close(); }
@@ -365,9 +365,39 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
 
 const sendInTurn = <T>(target: string, work: () => T | Promise<T>, onWait?: (reason: string | null) => unknown) => {
   let waited = false;
-  return withHostLock(imageLock, async () => { if (waited) await onWait?.(null); return work(); },
+  return withHostLock(`graphyard-image-send-${createHash('sha256').update(target).digest('hex')}`, async () => { if (waited) await onWait?.(null); return work(); },
     { holder: `a warm image send to ${target}`, onWait: holder => { waited = true; return onWait?.(`Sending the warm image to ${target} waits for ${holder} to finish`); } });
 };
+
+// Count bytes only after stdout accepted them; backpressure must stop the progress clock too.
+const imageProgress = 'mainworks-image-bytes';
+const imageMeter = `let last = 0;
+(async () => {
+  for await (const chunk of process.stdin) {
+    await new Promise((resolve, reject) => process.stdout.write(chunk, error => error ? reject(error) : resolve()));
+    if (Date.now() - last >= 1000) { process.stderr.write('${imageProgress}\\n'); last = Date.now(); }
+  }
+})().catch(error => { console.error(error.message); process.exitCode = 1; });`;
+
+async function sendImagePipe(run: ChildRun, source: string, words: readonly string[], verb: string, deadline: number, signal?: AbortSignal) {
+  const abort = new AbortController();
+  let stalled = false, pending = '';
+  const expire = () => { stalled = true; abort.abort(); };
+  let timer = setTimeout(expire, 5 * 60_000);
+  try {
+    return await run('sh', ['-c', sshPipe(`${source} | ${shellQuote(process.execPath)} -e ${shellQuote(imageMeter)}`, words, verb)], {
+      timeoutMs: remainingMs(deadline), group: true, signal: signal ? AbortSignal.any([signal, abort.signal]) : abort.signal,
+      onStderr: chunk => {
+        pending += chunk;
+        const lines = pending.split('\n'); pending = lines.pop()!;
+        if (lines.includes(imageProgress)) { clearTimeout(timer); timer = setTimeout(expire, 5 * 60_000); }
+      },
+    });
+  } catch (error) {
+    if (stalled) throw new Error('image send made no byte progress for 5 min');
+    throw error;
+  } finally { clearTimeout(timer); }
+}
 
 export const warmInUseDirectory = (home = homedir()) => join(home, '.graphyard', 'warm-in-use');
 
@@ -411,7 +441,7 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
       return await transport.session(target, async words => {
         const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline) });
         return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: remainingMs(input.deadline) })
-          : source.startsWith('docker save ') ? await sendInTurn(target, piped, input.onWait) : await piped());
+          : source.startsWith('docker save ') ? await sendInTurn(target, () => sendImagePipe(input.run, source, words, verb, input.deadline, input.signal), input.onWait) : await piped());
       });
     } catch (error) {
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;

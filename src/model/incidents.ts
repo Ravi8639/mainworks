@@ -9,6 +9,9 @@ import { isBaseMovedRework } from './rework-ground.js';
  */
 interface StatusAccount {
   name: string;
+  host?: string;
+  runtime?: string;
+  liveSessions?: { role: string }[];
   enabled?: boolean;
   eligible?: boolean;
   quota?: 'available' | 'exhausted' | 'broken' | 'unknown';
@@ -37,7 +40,7 @@ export interface StatusSnapshot {
   setup?: { cycleFailure?: string | null } | null;
 }
 
-type IncidentKind = 'release-check' | 'not-pushed' | 'accounts' | 'machine-away' | 'no-merge' | 'repeated-failure' | 'loop-failing';
+type IncidentKind = 'release-check' | 'not-pushed' | 'accounts' | 'machine-away' | 'no-merge' | 'repeated-failure' | 'loop-failing' | 'login';
 /** One card: what broke, the impact, what the team is doing, and the one action — none when it heals itself. */
 export interface Incident {
   kind: IncidentKind;
@@ -190,9 +193,20 @@ export function releaseCheckSince(gate: { verifiedAt: string | null; inFlight: {
 }
 
 
+/** One recovery line shared by Status and Home, removed by a fresh successful login. */
+export function signedOutLines(fleet: StatusSnapshot['fleet']) {
+  const accounts = fleet?.accounts ?? [];
+  return accounts.filter(account => account.enabled !== false && account.roles.length && account.loggedIn === false).map(account => {
+    const runtime = account.runtime === 'claude' ? 'Claude' : account.runtime === 'codex' ? 'Codex' : account.runtime ?? 'Agent';
+    const login = account.runtime === 'claude' ? '/login' : account.runtime === 'codex' ? 'codex login' : account.runtime === 'cursor' ? 'agent login' : account.runtime === 'opencode' ? 'opencode auth login' : `${account.runtime ?? 'agent'} login`;
+    const noLead = account.roles.some(role => role.role === 'master') && !accounts.some(other => other.name !== account.name && other.loggedIn !== false && (other.eligible || other.liveSessions?.some(session => session.role === 'master')));
+    return { account: account.name, text: `${runtime} sign-in expired on ${account.host ?? 'its machine'} (${account.name}): run ${login} there${noLead ? '; Lead has no eligible account' : ''}` };
+  });
+}
+
 /** Every open incident, by the six timers and the public link. */
 export function incidentsFromStatus(status: StatusSnapshot, work: Work[], now: number): Incident[] {
-  const incidents: Incident[] = [];
+  const incidents: Incident[] = signedOutLines(status.fleet).map(({ text }) => ({ kind: 'login', broke: text, impact: '', doing: '', action: null }));
   const waiting = Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0;
 
   // 1. The release check has not passed in 30 minutes of trying.

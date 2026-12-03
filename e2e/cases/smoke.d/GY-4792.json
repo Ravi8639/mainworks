@@ -1,0 +1,1 @@
+{ "kind": "command", "name": "expired Lead login fails over and its Home notice clears after fresh login (GY-4792)", "run": "node --import tsx tests/helpers/run-tests.ts tests/expired-login-fails-over.test.ts", "timeoutSeconds": 120 }

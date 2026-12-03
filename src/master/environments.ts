@@ -1,3 +1,4 @@
+import { detectLoggedOut, recordLoggedOut } from './logged-out.js';
 import { PRODUCT_NAME } from '../model/product.js';
 import { registryToolsArgs } from '../registry-tools.js';
 // Concern: agent environments and accounts — discovery, health, quota, selection and the launch plan.
@@ -225,6 +226,10 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   report?: { registry?: Pick<FleetClient, 'observe'> & Partial<Pick<FleetClient, 'document'>>; fetch?: typeof fetch; smoke?: FleetProbe['smoke'] }) {
   const registry = report?.registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }, report?.fetch ?? fetch) : null);
   if (!registry?.observe || !config.hostId) throw new Error('Reporting account exhaustion requires the control-plane registry');
+  if (detectLoggedOut(observed.reason)) {
+    await recordLoggedOut(config, environment, observed.reason, registry, now);
+    return { ...observed, available: false, until: new Date(now + accountCheckIntervalMs).toISOString() };
+  }
   const document = registry.document ? await registry.document() : null;
   const account = document?.accounts.find(account => account.name === environment && account.credential.host === config.hostId);
   const runtime = document?.runtimes.find(runtime => runtime.name === account?.runtime);

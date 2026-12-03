@@ -25,8 +25,8 @@ export function HomeStatus({ work, status, now, setView, setSelected }: HomeStat
     {incidents.length > 0 && <section className="incidents" aria-label="Incidents">
       {incidents.map((incident, n) => <article key={`${incident.kind}-${n}`} className="panel incident" data-incident={incident.kind}>
         <p className="incident-broke">{incident.broke}</p>
-        <p><span className="muted">Impact</span> {incident.impact}</p>
-        <p><span className="muted">Team</span> {incident.doing}</p>
+        {incident.impact && <p><span className="muted">Impact</span> {incident.impact}</p>}
+        {incident.doing && <p><span className="muted">Team</span> {incident.doing}</p>}
         {incident.action && <button type="button" onClick={() => open(incident.action!)}>{incident.action.label}</button>}
       </article>)}
     </section>}

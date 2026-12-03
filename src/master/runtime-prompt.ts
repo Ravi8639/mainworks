@@ -242,7 +242,7 @@ export function detectHeadlessExhaustion(output: string, runtime: string | null 
  * file it reads and found missing (`~/.config/muse/auth.json`, GY-3414) or says "missing meta
  * credentials: run `muse login`" (GY-3441).
  */
-const loggedOutMessage = /authentication required|not logged in|not authenticated|please run .{0,20}login|(codex|agent|auth|muse) login|missing \w+ credentials|no api key found|\bauth\.json\b.{0,60}\b(?:does not exist|not found|is missing)\b|\b(?:no such file or directory|does not exist|not found)\b.{0,80}\bauth\.json\b/i;
+const loggedOutMessage = /login expired|authentication required|not logged in|not authenticated|please run .{0,20}login|(codex|agent|auth|muse) login|missing \w+ credentials|no api key found|\bauth\.json\b.{0,60}\b(?:does not exist|not found|is missing)\b|\b(?:no such file or directory|does not exist|not found)\b.{0,80}\bauth\.json\b/i;
 /** The line of a failed run's output that says its account is not logged in, or null. Only short output is read: a login refusal is the whole of what the agent printed, never a line inside its work. */
 export function detectLoggedOut(output: string): string | null {
   if (output.length > 4000) return null;
@@ -253,3 +253,10 @@ export function detectLoggedOut(output: string): string | null {
 
 /** Parse only a reset stated by this provider; a missing reset remains unknown. */
 export const runtimeResetTime = (text: string, runtime: string, now: number) => parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(text) ? text.replace(zonelessWallClock, '$1+08:00') : text, now);
+
+/** A pane's current login refusal, without its scrollback or terminal colour codes. */
+export function detectPaneLoggedOut(output: string): ExhaustionSignal | null {
+  const tail = output.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').slice(-12).join('\n');
+  const reason = detectLoggedOut(tail);
+  return reason ? { reason, resetsAt: null } : null;
+}

@@ -1,3 +1,4 @@
+import { signedOutLines } from '../model/incidents.js';
 // Concern: `mainworks master status` — one page: the managed repository's served commit against its base tip (only what a deployment provider records; unconfigured when none does), each open item, the merge writer, live sessions and free worker profiles.
 import type { pendingWorkerVerifications } from '../server/worker-verification-queue.js';
 import { latestReleaseNote, releaseNotesPath } from '../release-notes.js';
@@ -552,8 +553,8 @@ const workerFleet = (fleet: FleetView | null) => fleet?.roles ? { runtimes: flee
 /** GY-3730: one attention line naming the worker accounts no worker launch can start; they are not counted as workers. */
 const unlaunchableWorkerAttention = (fleet: FleetView | null) => { const fleetView = workerFleet(fleet), line = fleetView && unlaunchableLine(workerAccounts(fleetView).unlaunchable);
   return line ? [{ subject: 'workers', text: line, next: unlaunchableNext }] : []; };
-export const loggedOutAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.roles.length && account.loggedIn === false && account.ineligible).map(account =>
-  ({ subject: `account ${account.name}`, text: `${account.ineligible} — skipped for ${account.roles.map(entry => entry.role).join(', ')}`, next: `Log ${account.name} in again; the hold lifts when its probe reads the new login, or clear it with mainworks master registry account quota ${account.name} available --reason R` }));
+export const loggedOutAttention = (fleet: Pick<FleetView, 'accounts'> | null) => signedOutLines(fleet).map(({ account, text }) =>
+  ({ subject: `account ${account}`, text, next: text.slice(text.indexOf(': ') + 2) }));
 /** GY-3499: `NAME: about 24% of this week left, back Sun 22 Nov 05:00`, one line per account. */
 export const accountAllowances = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).map(account => `${account.name}: ${allowanceSentence(account.usage, now)}`);
 /** GY-3499: each account with live sessions past 80% of a window; the row goes once the window resets or a reading drops under 80%. */

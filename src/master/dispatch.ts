@@ -301,7 +301,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     }
   } finally { await keepAlive?.stop(); }
   async function checkStoppedLimit(output: string, ok: boolean) {
-    const notice = detectHeadlessExhaustion(output, launch.kind!, Date.now(), ok);
+    const login = !ok ? detectLoggedOut(output) : null;
+    const notice = login ? { reason: login, resetsAt: null as string | null } : detectHeadlessExhaustion(output, launch.kind!, Date.now(), ok);
     if (!notice || !launch.account) return null;
     const checkedAt = Date.now();
     const hold = await recordObservedExhaustion(config, launch.account, { at: new Date(checkedAt).toISOString(), reason: notice.reason, resetsAt: notice.resetsAt,

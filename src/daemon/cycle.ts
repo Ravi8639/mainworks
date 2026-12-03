@@ -15,7 +15,7 @@ import { workersAllowed } from '../master/worker-pool.js';
 import { assertDispatchable, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
 import { providerLimit, type ExhaustionSignal } from '../model/capacity.js';
 import { checkoutTrustLine } from '../harness.js';
-import { detectRuntimeExhaustion } from '../master/runtime-prompt.js';
+import { detectPaneLoggedOut, detectRuntimeExhaustion } from '../master/runtime-prompt.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
 import { capacityRefusal } from '../fleet.js';
 import type { CoordinationRounds } from '../server/work-view.js';
@@ -915,7 +915,7 @@ async function masterSession(cycle: Cycle, open: Work[]) {
   if (!recoveryFailed && !cycle.launcher.busy(masterKey(config, masterLaunchKey))) {
     const liveMaster = state.master, exited = endedRuntimeStates.includes(handle.agent_status ?? ''), pane = handle.pane_id ?? liveMaster.pane ?? null;
     const screen = pane ? await Promise.resolve(effects.sessionScreen?.({ pane, agentName: liveMaster.agentName })).catch(() => null) ?? null : null;
-    let notice: ExhaustionSignal | null = screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null;
+    let notice: ExhaustionSignal | null = screen !== null ? (detectPaneLoggedOut(screen) ?? detectRuntimeExhaustion(screen, liveMaster.runtime, clock)) : null;
     const bare = handle.agent === null && !exited;
     liveMaster.misses = bare ? liveMaster.misses + 1 : 0;
     if (notice || exited || (bare && liveMaster.misses >= 2)) {

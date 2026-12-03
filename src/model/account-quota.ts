@@ -163,6 +163,9 @@ export function foldObservation(account: FleetAccount, observed: QuotaObservatio
   if (observed.since ? decided !== null && Date.parse(observed.since) <= decided : held.source === 'operator') return false;
   // A session caught on the wrong model stands until a newer live check (GY-3596).
   if (held.state === 'broken' && held.reason?.startsWith('ran on ') && held.since && (!observed.since || Date.parse(observed.since) < Date.parse(held.since))) return false;
+  // A cached pass from before a session's login refusal is not a fresh login.
+  if (held.session === 'login' && held.loggedIn === false && observed.since
+    && Date.parse(observed.since) <= Date.parse(held.since ?? held.observedAt ?? '')) return false;
   if (!observed.since) {
     const loginHold = held.session === 'login' && held.loggedIn === false && (!observed.identity || observed.identity === held.identity);
     if (loginHold || held.since && held.state !== 'available') return false;

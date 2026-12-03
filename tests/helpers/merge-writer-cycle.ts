@@ -13,7 +13,7 @@ import { mergeRecordKinds, type MergePorts, type MergeRecordEvent, type MergeTri
 import { trialContainerLaunch } from '../../src/merge-writer/trial-container.js';
 import { trialStartOrder, type TrialLoad } from '../../src/merge-writer/trial-load.js';
 import type { TrialRunRequest } from '../../src/merge-writer/trial-run.js';
-import { trialMerge } from '../../src/merge-writer/trial.js';
+import { trialMerge, type RunTrialInput } from '../../src/merge-writer/trial.js';
 import { foldMergeLedger } from '../../src/model-boundary/merge-ledger.js';
 import type { GateCheck } from '../../src/model/delivery-policy.js';
 import type { Observation, Work } from '../../src/model/work.js';
@@ -32,6 +32,11 @@ export const base = sha('base');
 
 /** A passing trial result; overrides replace top-level fields. */
 export const mergeTrialRunFixture = (overrides: Partial<MergeTrialRun> = {}): MergeTrialRun => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {}, ...overrides });
+
+/** Default RunTrialInput for tests: 240s timeout, 0 retries and `['src/index.ts']` changed files; required repo fields and any overrides replace defaults. */
+export const trialOptionsFixture = (
+  overrides: Pick<RunTrialInput, 'root' | 'base' | 'mergeSha'> & Partial<RunTrialInput>,
+): RunTrialInput => ({ changedFiles: ['src/index.ts'], timeoutMs: 240_000, retries: 0, ...overrides });
 
 /** The loop config of the fixture install (tests/helpers/loop-fixture.ts) with the CLI at /bin/graphyard; `overrides` replace its top-level fields. */
 export const cycleConfig = (overrides: LoopConfigOverrides = {}) => loopConfig({ cliPath: '/bin/graphyard', ...overrides });

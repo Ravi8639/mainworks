@@ -17,6 +17,7 @@ import { hostableTrialCase, readShardHosts } from '../src/merge-writer/remote-sh
 import { runTrial, type TrialRun } from '../src/merge-writer/trial.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { trialE2eHosts } from './helpers/trial-e2e-hosts.js';
 
 // GY-4658: e2e cases without a host-bound reason (secrets, non-local environment, Compose stack,
@@ -37,8 +38,8 @@ before(async () => {
   ranLog = join(scratch, 'ran.jsonl');
   const recordStep = (id: string, ref: string) =>
     `node -e "const fs=require('fs'),cp=require('child_process'),path=require('path');`
-    + `const gitDir=path.resolve(String(cp.execFileSync('git',['rev-parse','--git-common-dir'])).trim());`
-    + `fs.appendFileSync(process.argv[1],JSON.stringify({id:'${id}',gitDir,home:process.env.HOME||null,tmpdir:process.env.TMPDIR||null})+'\\n')" ${JSON.stringify(ranLog)} # ${ref}`;
+    + `const gitDir=path.resolve(String(cp.execFileSync('git',['rev-parse','--git-common-dir'])).trim()),alt=path.join(gitDir,'objects','info','alternates');`
+    + `fs.appendFileSync(process.argv[1],JSON.stringify({id:'${id}',gitDir:fs.existsSync(alt)?fs.readFileSync(alt,'utf8').trim():gitDir,home:process.env.HOME||null,tmpdir:process.env.TMPDIR||null})+'\\n')" ${JSON.stringify(ranLog)} # ${ref}`;
 
   fixture = await trialE2eHosts('gy-4658-host-bound', { 'host-a': null }, () => ({
     'tests/setup-master-like.test.ts': '// setupMaster worktreeRoot docker\nexport const ok = true;\n',
@@ -88,28 +89,17 @@ test('integration:local-only-e2e-only-when-host-bound — non-host-bound e2e cas
           if (command === 'node' && args[0] === 'scripts/select.mjs') return 'tests/unit.test.ts';
           return defaultChildRun(command, args, { ...options, env });
         };
-        return runTrial({
-          root: fixture.root,
-          base,
-          mergeSha: execFileSync('git', ['-C', fixture.root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-          changedFiles: ['tests/unit.test.ts'],
-          timeoutMs: 45_000,
-          signal,
-          key: 'GY-4658',
-          run,
-          cores: 6,
-          retries: 0,
-          secretScan: false,
-          trialHost,
-          slotsDirectory: slots,
-          e2eProofs: ['e2e:needs-durable', 'e2e:smoke-like'],
+        return runTrial(trialOptionsFixture({
+          root: fixture.root, base, mergeSha: execFileSync('git', ['-C', fixture.root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+          changedFiles: ['tests/unit.test.ts'], timeoutMs: 45_000, signal, key: 'GY-4658', run, cores: 6, secretScan: false,
+          trialHost, slotsDirectory: slots, e2eProofs: ['e2e:needs-durable', 'e2e:smoke-like'],
           remote: {
             hosts: ['gy-compute@host-a'],
             read: async (named, transport) => (await readShardHosts(named, run, 6, transport)).map((reading, index) => index === 0
               ? { ...reading, cores: 6, busy: 6, steal: 0, celsius: null }
               : { ...reading, cores: 8, busy: 0, steal: 0, celsius: null, away: false }),
           },
-        });
+        }));
       });
 
       assert.equal(verdict.build, 'pass', verdict.logTail);

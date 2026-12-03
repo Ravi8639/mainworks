@@ -1,13 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { cpuCelsius, trialHalfCelsius } from '../src/daemon/cpu-pressure.js';
 import type { HerdrAgent } from '../src/master/herdr.js';
 import { cpuDispatchHarness, pressureText, statText } from './helpers/dispatch-fixture.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 
 // GY-3501: a hot CPU sensor never holds a launch. GY-3373's episode — on core (24 cores, 18
 // workers) a sensor read 98C with CPU pressure near 20 percent — once made the loop hold every
@@ -28,19 +26,10 @@ const harness = cpuDispatchHarness({
 });
 
 /** A /sys/class/hwmon tree: a CPU sensor at `celsius` and a hotter non-CPU one the reading ignores. */
-async function hwmon(celsius: number | null) {
-  const root = await temporaryDirectory('cpu-temperature-hwmon');
-  if (celsius !== null) {
-    await mkdir(join(root, 'hwmon0'));
-    await writeFile(join(root, 'hwmon0', 'name'), 'k10temp\n');
-    await writeFile(join(root, 'hwmon0', 'temp1_input'), `${celsius * 1000}\n`);
-    await writeFile(join(root, 'hwmon0', 'temp2_input'), `${(celsius - 10) * 1000}\n`);
-  }
-  await mkdir(join(root, 'hwmon1'));
-  await writeFile(join(root, 'hwmon1', 'name'), 'nvme\n');
-  await writeFile(join(root, 'hwmon1', 'temp1_input'), '110000\n');
-  return root;
-}
+const hwmon = (celsius: number | null) => hwmonFixture('cpu-temperature-hwmon', [
+  ...(celsius === null ? [] : [{ name: 'k10temp', temps: [celsius, celsius - 10] }]),
+  { name: 'nvme', temps: [110] },
+]);
 const calm = (stat: number) => ({ pressure: pressureText(20), stat: statText(stat, 0) });
 
 test(`${proof} — at 99C a ready item launches and its head is trialled with the cap halved, no waiting line stands and a running session is untouched; below the halving limit the full cap returns`, async () => {

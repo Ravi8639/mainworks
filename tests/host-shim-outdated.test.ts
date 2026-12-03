@@ -9,6 +9,7 @@ import { readHostReadings } from '../src/hosts.js';
 import { outdatedShimAttention, readRemoteShardRuns, readShardHosts, remoteShardSummary } from '../src/merge-writer/remote-shards.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
 
@@ -51,8 +52,8 @@ const run: ChildRun = async (command, args, options) => {
 
 async function trial(remote: string[]) {
   await rm(answers, { force: true });
-  const result = await runTrial({ root: repository.root, base: await temporaryDirectory('host-shim-outdated-base'), mergeSha: repository.sha, changedFiles: files, timeoutMs: 240_000, cores: 2, run, retries: 0,
-    remote: { hosts: remote, read: async named => (await readShardHosts(named, run, 2)).map(reading => ({ ...reading, cores: reading.away ? 0 : 2, busy: 0, steal: 0, celsius: null })) } });
+  const result = await runTrial(trialOptionsFixture({ root: repository.root, base: await temporaryDirectory('host-shim-outdated-base'), mergeSha: repository.sha, changedFiles: files, cores: 2, run,
+    remote: { hosts: remote, read: async named => (await readShardHosts(named, run, 2)).map(reading => ({ ...reading, cores: reading.away ? 0 : 2, busy: 0, steal: 0, celsius: null })) } }));
   const lines = existsSync(answers) ? (await readFile(answers, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string; remote: boolean }) : [];
   return { result, lines };
 }

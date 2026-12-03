@@ -7,6 +7,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { until } from './helpers/until.js';
@@ -91,19 +92,10 @@ async function status(config: MasterConfig, state: DaemonState) {
 }
 
 /** A /sys/class/hwmon tree: a CPU sensor at `celsius` and a hotter non-CPU one the reading ignores. */
-async function hwmon(celsius: number | null) {
-  const root = await temporaryDirectory('heat-never-holds-hwmon');
-  if (celsius !== null) {
-    await mkdir(join(root, 'hwmon0'));
-    await writeFile(join(root, 'hwmon0', 'name'), 'k10temp\n');
-    await writeFile(join(root, 'hwmon0', 'temp1_input'), `${celsius * 1000}\n`);
-    await writeFile(join(root, 'hwmon0', 'temp2_input'), `${(celsius - 10) * 1000}\n`);
-  }
-  await mkdir(join(root, 'hwmon1'));
-  await writeFile(join(root, 'hwmon1', 'name'), 'nvme\n');
-  await writeFile(join(root, 'hwmon1', 'temp1_input'), '110000\n');
-  return root;
-}
+const hwmon = (celsius: number | null) => hwmonFixture('heat-never-holds-hwmon', [
+  ...(celsius === null ? [] : [{ name: 'k10temp', temps: [celsius, celsius - 10] }]),
+  { name: 'nvme', temps: [110] },
+]);
 
 test(`${proof} — a sensor at 95C with avg60 20 launches the ready item's worker in the first cycle, holds no launch line, and starts the merge trial with its cap halved`, async () => {
   await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
@@ -161,13 +153,11 @@ test(`${proof} — avg60 above the ceiling still holds every launch: at 90 perce
 test(`${proof} — the trial container guard still waits on its own heat limit until the reading falls`, async () => {
   const base = await temporaryDirectory('heat-never-holds-launcher', process.cwd());
   const bin = join(base, 'bin'), hwmonRoot = join(base, 'hwmon'), log = join(base, 'docker.log'), dir = join(hwmonRoot, 'hwmon0');
-  await mkdir(bin); await mkdir(dir, { recursive: true });
+  await mkdir(bin);
   await writeFile(join(bin, 'docker'), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nexit 0\n`);
   await writeFile(join(bin, 'df'), '#!/bin/sh\necho Avail\necho 100000000000\n');
   await chmod(join(bin, 'docker'), 0o755); await chmod(join(bin, 'df'), 0o755);
-  await writeFile(join(dir, 'name'), 'coretemp\n');
-  await writeFile(join(dir, 'temp1_input'), '95000\n');
-  await writeFile(join(dir, 'temp1_crit'), '105000\n');
+  await hwmonFixture(hwmonRoot, [{ name: 'coretemp', temps: [{ celsius: 95, crit: 105 }] }]);
   const [program, ...words] = trialContainerLaunch({ image: 'mainworks-trial:local', mounts: [[base, '/scratch', false]], network: 'none',
     load: { slots: join(base, 'slots'), cap: 2, order: trialStartOrder.merge, hotCelsius: trialHotCelsius, floorBytes: 30e9, hwmon: hwmonRoot, pressureBoundSeconds: 600 } });
   const child: ChildProcess = spawn(program!, [...words, 'true'], { cwd: base, env: { PATH: `${bin}:/usr/bin:/bin` }, stdio: ['ignore', 'ignore', 'pipe'] });

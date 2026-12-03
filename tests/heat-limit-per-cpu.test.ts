@@ -15,6 +15,7 @@ import { trialContainerLaunch } from '../src/merge-writer/trial-container.js';
 import { trialHotCelsius, trialStartOrder, type TrialLoad } from '../src/merge-writer/trial-load.js';
 import WorkersPage from '../web/pages/workers.js';
 import { fixtureShim, shardHosts } from './helpers/shard-hosts.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
@@ -30,15 +31,12 @@ async function launchWithSensor(
   loadExtra: Partial<TrialLoad> & { hotCelsiusOverride?: number } = {},
 ) {
   const base = await temporaryDirectory(label, process.cwd());
-  const bin = join(base, 'bin'), hwmon = join(base, 'hwmon'), log = join(base, 'docker.log'), dir = join(hwmon, 'hwmon0');
-  await mkdir(bin); await mkdir(dir, { recursive: true });
+  const bin = join(base, 'bin'), hwmon = join(base, 'hwmon'), log = join(base, 'docker.log');
+  await mkdir(bin);
   await writeFile(join(bin, 'docker'), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nexit 0\n`);
   await writeFile(join(bin, 'df'), '#!/bin/sh\necho Avail\necho 100000000000\n');
   await chmod(join(bin, 'docker'), 0o755); await chmod(join(bin, 'df'), 0o755);
-  await writeFile(join(dir, 'name'), `${sensor.name}\n`);
-  await writeFile(join(dir, 'temp1_input'), `${sensor.celsius * 1000}\n`);
-  if (sensor.tempLabel) await writeFile(join(dir, 'temp1_label'), `${sensor.tempLabel}\n`);
-  if (sensor.crit) await writeFile(join(dir, 'temp1_crit'), `${sensor.crit * 1000}\n`);
+  await hwmonFixture(hwmon, [{ name: sensor.name, temps: [{ celsius: sensor.celsius, label: sensor.tempLabel, crit: sensor.crit }] }]);
   const load: TrialLoad = {
     slots: join(base, 'slots'),
     cap: 2,
@@ -85,13 +83,7 @@ test(`${proof} — k10temp Tctl at 88 °C starts, coretemp at 88 °C waits, and 
 
 test(`${proof} — shim probe, placement, host list override, status line, and older-helper compatibility`, async () => {
   const fixture = await shardHosts('gy-4255-shim', ['amd', 'intel', 'capped', 'older'], { 'mainworks-trial:local': `sha256:${'4255'.repeat(16)}` });
-  const writeSensor = async (host: string, name: string, celsius: number, tempLabel?: string) => {
-    const dir = join(fixture.root, 'hwmon', host, 'hwmon0');
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, 'name'), `${name}\n`);
-    await writeFile(join(dir, 'temp1_input'), `${celsius * 1000}\n`);
-    if (tempLabel) await writeFile(join(dir, 'temp1_label'), `${tempLabel}\n`);
-  };
+  const writeSensor = (host: string, name: string, celsius: number, label?: string) => hwmonFixture(join(fixture.root, 'hwmon', host), [{ name, temps: [{ celsius, label }] }]);
   await writeSensor('amd', 'k10temp', 88, 'Tctl');
   await writeSensor('intel', 'coretemp', 88, 'Package id 0');
   await writeSensor('capped', 'k10temp', 82, 'Tctl');

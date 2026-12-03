@@ -47,9 +47,31 @@ async function plane(context: BrowserContext, root: string) {
 const noSidewaysScroll = async (page: Page, where: string) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${where} scrolls sideways`).toBeLessThanOrEqual(0);
 
+// Every item in the bar sits inside it on one row, and the four places share that row, at each desktop width.
+async function oneRow(page: Page, where: string) {
+  const size = page.viewportSize()!;
+  for (const width of [1024, 1080, 1200, 1280]) {
+    await page.setViewportSize({ width, height: size.height });
+    const { bar, items, links } = await page.evaluate(() => {
+      const header = document.querySelector('header.main-top-bar')!;
+      const box = (el: Element) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, name: (el.className || el.tagName).toString() }; };
+      return { bar: box(header), items: [...header.children].filter(el => (el as HTMLElement).offsetParent !== null).map(box), links: [...header.querySelectorAll('nav.main-nav a')].map(box) };
+    });
+    expect(bar.bottom - bar.top, `${where} at ${width}px: the bar is one compact row`).toBeLessThanOrEqual(56);
+    for (const item of items) {
+      expect(item.top, `${where} at ${width}px: ${item.name} starts inside the bar`).toBeGreaterThanOrEqual(bar.top);
+      expect(item.bottom, `${where} at ${width}px: ${item.name} ends inside the bar`).toBeLessThanOrEqual(bar.bottom);
+      expect(item.right, `${where} at ${width}px: ${item.name} fits the width`).toBeLessThanOrEqual(width);
+    }
+    expect(new Set(links.map(link => Math.round(link.top))).size, `${where} at ${width}px: the four places share one row`).toBe(1);
+    await noSidewaysScroll(page, `${where} at ${width}px`);
+  }
+  await page.setViewportSize(size);
+}
+
 const place = (page: Page, label: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${label}(\\s+\\d+)?$`) });
 
-for (const width of [1280, 390]) {
+for (const width of [1024, 1280, 390]) {
   test(`e2e:single-compact-top-bar — one compact bar with brand, repository and live commit, places, status and Pause team; every page within two clicks at ${width}px`, async ({ page, context }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
@@ -74,8 +96,8 @@ for (const width of [1280, 390]) {
       await expect(bar.locator('.caretaker-pill .activity-strip')).toHaveAttribute('data-on-shift', '0');
       await expect(bar.getByRole('button', { name: /Pause team|Resume team/ })).toBeVisible();
       await expect(bar.locator('.week-line, .release-line, .shipped-strip')).toHaveCount(0);
+      if (width >= 1280) await expect(bar.locator('.brand-name')).toBeVisible();
       if (width >= 1024) {
-        await expect(bar.locator('.brand-name')).toBeVisible();
         await expect(bar.getByRole('button', { name: 'Command palette (Ctrl K)' })).toBeVisible();
         for (const part of [bar.locator('.repo-pill'), bar.locator('.caretaker-pill'), bar.locator('.pause-team-btn'), page.getByRole('navigation', { name: 'Main' })]) await expect(part).toBeInViewport({ ratio: 1 });
         expect((await bar.boundingBox())!.height, 'the bar is one compact row').toBeLessThanOrEqual(56);
@@ -95,6 +117,7 @@ for (const width of [1280, 390]) {
         await expect(place(page, label)).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.week-line')).toHaveCount(label === 'Work' ? 1 : 0);
         await noSidewaysScroll(page, label);
+        if (width >= 1024) await oneRow(page, label);
         const names = (await tabs.count()) ? await tabs.locator(':scope > button.tab').allTextContents() : [];
         for (const name of names) {
           await place(page, label).click();

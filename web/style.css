@@ -696,13 +696,17 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 header.main-top-bar{height:48px;min-height:0;flex-wrap:nowrap;gap:12px;padding:0 24px}
 header.main-top-bar .brand-mark{width:26px;height:26px}
 header.main-top-bar .brand-name{font-size:18px}
-.repo-pill{display:inline-flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small)}
+.repo-pill{display:inline-flex;align-items:center;gap:8px;min-width:0;flex:0 0 auto;max-width:240px;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small)}
 .repo-pill .project-name{font-size:var(--type-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;min-width:0}
 .repo-pill .project-emblem{width:16px;height:16px;margin-right:6px;vertical-align:-3px}
 .repo-sha{color:var(--text-2);flex-shrink:0}
 header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
+header.main-top-bar .main-nav{flex-wrap:nowrap;flex-shrink:0}
 header.main-top-bar .nav-link{padding:6px 10px}
-header.main-top-bar .caretaker-pill{min-height:30px;flex-shrink:0}
+/* The status pill is the one item that gives way: it trims to an ellipsis so the bar keeps one row. */
+header.main-top-bar .caretaker-pill{display:block;flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px;overflow:hidden;text-overflow:ellipsis}
+header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
+header.main-top-bar .pill-sep{margin:0 6px}
 .caretaker-pill .activity-strip{display:inline;font-size:inherit;color:inherit}
 .caretaker-pill .activity-strip .beacon{margin-right:6px}
 header.main-top-bar .pause-team-btn{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0}
@@ -714,11 +718,11 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .account-menu-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:40;display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:180px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised)}
 .account-menu-panel .signed-in{font-size:var(--type-small);color:var(--text-2)}
 .page-header .tabs{margin:0}
-@media(max-width:1180px){header.main-top-bar .brand-name{display:none}}
+@media(max-width:1180px){header.main-top-bar .brand-name{display:none}header.main-top-bar{gap:8px;padding:0 16px}header.main-top-bar .nav-link{padding:6px 8px}}
 @media(max-width:650px){
   header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
-  header.main-top-bar .caretaker-pill{margin-left:0;white-space:normal;flex-shrink:1;min-width:0}
+  header.main-top-bar .caretaker-pill{margin-left:0;white-space:normal;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 10px}
   header.main-top-bar .palette-button{display:none}
-  .repo-pill{flex:1 1 calc(100% - 48px)}
+  .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
 }

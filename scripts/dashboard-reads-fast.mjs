@@ -1,5 +1,5 @@
 // manual:post-deploy/dashboard-reads-fast — run against the serving install with its normal loop active.
-// MAINWORKS_URL and MAINWORKS_TOKEN (or their GRAPHYARD aliases) name the install and a reader credential.
+// MAINWORKS_URL and MAINWORKS_TOKEN (or their legacy aliases) name the install and a reader credential.
 const base = process.env.MAINWORKS_URL ?? process.env.GRAPHYARD_URL;
 const token = process.env.MAINWORKS_TOKEN ?? process.env.GRAPHYARD_TOKEN;
 if (!base || !token) throw new Error('Set MAINWORKS_URL and MAINWORKS_TOKEN for the serving install');

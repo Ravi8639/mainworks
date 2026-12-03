@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "one-query bearer authentication preserves token lifecycles, concurrent dashboard reads and server restart behavior (GY-4781)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/authenticate-one-query.test.ts tests/review-bearer-restart.test.ts",
+  "timeoutSeconds": 120
+}

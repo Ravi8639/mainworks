@@ -69,13 +69,14 @@ if (build) {
 const home = join(scratch, 'h');
 mkdirSync(home, { recursive: true });
 mkdirSync(join(scratch, 't'), { recursive: true });
-// GY-4685: when an older host shim has not set MAINWORKS_E2E_ROOT and scratch sits under a long run directory,
-// symlink a short /tmp alias to the durable tmp directory so TMPDIR stays short while HOME stays untouched.
+// GY-4685: an older host shim sets no MAINWORKS_E2E_ROOT, so the shard sits under its long run directory.
+// A short /tmp link to the shard's own directory keeps TMPDIR short while every directory a step puts
+// beside or under it (a test run's scratch root, tests/helpers/run-tests.ts) stays on the host disk.
 if (!process.env.MAINWORKS_E2E_ROOT && scratch.length > 36) {
   const link = join('/tmp', `g-${basename(scratch).slice(2)}`);
-  try { symlinkSync(join(scratch, 't'), link); tmpAlias = link; } catch { /* direct durable path */ }
+  try { symlinkSync(scratch, link); tmpAlias = link; } catch { /* the direct durable path */ }
 }
-const tmp = tmpAlias ?? join(scratch, 't');
+const tmp = join(tmpAlias ?? scratch, 't');
 const env = {
   ...process.env,
   HOME: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, TURBO_CACHE_DIR: join(tmp, 'turbo'), npm_config_cache: join(home, '.npm'),

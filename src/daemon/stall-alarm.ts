@@ -4,8 +4,10 @@
 import { isClosed, type Work } from '../model.js';
 import { formatDuration } from '../model/duration.js';
 import { parkedOnHuman } from '../model/human-request.js';
+import { isBaseRepair, isGateRepair, isHotfix, submittedAtOf } from '../model/merge-queue.js';
 import { reworkCapHeld } from '../model/rework-ground.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
+import { parseBaseFailureReason } from '../merge-writer/executor.js';
 import type { FlowEvent } from '../flow-numbers.js';
 import { actionDetailMax, storeAction, type DaemonState } from './state.js';
 
@@ -16,6 +18,16 @@ const emptyBoardIdleMs = 15 * 60_000;
 const emptyBoardCauseMarker = 'the line has no work to build';
 export const isEmptyBoardAlarm = (detail: string) => detail.includes(emptyBoardCauseMarker);
 
+/** GY-4783: >=1 item waiting in merge/test with 0 merges landed for 2 hours raises the zero-merge throughput stall alarm. */
+const throughputStallMs = 2 * 3_600_000;
+const throughputStallCauseMarker = 'zero-merge throughput stall';
+export const isThroughputStallAlarm = (detail: string) => detail.includes(throughputStallCauseMarker);
+
+/** GY-4783: any open P0 item reaching >=3 attempts without merging raises the looping-P0 repair alarm. */
+const p0LoopMinAttempts = 3;
+const p0LoopCauseMarker = 'looping P0 repair';
+export const isP0LoopAlarm = (detail: string) => detail.includes(p0LoopCauseMarker);
+
 const minStallMs = 30 * 60_000, maxStallMs = 4 * 3_600_000;
 const nonMovingKinds = new Set(['heartbeat', 'github.observed', 'priority', 'message', 'taste', 'sync']);
 
@@ -25,8 +37,11 @@ export interface HeldItem { key: string; title: string; stage: string; ageMs: nu
 /** GY-4046: an item deliberately held by the Lead with a recorded reason is shown as held, not alarmed as not moving. */
 export const isHeldWithReason = (item: Pick<Work, 'hold' | 'holdReason'>): boolean => Boolean(item.hold && item.holdReason?.trim());
 export interface StallReadings {
-  now: number; open: readonly Work[]; ready: readonly Work[]; releasable?: readonly Work[];
-  released?: number; freeSlots: number; state: Pick<DaemonState, 'actions' | 'lock'>;
+  now: number;
+  /** Full snapshot work (including done/merged and held items); defaults to `open` when omitted. */
+  work?: readonly Work[];
+  open: readonly Work[]; ready: readonly Work[]; releasable?: readonly Work[];
+  released?: number; freeSlots: number; state: Pick<DaemonState, 'actions' | 'lock'> & Partial<Pick<DaemonState, 'mergeWriter'>>;
 }
 
 const iso = (at: number) => new Date(at).toISOString();
@@ -131,9 +146,166 @@ function lastBuilderStartAt(state: StallReadings['state'], work: readonly Work[]
   return seen.length ? Math.max(...seen) : state.lock ? Date.parse(state.lock.startedAt) : null;
 }
 
-/** GY-3778: the empty-board alarm — free builder slots sitting idle with nothing ready, released or releasable for 15 minutes. */
+type WorkWithRounds = Work & { attemptCount?: number; reworkRounds?: number };
+const isOpenUnmerged = (item: Work) => item.stage !== 'done' && !isClosed(item) && !item.delivery?.mergedAt && !item.observation?.merged;
+const isRepairItem = (item: Work) => item.priority === 0 || isBaseRepair(item) || isGateRepair(item) || isHotfix(item) || !!item.yardRepair;
+
+function attemptCountOf(item: WorkWithRounds): number {
+  return Math.max(item.epoch ?? 0, item.pipeline?.attempts?.length ?? item.attemptCount ?? 0, item.reworkHistory?.length ?? 0);
+}
+
+function lastMergeAt(work: readonly Work[], state: StallReadings['state']): number | null {
+  const times: number[] = [];
+  const recorded = state.mergeWriter?.lastMergeAt ? Date.parse(state.mergeWriter.lastMergeAt) : Number.NaN;
+  if (Number.isFinite(recorded)) times.push(recorded);
+  for (const item of work) {
+    if (item.stage !== 'done' || isClosed(item)) continue;
+    const at = Date.parse(item.delivery?.mergedAt ?? item.observation?.mergedAt ?? '');
+    if (Number.isFinite(at)) times.push(at);
+  }
+  return times.length ? Math.max(...times) : null;
+}
+
+function queuedForMergeOrTest(work: readonly Work[], state: StallReadings['state'], now: number): { keys: string[]; items: Work[]; oldestQueuedAt: number | null } {
+  const byKey = new Map(work.map(item => [item.key, item]));
+  const keys = new Set<string>();
+  const queuedTimes: number[] = [];
+  const noteTime = (at: number) => { if (Number.isFinite(at) && at > 0 && at <= now) queuedTimes.push(at); };
+  const activeEntries = [
+    ...(state.mergeWriter?.inFlights ?? (state.mergeWriter?.inFlight && !state.mergeWriter.inFlight.revert ? [state.mergeWriter.inFlight] : [])),
+    ...(state.mergeWriter?.queue ?? []),
+  ];
+  for (const entry of activeEntries) {
+    const item = byKey.get(entry.key);
+    if (item && (!isOpenUnmerged(item) || item.reworkRequested)) continue;
+    keys.add(entry.key);
+    const ts = 'submittedAt' in entry ? Date.parse(entry.submittedAt) : Date.parse(entry.startedAt);
+    noteTime(ts);
+  }
+  for (const item of work) {
+    if (!isOpenUnmerged(item) || item.reworkRequested || item.hold) continue;
+    if (item.stage === 'test' || item.stage === 'merge') {
+      keys.add(item.key);
+      noteTime(submittedAtOf(item) || Date.parse(item.stageEnteredAt));
+    }
+  }
+  const sortedKeys = [...keys].sort();
+  const items = sortedKeys.flatMap(key => { const item = byKey.get(key); return item ? [item] : []; });
+  return { keys: sortedKeys, items, oldestQueuedAt: queuedTimes.length ? Math.min(...queuedTimes) : null };
+}
+
+function dependencyChainKeys(root: Work, allWork: readonly Work[]): string[] {
+  const byId = new Map(allWork.map(item => [item.id, item]));
+  const chain = [root.key];
+  const seen = new Set([root.id]);
+  let current: Work | undefined = root;
+  while (current?.dependencies?.length) {
+    const dep: Work | undefined = current.dependencies.map(id => byId.get(id)).find(item => item && isOpenUnmerged(item) && !seen.has(item.id));
+    if (!dep) break;
+    seen.add(dep.id);
+    chain.push(dep.key);
+    current = dep;
+  }
+  return chain;
+}
+
+function baseFailureLines(work: readonly Work[], state: StallReadings['state']): string[] {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  const add = (reason: string) => {
+    const parsed = parseBaseFailureReason(reason);
+    if (!parsed) return;
+    const line = `base failure on ${parsed.tip.slice(0, 12)} (${parsed.files.join(', ')}${parsed.tests.length ? `: ${parsed.tests[0]}` : ''})`;
+    if (!seen.has(line)) { seen.add(line); lines.push(line); }
+  };
+  for (const item of work) {
+    if (isOpenUnmerged(item) && item.mergeLedger?.state === 'refused' && item.mergeLedger.refusal?.kind === 'merge') add(item.mergeLedger.refusal.reason);
+  }
+  for (const refusal of state.mergeWriter?.refusals ?? []) add(refusal.reason);
+  return lines;
+}
+
+function repairStateNote(item: WorkWithRounds): string {
+  if (isHeldWithReason(item)) return `held: ${item.holdReason!.trim()}`;
+  if (item.hold) return 'held';
+  if (reworkCapHeld(item)) return 'held at rework cap';
+  if (item.blocker) return `blocked: ${item.blocker}`;
+  const attempts = attemptCountOf(item);
+  if (attempts >= p0LoopMinAttempts) return `attempt ${attempts}${item.lastRework?.reason ? `, ${item.lastRework.reason}` : ''}`;
+  if (item.lastRework?.reason) return item.lastRework.reason;
+  return `in ${item.stage}`;
+}
+
+function blockingChainSummary(allWork: readonly Work[], queuedItems: readonly Work[], state: StallReadings['state']): string {
+  const parts: string[] = [];
+  const baseFailures = baseFailureLines(allWork, state);
+  if (baseFailures.length) parts.push(baseFailures.slice(0, 2).join('; '));
+  const repairs = allWork.filter(item => isOpenUnmerged(item) && isRepairItem(item))
+    .sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key));
+  if (repairs.length) {
+    const anyHeld = repairs.some(item => !!item.hold || reworkCapHeld(item) || !!item.blocker);
+    const itemsText = repairs.slice(0, 3).map(item => `${dependencyChainKeys(item, allWork).join(' -> ')} (${repairStateNote(item)})`).join('; ');
+    parts.push(`${anyHeld ? 'held repair chain' : 'repair chain'}: ${itemsText}`);
+  }
+  if (!parts.length) {
+    if (state.mergeWriter?.pushHold?.reason) parts.push(`push hold: ${state.mergeWriter.pushHold.reason}`);
+    const waiting = (state.mergeWriter?.queue ?? []).find(entry => entry.waiting);
+    if (waiting?.waiting) parts.push(`${waiting.key}: ${waiting.waiting}`);
+    const refused = queuedItems.find(item => item.mergeLedger?.refusal?.reason);
+    if (refused?.mergeLedger?.refusal?.reason) parts.push(`${refused.key}: ${refused.mergeLedger.refusal.reason}`);
+    else if (state.mergeWriter?.refusals?.[0]?.reason) parts.push(`${state.mergeWriter.refusals[0].key}: ${state.mergeWriter.refusals[0].reason}`);
+  }
+  return parts.length ? parts.join('; ') : 'no base failure or repair chain recorded';
+}
+
+function p0ChainSummary(lead: WorkWithRounds, allWork: readonly Work[], state: StallReadings['state']): string {
+  const parts: string[] = [];
+  const chain = dependencyChainKeys(lead, allWork);
+  const cause = lead.blocker
+    ? `blocked: ${lead.blocker}`
+    : isHeldWithReason(lead)
+      ? `held: ${lead.holdReason!.trim()}`
+      : lead.lastRework?.reason
+        ?? lead.mergeLedger?.refusal?.reason
+        ?? `in ${lead.stage}`;
+  parts.push(`${chain.join(' -> ')} (${cause})`);
+  const baseFailures = baseFailureLines(allWork, state);
+  if (baseFailures.length) parts.push(baseFailures[0]!);
+  return parts.join('; ');
+}
+
+/** GY-3778, GY-4783: raises a structured stallAlarm on zero-merge throughput stalls, looping P0 repairs (attempt >= 3), or an empty board. */
 export function stallAlarm(readings: StallReadings): string | null {
   const { now, open, ready, freeSlots, state } = readings;
+  const allWork = readings.work ?? open;
+
+  // GY-4783 AC-1: >=1 item waiting in the merge/test queue and 0 merges landed in the last 2 hours.
+  const queued = queuedForMergeOrTest(allWork, state, now);
+  const mergedAt = lastMergeAt(allWork, state);
+  const lockStart = state.lock?.startedAt ? Date.parse(state.lock.startedAt) : Number.NaN;
+  const since = mergedAt ?? (queued.oldestQueuedAt !== null && Number.isFinite(lockStart)
+    ? Math.min(queued.oldestQueuedAt, lockStart)
+    : queued.oldestQueuedAt ?? (Number.isFinite(lockStart) ? lockStart : null));
+  if (queued.keys.length > 0 && since !== null && now - since >= throughputStallMs) {
+    const chain = blockingChainSummary(allWork, queued.items, state);
+    const listed = queued.keys.slice(0, 5).join(', ') + (queued.keys.length > 5 ? ` +${queued.keys.length - 5}` : '');
+    return `Stall: ${queued.keys.length} item(s) waiting in the merge/test queue (${listed}) and 0 merges landed in the last 2 hours (since ${iso(since)}). Cause: ${throughputStallCauseMarker} — ${chain}.`;
+  }
+
+  // GY-4783 AC-2: any open P0 item reaches >=3 attempts without merging, even while a worker session is actively running.
+  const loopingP0 = allWork
+    .filter(item => isOpenUnmerged(item) && item.priority === 0 && attemptCountOf(item) >= p0LoopMinAttempts)
+    .sort((a, b) => attemptCountOf(b) - attemptCountOf(a) || a.key.localeCompare(b.key));
+  if (loopingP0.length > 0) {
+    const lead = loopingP0[0]!;
+    const attempts = attemptCountOf(lead);
+    const activeSession = (lead.sessions ?? []).some(s => s.state === 'running');
+    const chain = p0ChainSummary(lead, allWork, state);
+    const extra = loopingP0.length > 1 ? ` (+${loopingP0.length - 1} more P0)` : '';
+    return `Stall: open P0 item ${lead.key} reached attempt ${attempts} without merging${activeSession ? ' (worker session active)' : ''}${extra}. Cause: ${p0LoopCauseMarker} — ${chain}.`;
+  }
+
+  // GY-3778: empty-board alarm — free builder slots sitting idle with nothing ready, released or releasable for 15 minutes.
   const hasWork = ready.length > 0 || (readings.released ?? open.filter(item => item.ready && item.stage !== 'done').length) > 0 || (readings.releasable?.length ?? 0) > 0;
   const lastStart = lastBuilderStartAt(state, open);
   if (!hasWork && freeSlots >= emptyBoardMinFreeSlots && lastStart !== null && now - lastStart >= emptyBoardIdleMs)

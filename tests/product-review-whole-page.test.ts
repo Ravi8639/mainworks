@@ -81,7 +81,7 @@ test('integration:product-review-whole-page — the product review request of a 
   assert.equal(large.notMoving.notMoving.length, 25);
   assert.equal(large.notMoving.held.length, 5);
   assert.equal((demoAnswer(large as never, 'not-moving') as { held: unknown[] }).held.length, 5, 'the Lead page reads the 5 held items from the same answer');
-  assert.equal(large.work.filter(item => /^DEMO-[1-4]\d{3}$/.test(item.key) && item.stage === 'done' && !!item.delivery?.mergedAt).length, 4000);
+  assert.equal(large.work.filter(item => item.stage === 'done' && !!item.delivery?.mergedAt).length, 4000, '4,000 delivered items in all');
   assert.deepEqual(large.failingRead, { route: 'costs', error: 'Costs are not answering; they show again on their own.' });
 
   const shaped = fx.item('GY-9601', fx.commits.head);

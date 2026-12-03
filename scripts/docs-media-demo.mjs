@@ -491,7 +491,8 @@ export function buildDemoState(heroPhase = 'static') {
       key: `DEMO-${350 + n}`, title: titles[(n + 3) % titles.length], stage: 'ready', ageMs: (40 + n * 25) * min,
       reason: ['Held until the pricing goal is decided', 'Held for the credential the owner adds', 'Held behind the schema migration', 'Held until the test account is back', 'Held for the owner\'s spend approval'][n],
     }));
-    const delivered = Array.from({ length: 4000 }, (_, n) => {
+    // Delivered in all: exactly 4,000, counting the demo's own shipped items.
+    const delivered = Array.from({ length: 4000 - work.filter(item => item.stage === 'done').length }, (_, n) => {
       const merged = -((n % 60) * 50 + 8) * min, head = sha(`d${n}`);
       return makeItem(1000 + n, titles[(n + 1) % titles.length], {
         goal: n % 2 ? 'Customer sign-in & billing' : 'Storefront polish', stage: 'done', stageEnteredAt: at(merged),

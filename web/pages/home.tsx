@@ -27,13 +27,16 @@ interface BottleneckGroup {
   oldestAt: number;
 }
 
+/** A group's cause in its first item's own words; the key that names only that item stays off, since the item is listed under it. */
+const cause = (raw: string, key: string) => raw.split(key).join('').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || raw;
+
 /** Group blocked items by shared normalised root-cause blocker so repeated faults collapse into one line. */
 function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
   const groups = new Map<string, BottleneckGroup>();
   for (const item of items) {
     const raw = item.blocker?.trim() || plainStatus(item, now).blocking || 'Blocked';
     const cleaned = normaliseFailureLine(raw).replace(/\(\s*\)\s*$/, '').trim();
-    const label = raw;
+    const label = cause(raw, item.key);
     const key = (cleaned || raw).toLowerCase();
     const at = Date.parse(item.blockedAt ?? item.stageEnteredAt);
     const ts = Number.isFinite(at) ? at : now;

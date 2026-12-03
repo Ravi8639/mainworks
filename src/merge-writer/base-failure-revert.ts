@@ -34,7 +34,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 
 /** What fails on main, as a person reads it: the test files, or the e2e cases. */
 export const baseFailureName = (failure: Pick<BaseFailure, 'files' | 'e2e'>) =>
-  failure.e2e?.length ? `e2e case ${failure.e2e.map(proof => proof.slice(4)).join(', ')}` : `tests ${failure.files.join(', ')}`;
+  failure.e2e?.length ? `e2e case${failure.e2e.length > 1 ? 's' : ''} ${failure.e2e.map(proof => proof.slice(4)).join(', ')}` : `tests ${failure.files.join(', ')}`;
 const fails = (failure: Pick<BaseFailure, 'e2e'>) => failure.e2e?.length ? 'fails' : 'fail';
 
 /** What a probe runs: the failing test files as the trial's changed files (so the selection runs them), or the failing e2e cases, on a proofless pseudo-item. */

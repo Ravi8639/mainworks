@@ -271,14 +271,15 @@ export const baseFailureReason = (base: { tip: string; files: readonly string[];
   const detail = [base.crash ? `${crashDetailLead}${base.crash}` : null, base.assertion ? `${assertionDetailLead}${base.assertion}` : null].filter(Boolean).join('; ');
   const budget = detail ? 550 : 900;
   // GY-4779: an e2e case that failed a step on the base tip is named as the case it is.
-  const subject = base.e2e?.length ? `e2e case ${base.e2e.map(entry => entry.case).join(', ')}` : `tests ${boundedList(base.files, ', ', budget)}`;
+  const cases = base.e2e?.map(entry => entry.case) ?? [];
+  const subject = cases.length ? `e2e case${cases.length > 1 ? 's' : ''} ${boundedList(cases, ', ', budget)}` : `tests ${boundedList(base.files, ', ', budget)}`;
   const tests = boundedList(base.tests, '; ', budget);
-  return `base failure: ${subject} ${base.e2e?.length ? 'fails' : 'fail'} on the base tip ${base.tip} too${tests ? `: ${tests}` : ''}${detail ? `${baseFailureDetailLead}${detail}` : ''}`;
+  return `base failure: ${subject} ${cases.length === 1 ? 'fails' : 'fail'} on the base tip ${base.tip} too${tests ? `: ${tests}` : ''}${detail ? `${baseFailureDetailLead}${detail}` : ''}`;
 };
 /** The base tip, failing files and test names a `baseFailureReason` names, with the labeled crash and assertion detail when it rides, or null for any other reason. An e2e case (GY-4779) is `e2e`, with its case file as its file. */
 export function parseBaseFailureReason(reason: string): { tip: string; files: string[]; tests: string[]; crash?: string; assertion?: string; e2e?: string[] } | null {
-  const e2eCase = /^base failure: e2e case (\S+) fails on the base tip ([0-9a-f]{40}) too(?:: (.*))?$/s.exec(reason);
-  const match = e2eCase ?? /^base failure: tests (.+?) fail on the base tip ([0-9a-f]{40}) too(?:: (.*))?$/s.exec(reason);
+  const e2eCases = /^base failure: e2e cases? (.+?) fails? on the base tip ([0-9a-f]{40}) too(?:: (.*))?$/s.exec(reason);
+  const match = e2eCases ?? /^base failure: tests (.+?) fail on the base tip ([0-9a-f]{40}) too(?:: (.*))?$/s.exec(reason);
   if (!match) return null;
   const all = match[3] ?? '', at = all.indexOf(baseFailureDetailLead);
   const tests = at < 0 ? all : all.slice(0, at);
@@ -290,17 +291,19 @@ export function parseBaseFailureReason(reason: string): { tip: string; files: st
   const assertion = atAssertion < 0
     ? detail.startsWith(assertionDetailLead) ? detail.slice(assertionDetailLead.length) : undefined
     : detail.slice(atAssertion + `; ${assertionDetailLead}`.length);
-  const proof = e2eCase ? `e2e:${e2eCase[1]}` : null;
-  return { tip: match[2]!, files: proof ? [`e2e/cases/${e2eCase![1]}.json`] : match[1]!.split(', '), tests: tests ? tests.split('; ') : [], ...(crash ? { crash } : {}), ...(assertion ? { assertion } : {}), ...(proof ? { e2e: [proof] } : {}) };
+  const cases = e2eCases ? e2eCases[1]!.split(', ') : [];
+  return { tip: match[2]!, files: cases.length ? cases.map(name => `e2e/cases/${name}.json`) : match[1]!.split(', '), tests: tests ? tests.split('; ') : [],
+    ...(crash ? { crash } : {}), ...(assertion ? { assertion } : {}), ...(cases.length ? { e2e: cases.map(name => `e2e:${name}`) } : {}) };
 }
 /** GY-1834: whether a trial's failure is the base's: build and merge passed, every failing test file failed again on its rerun and on the base tip, and every case that failed the rerun failed on the
  * base tip too: a file whose rerun fails case A while the base fails only case B of it is the head's. A failing proof file never is: it is always the head's. GY-4779: the same for a bound e2e case
  * that failed a step and fails it on the base tip too; a case the head lacks is the head's. */
 export const failureIsBase = (run: Pick<MergeTrialRun, 'build' | 'tests' | 'base' | 'e2e'>) => {
   if (run.build !== 'pass' || !run.base) return false;
-  const failingCases = run.e2e?.filter(entry => entry.failingStep) ?? [];
-  if (failingCases.length || run.e2e?.some(entry => entry.missing)) {
-    return !run.tests.failed.length && !run.e2e?.some(entry => entry.missing) && failingCases.length > 0 && run.base.e2e?.length === failingCases.length
+  // GY-4779: the base run was the e2e cases': every case that failed a step fails on the base tip too, with no test failing and no case the head lacks.
+  if (run.base.e2e) {
+    const failingCases = run.e2e?.filter(entry => entry.failingStep) ?? [];
+    return !run.tests.failed.length && !run.e2e?.some(entry => entry.missing) && failingCases.length > 0 && run.base.e2e.length === failingCases.length
       && failingCases.every(entry => run.base!.e2e!.some(onBase => onBase.proof === entry.proof));
   }
   return run.tests.failed.length > 0 && run.tests.failed.every(file => run.base!.files.includes(file))

@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "when main starts failing a test or an e2e case step, the merge writer bisects main's landings, pushes a revert of the merge that turned it red through its own trial, and reopens the item with the failing check named; the held heads land after it (GY-4779)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/base-failure-reverts-culprit.test.ts",
+  "timeoutSeconds": 600
+}

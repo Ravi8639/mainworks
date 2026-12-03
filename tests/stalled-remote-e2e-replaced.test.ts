@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { heavyTrial, mergeWriterIdle, mergeWriterStep } from '../src/daemon/cycle-merge-writer.js';
+import { mergeWriterStateSchema } from '../src/daemon/merge-writer-state.js';
 import { emptyDaemonState, type DaemonAction } from '../src/daemon/state.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import { hostBench, hostBenchMs } from '../src/hosts.js';
@@ -237,7 +238,7 @@ test(`${proof} — a detached trial flagged stalled on a build machine is cancel
         launched.push(record);
         return { directory: `/runs/${spec.key}-${launched.length}`, mergeSha: spec.mergeSha, detach: () => {},
           trial: (onStep: (step: string) => void) => {
-            if (spec.key === 'GY-2') return Promise.resolve({ build: 'pass' as const, tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: ['src/item.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } });
+            if (spec.key !== 'GY-1') return Promise.resolve({ build: 'pass' as const, tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: ['src/item.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } });
             onStep(`tests: e2e on ${machineName(spec.trialHost!)}`); return new Promise<MergeTrialRun>((_resolve, reject) => { expire = reject; }); },
           cancel: reason => { record.cancelled = reason; } };
       } });
@@ -254,7 +255,10 @@ test(`${proof} — a detached trial flagged stalled on a build machine is cancel
     assert.match(launched[0]!.cancelled ?? '', /30 min in 'tests: e2e on host-a' without advancing.*host-a benched for 30 minutes/, 'the stalled run is cancelled naming the stall');
     assert.match((await hostBench('gy-compute@host-a'))?.reason ?? '', /went 30 min in 'tests: e2e on host-a' without advancing/);
     assert.deepEqual([state.mergeWriter.reworks, state.mergeWriter.refusals], [[], []], 'nothing is charged to the head');
-    assert.equal(state.mergeWriter.timeouts?.find(entry => entry.key === 'GY-1')?.count, 1, 'the stall records the first timeout without refusing the head');
+    assert.equal(state.mergeWriter.timeouts?.find(entry => entry.key === 'GY-1'), undefined, 'a host stall consumes none of the head timeout budget');
+    assert.equal(launched[1]!.spec.timeoutMs, launched[0]!.spec.timeoutMs, 'the replacement launch receives the full original timeout allowance');
+    state.mergeWriter = mergeWriterStateSchema.parse(JSON.parse(JSON.stringify(state.mergeWriter)));
+    assert.deepEqual(state.mergeWriter.stallReplacements, [{ key: 'GY-1', head: launched[0]!.spec.head }], 'the separate replacement marker survives persisted state parsing');
     advance(2 * mergeStallMs);
     await step();
     assert.equal(launched.length, 2, 'a replacement stall is left to its deadline, never rotated again');
@@ -265,7 +269,21 @@ test(`${proof} — a detached trial flagged stalled on a build machine is cancel
     expire!(new TrialTimeoutError('tests', 1200000, 'tests/hangs.test.ts'));
     await mergeWriterIdle(state);
     await step();
-    assert.deepEqual(state.mergeWriter.refusals.map(entry => entry.key), ['GY-1'], 'the second timeout refuses the head while another waits');
+    assert.equal(state.mergeWriter.refusals.length, 0, 'the replacement gets its first genuine timeout without a refusal');
+    assert.equal(state.mergeWriter.timeouts?.find(entry => entry.key === 'GY-1')?.count, 1);
+    const firstTimeout = expire;
+    for (let cycle = 0; cycle < 5 && launched.filter(entry => entry.spec.key === 'GY-1').length < 3; cycle++) await step();
+    await until(() => launched.filter(entry => entry.spec.key === 'GY-1').length === 3, 'the same head gets its second genuine trial', 10_000, 5);
+    await until(() => expire !== firstTimeout, 'the second genuine trial starts watching its result', 10_000, 5);
+    world.submitted = 3;
+    await step();
+    expire!(new TrialTimeoutError('tests', 1200000, 'tests/hangs.test.ts'));
+    await mergeWriterIdle(state);
+    for (let cycle = 0; cycle < 3 && !state.mergeWriter.refusals.length; cycle++) await step();
+    assert.deepEqual(state.mergeWriter.refusals.map(entry => entry.key), ['GY-1'], 'only the second genuine timeout refuses the head while another waits');
+    await mergeWriterIdle(state);
+    await step();
+    assert.deepEqual(state.mergeWriter.stallReplacements, [], 'the replacement marker is pruned when the head leaves the queue');
 
   } finally { restore(); }
 });

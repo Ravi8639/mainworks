@@ -385,7 +385,7 @@ async function sendImagePipe(run: ChildRun, source: string, words: readonly stri
   const expire = () => { stalled = true; abort.abort(); };
   let timer = setTimeout(expire, 5 * 60_000);
   try {
-    return await run('sh', ['-c', sshPipe(`${source} | ${shellQuote(process.execPath)} -e ${shellQuote(imageMeter)}`, words, verb)], {
+    const output = await run('sh', ['-c', sshPipe(`${source} | ${shellQuote(process.execPath)} -e ${shellQuote(imageMeter)}`, words, verb)], {
       timeoutMs: remainingMs(deadline), group: true, signal: signal ? AbortSignal.any([signal, abort.signal]) : abort.signal,
       onStderr: chunk => {
         pending += chunk;
@@ -393,6 +393,8 @@ async function sendImagePipe(run: ChildRun, source: string, words: readonly stri
         if (lines.includes(imageProgress)) { clearTimeout(timer); timer = setTimeout(expire, 5 * 60_000); }
       },
     });
+    if (stalled) throw new Error('image send made no byte progress for 5 min');
+    return output;
   } catch (error) {
     if (stalled) throw new Error('image send made no byte progress for 5 min');
     throw error;

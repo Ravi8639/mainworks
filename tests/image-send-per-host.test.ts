@@ -4,7 +4,7 @@ import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runChild, type ChildRun } from '../src/child-runner.js';
-import { remoteShardSession, HostDroppedError, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
+import { remoteShardSession, runShardsOnHosts, HostDroppedError, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 
@@ -23,13 +23,14 @@ cat > '${root}/received'
   await withEnv({ MAINWORKS_LOCK_ROOT: root, HOME: root }, async () => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const abort = new AbortController(), sent = new Set<string>();
-    let started = false, finished = false;
+    let started = false, finished = false, byteNotifications = '';
     const run: ChildRun = async (command, args, options) => {
       if (command === 'ssh') return args.at(-1)!.startsWith('prepare-run') ? sent.has(args[0]!) ? 'run /runs/1' : 'need-image' : '';
       assert.equal(command, 'sh');
+      assert.equal(options?.group, true, 'the whole pipe is terminated');
       const target = args[1]!.includes("'stuck'") ? 'stuck' : 'good';
       if (target === 'stuck') started = true;
-      const result = await runChild(command, args.map(arg => arg.replace('docker save', `sh '${root}/docker' save`).replace("'ssh'", `sh '${root}/ssh'`)), { ...options, group: true, env: { ...process.env, PATH: `${root}:${process.env.PATH}` }, signal: options?.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal });
+      const result = await runChild(command, args.map(arg => arg.replace('docker save', `sh '${root}/docker' save`).replace("'ssh'", `sh '${root}/ssh'`)), { ...options, onStderr: chunk => { byteNotifications += chunk; options?.onStderr?.(chunk); }, env: { ...process.env, PATH: `${root}:${process.env.PATH}` }, signal: options?.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal });
       sent.add(target);
       return result;
     };
@@ -46,7 +47,7 @@ cat > '${root}/received'
       assert.equal(await readFile(join(root, 'received'), 'utf8'), 'image-bytes');
       assert.equal(finished, false);
       // Allow the byte-forwarder's progress notification to arrive before advancing the clock.
-      await delay(100);
+      await waitFor(() => byteNotifications.includes('mainworks-image-bytes\n'));
       t.mock.timers.tick(299_999);
       assert.equal(finished, false, 'five minutes, not a shorter total-send timeout');
       t.mock.timers.tick(1);
@@ -55,6 +56,18 @@ cat > '${root}/received'
       assert.ok(error instanceof HostDroppedError);
       assert.match(error.reason, /no.*progress.*5 min/i);
       assert.equal(error.host, 'stuck');
+      const placement = await runShardsOnHosts({
+        count: 4, breadth: 1,
+        hosts: ['local', 'stuck', 'good'].map(name => ({ name, room: name === 'local' ? 0 : 1,
+          reading: { name, cores: 4, busy: 0, steal: 0, celsius: null, limit: 85, away: false } })),
+        run: async (host, index) => {
+          await session.ready(host.name);
+          await writeFile(join(root, `shard-${index}`), host.name);
+        },
+      });
+      assert.deepEqual(placement.dropped, ['stuck']);
+      assert.deepEqual(placement.ran, Array(4).fill('good'), 'the complete trial workload is requeued onto the healthy host');
+      for (let index = 0; index < 4; index++) assert.equal(await readFile(join(root, `shard-${index}`), 'utf8'), 'good');
       await writeFile(join(root, 'ssh'), `#!/bin/sh\ncat > '${root}/received'\n`, { mode: 0o755 });
       const retry = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'graphyard-warm:test' });
       try { assert.equal(await retry.ready('stuck'), '/runs/1'); } finally { await retry.close(); }
@@ -95,5 +108,37 @@ test('integration:image-send-per-host — only byte progress renews the five-min
     await rejected;
     await session.close();
     t.mock.timers.reset();
+  });
+});
+
+test('integration:image-send-per-host — two sessions sending to the same host still take turns', async () => {
+  const root = await temporaryDirectory('image-same-host');
+  await withEnv({ MAINWORKS_LOCK_ROOT: root, HOME: root }, async () => {
+    let release!: () => void, sending = 0, sends = 0, waiting = false;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const transport = { session: async <T>(target: string, use: (words: string[]) => T) => use([target]), close: async () => {} } as ShardSshSession;
+    const open = () => {
+      let sent = false;
+      const run: ChildRun = async (command, args) => {
+        if (command === 'ssh') return args.at(-1)!.startsWith('prepare-run') ? sent ? 'run /runs/1' : 'need-image' : '';
+        assert.equal(++sending, 1);
+        sends++;
+        await held;
+        sending--; sent = true;
+        return '';
+      };
+      return remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'graphyard-warm:test', onWait: reason => { if (reason) waiting = true; } });
+    };
+    const first = open(), second = open();
+    const one = first.ready('box');
+    await waitFor(() => sending === 1);
+    const two = second.ready('box');
+    try {
+      await waitFor(() => waiting);
+      assert.equal(sends, 1);
+    } finally { release(); }
+    assert.deepEqual(await Promise.all([one, two]), ['/runs/1', '/runs/1']);
+    assert.equal(sends, 2);
+    await first.close(); await second.close();
   });
 });

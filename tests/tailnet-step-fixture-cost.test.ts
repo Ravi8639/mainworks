@@ -40,6 +40,7 @@ test('unit:tailnet-step-fixture-cost — both GY-4551 steps run in one Node proc
   assert.match(tailnet, /NODE_COMPILE_CACHE/, 'tailnet CLI checks use the in-process compile-cache path');
   assert.match(tailnet, /MAINWORKS_RELEASE_HANDOVER_MS:\s*'0'/, 'tailnet CLI checks never enter a 60 s release-handover retry loop');
   assert.match(tailnet, /Promise\.all/, 'tailnet CLI checks run concurrently');
+  assert.match(tailnet, /timeout: cliExitBoundMs/, 'a tailnet CLI check that does not exit fails as that check instead of timing out the step');
   assert.match(tailnet, /const texts = await Promise\.all\(files\.map\(file => readFile\(join\(root, file\), 'utf8'\)\)\)/, 'tailnet reads every source file concurrently, not one awaited read at a time');
   const context = await readFile(new URL('../src/cli/context.ts', import.meta.url), 'utf8');
   assert.match(context, /ownRelease\.unreadable/, 'an unreadable CLI checkout is not treated as a release handover');

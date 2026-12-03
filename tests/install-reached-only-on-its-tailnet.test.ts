@@ -18,6 +18,8 @@ import { tailnetShare } from '../src/up.js';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(root, 'bin', 'graphyard.mjs');
 const reader = 'test-reader-reached-on-tailnet-0123456789';
+/** GY-4733: each CLI check exits within this (0.3 s on an idle machine) or fails as that check. */
+const cliExitBoundMs = 60_000;
 
 /** Every source file under DIR, recursively. */
 async function sources(dir: string): Promise<string[]> {
@@ -64,16 +66,18 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
 
     // AC-1, AC-2: the CLI has no invite, team-access or public-link command.
     // Run the 4 CLI checks concurrently on the in-process compile-cache path, with handover retry off (GY-4733).
+    // A check that has not exited by cliExitBoundMs fails as that check, naming itself: never a step that times out with no output.
     const env = { ...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(directory, 'compile-cache'), MAINWORKS_RELEASE_HANDOVER_MS: '0', GRAPHYARD_URL: install.base, GRAPHYARD_TOKEN: install.operator };
+    const run = (args: string[]) => promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env, timeout: cliExitBoundMs });
     const [failedChecks, help] = await Promise.all([
       Promise.all(([['invite', 'ana@example.com', '--role', 'viewer'], ['team-access', 'status'], ['lead', 'public-link', 'off']] as const).map(async args => ({
         args,
-        failed: await promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env }).then(() => null, (error: { code: number; stderr: string }) => error),
+        failed: await run([...args]).then(() => null, (error: { code: number; stderr: string; killed?: boolean }) => error),
       }))),
-      promisify(execFile)(process.execPath, [cli, '--help'], { cwd: directory, env }).then(result => result.stdout),
+      run(['--help']).then(result => result.stdout),
     ]);
     for (const { args, failed } of failedChecks) {
-      assert.ok(failed && failed.code !== 0, `mainworks ${args.join(' ')} is not a command`);
+      assert.ok(failed && failed.code !== 0 && !failed.killed, `mainworks ${args.join(' ')} is not a command${failed?.killed ? `: it did not exit within ${cliExitBoundMs / 1000} s` : ''}`);
       assert.doesNotMatch(failed.stderr, /public link|invite link|Teammates/i, `mainworks ${args.join(' ')} prints no sharing output`);
     }
     assert.doesNotMatch(help, /\binvite NAME|team-access|public-link/, 'help lists no sharing command');

@@ -149,6 +149,8 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
 
     await expect(withShotDetails).toContainText('open checkout page');
     await expect(withShotDetails).toContainText('order total verified: $42');
+    const stepListStyle = await withShotDetails.locator('ol.run-steps').evaluate(el => getComputedStyle(el).listStyleType);
+    expect(stepListStyle, 'step list suppresses default markers so step numbers are shown once').toBe('none');
     const thumb = withShotDetails.locator('img.run-screenshot-thumb');
     await expect(thumb).toHaveCount(1, { timeout: 15_000 });
     // An image a policy refuses never decodes: the width stays 0, which is the broken thumbnail.

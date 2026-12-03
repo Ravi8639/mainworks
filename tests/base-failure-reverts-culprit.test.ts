@@ -8,8 +8,9 @@ import { trialHarness } from '../src/merge-writer/trial-container.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { mergeWriterIdle, mergeWriterInFlight, mergeWriterReads, mergeWriterStep, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { baseFailureHoldMs } from '../src/merge-writer/executor.js';
-import type { RelandInput } from '../src/merge-writer/serve-revert.js';
+import { baseFailureHoldMs, type MergeTrialRun } from '../src/merge-writer/executor.js';
+import { findBaseFailureCulprit, type BaseFailure } from '../src/merge-writer/base-failure-revert.js';
+import { revertMergeCommit, type RelandInput } from '../src/merge-writer/serve-revert.js';
 import { createSchema } from '../src/model-boundary/work.js';
 import type { Work } from '../src/model.js';
 import type { Cycle } from '../src/daemon/cycle.js';
@@ -235,4 +236,140 @@ test(`${own} — an e2e case step failing on the base tip gets the same answer: 
   assert.equal(state.mergeWriter.baseRevert!.retry, null);
   assert.equal(state.mergeWriter.baseRevert!.searching, null);
   assert.ok(trials.filter(line => line.includes('e2e:home') && !line.includes(sizeTest)).length >= 4, `the case ran alone at main's landings: ${trials.join('\n')}`);
+});
+
+/** A main of `count` landings past a green base, each of one file: `Merge GY-N` commits, or what `land` makes of a given index; `answer` is what the trial says at each landing. */
+async function history(label: string, count: number, answer: (commit: string, index: number) => 'red' | 'green' | 'throws' | 'no-build', land?: (pusher: string, put: (files: Record<string, string>) => void, index: number) => Promise<string>) {
+  const base = await temporaryDirectory(label);
+  const { root: pusher, origin, head: green } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'src/lib.ts': 'export const value = 1;\n' } });
+  const put = async (files: Record<string, string>) => { for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(pusher, name)), { recursive: true }); writeFileSync(join(pusher, name), text); } git(pusher, 'add', '-A'); };
+  const merge = async (index: number) => {
+    const key = `GY-${4000 + index}`;
+    git(pusher, 'checkout', '-q', '-b', key.toLowerCase()); await put({ [`src/f${index}.ts`]: `export const f${index} = ${index};\n` }); git(pusher, 'commit', '-q', '-m', `${key}: change ${index}`);
+    git(pusher, 'checkout', '-q', 'main'); git(pusher, 'merge', '-q', '--no-ff', '-m', `Merge ${key}: change ${index}`, key.toLowerCase()); git(pusher, 'push', '-q', 'origin', 'HEAD:main');
+    return git(pusher, 'rev-parse', 'HEAD');
+  };
+  const shas: string[] = [];
+  for (let index = 1; index <= count; index++) shas.push(land ? await land(pusher, put, index) : await merge(index));
+  const coordinator = join(base, 'coordinator');
+  git(base, 'clone', '-q', origin, coordinator);
+  const probed: string[] = [];
+  const trial = async (commit: string): Promise<MergeTrialRun> => {
+    probed.push(commit);
+    const verdict = answer(commit, shas.indexOf(commit));
+    if (verdict === 'throws') throw new Error('the trial host vanished');
+    if (verdict === 'no-build') return { build: 'fail', tests: { passed: 0, failed: [], files: 0 }, durationMs: 1, logTail: 'npm ERR! build failed', files: [], proofs: {} } as MergeTrialRun;
+    return { build: 'pass', tests: { passed: verdict === 'red' ? 0 : 1, failed: verdict === 'red' ? [sizeTest] : [], files: 1 }, durationMs: 1, logTail: '', files: [sizeTest], proofs: {} } as MergeTrialRun;
+  };
+  const ports = { git: async (args: readonly string[], _env?: Record<string, string>) => git(coordinator, ...args), trial: async (commit: string) => trial(commit), push: async () => 'rejected' as const, file: async () => null };
+  const failure: BaseFailure = { tip: shas.at(-1)!, files: [sizeTest], tests: ['unit:size — src/beta.ts never says broken'] };
+  const items = shas.map((sha, at) => delivered(`GY-${4001 + at}`, `change ${at + 1}`, sha, start - (at + 1) * 1000));
+  return { base, pusher, origin, coordinator, green, shas, items, probed, ports, failure };
+}
+
+test(`${own} — the landings since the last green tip are galloped and bisected: the fifth landing back of twelve is named in a handful of probes, and its revert takes exactly its change out`, async () => {
+  const yard = await history('base-revert-bisect', 12, (_commit, index) => (index >= 7 ? 'red' : 'green'));
+  const steps: string[] = [];
+  const found = await findBaseFailureCulprit(yard.ports, yard.failure, yard.items, step => steps.push(step));
+  assert.equal(found.outcome, 'culprit', JSON.stringify(found));
+  if (found.outcome !== 'culprit') return;
+  assert.equal(found.culprit.key, 'GY-4008', 'the oldest landing whose tip fails the test: the fifth back of twelve');
+  assert.equal(found.culprit.mergeSha, yard.shas[7]);
+  assert.deepEqual(found.culprit.item, yard.items[7]);
+  // Newest first: landing 8 is index 3 (the gallop's 1, 2, 4 reach it), landing 9 index 2 passes, and the bisect lands between.
+  assert.ok(yard.probed.length <= 9, `gallop and bisect probe few landings: ${yard.probed.length}`);
+  assert.ok(steps.some(step => /landing 9 of 12 back/.test(step)), `the gallop's last passing landing is named in its steps: ${steps.join('\n')}`);
+  assert.ok(yard.probed.includes(yard.shas[7]!) && yard.probed.includes(yard.shas[8]!), 'the culprit and the landing after it were both probed');
+  // Its revert, made on main's tip, takes out exactly that landing's file and nothing else.
+  const revert = await revertMergeCommit(yard.ports.git, { mergeSha: found.culprit.mergeSha, before: found.culprit.before, baseTip: yard.failure.tip, subject: found.culprit.subject });
+  assert.ok(!('conflict' in revert));
+  assert.equal(show(yard.coordinator, revert.revertSha, 'src/f8.ts'), null);
+  assert.equal(show(yard.coordinator, revert.revertSha, 'src/f7.ts'), 'export const f7 = 7;');
+  assert.equal(show(yard.coordinator, revert.revertSha, 'src/f9.ts'), 'export const f9 = 9;');
+  assert.equal(git(yard.coordinator, 'rev-parse', `${revert.revertSha}^`), yard.failure.tip, 'the revert sits on the tip');
+});
+
+test(`${own} — a head main fast-forwarded to is one landing: the oldest red one is named, and its revert takes out every commit of it`, async () => {
+  // Landing 3 is a head of two commits the writer fast-forwarded main to; the ledger's merge sha is the head.
+  const yard = await history('base-revert-fast-forward', 5, (_commit, index) => (index >= 2 ? 'red' : 'green'), async (pusher, put, index) => {
+    if (index !== 3) { git(pusher, 'checkout', '-q', 'main'); return (await import('node:child_process')).execFileSync('git', ['-C', pusher, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() && (await (async () => { const key = `GY-${4000 + index}`; git(pusher, 'checkout', '-q', '-b', key.toLowerCase()); await put({ [`src/f${index}.ts`]: `export const f${index} = ${index};\n` }); git(pusher, 'commit', '-q', '-m', `${key}: change ${index}`); git(pusher, 'checkout', '-q', 'main'); git(pusher, 'merge', '-q', '--no-ff', '-m', `Merge ${key}: change ${index}`, key.toLowerCase()); git(pusher, 'push', '-q', 'origin', 'HEAD:main'); return git(pusher, 'rev-parse', 'HEAD'); })()); }
+    git(pusher, 'checkout', '-q', '-b', 'gy-fast');
+    await put({ 'src/f3.ts': 'export const f3 = 3;\n' }); git(pusher, 'commit', '-q', '-m', 'GY-4003: first commit');
+    await put({ 'src/f3b.ts': 'export const f3b = 3;\n' }); git(pusher, 'commit', '-q', '-m', 'GY-4003: second commit');
+    git(pusher, 'push', '-q', 'origin', 'HEAD:main'); git(pusher, 'checkout', '-q', 'main');
+    return git(pusher, 'rev-parse', 'gy-fast');
+  });
+  const found = await findBaseFailureCulprit(yard.ports, yard.failure, yard.items);
+  assert.equal(found.outcome === 'culprit' && found.culprit.key, 'GY-4003', JSON.stringify(found));
+  if (found.outcome !== 'culprit') return;
+  assert.equal(found.culprit.mergeSha, yard.shas[2], 'the landing is the head main fast-forwarded to');
+  assert.equal(found.culprit.before, yard.shas[1], 'and it starts after the previous landing');
+  const revert = await revertMergeCommit(yard.ports.git, { mergeSha: found.culprit.mergeSha, before: found.culprit.before, baseTip: yard.failure.tip, subject: found.culprit.subject });
+  assert.ok(!('conflict' in revert));
+  assert.equal(show(yard.coordinator, revert.revertSha, 'src/f3.ts'), null);
+  assert.equal(show(yard.coordinator, revert.revertSha, 'src/f3b.ts'), null, 'both commits of the head come back out');
+  assert.equal(show(yard.coordinator, revert.revertSha, 'src/f2.ts'), 'export const f2 = 2;');
+});
+
+test(`${own} — no landing is named when the test fails on main's oldest landing too, or passes on the tip already, or the landing that turns it red names no item, or a revert of it already stands`, async () => {
+  const everywhere = await history('base-revert-everywhere', 5, () => 'red');
+  const oldest = await findBaseFailureCulprit(everywhere.ports, everywhere.failure, everywhere.items);
+  assert.equal(oldest.outcome, 'none');
+  if (oldest.outcome === 'none') assert.match(oldest.reason, /fail on main's oldest landing \w+ too, so no landing on main turned it red/);
+  assert.ok(everywhere.probed.length <= 4, `the gallop stops at the oldest landing: ${everywhere.probed.length}`);
+
+  const repaired = await history('base-revert-repaired', 5, () => 'green');
+  const passes = await findBaseFailureCulprit(repaired.ports, repaired.failure, repaired.items);
+  assert.equal(passes.outcome, 'none');
+  if (passes.outcome === 'none') assert.match(passes.reason, /passes on main's tip/);
+  assert.deepEqual(repaired.probed, [repaired.failure.tip], 'only the tip is tried');
+
+  // A landing no item names (a direct commit the snapshot holds no ledger for): there is nothing to reopen, so nothing is reverted.
+  const direct = await history('base-revert-direct', 4, (_commit, index) => (index >= 1 ? 'red' : 'green'), async (pusher, put, index) => {
+    if (index === 2) { await put({ 'src/direct.ts': 'export const direct = 1;\n' }); git(pusher, 'commit', '-q', '-m', 'direct: a change with no item'); git(pusher, 'push', '-q', 'origin', 'HEAD:main'); return git(pusher, 'rev-parse', 'HEAD'); }
+    const key = `GY-${4000 + index}`;
+    git(pusher, 'checkout', '-q', '-b', key.toLowerCase()); await put({ [`src/f${index}.ts`]: `export const f${index} = ${index};\n` }); git(pusher, 'commit', '-q', '-m', `${key}: change ${index}`);
+    git(pusher, 'checkout', '-q', 'main'); git(pusher, 'merge', '-q', '--no-ff', '-m', `Merge ${key}: change ${index}`, key.toLowerCase()); git(pusher, 'push', '-q', 'origin', 'HEAD:main');
+    return git(pusher, 'rev-parse', 'HEAD');
+  });
+  const unnamed = await findBaseFailureCulprit(direct.ports, direct.failure, direct.items.filter(item => item.key !== 'GY-4002'));
+  assert.equal(unnamed.outcome, 'none', JSON.stringify(unnamed));
+  if (unnamed.outcome === 'none') assert.match(unnamed.reason, /names no item \(direct: a change with no item\)/);
+
+  // A merge whose revert already stands is never reverted twice.
+  const twice = await history('base-revert-twice', 6, (_commit, index) => (index >= 3 ? 'red' : 'green'));
+  const first = await findBaseFailureCulprit(twice.ports, twice.failure, twice.items);
+  assert.equal(first.outcome === 'culprit' && first.culprit.key, 'GY-4004');
+  if (first.outcome !== 'culprit') return;
+  const revert = await revertMergeCommit(twice.ports.git, { mergeSha: first.culprit.mergeSha, before: first.culprit.before, baseTip: twice.failure.tip, subject: first.culprit.subject });
+  assert.ok(!('conflict' in revert));
+  git(twice.coordinator, 'update-ref', 'refs/remotes/origin/main', revert.revertSha);
+  const again = await findBaseFailureCulprit(twice.ports, { ...twice.failure, tip: revert.revertSha }, twice.items);
+  assert.equal(again.outcome, 'none', JSON.stringify(again));
+  if (again.outcome === 'none') assert.match(again.reason, /GY-4004's merge \w+ is already reverted/);
+});
+
+test(`${own} — a probe that reaches no verdict is tried again later, a commit that no longer builds ends the search, and a test missing at a landing cannot fail there`, async () => {
+  const vanishing = await history('base-revert-vanishing', 5, (_commit, index) => (index === 3 ? 'throws' : index >= 3 ? 'red' : 'green'));
+  const thrown = await findBaseFailureCulprit(vanishing.ports, vanishing.failure, vanishing.items);
+  assert.equal(thrown.outcome, 'retry', JSON.stringify(thrown));
+  if (thrown.outcome === 'retry') assert.match(thrown.reason, /reached no verdict: the trial host vanished/);
+
+  const unbuilt = await history('base-revert-unbuilt', 5, (_commit, index) => (index === 1 ? 'no-build' : index >= 3 ? 'red' : 'green'));
+  const none = await findBaseFailureCulprit(unbuilt.ports, unbuilt.failure, unbuilt.items);
+  assert.equal(none.outcome, 'none', JSON.stringify(none));
+  if (none.outcome === 'none') assert.match(none.reason, /the build fails at \w+ \(build step npm run build\)/);
+
+  // The test file exists only from landing 3 on: older landings pass without a trial, so landing 3 is the first red one.
+  const added = await history('base-revert-added', 6, () => 'red', async (pusher, put, index) => {
+    const key = `GY-${4000 + index}`;
+    git(pusher, 'checkout', '-q', '-b', key.toLowerCase());
+    await put({ [`src/f${index}.ts`]: `export const f${index} = ${index};\n`, ...(index === 3 ? { [sizeTest]: '// the test arrives\n' } : {}) });
+    git(pusher, 'commit', '-q', '-m', `${key}: change ${index}`);
+    git(pusher, 'checkout', '-q', 'main'); git(pusher, 'merge', '-q', '--no-ff', '-m', `Merge ${key}: change ${index}`, key.toLowerCase()); git(pusher, 'push', '-q', 'origin', 'HEAD:main');
+    return git(pusher, 'rev-parse', 'HEAD');
+  });
+  const found = await findBaseFailureCulprit(added.ports, added.failure, added.items);
+  assert.equal(found.outcome === 'culprit' && found.culprit.key, 'GY-4003', JSON.stringify(found));
+  assert.ok(!added.probed.includes(added.shas[0]!) && !added.probed.includes(added.shas[1]!), 'the landings without the test are not tried');
 });

@@ -44,8 +44,14 @@ const probeItem = (failure: BaseFailure): Pick<Work, 'key' | 'criteria'> & { typ
 
 type Verdict = 'red' | 'green' | { retry: string } | { none: string };
 
-/** Whether `commit` fails the failure's checks: every failing test file fails, and every failing e2e case fails a step. */
-async function probe(ports: Pick<BaseRevertPorts, 'trial'>, failure: BaseFailure, commit: string): Promise<Verdict> {
+/** The files the failure's checks live in: the failing test files, and the e2e cases' files. */
+const failingPaths = (failure: BaseFailure) => [...(failure.e2e ?? []).map(proof => `e2e/cases/${proof.slice(4)}.json`), ...failure.files];
+
+/** Whether `commit` fails the failure's checks: every failing test file fails, and every failing e2e case fails a step. A check absent at `commit` cannot fail there. */
+async function probe(ports: Pick<BaseRevertPorts, 'git' | 'trial'>, failure: BaseFailure, commit: string): Promise<Verdict> {
+  const paths = failingPaths(failure);
+  const present = new Set((await ports.git(['ls-tree', '-r', '--name-only', commit, '--', ...paths]).catch(() => paths.join('\n'))).split('\n').map(line => line.trim()));
+  if (paths.some(path => !present.has(path))) return 'green';
   let run: MergeTrialRun;
   try { run = await ports.trial(commit, probeFiles(failure), probeItem(failure)); }
   catch (error) { return { retry: `the trial at ${short(commit)} reached no verdict: ${errorText(error).slice(0, 500)}` }; }

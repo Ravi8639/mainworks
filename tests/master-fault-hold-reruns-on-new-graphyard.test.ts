@@ -42,7 +42,7 @@ test('integration:master-fault-hold-reruns-on-new-graphyard — a tip held on a 
   assert.match(held.reason, /^Master fault: owner\/project/);
   assert.equal(held.serving, commit('a'), 'the hold records the serving Graphyard commit');
   const firstGate = runs.filter(run => run.commit === yard.tip)[0]!;
-  assert.deepEqual(firstGate.proofs, [featureMap], 'the full gate ran on the tip: build, its cases and the affected tests');
+  assert.deepEqual(firstGate, { commit: yard.tip, files: ['f1.ts'], proofs: [featureMap], serving: commit('a') }, 'the full gate ran on the tip: its build, the core case and the affected files');
   assert.match(gateHoldAttention(yard.record(), yard.now())[0]!.next, /Graphyard commit changes/);
 
   // The same commit reruns nothing.
@@ -55,8 +55,7 @@ test('integration:master-fault-hold-reruns-on-new-graphyard — a tip held on a 
   assert.equal(yard.record().verified, yard.tip, 'the held tip verifies under the fixed Graphyard commit');
   assert.equal(yard.record().held, null, 'the hold clears');
   const rerun = runs.filter(run => run.commit === yard.tip).at(-1)!;
-  assert.equal(rerun.serving, commit('b'));
-  assert.deepEqual({ files: rerun.files, proofs: rerun.proofs }, { files: firstGate.files, proofs: firstGate.proofs }, 'the whole gate runs again on the same tip');
+  assert.deepEqual(rerun, { ...firstGate, serving: commit('b') }, 'the same full gate runs again on the same tip under the new commit');
   await step();
   assert.equal(runs.length, 4, 'a verified tip reruns nothing');
 
@@ -70,13 +69,15 @@ test('integration:master-fault-hold-reruns-on-new-graphyard — a tip held on a 
   await step();
   assert.equal(runs.length, 7, 'then the same commit reruns nothing');
 
-  // A hold blaming the project waits for the tip to move, whatever Graphyard serves.
+  // A hold blaming the project records no commit and waits for the tip to move, whatever Graphyard serves.
   projectFault = true;
-  await writeGateRecord(yard.file, { ...yard.bootstrap(), diagnosticsAt: iso(yard.now()), held: { tip: yard.tip, reason: `${yard.tip} fails ${featureMap} and no merged item in the batch is left to revert`, at: iso(yard.now()) } });
-  cycle.state.release = { commit: commit('b'), dirty: false };
+  cycle.state.release = { commit: commit('a'), dirty: false };
+  await writeGateRecord(yard.file, { ...yard.bootstrap(), diagnosticsAt: iso(yard.now()) });
   await step();
-  assert.equal(runs.length, 7, 'a project hold reruns nothing on a new Graphyard commit');
   assert.match(yard.record().held!.reason, /no merged item in the batch is left to revert/);
   assert.equal(yard.record().held!.serving, undefined, 'a project hold records no Graphyard commit');
   assert.match(gateHoldAttention(yard.record(), yard.now())[0]!.next, /^The hold clears when a merge moves main off the held tip/);
+  cycle.state.release = { commit: commit('b'), dirty: false };
+  await step();
+  assert.equal(runs.length, 10, 'a project hold reruns nothing on a new Graphyard commit');
 });

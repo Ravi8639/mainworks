@@ -634,8 +634,8 @@ export function diagnosticsAttention(record: Pick<GateRecord, 'diagnosticsAt' | 
 export const timeoutHold = (held: GateRecord['held']): boolean => !!held && /timed out twice/.test(held.reason);
 
 const masterFault = (reason: string) => reason.startsWith('Master fault:');
-/** A hold blaming a master (Graphyard) fault rather than the project's own change (GY-4726). */
-export const masterFaultHold = (held: GateRecord['held']): boolean => !!held && masterFault(held.reason);
+/** GY-4726: a hold blaming a master (Graphyard) fault, not the project's own change, so it also reruns under a new Graphyard commit. */
+const masterFaultHold = (held: GateRecord['held']): boolean => !!held && masterFault(held.reason);
 
 /** Any held gate is one master status attention line naming the hold, reason, and what clears it. */
 export function gateHoldAttention(record: Pick<GateRecord, 'held'> | null, now: number): { subject: string; text: string; next: string }[] {

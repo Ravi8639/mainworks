@@ -365,7 +365,7 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
 
 const sendInTurn = <T>(target: string, work: () => T | Promise<T>, onWait?: (reason: string | null) => unknown) => {
   let waited = false;
-  return withHostLock(`graphyard-image-send-${createHash('sha256').update(target).digest('hex')}`, async () => { if (waited) await onWait?.(null); return work(); },
+  return withHostLock(`mainworks-image-send-${createHash('sha256').update(target).digest('hex')}`, async () => { if (waited) await onWait?.(null); return work(); },
     { holder: `a warm image send to ${target}`, onWait: holder => { waited = true; return onWait?.(`Sending the warm image to ${target} waits for ${holder} to finish`); } });
 };
 

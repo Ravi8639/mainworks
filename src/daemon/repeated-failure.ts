@@ -83,10 +83,15 @@ export function advanceFailureRuns(state: DaemonState, work: readonly Work[], ac
   for (const item of open.values()) {
     let run: FailureRun | undefined = state.failureRuns[item.id];
     let seen = run?.seen ?? [];
-    if (run && runEnded(item, run)) run = undefined;
+    const exitEpoch = state.actions[earlyExitKey(item)]?.epoch;
+    const submittedAfterLoss = exitEpoch != null && item.submission?.epoch === item.epoch
+      && item.submission.epoch > exitEpoch && item.candidate?.pr === item.submission.pr && !item.reworkRequested;
+    if (run && (runEnded(item, run) || (run.kind === 'lease' && submittedAfterLoss))) run = undefined;
     for (const failure of itemFailures(item, state.actions)) {
       if (seen.includes(failure.id)) continue;
       seen = [...seen, failure.id].slice(-20);
+      // Late observations of old exits must not revive a run the current hand-in already ended.
+      if (failure.kind === 'lease' && submittedAfterLoss) continue;
       const signature = failureSignature(failure.kind, failure.reason, accounts), reason = failure.reason.slice(0, 1000);
       run = run?.signature === signature ? { ...run, ...marks(item), reasons: [...run.reasons, reason].slice(-2), count: run.count + 1 }
         : { key: item.key, kind: failure.kind, signature, reasons: [reason], count: 1, ...marks(item), seen };

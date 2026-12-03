@@ -1464,6 +1464,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
         for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
         for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);
+        if (input.signal?.aborted) throw input.signal.reason;
         local.push(...await here(remote.here));
         const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
         return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));

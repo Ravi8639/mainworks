@@ -268,9 +268,10 @@ export function MainTopBar(dashboard: Dashboard) {
   };
 
   const faultHref = `#${faults[0]?.view ?? 'lead'}`;
-  const pillText = faults.length > 0
+  const healthText = faults.length > 0
     ? `Caretaker: ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'} · ${minutesAgo} min ago`
     : `Caretaker ✓ ${minutesAgo} min ago`;
+  const pillText = dashboard.connected ? healthText : `Reconnecting…${faults.length ? ` · ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}` : ''}`;
 
   return <header className="main-top-bar">
     <a href="#home" className="brand-link" onClick={event => { event.preventDefault(); go('home'); }}>
@@ -284,7 +285,7 @@ export function MainTopBar(dashboard: Dashboard) {
         </a>;
       })}
     </nav>
-    <a href={faultHref} className={faults.length > 0 ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={faults[0]?.summary ?? 'Last health pass found no faults'} onClick={event => { event.preventDefault(); openFaults(); }}>
+    <a href={faultHref} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')} onClick={event => { event.preventDefault(); openFaults(); }}>
       {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
       {pillText}
     </a>
@@ -311,7 +312,7 @@ function VersionLabel({ status }: { status: any }) {
  * tabs for the current place (Work, Lead, Settings).
  */
 export default function TopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, status, selected, work, observedAt, onPalette, connected, lastUpdated, signOut } = dashboard;
+  const { view, setView, status, selected, work, observedAt, onPalette, signOut } = dashboard;
   const section = viewFor(view).section;
   const pages = section ? visibleViews(dashboard).filter(page => page.section === section && !page.inlineOnly) : [];
   const tabs = pages.filter(page => !page.advanced), advanced = pages.filter(page => page.advanced);
@@ -325,7 +326,6 @@ export default function TopBar(dashboard: Dashboard & { onPalette?: () => void }
         {(view !== 'home' || selected) && <ActivityStrip work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/>}
         <ShippedStrip work={work} observedAt={observedAt} live={status?.live}/>
         <OpenApp status={status}/>
-        {!connected && <span className="connection" title={lastUpdated ? `Last update ${lastUpdated}` : undefined}><span className="dot"/>Offline · retrying</span>}
         {actor && <span className="signed-in" title="Signed in as">{[actor.displayName, roleName(actor.role)].filter(Boolean).join(' · ')}</span>}
         <button type="button" className="text-button theme-button" aria-label={`Switch theme to ${theme === 'night' ? 'Daylight' : 'Night Yard'}`} title="Night Yard is the default look; Daylight is the light one" onClick={() => setTheme(theme === 'night' ? 'daylight' : 'night')}>{theme === 'night' ? '☀' : '☾'}</button>
         <button type="button" className="text-button" onClick={signOut}>{dashboard.token ? 'Sign out' : 'Sign in'}</button>

@@ -1,0 +1,8 @@
+{
+  "id": "lead-conversation-above-fold",
+  "title": "Lead conversation stays above the fold during a busy, disconnected day",
+  "description": "At 1280x800 and 390x800, exercise 25 not-moving, 5 held and 4000 delivered items, failed reads and recovery, expand and collapse both lists, check the latest reply and message box by viewport position, and capture screenshots. The real control-plane conversation case also exercises sending, refused actions and undo.",
+  "target": "any",
+  "required": false,
+  "steps": [{ "kind": "command", "name": "viewport workload and real conversation writes", "run": "npm run test:browser -- browser-tests/lead-conversation-above-fold.spec.ts browser-tests/lead-conversation.spec.ts", "timeoutSeconds": 900 }]
+}

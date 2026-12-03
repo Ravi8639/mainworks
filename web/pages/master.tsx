@@ -76,8 +76,8 @@ export function waitingLine(requests: readonly HumanRequestRow[]): string {
  * where they stand — approvals answered, decisions undone or questioned, incidents and filings
  * linked to their Task — and the live terminal is one click away on the Live session tab. The
  * terminal stays mounted behind the tabs, so the session state line and the message box, which
- * types into the pane as people always have, follow the same stream the terminal shows. Blockers
- * the Lead owes stay above it (GY-3394); Needs you carries only the owner's three decisions.
+ * types into the pane as people always have, follow the same stream the terminal shows. Expandable counts below it hold the blockers
+ * the Lead owes; Needs you carries only the owner's three decisions.
  */
 export default function MasterPage({ work, observedAt, token, api, setSelected, status, action, busy }: Pick<Dashboard, 'work' | 'observedAt' | 'token' | 'api' | 'setSelected' | 'action' | 'busy'> & { status?: Dashboard['status'] }) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -143,8 +143,6 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     selectTab(next);
     tabRefs.current[next]?.focus();
   };
-  // GY-3432: the loop's stall alarm, first, until work moves again.
-  const stall = typeof status?.setup?.stallAlarm === 'string' ? status.setup.stallAlarm : null;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const owes = masterOwes(work, now);
   // GY-4000 AC-5: Not moving replaces Blocked; merge standing blockers once, carrying each blocker reason.
@@ -215,24 +213,6 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const line = leadStatus(pane, now);
   return <>
     <PageHeader title="Lead" fact="Steer the Lead and act on its cards."/>
-    {stall && <p className="stall-alarm" role="alert">{stall}</p>}
-    {stalled.length > 0 && <section className="panel" data-not-moving aria-label="Not moving"><h2>Not moving ({stalled.length})</h2>
-      <ul className="master-owes">
-        {stalled.slice(0, 5).map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
-          {entry.blocker && <span className="muted master-owes-blocker" title={entry.blocker}>{entry.blocker}</span>}
-        </li>)}
-        {stalled.length > 5 && <li key="more"><span className="muted">+{stalled.length - 5} more not moving</span></li>}
-      </ul>
-    </section>}
-    {held.length > 0 && <section className="panel" data-held aria-label="Held"><h2>Held ({held.length})</h2>
-      <ul className="master-owes">
-        {held.map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
-          <span className="muted master-owes-blocker" title={entry.reason}>{entry.reason}</span>
-        </li>)}
-      </ul>
-    </section>}
     <div className="tabs master-tabs" role="tablist" aria-label="Lead views">
       {tabs.map((entry, index) => <button
         key={entry.id}
@@ -350,6 +330,22 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         </article>)}
       </section>}
     </div>
+    {stalled.length > 0 && <details className="lead-summary" data-not-moving aria-label="Not moving"><summary>Not moving ({stalled.length})</summary>
+      <ul className="master-owes">
+        {stalled.map(entry => <li key={entry.key}>
+          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
+          {entry.blocker && <span className="muted master-owes-blocker" title={entry.blocker}>{entry.blocker}</span>}
+        </li>)}
+      </ul>
+    </details>}
+    {held.length > 0 && <details className="lead-summary" data-held aria-label="Held"><summary>Held ({held.length})</summary>
+      <ul className="master-owes">
+        {held.map(entry => <li key={entry.key}>
+          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
+          <span className="muted master-owes-blocker" title={entry.reason}>{entry.reason}</span>
+        </li>)}
+      </ul>
+    </details>}
   </>;
 }
 

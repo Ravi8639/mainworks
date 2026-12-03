@@ -55,8 +55,9 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
       await expect(page.locator('.terminal-session')).toHaveAttribute('title', 'master-agent · claude · w1:master');
 
       // GY-4000 AC-5: Not moving replaces Blocked; the blocked item appears once with its blocker reason on one line (full text in title).
-      const owes = page.getByRole('region', { name: 'Not moving' });
-      await expect(owes.getByRole('heading')).toHaveText('Not moving (1)', settled);
+      const owes = page.locator('[data-not-moving]');
+      await expect(owes.locator('summary')).toHaveText('Not moving (1)', settled);
+      await owes.locator('summary').click();
       await expect(owes).toContainText('Watch a worker');
       await expect(owes).toContainText(/in \S+, next:/);
       const line = owes.locator(`[title="${blocker}"]`);

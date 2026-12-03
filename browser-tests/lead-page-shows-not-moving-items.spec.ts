@@ -52,7 +52,8 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
     const section = page.locator('[data-not-moving]');
     await expect(section).toBeVisible({ timeout: 15_000 });
-    await expect(section.getByRole('heading', { name: 'Not moving (2)' })).toBeVisible();
+    await expect(section.locator('summary')).toBeVisible();
+    await section.locator('summary').click();
     await expect(section).toContainText(`DEMO-104 ${item104.title}`);
     await expect(section).toContainText('1h 25m');
     await expect(section).toContainText('review');
@@ -68,7 +69,7 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: /^Blocked\b/ })).toHaveCount(0);
     const openItems = state.work.filter((w: any) => w.stage !== 'done').map((w: any) => ({ key: w.key as string, title: w.title as string }));
     const occurrences = await page.evaluate((items) => {
-      const buttons = [...document.querySelectorAll('section.panel li button, aside.lead-rail li button')].map(el => el.textContent ?? '');
+      const buttons = [...document.querySelectorAll('details.lead-summary li button, aside.lead-rail li button')].map(el => el.textContent ?? '');
       const railText = document.querySelector('aside.lead-rail')?.textContent ?? '';
       return items.map(item => ({
         key: item.key,
@@ -90,6 +91,7 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: item104.title, level: 1 })).toBeVisible();
     await page.getByRole('button', { name: '← Back' }).click();
     await expect(section).toBeVisible({ timeout: 15_000 });
+    await section.locator('summary').click();
     await section.getByRole('button', { name: /DEMO-105/ }).click();
     await expect(page.getByRole('heading', { name: item105.title, level: 1 })).toBeVisible();
   });
@@ -143,8 +145,10 @@ test('e2e:lead-page-shows-not-moving-items — 5+ not-moving items at 390x844 ne
   await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   const section = page.locator('[data-not-moving]');
   await expect(section).toBeVisible({ timeout: 15_000 });
-  await expect(section.getByRole('heading', { name: 'Not moving (6)' })).toBeVisible();
-  await expect(section).toContainText('+1 more');
+  await expect(section.locator('summary')).toBeVisible();
+  await expect(section.locator('summary')).toHaveText('Not moving (6)');
+  await expect(section.locator('li')).toHaveCount(6);
+  await expect(section.locator('li').first()).toBeHidden();
   await expect(page.getByRole('region', { name: 'Blockers the Lead owes' })).toHaveCount(0);
 
   const metrics = await page.evaluate(() => {

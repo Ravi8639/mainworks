@@ -32,6 +32,7 @@ function assertTitleAndWhyRules(prompt: string) {
   );
   assert.match(prompt, /"title": short imperative title that describes only the change/i, `the title field must say a title describes only the change:\n${prompt}`);
   assert.match(prompt, /"title": .*?no "\(Bet N\)" or similar tag/i, `the title field must refuse a "(Bet N)" or similar tag:\n${prompt}`);
+  assert.match(prompt, /in its "why", never in its title/, 'the attribution rule must explicitly exclude the title');
   // The wording that put the bet in the title is gone.
   assert.doesNotMatch(prompt, /by name to a current bet/i, `the prompt must no longer tie a draft "by name" to a bet, which put "(Bet N)" in titles:\n${prompt}`);
 }
@@ -47,6 +48,13 @@ test(`${proof} — plannerPrompt asks for the bet, open question or growing sour
   assert.ok(prompt.includes('Current bets from the product brief:'));
   assert.ok(prompt.includes('Bet 3: Keep first-pass yield above 70%.'));
   assert.ok(prompt.includes('Open questions from the product brief:'));
+});
+
+test(`${proof} — missing product brief keeps the same title and why rules`, () => {
+  const prompt = plannerPrompt({ brief: null, flow6h: null, openTitles: [], now: start });
+
+  assertTitleAndWhyRules(prompt);
+  assert.ok(prompt.includes('(no product brief recorded)'));
 });
 
 test(`${proof} — the planner cycle hands the headless session that prompt and files a draft whose why names its bet`, async () => {

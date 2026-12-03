@@ -219,7 +219,9 @@ async function makeTrialRepo(label: string, key: string) {
 }
 
 describe('merge-trials-run-whole-on-build-machines', { concurrency: true }, () => {
-describe('slot-bound whole-trial scenarios', () => {
+// GY-4686: the cases below share the env slots directory and its machines.json (the first marks both hosts away), so they
+// run serially, and the reclaim case takes host slots from its own directory and machines.json.
+describe('slot-bound whole-trial scenarios', { concurrency: false }, () => {
 test('integration:merge-trials-run-whole-on-build-machines — two host fixtures and a Lead machine with one slot run three trials at once (two on hosts, one local), status shows where each runs in one line, and no free host runs locally', { timeout: 600_000 }, async () => {
   writeMachines(slots, machinesTwoHosts(false));
   assert.equal(totalTrialBudget(slots), 3, 'budget is 1 Lead slot + 1 host-a slot + 1 host-b slot = 3');
@@ -449,26 +451,33 @@ test('GY-4176: batch gate keeps reserved local slot and shards spend no whole-tr
   }, undefined, true);
   assert.deepEqual(slotHolders(slots), [], 'gate slot released');
 
+  const ownSlots = join(await temporaryDirectory('whole-trial-reclaim-slots'), 'heavy-jobs');
+  mkdirSync(ownSlots, { recursive: true });
+  writeMachines(ownSlots, machinesTwoHosts(false));
+
   // Nested withTrialHeavyJob (GY-4170's withTrialSlot -> trial) keeps the outer build machine host without taking a second slot.
   await withTrialHeavyJob(testMergeLabel('GY-NESTED'), async outerHost => {
     assert.ok(outerHost, 'outer slot claims a build host');
     await withTrialHeavyJob(testMergeLabel('GY-NESTED'), async innerHost => {
       assert.equal(innerHost, outerHost, 'nested withTrialHeavyJob preserves the acquired build host');
-      assert.equal(slotHolders(slots).length, 1, 'nested withTrialHeavyJob holds only the outer slot');
-    });
-  });
-  assert.deepEqual(slotHolders(slots), [], 'nested trial slot released');
+      assert.equal(slotHolders(ownSlots).length, 1, 'nested withTrialHeavyJob holds only the outer slot');
+    }, { directory: ownSlots });
+  }, { directory: ownSlots });
+  assert.deepEqual(slotHolders(ownSlots), [], 'nested trial slot released');
 
   // GY-4536: a shard placed on a host spends none of its whole-trial slots; shards yield to whole trials instead.
-  const shardHeld = await takeHostSlot(slots, 'gy-compute@host-a', 'test merge GY-9 shard 1');
+  const shardHeld = await takeHostSlot(ownSlots, 'gy-compute@host-a', 'test merge GY-9 shard 1');
   assert.ok(shardHeld, 'took shard slot on host-a');
   try {
-    const ready = readyTrialHosts(slots);
+    const ready = readyTrialHosts(ownSlots);
     assert.equal(ready.find(host => host.name === 'gy-compute@host-a')?.freeSlots, 1, 'host-a with an active shard keeps its whole-trial slot');
     assert.equal(ready.find(host => host.name === 'gy-compute@host-b')?.freeSlots, 1, 'host-b remains free');
-    const taken = await tryTakeHostTrialSlot(slots, testMergeLabel('GY-10'));
+    // GY-4686: force the racing order once: the sibling case marks the shared slots directory's hosts away (its line
+    // `writeMachines(slots, machinesTwoHosts(true))`) before this reclaim; this case's own machines.json keeps its hosts.
+    writeMachines(slots, machinesTwoHosts(true));
+    const taken = await tryTakeHostTrialSlot(ownSlots, testMergeLabel('GY-10'));
     assert.ok(taken?.host, 'whole trial takes a build host');
-    assert.equal(hostShardRoom(slots, taken.host), 0, 'a host with a whole trial leaves 0 shard room on 6 cores');
+    assert.equal(hostShardRoom(ownSlots, taken.host), 0, 'a host with a whole trial leaves 0 shard room on 6 cores');
     taken.release();
   } finally {
     shardHeld.release();

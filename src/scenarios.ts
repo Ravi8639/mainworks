@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { admin, demand, type Principal } from './model.js';
 import { flakiness, type RunIdentity, type ScenarioRun } from './model/test-cases.js';
 import { judgedProofs, testSummary, withdrawnEvidence, type CaseSummary, type JudgedProof } from './test-runs.js';
-import { caseCategory, filedItems, gateCells, matrixColumns, placedRuns, type CaseMatrix } from './test-matrix.js';
+import { caseCategory, filedItems, gateCells, placedRuns, type CaseMatrix, type MatrixColumn } from './test-matrix.js';
 import type { GateRecord } from './batch-gate.js';
 import { caseDirectory, caseRunner, caseSchema, contractSchema, parseCase, scenarioDefinition, type E2eCase, type E2eStep } from './e2e/case.js';
 import type { Store } from './store.js';
@@ -460,18 +460,24 @@ async function readDiskCases(root: string): Promise<Map<string, E2eCase>> {
   return result;
 }
 
-/** Most recent non-skipped run across matrix places and latest run ledger entry. */
-function effectiveRun(entry: TrackedCase | undefined): { result: 'pass' | 'fail'; at: string } | null {
-  if (!entry) return null;
+const mainPlaces: readonly MatrixColumn[] = ['main', 'served', 'nightly'];
+
+/**
+ * Latest judged result on main (batch gate on main, served release, or nightly catalog run),
+ * never a candidate's merge trial. A failure at main's batch gate always wins so coverage never
+ * reports a broken main case as passing.
+ */
+function mainRun(entry: TrackedCase | undefined): { result: 'pass' | 'fail'; at: string } | null {
+  if (!entry?.matrix) return null;
+  if (entry.matrix.main?.result === 'fail') {
+    return { result: 'fail', at: entry.matrix.main.at };
+  }
   const candidates: { result: 'pass' | 'fail'; at: string; ms: number }[] = [];
-  for (const column of matrixColumns) {
-    const cell = entry.matrix?.[column];
+  for (const column of mainPlaces) {
+    const cell = entry.matrix[column];
     if (cell && (cell.result === 'pass' || cell.result === 'fail')) {
       candidates.push({ result: cell.result, at: cell.at, ms: Date.parse(cell.at) || 0 });
     }
-  }
-  if (entry.latest && (entry.latest.result === 'pass' || entry.latest.result === 'fail')) {
-    candidates.push({ result: entry.latest.result, at: entry.latest.at, ms: Date.parse(entry.latest.at) || 0 });
   }
   if (!candidates.length) return null;
   candidates.sort((a, b) => b.ms - a.ms);
@@ -505,7 +511,7 @@ export async function computeTestCoverage(root: string, cases: readonly TrackedC
   for (const id of [...allIds].sort()) {
     const tracked = trackedById.get(id);
     const disk = diskCases.get(id);
-    const run = effectiveRun(tracked);
+    const run = mainRun(tracked);
     let status: 'pass' | 'fail' | 'unrun';
     let bucket: keyof FreshnessBuckets;
     if (!run) {

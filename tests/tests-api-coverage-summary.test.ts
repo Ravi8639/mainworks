@@ -98,13 +98,13 @@ async function defineScenarioRow(id: string, tags: string[], steps: object[]) {
   await store.pool.query('INSERT INTO scenarios(id,revision,document) VALUES($1,1,$2)', [id, JSON.stringify(doc)]);
 }
 
-async function recordRun(id: string, key: string, result: 'pass' | 'fail', at: string) {
+async function recordRun(id: string, key: string, result: 'pass' | 'fail', at: string, kind: 'e2e' | 'trial' = 'e2e') {
   await store.pool.query('INSERT INTO scenario_runs(scenario,run_key,document) VALUES($1,$2,$3)', [
     id, key, JSON.stringify({
       scenarioId: id, proof: `e2e:${id}`, scenarioRevision: 1, result,
       executed: 1, skipped: 0, sha: 'a'.repeat(40), baseSha: '', policyRevision: 0,
       workId: '', workKey: '', pr: null, evidenceId: '', producer: 'operator',
-      environment: 'served', run: { kind: 'e2e', id: key, attempt: null, url: null }, at,
+      environment: kind === 'e2e' ? 'served' : 'trial', run: { kind, id: key, attempt: null, url: null }, at,
     }),
   ]);
 }
@@ -199,5 +199,55 @@ test('integration:tests-api-coverage-summary — computes featureMap mapping, pr
     recent: 1,         // work-explicit (3d)
     stale: 1,          // costs-stale (10d)
     failingOrNever: 2, // tests-failing (fail), costs-never (never)
+  });
+});
+
+test('integration:tests-api-coverage-summary — bases feature counts, freshness, and outcomes on main rather than merge trial results', async () => {
+  // Main batch gate fails tests-failing (2h ago) while passing work-board (2h ago).
+  const gate = bootstrapGate(repository, 'b'.repeat(40));
+  gate.lastOutcome = {
+    tip: 'b'.repeat(40),
+    outcome: 'reverted',
+    reason: 'tests-failing failed on main',
+    finishedAt: iso(-2 * hour),
+    cases: { 'work-board': 'pass', 'tests-failing': 'fail' },
+  };
+  await writeGateRecord(gateRecordPath(checkout), gate);
+
+  // Newer merge trial runs disagree with main:
+  // - tests-failing passes in a merge trial 10m ago (must still count as failing on main)
+  await recordRun('tests-failing', 'trial-tests-pass', 'pass', iso(-10 * 60_000), 'trial');
+  // - costs-never passes in a merge trial 5m ago with no main run (must stay unrun / failingOrNever)
+  await recordRun('costs-never', 'trial-costs-pass', 'pass', iso(-5 * 60_000), 'trial');
+  // - work-board fails in a candidate's merge trial 5m ago (main passed 2h ago, so main coverage stays passing)
+  await recordRun('work-board', 'trial-work-fail', 'fail', iso(-5 * 60_000), 'trial');
+
+  const data = await apiOk(url, token, 'tests') as any;
+  const casesById = new Map<string, any>(data.cases.map((c: any) => [c.id, c]));
+  assert.equal(casesById.get('tests-failing').matrix.main.result, 'fail');
+  assert.equal(casesById.get('tests-failing').matrix.trial.result, 'pass');
+  assert.equal(casesById.get('costs-never').matrix.trial.result, 'pass');
+  assert.equal(casesById.get('costs-never').matrix.main, undefined);
+  assert.equal(casesById.get('work-board').matrix.main.result, 'pass');
+  assert.equal(casesById.get('work-board').matrix.trial.result, 'fail');
+
+  const byFeature = new Map<string, any>(data.coverage.features.map((f: any) => [f.name, f]));
+  assert.equal(byFeature.get('Tests').failing, 1);
+  assert.equal(byFeature.get('Tests').passing, 0);
+  assert.equal(byFeature.get('Costs').unrun, 1);
+  assert.equal(byFeature.get('Costs').passing, 0);
+  assert.equal(byFeature.get('Work').passing, 2);
+  assert.equal(byFeature.get('Work').failing, 0);
+
+  const byOutcome = new Map<string, any>(data.coverage.outcomes.map((o: any) => [o.id, o]));
+  assert.equal(byOutcome.get('tests-health').status, 'fail');
+  assert.equal(byOutcome.get('costs-check').status, 'unrun');
+  assert.equal(byOutcome.get('work-flow').status, 'pass');
+
+  assert.deepEqual(data.coverage.freshness, {
+    fresh: 2,
+    recent: 1,
+    stale: 1,
+    failingOrNever: 2,
   });
 });

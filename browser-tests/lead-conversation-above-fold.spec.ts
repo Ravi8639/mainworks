@@ -84,7 +84,7 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
       await page.close();
     }
   } finally {
-    await context?.close();
+    await context?.close().catch(() => {});
     if (child.exitCode === null) { const ended = once(child, 'exit'); child.send('stop'); await ended; }
     await rm(site, { recursive: true, force: true });
   }

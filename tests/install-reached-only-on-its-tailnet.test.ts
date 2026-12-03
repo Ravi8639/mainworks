@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { request } from 'node:http';
+import { request, type Server } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { servedInstall } from './helpers/served-install.js';
+import { startPostgres } from './helpers/postgres.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { api } from './helpers/api.js';
 import { tailnetShare } from '../src/up.js';
@@ -38,13 +39,20 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
   const started = Date.now();
   const phase = (name: string) => process.stderr.write(`[tailnet-phase +${Date.now() - started}ms ${new Date().toISOString()}] ${name}\n`);
   phase('served-install:start');
-  const install = await servedInstall('reached_on_tailnet', { principals: [{ id: 'viewer', role: 'reader', sessionKind: 'human', token: reader }] });
-  phase('served-install:ready');
-  phase('fixture:start');
-  const directory = await temporaryDirectory('reached-on-tailnet');
-  const socket = await install.http.serveSocket(join(directory, 'serve.sock'));
-  phase('fixture:ready');
+  // GY-4733: this step's own Postgres, started and stopped by the test itself, so no shared cluster's teardown can end it.
+  // The server's own lines join the step's output: a trial then shows what the server did, not only what the store saw.
+  const cluster = await startPostgres(undefined, undefined, undefined, line => process.stderr.write(`[postgres] ${line}`));
+  const closing: { install?: Awaited<ReturnType<typeof servedInstall>>; socket?: Server } = {};
   try {
+    const install = await servedInstall('reached_on_tailnet', { cluster: cluster.url, principals: [{ id: 'viewer', role: 'reader', sessionKind: 'human', token: reader }] });
+    closing.install = install;
+    phase('served-install:ready');
+    phase('fixture:start');
+    const directory = await temporaryDirectory('reached-on-tailnet');
+    const socket = await install.http.serveSocket(join(directory, 'serve.sock'));
+    closing.socket = socket;
+    phase('fixture:ready');
+
     const as = (token: string, path: string, body?: unknown) => api(install.base, token, path, { body });
 
     // AC-1, AC-2: the public link, invite and teammate routes are gone, for the owner too.
@@ -120,5 +128,5 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     const filed = await as(reader, 'work', { type: 'chore', priority: 3, title: 'Filed by a reader', why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'x', proofs: ['e2e:smoke'] }] });
     assert.equal(filed.status, 403, `a reader files no work: ${JSON.stringify(filed.body)}`);
     phase('sign-in-and-principals:done');
-  } finally { phase('teardown:start'); socket.closeAllConnections(); socket.close(); await install.close(); phase('teardown:done'); }
+  } finally { phase('teardown:start'); closing.socket?.closeAllConnections(); closing.socket?.close(); await closing.install?.close(); await cluster.stop(); phase('teardown:done'); }
 });

@@ -4,9 +4,9 @@ import { withDatabase } from './postgres.js';
 import { listen } from './http-server.js';
 import { api } from './api.js';
 
-/** One control plane with the owner's human admin credential and the loop's coordinator credential. */
-export async function servedInstall(label: string, options: { clock?: () => number; principals?: Parameters<typeof server>[1] } = {}) {
-  const store = await withDatabase(label, { migrated: true });
+/** One control plane with the owner's human admin credential and the loop's coordinator credential. `cluster` is a Postgres URL the caller started and stops itself (GY-4733). */
+export async function servedInstall(label: string, options: { clock?: () => number; principals?: Parameters<typeof server>[1]; cluster?: string } = {}) {
+  const store = options.cluster ? await withDatabase(label, { migrated: true, cluster: options.cluster }) : await withDatabase(label, { migrated: true });
   await store.init();
   const engine = new Engine(store, 120, `owner/${label}`);
   engine.gitRunner = null;

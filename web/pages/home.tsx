@@ -28,7 +28,7 @@ interface BottleneckGroup {
 }
 
 /** A group's cause in its first item's own words; the key that names only that item stays off, since the item is listed under it. */
-const cause = (raw: string, key: string) => raw.split(key).join('').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || raw;
+const cause = (raw: string, key: string) => raw.replace(new RegExp(`\\b${key}\\b`), '').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || raw;
 
 /** Group blocked items by shared normalised root-cause blocker so repeated faults collapse into one line. */
 function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {

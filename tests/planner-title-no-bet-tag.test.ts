@@ -32,6 +32,8 @@ function assertTitleAndWhyRules(prompt: string) {
   );
   assert.match(prompt, /"title": short imperative title that describes only the change/i, `the title field must say a title describes only the change:\n${prompt}`);
   assert.match(prompt, /"title": .*?no "\(Bet N\)" or similar tag/i, `the title field must refuse a "(Bet N)" or similar tag:\n${prompt}`);
+  // The wording that put the bet in the title is gone.
+  assert.doesNotMatch(prompt, /by name to a current bet/i, `the prompt must no longer tie a draft "by name" to a bet, which put "(Bet N)" in titles:\n${prompt}`);
 }
 
 test(`${proof} — plannerPrompt asks for the bet, open question or growing source file to be named in the why and keeps the title to the change`, () => {

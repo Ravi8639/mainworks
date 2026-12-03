@@ -2,7 +2,7 @@ import { PRODUCT_NAME } from './product.js';
 import type { Work } from './work.js';
 import { fleetRoles, remoteRuntimeKinds, rolePolicy, roleRuntimeRefusal } from './registry.js';
 import { allowanceHold, exhaustionEvidence, foldObservation, utcClock } from './account-quota.js';
-import type { AccountSmoke, AgentRegistry, FleetAccount, FleetModel, FleetRefusal, FleetRoleName, FleetRuntime, FleetSession, LoginHome, ObservedQuota, RolePolicy, RunOutcome, SelectionRequest, SessionSkip } from './registry.js';
+import type { AccountSmoke, AgentRegistry, AvailableLogin, FleetAccount, FleetModel, FleetRefusal, FleetRoleName, FleetRuntime, FleetSession, LoginHome, ObservedQuota, RolePolicy, RunOutcome, SelectionRequest, SessionSkip } from './registry.js';
 import { accountProvider, busyDifferentProvider, sameProviderFallback, sharedProviderSkip, type ReviewDiversity } from './review-diversity.js';
 import { workerOrder, planSpreadOrder, fleetOrder, roleUnsupported } from './worker-preference.js';
 import { deriveAccountPlan, groupAccountsByPlan, type FleetPlanView } from './provider-usage.js';
@@ -214,12 +214,20 @@ export function endRegistrySession(registry: AgentRegistry, session: FleetSessio
   if (outcome) { session.outcome = outcome; recordRunOutcome(registry, session, outcome, reason, at); }
   return true;
 }
+/** GY-4785: the fields of a machine login a report is compared by, in one order whatever the store gave them in. */
+const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason'];
 /**
  * Fold what an executor observed about the accounts on its own host into the registry: each quota,
  * and each smoke test it ran. Returns whether anything an eligibility decision reads has changed.
  */
-export function foldObservations(registry: AgentRegistry, request: Pick<SelectionRequest, 'host' | 'observations' | 'loginHomeReachable' | 'factory'>, context: { actor: string; at: string }) {
+export function foldObservations(registry: AgentRegistry, request: Pick<SelectionRequest, 'host' | 'observations' | 'loginHomeReachable' | 'factory' | 'logins'>, context: { actor: string; at: string }) {
   let changed = false;
+  // GY-4785: the machine's logins as its executor last read them; a report that says the same thing changes nothing.
+  // The stored copy comes back from a jsonb column with its keys reordered, so both are read in one key order.
+  if (request.logins && JSON.stringify(registry.machineLogins?.find(report => report.host === request.host)?.logins ?? null, loginKeys) !== JSON.stringify(request.logins, loginKeys)) {
+    registry.machineLogins = [...(registry.machineLogins ?? []).filter(report => report.host !== request.host), { host: request.host, at: context.at, logins: request.logins }];
+    changed = true;
+  }
   if (registry.loginHome) {
     let nextReachable = registry.loginHome.reachable;
     let nextError = registry.loginHome.error ?? null;
@@ -410,8 +418,23 @@ export interface FleetView {
   loginHome?: LoginHome | null;
   runtimes: FleetRuntime[]; models: FleetModel[]; accounts: FleetAccountView[]; roles: FleetRoleView[];
   plans?: FleetPlanView[];
+  /** GY-4785: the accounts logged in on the machines that reported, which this registry lacks; absent when there are none. */
+  available?: AvailableLogin[];
   sessions: FleetSession[]; refusals: FleetRefusal[]; lastMutation: AgentRegistry['lastMutation'];
   attention: string[];
+}
+
+/** GY-4785: how long a machine's report of its logins stands; an executor reports again every few minutes while it runs. */
+export const machineLoginsStaleMs = 24 * 3_600_000;
+/**
+ * GY-4785: the logins logged in on a machine that reported within the last day, that the registry
+ * holds no account for — the same runtime at the same home on the same host. Read at every view,
+ * so an account removed is offered again at once.
+ */
+export function availableLogins(registry: Pick<AgentRegistry, 'accounts' | 'machineLogins'>, now: number): AvailableLogin[] {
+  return (registry.machineLogins ?? []).filter(report => Date.parse(report.at) > now - machineLoginsStaleMs).flatMap(report =>
+    report.logins.filter(login => login.loggedIn === true && login.home && !registry.accounts.some(account => account.runtime === login.runtime && account.credential.host === report.host && account.credential.home === login.home))
+      .map(login => ({ host: report.host, at: report.at, name: login.name, runtime: login.runtime, home: login.home!, loggedIn: true, quota: login.quota, reason: login.reason })));
 }
 
 /**
@@ -463,7 +486,8 @@ export function fleetView(registry: AgentRegistry, now: number, host: string | n
     : `role ${name} is not configured; its sessions launch from local profiles until it is`) : [];
   const checkFaults = accounts.filter(account => account.enabled && account.fault).map(account => `${account.name}: ${account.fault}`);
   const plans = groupAccountsByPlan({ accounts: registry.accounts }, now);
-  return { revision: registry.revision, updatedAt: registry.updatedAt, configured: registry.roles.length > 0, host, ...(registry.loginHome ? { loginHome: registry.loginHome } : {}), runtimes: registry.runtimes, models: registry.models, accounts, roles, plans,
+  const available = availableLogins(registry, now);
+  return { revision: registry.revision, updatedAt: registry.updatedAt, configured: registry.roles.length > 0, host, ...(registry.loginHome ? { loginHome: registry.loginHome } : {}), ...(available.length ? { available } : {}), runtimes: registry.runtimes, models: registry.models, accounts, roles, plans,
     sessions: registry.sessions.slice(-30), refusals: registry.refusals, lastMutation: registry.lastMutation,
     attention: [...roles.flatMap(role => roleAttention(role, live)), ...unassigned, ...missing, ...checkFaults] };
 }

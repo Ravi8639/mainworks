@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { capabilityTiers, fleetRoles, groupAccountsByPlan, looksLikeSecret, quotaStates, unspecifiedModel, type FleetAccountView, type FleetView, type RolePolicy } from '../../src/model/registry';
+import { capabilityTiers, fleetRoles, groupAccountsByPlan, looksLikeSecret, quotaStates, unspecifiedModel, type AvailableLogin, type FleetAccountView, type FleetView, type RolePolicy } from '../../src/model/registry';
 import { parseProbeFailure } from '../../src/model/account-quota';
 import { formatAge } from '../../src/model/duration';
 import { COMMAND_NAME } from '../../src/model/product';
@@ -250,9 +250,34 @@ export function RoleLaunches({ fleet, now }: { fleet: FleetView; now: number }) 
     {caretaker && <li data-role-launch="caretaker" title={`Not configured: caretaker — run ${COMMAND_NAME} master registry role set caretaker ACCOUNT --reason REASON to name its account`}>Caretaker · not configured — the loop skips its health check</li>}</ul>;
 }
 
+/**
+ * GY-4785: the accounts logged in on this machine that the registry lacks, each with its one Add.
+ * Nothing is added without the click; a refusal from the control plane reads under the list.
+ */
+export function AvailableLogins({ logins, onAdd }: { logins: AvailableLogin[]; onAdd?: (login: AvailableLogin) => Promise<unknown> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const hosts = new Set(logins.map(login => login.host)).size;
+  return <PageSection title="Available on this machine" count={logins.length}>
+    <div data-available-on-machine>
+      <p className="muted">Logged in on this machine and not registered by this install. Add the ones this install should use; nothing is added until you do.</p>
+      <ul className="available-logins">
+        {logins.map(login => <li key={`${login.host}:${login.home}`} data-available-login={login.name} data-runtime={login.runtime}>
+          <strong>{login.name}</strong> · {login.runtime} · Logged in{hosts > 1 ? ` · on ${login.host}` : ''}
+          {onAdd && <button data-add-login disabled={busy !== null} title={`Register ${login.name} with its login home ${login.home}`} onClick={() => {
+            setBusy(login.home); setError('');
+            onAdd(login).catch(failure => setError((failure as Error).message)).finally(() => setBusy(null));
+          }}>Add</button>}
+        </li>)}
+      </ul>
+      {error && <p role="alert" className="amber" data-add-login-error>{error}</p>}
+    </div>
+  </PageSection>;
+}
+
 /** The Agents page body, pure over the view so it renders the same in a test as in the browser. `now` pins the clock (tests); the page passes the dashboard's server snapshot clock (GY-952). */
 const runningColumns = ['Role', 'Work', 'Account', 'Runtime', 'Model', 'Host', 'Since'];
-export function FleetOverview({ fleet, connects = [], now = Date.now(), onChangeRoles, onCancelConnect, onAnswerConnect, onRetryConnect, onRemoveConnect }: { fleet: FleetView; connects?: ConnectView[]; now?: number; onChangeRoles?: (account: string) => void; onCancelConnect?: (id: string) => void; onAnswerConnect?: (id: string, code: string) => Promise<void>; onRetryConnect?: (connect: ConnectView) => void; onRemoveConnect?: (id: string) => void }) {
+export function FleetOverview({ fleet, connects = [], now = Date.now(), onChangeRoles, onAddLogin, onCancelConnect, onAnswerConnect, onRetryConnect, onRemoveConnect }: { fleet: FleetView; connects?: ConnectView[]; now?: number; onChangeRoles?: (account: string) => void; onAddLogin?: (login: AvailableLogin) => Promise<unknown>; onCancelConnect?: (id: string) => void; onAnswerConnect?: (id: string, code: string) => Promise<void>; onRetryConnect?: (connect: ConnectView) => void; onRemoveConnect?: (id: string) => void }) {
   const running = fleet.sessions.filter(session => !session.endedAt);
   const byName = new Map(connects.filter(connect => connect.name).map(connect => [connect.name!, connect]));
   return <>
@@ -277,6 +302,7 @@ export function FleetOverview({ fleet, connects = [], now = Date.now(), onChange
         {fleet.accounts.map(account => <AccountCard key={account.name} account={account} connect={byName.get(account.name)} onChangeRoles={onChangeRoles} now={now}/>)}
       </MoreDetails>}
     </PageSection>
+    {fleet.available && fleet.available.length > 0 && <AvailableLogins logins={fleet.available} onAdd={onAddLogin}/>}
     <PageSection title="Running sessions" count={running.length}>
       {running.length > 0 && <table className="sessions-table compact-table" aria-label="Running sessions by account"><thead><tr>{runningColumns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
         <tbody>{[...running].reverse().map(session => <tr key={session.id} data-session={session.id}>{[session.role, session.work ?? '—', session.account, session.runtime, session.model, session.host, when(session.selectedAt)].map((cell, index) => <td key={runningColumns[index]} data-label={runningColumns[index]}>{cell}</td>)}</tr>)}</tbody></table>}
@@ -421,6 +447,8 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
   const remove = (id: string) => setRemoved(current => { const next = [...new Set([...current, id])]; try { localStorage.setItem('graphyard.removedConnects', JSON.stringify(next)); } catch { /* a private window keeps it for the session */ } return next; });
   /** Retry reconnects the same provider on the same host: an api key is sealed again (it was never stored), a subscription login starts afresh. Admins only, like answering the login code: retrying re-enters the credential; coordinators keep inspect, cancel and remove. */
   const retry = (failed: ConnectView) => setWizard({ ...closedWizard, open: true, provider: failed.provider, host: failed.host });
+  /** GY-4785: Add registers a login the machine reported with its login home, and the page reads the registry again. */
+  const addLogin = async (login: AvailableLogin) => { await api('agent-registry/logins/add', { host: login.host, home: login.home, reason: `Add ${login.name} from Available on this machine` }); await load(); };
   /** The card's 'change': open Advanced and name the account in the role editor's order. */
   const changeRoles = (account: string) => {
     if (advanced.current) advanced.current.open = true;
@@ -436,7 +464,7 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
     {fleet && canEdit && wizard.open && <PageSection title="Connect an account">
       <ConnectWizard providers={providers} hosts={hosts} loginHome={fleet.loginHome?.host ?? null} wizard={wizard} setWizard={setWizard} onConnect={(id, targetHost) => void connect(id, targetHost || fleet.loginHome?.host || hosts[0]?.host || '', wizard.key)} onClose={() => setWizard(closedWizard)}/>
     </PageSection>}
-    {fleet && <FleetOverview fleet={fleet} connects={connects.filter(connect => !removed.includes(connect.id))} now={now} onChangeRoles={canEdit ? changeRoles : undefined} onCancelConnect={canEdit ? id => void cancel(id) : undefined} onAnswerConnect={status?.actor?.role === 'admin' ? answer : undefined} onRetryConnect={status?.actor?.role === 'admin' ? retry : undefined} onRemoveConnect={canEdit ? remove : undefined}/>}
+    {fleet && <FleetOverview fleet={fleet} connects={connects.filter(connect => !removed.includes(connect.id))} now={now} onChangeRoles={canEdit ? changeRoles : undefined} onAddLogin={canEdit ? addLogin : undefined} onCancelConnect={canEdit ? id => void cancel(id) : undefined} onAnswerConnect={status?.actor?.role === 'admin' ? answer : undefined} onRetryConnect={status?.actor?.role === 'admin' ? retry : undefined} onRemoveConnect={canEdit ? remove : undefined}/>}
     {fleet && canEdit && <section className="panel"><MoreDetails className="advanced" detailsRef={advanced} summary="Advanced">
       <p className="muted">Everything below names where a login lives — never the credential. Connect accounts at the top of the page; use this only to shape the fleet itself. Every change is recorded with its reason.</p>
       <FleetReference fleet={fleet}/>

@@ -7,9 +7,11 @@ import type { Store } from './store.js';
 import { advisoryLocks } from './store/locks.js';
 import { unownedFamilySql } from './store/tables/work.js';
 import { accountIneligibility, fleetRoles, RegistryError, chooseSession, emptyRegistry, fleetView, foldObservations, liveSessions, endRegistrySession, runOutcomes, refusalHistoryLimit, settleSessions, endStaleReservations, type AgentRegistry as RegistryDocument, type FleetSession, type RegistryMutation } from './model/registry.js';
-import { applyRegistryMutation, registryMutationSchemas, observationRequestSchema, selectionRequestSchema } from './model-boundary/registry.js';
+import { applyRegistryMutation, loginAddSchema, registryMutationSchemas, observationRequestSchema, selectionRequestSchema } from './model-boundary/registry.js';
 import { implementerAccount, implementerProvider, type ReviewDiversity } from './model/review-diversity.js';
 import { recordSessionModel, requestLimitNoticeCheck } from './model/account-quota.js';
+import { availableLogins } from './model/registry-sessions.js';
+import { proposeFleet } from './fleet.js';
 
 /**
  * The agent registry as control-plane state.
@@ -280,6 +282,26 @@ export class AgentRegistry {
         result = { selected: false, reason: choice.reason, skipped: choice.skipped, session: null, account: null, runtime: null, model: null, revision: registry.revision };
       }
       return result;
+    }));
+  }
+
+  /**
+   * GY-4785: Add on the Agents page. A login a machine reported and this registry lacks is
+   * registered the way `master registry propose --apply` registers a discovered one: with its
+   * runtime and model where the registry lacks them, and joined to the roles a proposal gives it.
+   */
+  async addLogin(actor: Principal, input: unknown, key: string) {
+    demand((configurators as readonly string[]).includes(actor.role), 'The agent registry is configured by admin and coordinator identities', 403);
+    demand(key && key.length <= 200, 'An Idempotency-Key is required', 400);
+    const login = loginAddSchema.parse(input), receiptInput = { kind: 'login.add', login };
+    return this.transaction(async (db, now) => once(db, actor, key, receiptInput, async () => {
+      const current = await readRegistry(db);
+      const offered = availableLogins(current, now.getTime()).find(entry => entry.host === login.host && entry.home === login.home);
+      demand(offered, `No login at ${login.home} is offered on ${login.host} now; reload the page`, 409);
+      const proposal = proposeFleet([offered], login.host, current);
+      const applied = applyRegistryMutation(current, 'apply', { ...proposal, reason: login.reason }, { actor: actor.id, at: now.toISOString() });
+      const attention = await this.append(db, actor, 'apply', applied.registry, { ...proposal, reason: login.reason, removed: applied.removed });
+      return { attention, revision: applied.registry.revision, kind: 'apply', removed: applied.removed, registry: fleetView(applied.registry, now.getTime()) };
     }));
   }
 

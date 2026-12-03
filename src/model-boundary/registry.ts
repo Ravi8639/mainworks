@@ -105,13 +105,15 @@ export const quotaObservationSchema = z.object({
  * the login and the home directory it lives in (null for a runtime's own default login). That
  * host is also the account's placement — a session can only start where the login is.
  */
+/** An account's login home: an absolute path on its host; absent or null, the runtime's own default login. */
+const homePath = z.string().min(1).max(500).refine(isAbsolute, 'An account home is an absolute path on its host').refine(value => !/[\u0000-\u001f\u007f]/.test(value), 'Control characters are not allowed');
 export const accountSchema = z.object({
   name: entryName,
   runtime: entryName,
   model: entryName,
   credential: z.object({
     host: hostName,
-    home: z.string().min(1).max(500).refine(isAbsolute, 'An account home is an absolute path on its host').refine(value => !/[\u0000-\u001f\u007f]/.test(value), 'Control characters are not allowed').nullable().default(null),
+    home: homePath.nullable().default(null),
     /** How an API-key runtime's key reaches a headless run (GY-446): a reference, never the key. */
     key: accountKeySchema.optional(),
   }).strict(),
@@ -175,6 +177,17 @@ export const registryMutationSchemas = {
   apply: z.object({ runtimes: z.array(runtimeSchema).max(50).default([]), models: z.array(modelSchema).max(100).default([]), accounts: z.array(accountSchema).max(200).default([]), roles: z.array(roleSchema).max(fleetRoles.length).default([]), reason }).strict(),
 } as const;
 
+/** GY-4785: one login an executor found on its machine (the request's own host), for the Agents page to offer what the registry lacks. */
+export const machineLoginSchema = z.object({
+  name: entryName,
+  runtime: entryName,
+  home: homePath.nullable().default(null),
+  loggedIn: z.boolean().nullable().default(null),
+  quota: z.enum(['available', 'exhausted', 'unknown']).default('unknown'),
+  reason: text(500).nullable().default(null),
+}).strict();
+/** GY-4785: Add on the Agents page: register a login a machine reported, by the host and the home it named. */
+export const loginAddSchema = z.object({ host: hostName, home: homePath, reason }).strict();
 export const selectionRequestSchema = z.object({
   role: z.enum(fleetRoles),
   host: hostName,
@@ -198,9 +211,11 @@ export const selectionRequestSchema = z.object({
    * sessions across every install on the host.
    */
   hostSessions: z.array(z.object({ account: entryName, install: text(200), at: z.string().datetime() }).strict()).max(100).default([]),
+  /** GY-4785: the logins on the executor's machine; a request without them leaves the machine's last report standing. */
+  logins: z.array(machineLoginSchema).max(100).optional(),
 }).strict();
-/** What an executor reports of its own host's accounts between selections (GY-1573): a hold a session just saw. */
-export const observationRequestSchema = selectionRequestSchema.pick({ host: true, observations: true, loginHomeReachable: true, factory: true }).strict();
+/** What an executor reports of its own host's accounts between selections (GY-1573): a hold a session just saw, and the logins its machine holds. */
+export const observationRequestSchema = selectionRequestSchema.pick({ host: true, observations: true, loginHomeReachable: true, factory: true, logins: true }).strict();
 
 /**
  * Apply one configuration change to a copy of the registry, keeping every reference whole. An

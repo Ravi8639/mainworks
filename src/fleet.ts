@@ -17,20 +17,20 @@ import { planModelUnused, smokeRegistryAccount } from './runner/roles.js';
 import { checkEnvironmentFault, parseProbeFailure, wrongModel } from './model/account-quota.js';
 import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
 import type { SmokeResult } from './runner/pi.js';
-import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
+import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
 import { hostAccountCheck, hostAccountUsage, recordHostAccountCheck, recordHostAccountUsage, withHostAccountUsageLock, clearEndedHostAccountSessions, clearHostAccountSession, hostAccountSessions, registerHostAccountSession } from './host-accounts.js';
 import { defaultLoginHomeTokenFile, probeLoginHome, type LoginHomeReachability } from './login-home.js';
 import { setting } from './setting.js';
 
 /** Executor-side agent registry client (GY-91): reads the registry, probes local logins, and asks the control plane to select a session. */
 export type FleetConfig = Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId' | 'run' | 'repository' | 'loginHome'>>;
-export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability> }
+export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]> }
 interface RuntimeInventory { agents: { name?: string | null }[]; available: boolean }
 export interface FleetClient {
   document(): Promise<AgentRegistry>;
   select(request: { role: FleetRoleName; host: string; work: string | null; group: string | null; principal: string | null; prefer?: 'fast' | 'strong'; exclude?: string[]; observations: { account: string; quota: QuotaObservation; smoke?: SmokeObservation }[]; loginHomeReachable?: { host: string; reachable: boolean; error?: string | null; factory?: string; factories?: string[] }; factory?: string; hostSessions?: { account: string; install: string; at: string }[] }): Promise<FleetSelection>;
   end(session: string, reason: string, outcome?: RunOutcome): Promise<void>;
-  observe?(request: { host: string; observations: { account: string; quota: QuotaObservation }[]; loginHomeReachable?: { host: string; reachable: boolean; error?: string | null; factory?: string; factories?: string[] }; factory?: string }): Promise<unknown>;
+  observe?(request: { host: string; observations: { account: string; quota: QuotaObservation }[]; loginHomeReachable?: { host: string; reachable: boolean; error?: string | null; factory?: string; factories?: string[] }; factory?: string; logins?: MachineLogin[] }): Promise<unknown>;
 }
 export interface FleetSelection { selected: boolean; reason: string; skipped: SessionSkip[]; session: FleetSession | null; account: FleetAccount | null; runtime: FleetRuntime | null; model: FleetModel | null; policy?: RolePolicy | null; revision: number }
 /** Session-owned handover details for an account whose login lives on a remote login home (GY-4086). */
@@ -78,7 +78,15 @@ export function httpFleetClient(config: Required<Pick<FleetConfig, 'url'>> & Pic
     clearHostAccountSession(session);
     await call(`agent-registry/sessions/${session}/end`, { reason, ...(outcome ? { outcome } : {}) });
   },
-    observe: request => call('agent-registry/observe', request) };
+    observe: async request => {
+      try { return await call('agent-registry/observe', request); }
+      catch (error) {
+        // GY-4785: the same for a plane that knows no machine logins; the rest of the report still reaches it.
+        if (!request.logins || !/answered 400/.test(error instanceof Error ? error.message : '')) throw error;
+        const { logins: _logins, ...older } = request;
+        return call('agent-registry/observe', older);
+      }
+    } };
 }
 
 // One failed read is not repeated for every launch of the same cycle.
@@ -319,9 +327,12 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   const install = config.repository ?? config.url ?? host ?? undefined;
   const loginHomeReachable = await probeRemoteLoginHome(fleet.registry, config, host, install, probe);
   const factory = fleet.registry.loginHome && install ? install : undefined;
-  if ((observations.length || loginHomeReachable || (factory && fleet.registry.loginHome?.host === host)) && fleet.client.observe && host) {
-    await fleet.client.observe({ host, observations: observations.map(({ account, quota }) => ({ account, quota })), ...(loginHomeReachable ? { loginHomeReachable } : {}), ...(factory ? { factory } : {}) });
-    foldObservations(fleet.registry, { host, observations, ...(loginHomeReachable ? { loginHomeReachable } : {}), ...(factory ? { factory } : {}) }, { actor: host, at: new Date(now).toISOString() });
+  // GY-4785: the logins on this machine, read at most every few minutes, so a second install's Agents page can offer them.
+  const logins = host ? await machineLogins(probe) : null;
+  if ((observations.length || loginHomeReachable || logins || factory && fleet.registry.loginHome?.host === host) && fleet.client.observe && host) {
+    const report = { host, observations: observations.map(({ account, quota }) => ({ account, quota })), ...(loginHomeReachable ? { loginHomeReachable } : {}), ...(factory ? { factory } : {}), ...(logins ? { logins } : {}) };
+    await fleet.client.observe(report);
+    foldObservations(fleet.registry, report, { actor: host, at: new Date(now).toISOString() });
   }
 
   const ineligible = (account: FleetAccount) => accountIneligibility(fleet.registry, account, now, host, { expiredSmokeRetestable: true });
@@ -341,11 +352,29 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   return { available: usable, reason: usable ? null : full ?? `No eligible account for ${role}: ${accounts.map(account => account.reason).join('; ') || 'the role names no account'}`, accounts, running, failover: failover ?? null };
 }
 
+/** GY-4785: how often an executor reads which logins its machine holds; each read is reported to the control plane. */
+export const machineLoginsIntervalMs = 5 * 60_000;
+let machineLoginsAt: number | null = null;
+/**
+ * GY-4785: the logins on this executor's machine that have a home — what an account can name — for
+ * a second install's Agents page to offer. Null when the last read still stands and nothing new is
+ * to report: a read is taken at most every `machineLoginsIntervalMs`, and `cacheMs` 0 reads now.
+ */
+export async function machineLogins(probe: FleetProbe = {}): Promise<MachineLogin[] | null> {
+  const now = probe.now?.() ?? Date.now();
+  if (probe.cacheMs !== 0 && !probe.logins && machineLoginsAt !== null && now >= machineLoginsAt && now - machineLoginsAt < machineLoginsIntervalMs) return null;
+  machineLoginsAt = now;
+  const found = await (probe.logins ?? (() => discoverHostLogins()))();
+  return found.filter(login => login.home).map(({ name, runtime, home, loggedIn, quota, reason }) => ({ name, runtime, home: home!, loggedIn, quota, reason }));
+}
+
 // ---------------------------------------------------------------------------
 // Setup: discover what the host already has, and propose a registry from it.
 // ---------------------------------------------------------------------------
 
 export interface HostLogin { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: EnvironmentHealth['quota']; reason: string | null; login: string | null; source: 'environment' | 'default-home' | 'executable'; /** A login whose credential is a Z.AI key. */ provider?: 'zai' }
+/** What a proposal needs of a login the host holds: a `HostLogin`, or one an executor reported of its machine (GY-4785). */
+export type ProposedLogin = HostLogin | (Pick<HostLogin, 'name' | 'runtime' | 'home' | 'loggedIn' | 'quota' | 'reason'> & Partial<Pick<HostLogin, 'provider'>>);
 const onPath = (executable: string) => { try { execFileSync('which', [executable], { stdio: 'ignore' }); return true; } catch { return false; } };
 
 /** Resolve the real install directory, bypassing mise shims and global configuration (GY-3090). */
@@ -444,14 +473,14 @@ const zaiStrongModels: Partial<Record<string, FleetModel>> = Object.fromEntries(
 
 export interface FleetProposal { runtimes: FleetRuntime[]; models: FleetModel[]; accounts: FleetAccountInput[]; roles: FleetRole[] }
 /** Propose discovered accounts and their runtimes/models, appending to existing role orders without replacing configuration. */
-export function proposeFleet(logins: HostLogin[], host: string, current: Pick<AgentRegistry, 'runtimes' | 'models' | 'accounts' | 'roles'> = { runtimes: [], models: [], accounts: [], roles: [] }, install?: (program: string) => string | null): FleetProposal {
+export function proposeFleet(logins: readonly ProposedLogin[], host: string, current: Pick<AgentRegistry, 'runtimes' | 'models' | 'accounts' | 'roles'> = { runtimes: [], models: [], accounts: [], roles: [] }, install?: (program: string) => string | null): FleetProposal {
   const usable = logins.filter(login => login.loggedIn !== false);
   const runtimes = [...new Set(usable.map(login => login.runtime))].filter(name => !current.runtimes.some(runtime => runtime.name === name))
     .flatMap(name => proposedRuntimes.filter(runtime => runtime.name === name)).map(runtime => install ? pinRuntime(runtime, install) : runtime);
   const known = (name: string) => current.runtimes.some(runtime => runtime.name === name) || runtimes.some(runtime => runtime.name === name);
   const modelName = (runtime: string) => `${runtime}-default`;
   const taken = new Set(current.accounts.map(account => account.name));
-  const sameLogin = (login: HostLogin) => current.accounts.some(account => account.runtime === login.runtime && account.credential.host === host && account.credential.home === login.home);
+  const sameLogin = (login: ProposedLogin) => current.accounts.some(account => account.runtime === login.runtime && account.credential.host === host && account.credential.home === login.home);
   const accounts: FleetAccountInput[] = [];
   for (const login of usable.filter(entry => known(entry.runtime) && !sameLogin(entry))) {
     let name = login.name; for (let suffix = 2; taken.has(name); suffix++) name = `${login.name}-${suffix}`;

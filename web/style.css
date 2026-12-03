@@ -349,6 +349,8 @@ details.advanced>summary{cursor:pointer;color:var(--up-next);font-weight:600;pad
 details.advanced[open]>summary{margin-bottom:14px}
 .status-chip{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid currentColor}.status-chip.tone-ok{color:var(--shipped)}.status-chip.tone-busy{color:var(--moving)}.status-chip.tone-wait{color:var(--needs-you)}.status-chip.tone-bad{color:var(--blocked)}.status-chip.tone-off{color:var(--text-2)}
 .role-launches{font-size:13px;color:var(--text)}.role-launches p{margin:0 0 6px}.role-launches ul{list-style:none;padding:0;margin:0;display:grid;gap:6px}.role-launches li{line-height:1.6;overflow-wrap:anywhere}
+/* GY-4785: the logins on this machine the registry lacks, one line each with its own Add. */
+.available-logins{list-style:none;padding:0;margin:0;display:grid;gap:8px}.available-logins li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;line-height:1.6;overflow-wrap:anywhere}.available-logins button{padding:5px 14px;font-size:13px}
 .role-chip{display:inline-block;padding:1px 8px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small);cursor:help}
 table.agents-table th[scope=row],table.agents-table .usage-window-label{white-space:nowrap}
 table.agents-table td.why{white-space:normal;min-width:160px;overflow-wrap:anywhere}table.agents-table small{color:var(--text-2)}table.agents-table tr[hidden]{display:none}

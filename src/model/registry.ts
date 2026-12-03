@@ -87,6 +87,16 @@ export interface LoginHome {
   error?: string | null;
 }
 
+/**
+ * GY-4785: a login an executor found on its machine, as `discoverHostLogins` reads it: where the
+ * login lives and whether it is logged in. The newest report stands per host, so the Agents page
+ * offers a second install the accounts the machine holds and its own registry lacks.
+ */
+export interface MachineLogin { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: 'available' | 'exhausted' | 'unknown'; reason: string | null }
+export interface MachineLogins { host: string; at: string; logins: MachineLogin[] }
+/** GY-4785: a login logged in on a machine, reported within the last day, that this registry holds no account for. */
+export interface AvailableLogin { host: string; at: string; name: string; runtime: string; home: string; loggedIn: boolean; quota: MachineLogin['quota']; reason: string | null }
+
 export interface AgentRegistry {
   version: 1; revision: number; updatedAt: string | null;
   /**
@@ -98,6 +108,8 @@ export interface AgentRegistry {
   workerConcurrencyPerAccount?: true;
   /** GY-4086: the one machine named as the login home whose accounts other Lead machines borrow per session. */
   loginHome?: LoginHome | null;
+  /** GY-4785: what each executor last found logged in on its machine; absent `logins` in a report leaves it as it was. */
+  machineLogins?: MachineLogins[];
   runtimes: FleetRuntime[]; models: FleetModel[]; accounts: FleetAccount[]; roles: FleetRole[];
   /** Live sessions and the most recently ended ones, bounded; the ledger holds every selection. */
   sessions: FleetSession[];

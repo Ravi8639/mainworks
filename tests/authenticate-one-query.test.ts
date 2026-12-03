@@ -6,7 +6,7 @@ import { queryCaller } from '../src/store/slow-queries.js';
 import { listen } from './helpers/http-server.js';
 import { api, apiOk } from './helpers/api.js';
 import { pipelineWorld, coordinatorToken } from './helpers/pipeline-world.js';
-import { launchTokenSql } from '../src/server/review-verdict.js';
+import { launchTokenActor } from '../src/server/review-verdict.js';
 import { explainAnalyzeBuffers } from './helpers/query-plan.js';
 import { withDatabase } from './helpers/postgres.js';
 import { Engine } from '../src/engine.js';
@@ -80,9 +80,9 @@ test('integration:authenticate-one-query — review bearers use the indexed HTTP
       reviewer: 'independent-reviewer', head: item.candidate!.sha, baseTip: item.candidate!.baseSha,
       tokenHash: hash(bearer), expiresAt: new Date(Date.now() + 60_000).toISOString(), ...extra,
     } });
-    let queries = 0;
+    let queries = 0, launchSql = '';
     const query = world.store.pool.query.bind(world.store.pool);
-    world.store.pool.query = ((...args: any[]) => { if (!queryCaller.getStore()) queries++; return (query as any)(...args); }) as typeof world.store.pool.query;
+    world.store.pool.query = ((...args: any[]) => { if (!queryCaller.getStore()) queries++; if (typeof args[0] === 'string' && args[0].trimStart().startsWith('SELECT launch FROM work_items')) launchSql = args[0]; return (query as any)(...args); }) as typeof world.store.pool.query;
     const check = async (bearer: string, status: number) => {
       queries = 0;
       const response = await api(world.url, bearer, 'status');
@@ -103,15 +103,17 @@ test('integration:authenticate-one-query — review bearers use the indexed HTTP
       criteria: [{ id: 'AC-1', text: 'Fixture work', proofs: ['unit:declared', 'e2e:fixture'] }],
     }, randomUUID());
     await world.store.pool.query('ANALYZE work_items');
-    const plan = await explainAnalyzeBuffers(world.store.pool, launchTokenSql, [hash('unknown')]);
+    assert.equal(await launchTokenActor({ engine: world.engine } as Parameters<typeof launchTokenActor>[0], hash('unknown')), null);
+    assert.ok(launchSql);
+    const plan = await explainAnalyzeBuffers(world.store.pool, launchSql, [hash('unknown')]);
     assert.ok(plan.indexes.includes('work_review_token_hashes'), plan.summary);
     assert.equal(plan.rowsScanned('work_items'), 0, plan.summary);
     await check(token(), 401);
     // Compare the former scan with the indexed query against the same real-write workload.
-    const oldSql = launchTokenSql.replace(/\(jsonb_path_query_array\(document, '\$\.reviewLaunches\.\*\.tokenHash'\) \|\| jsonb_path_query_array\(document, '\$\.reviewLaunch\.tokenHash'\)\) @> to_jsonb\(ARRAY\[\$1::text\]\)\s+AND /, '');
-    assert.notEqual(oldSql, launchTokenSql);
+    const oldSql = launchSql.replace(/\(jsonb_path_query_array\(document, '\$\.reviewLaunches\.\*\.tokenHash'\) \|\| jsonb_path_query_array\(document, '\$\.reviewLaunch\.tokenHash'\)\) @> to_jsonb\(ARRAY\[\$1::text\]\)\s+AND /, '');
+    assert.notEqual(oldSql, launchSql);
     const ms = async (sql: string) => { const start = performance.now(); await world.store.pool.query(sql, [hash('unknown')]); return performance.now() - start; };
-    t.diagnostic(`1000 real-created items: old review-token scan ${(await ms(oldSql)).toFixed(2)} ms; indexed lookup ${(await ms(launchTokenSql)).toFixed(2)} ms; ${plan.summary}`);
+    t.diagnostic(`1000 real-created items: old review-token scan ${(await ms(oldSql)).toFixed(2)} ms; indexed lookup ${(await ms(launchSql)).toFixed(2)} ms; ${plan.summary}`);
     for (let round = 0; round < 5; round++) {
       const responses = await Promise.all([
         world.engine.reconcileTick(),

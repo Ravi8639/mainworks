@@ -314,6 +314,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
               <h3>Who can steer</h3>
               <p>{operator ? 'You' : 'The operator'}</p>
             </div>
+            {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
           </aside>
         </div>
       </section>}

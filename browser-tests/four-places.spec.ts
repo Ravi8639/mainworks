@@ -127,7 +127,8 @@ for (const width of [1280, 390]) {
       await pill.click();
       await assertTopBar(page, 'Lead', width);
       await expect(page.locator('.stall-alarm')).toHaveCount(0);
-      await expect(pill).toHaveAttribute('title', /CPU pressure 96 percent/);
+      await page.getByText('Status details', { exact: true }).click();
+      await expect(page.getByText(alarm, { exact: true })).toBeVisible();
 
       // Pause team does nothing it cannot do: with no workers to pause it is disabled and says why.
       const pause = page.locator('header.main-top-bar .pause-team-btn');

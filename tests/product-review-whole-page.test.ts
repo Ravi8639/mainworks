@@ -77,9 +77,10 @@ const pngSize = (bytes: Buffer) => ({ width: bytes.readUInt32BE(16), height: byt
 
 test('integration:product-review-whole-page — the product review request of a web/ change carries whole-page before and after screenshots of every page it touches, captured in a real browser on the large fixture', { timeout: 300_000 }, async () => {
   // The large fixture, as the capture serves it: 25 items not moving, 5 held, 4,000 delivered, one failing read.
-  const large = buildDemoState('large');
-  assert.equal(large.notMoving!.notMoving.length, 25);
-  assert.equal(demoAnswer(large, 'not-moving').held.length, 5);
+  const large = buildDemoState('large' as never) as unknown as { work: Work[]; notMoving: { notMoving: unknown[]; held: unknown[] }; failingRead: { route: string; error: string } };
+  assert.equal(large.notMoving.notMoving.length, 25);
+  assert.equal(large.notMoving.held.length, 5);
+  assert.equal((demoAnswer(large as never, 'not-moving') as { held: unknown[] }).held.length, 5, 'the Lead page reads the 5 held items from the same answer');
   assert.equal(large.work.filter(item => /^DEMO-[1-4]\d{3}$/.test(item.key) && item.stage === 'done' && !!item.delivery?.mergedAt).length, 4000);
   assert.deepEqual(large.failingRead, { route: 'costs', error: 'Costs are not answering; they show again on their own.' });
 
@@ -108,7 +109,7 @@ test('integration:product-review-whole-page — the product review request of a 
   assert.ok(directory, 'the request names where the screenshots are');
   for (const name of ['before-home-1280.png', 'after-home-1280.png', 'before-home-390.png', 'after-home-390.png']) {
     assert.ok(prompt.includes(name), `the request names ${name}`);
-    const bytes = await readFile(join(directory!, name));
+    const bytes: Buffer = await readFile(join(directory!, name));
     assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${name} is a PNG`);
     const { width, height } = pngSize(bytes);
     assert.equal(width, Number(/(\d+)\.png$/.exec(name)![1]), `${name} is captured at its width`);

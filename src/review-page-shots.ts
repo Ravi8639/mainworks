@@ -32,8 +32,8 @@ export const pageShotName = (side: 'before' | 'after', page: string, width: numb
 export const pageShotNames = (pages: readonly string[], widths: readonly number[] = pageShotWidths) =>
   pages.flatMap(page => widths.flatMap(width => (['before', 'after'] as const).map(side => pageShotName(side, page, width))));
 
-/** What a product review request is told about its whole-page screenshots. */
-export interface PageShots { directory: string; pages: string[]; widths: number[]; names: string[]; sideways: string[] }
+/** What a product review request is told about its whole-page screenshots: `baseTip` and `head` are the commits the before and after shots were built from. */
+export interface PageShots { directory: string; pages: string[]; widths: number[]; names: string[]; sideways: string[]; baseTip: string; head: string }
 
 /** The capture tool, beside this code: scripts/product-review-pages.mjs. */
 export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pages.mjs', import.meta.url));
@@ -44,12 +44,12 @@ export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pa
  * own tree, so its fixture and browser come from there; the two dist directories come from the
  * review's checkouts. A tool that fails is the reviewer's environment's fault, never the head's.
  */
-export async function pageShotsFor(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; before: string; after: string; widths?: readonly number[] }): Promise<PageShots> {
+export async function pageShotsFor(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; before: string; after: string; baseTip: string; head: string; widths?: readonly number[] }): Promise<PageShots> {
   const widths = [...(input.widths ?? pageShotWidths)];
   const stdout = String(await input.run(process.execPath, [pageShotsTool, '--before', input.before, '--after', input.after, '--pages', input.pages.join(','), '--out', input.out, '--widths', widths.join(',')], { cwd: input.cwd, timeoutMs: 10 * 60_000 }));
   const last = stdout.trim().split('\n').at(-1) ?? '';
   const report = z.object({ shots: z.array(z.string()), sideways: z.array(z.string()).default([]) }).safeParse(last ? JSON.parse(last) : {});
   const names = pageShotNames(input.pages, widths);
   if (!report.success || names.some(name => !report.data.shots.includes(name))) throw new Error(`the whole-page screenshots were not all captured: ${last || 'no report'}`);
-  return { directory: input.out, pages: [...input.pages], widths, names, sideways: report.data.sideways };
+  return { directory: input.out, pages: [...input.pages], widths, names, sideways: report.data.sideways, baseTip: input.baseTip, head: input.head };
 }

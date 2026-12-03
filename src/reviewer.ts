@@ -389,9 +389,9 @@ function productWalkSection(plane: ControlPlanePrompt) {
 }
 
 /** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them. */
-function pageShotsSection(shots: PageShots, plane: ControlPlanePrompt) {
+function pageShotsSection(shots: PageShots) {
   const sizes = shots.widths.map((width, at) => at === 0 ? `${width}x800` : `${width} px`).join(' and ');
-  return `Whole-page screenshots of every dashboard page this change touches (${shots.pages.join(', ')}), rendered on a large fixture — 25 not moving, 5 held, 4,000 delivered items, one failing read — full page at ${sizes}: before is the base tip ${plane.baseTip} and after is the head ${plane.head}. `
+  return `Whole-page screenshots of every dashboard page this change touches (${shots.pages.join(', ')}), rendered on a large fixture — 25 not moving, 5 held, 4,000 delivered items, one failing read — full page at ${sizes}: before is the base tip ${shots.baseTip} and after is the head ${shots.head}. `
     + `Open and read every pair in ${shots.directory} before judging: ${shots.names.join(', ')} (each has its page's visible text beside it, under the same name ending .txt). `
     + (shots.sideways.length ? `These pages scroll sideways: ${shots.sideways.join('; ')}. ` : '');
 }
@@ -405,7 +405,7 @@ export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<
     return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing: its head ${head} (judged against base ${plane.baseTip}, policy revision ${binding.policyRevision}) was observed by the control plane. `
       + `Judge the change as a product, in the whole app's context — not only whether the diff is correct. ${standards!.criteria}${criteriaVerdictRule}`
       + (plane.trialEvidence ?? `No trial evidence recorded for head ${head}. `) + read + productWalkSection(plane)
-      + (plane.pageShots ? pageShotsSection(plane.pageShots, plane) : '')
+      + (plane.pageShots ? pageShotsSection(plane.pageShots) : '')
       + `Then judge: ${standards!.product}${standards!.ux}${standards!.pages}Request changes on any violation of this UX standard, with a screenshot of it. `
       + (plane.answer ? readOnlySession + plane.answer
         : `Post exactly one verdict, only through Mainworks, with the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF (--event APPROVE, --event REQUEST_CHANGES, --event REJECT, or --event COULD_NOT_RUN). `
@@ -790,7 +790,7 @@ export async function launchReview(root: string, work: Work, profileName: string
             await run('git', ['-C', root, 'worktree', 'add', '--detach', base.worktree, baseTip]);
             const before = (await buildDashboard(base.worktree, base.directory)).dist;
             if (!after || !before) throw new Error(`neither the base tip ${baseTip.slice(0, 12)} nor the head ${binding.sha.slice(0, 12)} declares a build command, so the dashboard pages cannot be captured`);
-            pageShots = await pageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), before, after });
+            pageShots = await pageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), before, after, baseTip, head: binding.sha });
           } catch (error) {
             const reason = `the whole-page screenshots of ${pages.join(', ')} could not be captured: ${errorMessage(error)}`;
             await couldNotRun(reason);

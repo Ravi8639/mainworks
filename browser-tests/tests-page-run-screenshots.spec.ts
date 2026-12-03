@@ -98,6 +98,20 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
       ],
     }, 'gy-4732-run-steps-only');
 
+    // A run whose kept PNG is gone by the time it is opened: the page answers 404 for it below.
+    await call(plane.url, 'test-human-operator', 'scenarios/checkout-evidence/runs', 'POST', {
+      revision: 1,
+      runId: 'run-dropped-shot',
+      baseUrl: 'https://uat.example.test',
+      sha: sha('run-dropped-shot'),
+      environment: 'uat',
+      durationMs: 600,
+      outcome: 'pass',
+      executed: 1,
+      failingStep: null,
+      screenshots: [{ name: 'dropped.png', data: validPngBase64, stepIndex: 0 }],
+    }, 'gy-4732-run-dropped-shot');
+
     // The bundle's preview server sends no Content-Security-Policy, so the page is served here under
     // the control plane's own, read from the plane: a thumbnail its img-src refuses is a broken image
     // in this test exactly as in the served app.
@@ -105,6 +119,7 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
     expect(csp, 'the control plane answers with its Content-Security-Policy').toBeTruthy();
     await page.route('**/*', async route => {
       const { pathname, search } = new URL(route.request().url());
+      if (pathname.startsWith('/api/tests/runs/run-dropped-shot/')) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"No such test run screenshot"}' });
       const fromPlane = pathname.startsWith('/api/');
       const response = await route.fetch(fromPlane ? { url: plane.url + pathname + search } : {}).catch(() => null);
       if (!response) return route.abort('connectionrefused').catch(() => {});
@@ -150,6 +165,16 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
     await expect(stepsOnlyDetails).toContainText('GET /checkout -> 200');
     await expect(stepsOnlyDetails).toContainText('assertion failed: total badge missing');
     await expect(stepsOnlyDetails.locator('img')).toHaveCount(0);
+
+    // A run whose PNG is gone says so once, with what to do, and shows no image and no repeated caption.
+    const droppedItem = caseRow.locator('ul.run-history > li', { hasText: 'run-dropped-shot' });
+    await expect(droppedItem).toBeVisible();
+    const droppedDetails = droppedItem.locator('details.run-evidence');
+    await expect(droppedDetails.locator('summary')).toContainText('Evidence & Screenshots · 1 screenshot');
+    await droppedDetails.locator('summary').click();
+    await expect(droppedDetails).toContainText('dropped.png is no longer kept: a run keeps its screenshots for 30 days. Run the case again to capture it.');
+    await expect(droppedDetails.locator('img')).toHaveCount(0);
+    await expect(droppedDetails.locator('figcaption')).toHaveCount(0);
 
     // Responsive check at 390px and 1280px: no horizontal overflow.
     for (const width of [390, 1280]) {

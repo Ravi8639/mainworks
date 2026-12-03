@@ -24,7 +24,7 @@ function RunScreenshot({ shot, token }: { shot: RunScreenshotMeta; token?: strin
     let url: string | null = null, active = true;
     void fetch(shot.url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined)
       .then(response => { if (!response.ok) throw new Error(String(response.status)); return response.blob(); })
-      .then(blob => { if (active) setSrc(url = URL.createObjectURL(blob)); }, (error: Error) => { if (active) setStatus(Number(error.message) || 0); });
+      .then(blob => { if (active) setSrc(url = URL.createObjectURL(blob)); }, (error: Error) => { if (active) setStatus(/^\d+$/.test(error.message) ? Number(error.message) : -1); });
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [shot.url, token]);
   return <figure className="run-screenshot">
@@ -33,7 +33,9 @@ function RunScreenshot({ shot, token }: { shot: RunScreenshotMeta; token?: strin
         <figcaption className="mono">{shot.name}</figcaption></>
       : status === 404
         ? <small className="muted">{shot.name} is no longer kept: a run keeps its screenshots for 30 days. Run the case again to capture it.</small>
-        : <small className="muted">{status ? `${shot.name} could not be loaded (HTTP ${status}). Close and reopen this section to try again.` : `Loading ${shot.name}…`}</small>}
+        : status
+          ? <small className="muted">{shot.name} could not be loaded{status > 0 ? ` (HTTP ${status})` : ''}. Close and reopen this section to try again.</small>
+          : <small className="muted">Loading {shot.name}…</small>}
   </figure>;
 }
 

@@ -22,8 +22,7 @@ for (const width of [390, 1280]) {
     await expect(page.locator('[data-filter="in-flight"]')).toHaveText(/^In flight \d+$/);
     await expect(page.locator('[data-filter="shipped-today"]')).toHaveText(/^Shipped today \d+$/);
     await expect(page.locator('[data-work-header]')).not.toContainText(/in flight|merged today/);
-    await expect(page.locator('.top-bar .activity-strip')).not.toContainText('merged today');
-    await expect(page.locator('.top-bar .shipped-strip')).toContainText('shipped this week');
+    await expect(page.locator('.top-bar .activity-strip')).not.toContainText('merged');
     // The Now column reads owner-first, without the merge writer's or reviewer's own words.
     const now = await page.locator('[data-col="now"]').allInnerTexts();
     expect(now.length).toBeGreaterThan(0);

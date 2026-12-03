@@ -20,7 +20,7 @@ test('e2e:one-mode-no-fun-toggle — no Fun control on any page, a stored Fun pr
   await expect(page.locator('html')).not.toHaveAttribute('data-fun', /.*/);
   await expect(page.locator('[data-build-line]')).toBeVisible();
   await expect(page.locator('[data-row="GY-14"] [data-col="builder"] [data-agent]')).toBeVisible();
-  await expect(page.locator('.activity-strip')).toContainText('agents working');
+  await expect(page.locator('.activity-strip')).toContainText(/\d+ agents?/);
 
   const noFun = async () => {
     await expect(page.getByRole('button', { name: /^fun$/i, includeHidden: true })).toHaveCount(0);

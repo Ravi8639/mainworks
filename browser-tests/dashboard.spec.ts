@@ -163,26 +163,26 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   });
 }
 
-// GY-1979: on a sectioned page (Settings, Shipped) the top bar holds the release line and the
-// section's tabs together — the bar grows with its content instead of holding a fixed height, so
-// neither spills onto the page heading, at desktop or phone width.
+// GY-1979, GY-4762: the release line and the section's tabs share Work's own page header, below the
+// one top bar — the header grows with its content, so neither spills onto the page heading or the
+// bar, at desktop or phone width.
 for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
-  test(`the release line and the section tabs share the top bar on ${viewport.name}`, async ({ page }) => {
+  test(`the release line and the section tabs share the page header on ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await fixture(page, 'admin', { production: { observedAt: '2026-01-01T00:00:00Z', serving: 'a'.repeat(40), error: null, pending: ['GY-9'], incidents: [] } }); await login(page);
-    await openPage(page, 'Tests', 'Test cases');
-    const line = page.locator('.release-line');
+    const line = page.locator('.page-header .release-line');
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
     await expect(line).toBeVisible();
     await expect(tabs).toBeVisible();
     expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
     const boxes = await page.evaluate(() => {
       const bounds = (element: Element | null) => { if (!element) return null; const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right }; };
-      return { bar: bounds(document.querySelector('.top-bar')), line: bounds(document.querySelector('.release-line')), tabs: bounds(document.querySelector('nav.tabs')), heading: bounds(document.querySelector('.main h1')) };
+      return { top: bounds(document.querySelector('header.main-top-bar')), bar: bounds(document.querySelector('.page-header')), line: bounds(document.querySelector('.release-line')), tabs: bounds(document.querySelector('nav.tabs')), heading: bounds(document.querySelector('.main h1')) };
     });
     const overlap = (a: { top: number; bottom: number; left: number; right: number }, b: { top: number; bottom: number; left: number; right: number }) =>
       Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
-    // The bar contains both rows, they do not cover each other, and the page heading starts below the bar.
+    // The page header sits below the top bar, contains both rows, they do not cover each other, and the page heading starts below it.
+    expect(boxes.bar!.top).toBeGreaterThanOrEqual(boxes.top!.bottom - 1);
     expect(boxes.bar!.top).toBeLessThanOrEqual(boxes.line!.top + 1);
     expect(boxes.bar!.bottom).toBeGreaterThanOrEqual(boxes.tabs!.bottom - 1);
     expect(overlap(boxes.line!, boxes.tabs!)).toBe(false);
@@ -254,7 +254,7 @@ test('invalid login remains on login; whitespace is trimmed and loading never cl
   await expect(page.getByRole('status')).toContainText('Verifying');
   // Each paused request takes 500 ms, so a loaded run needs longer than the default wait.
   await expect(workHeading(page)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('main').locator('.top-bar .project-name').getByText('fixture/repository', { exact: true })).toBeVisible();
+  await expect(page.locator('.top-bar .project-name').getByText('fixture/repository', { exact: true })).toBeVisible();
 });
 
 // GY-3468: each change of connection is seen on the dashboard's next 5 s poll. Waiting those polls out
@@ -284,6 +284,7 @@ test('connection loss labels stale data, recovers, and revoked sessions clear th
 test('mobile sign out is reachable and removes the session', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); await fixture(page); await login(page);
   const signOut = page.getByRole('button', { name: 'Sign out' });
+  await page.locator('details.account-menu > summary').click();
   await expect(signOut).toBeVisible(); await signOut.click();
   await expect(page.getByLabel('Access token')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('graphyard-token'))).toBeNull();
@@ -388,7 +389,7 @@ test('a delayed post-create refresh cannot restore the signed-out session or lea
   await page.getByLabel('Required proof').fill('manual:session');
   await page.getByRole('button', { name: 'Create work item', exact: true }).click();
   await pending;
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out' }).click();
   const oldResponse = page.waitForResponse(response => response.url().endsWith('/api/work-snapshot') && response.status() === 200);
   resume(); await oldResponse;
   // Let the old response's React updates settle before attempting another login.
@@ -708,7 +709,7 @@ test('legacy abbreviated SHAs and invalid candidate references never become link
     await expect(dialog.getByRole('link', { name: /open commit/ })).toHaveCount(expectedCommit ? 1 : 0);
     if (expectedCommit) await expect(dialog.getByRole('link', { name: /open commit/ })).toHaveAttribute('href', expectedCommit);
     await page.getByRole('button', { name: '← Back' }).click();
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out' }).click();
   }
   await page.route('**/api/work-snapshot', route => route.fulfill({ json: { work: [{ ...work, candidate: null }], now: '2026-01-01T00:00:00Z' } }));
   await login(page);
@@ -735,7 +736,7 @@ test('the Tests panel lists each criterion proof with its result from the merge 
   await expect(panel.locator('[data-case="b"]')).toContainText('× failed integration:b · AC-1');
   await expect(panel.locator('[data-case="b"]')).toContainText('1 executed in the merge trial · 1 failed');
   // Without a trial of the head nothing has judged the proofs yet.
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out' }).click();
   await page.route('**/api/work-snapshot', route => route.fulfill({ json: { work: [item(null)], now: '2026-01-01T00:00:00Z' } }));
   await login(page);
   await cardSelect(page).click();

@@ -57,7 +57,7 @@ test('the title follows the served identity, never a stale project, and sign-out
   await page.reload();
   await expect(page.locator('.top-bar .project-name')).toHaveText(repository, settled);
   await expect(page).toHaveTitle('Mainworks · cryptob1/hello-huck');
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByLabel('Access token')).toBeVisible();
   await expect(page).toHaveTitle('Mainworks');
 });

@@ -20,29 +20,30 @@ test('e2e:dashboard-stays-signed-in-across-restart-and-403 — a restart and a 4
     });
     const { code } = await (await fetch(http.url + '/api/sign-in-links', { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string };
     await page.goto('/#sign-in=' + code + '&work');
-    const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
-    await expect(signOut).toBeVisible(settled);
+    // GY-4762: Sign out sits in the top bar's menu, there while the session holds.
+    const signOut = page.locator('.account-menu').getByRole('button', { name: 'Sign out', exact: true, includeHidden: true });
+    await expect(signOut).toBeAttached(settled);
     const token = await page.evaluate(() => localStorage.getItem('graphyard-token'));
     expect(token).toMatch(/^gyh_/);
 
     // A restart: the open dashboard says Reconnecting…, keeps its session, and recovers on its own.
     await http.close(); http = null;
     await expect(page.getByText('Reconnecting…')).toBeVisible(settled);
-    await expect(signOut).toBeVisible();
+    await expect(signOut).toBeAttached();
     http = await signInProcess(database.url);
     await expect(page.getByText('Reconnecting…')).toBeHidden(settled);
-    await expect(signOut).toBeVisible();
+    await expect(signOut).toBeAttached();
     await page.reload();
-    await expect(signOut).toBeVisible(settled);
+    await expect(signOut).toBeAttached(settled);
     expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBe(token);
 
     // A 403 shows its refusal and keeps the session.
     refuse = true;
     await expect(page.getByText('Operator permission required')).toBeVisible(settled);
-    await expect(signOut).toBeVisible();
+    await expect(signOut).toBeAttached();
     expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBe(token);
     await expect(page.getByText('Operator permission required')).toBeHidden(settled);
-    await expect(signOut).toBeVisible();
+    await expect(signOut).toBeAttached();
 
     // Only the server saying the session ended signs the browser out.
     await database.store.pool.query('DELETE FROM human_sign_in_sessions');

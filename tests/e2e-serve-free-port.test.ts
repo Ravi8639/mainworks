@@ -13,7 +13,6 @@ import { listen } from './helpers/http-server.js';
 test('integration:e2e-serve-free-port — concurrent e2e and product-review serves get distinct free ports and clean up independently', { timeout: 300_000 }, async t => {
   const checkout = process.cwd(), root = await temporaryDirectory('e2e-serve-free-port');
   const serve = checkoutRepositoryPolicy(checkout).e2e.serve!;
-  assert.ok(serve.url.includes('{port}'), 'the repository declares a port per serve');
   const occupied = await listen((_request, response) => response.end('another application'), t);
   const env = { ...trialEnvironment(process.env), GRAPHYARD_E2E_SERVE_PORT: String(occupied.port), PORT: String(occupied.port), MAINWORKS_SERVE_PORT: String(occupied.port), GRAPHYARD_E2E_TOKEN: 'free-port-proof-token-at-least-32-characters' };
   const trial = serveHead(checkout, commandApplication(serve), { sha: 'a'.repeat(40), env, scratch: root, budgetMs: 240_000 });
@@ -24,6 +23,7 @@ test('integration:e2e-serve-free-port — concurrent e2e and product-review serv
   const running = launches.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
   try {
     assert.deepEqual(launches.filter(result => result.status === 'rejected'), [], 'both real commands become ready concurrently');
+    assert.ok(serve.url.includes('{port}'), 'the repository declares a port per serve');
     assert.equal(running.length, 2);
     assert.notEqual(running[0].url, running[1].url);
     for (const run of running) {

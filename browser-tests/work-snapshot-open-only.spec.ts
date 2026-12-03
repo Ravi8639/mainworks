@@ -18,7 +18,7 @@ for (const width of [390, 1280]) test(`e2e:smoke — compact dashboard and lazy 
     if (path === 'work-snapshot') {
       expect(route.request().headers()['x-graphyard-view']).toBe('dashboard');
       const closed = url.searchParams.get('view') === 'closed', context = url.searchParams.get('view') === 'coordination';
-      return route.fulfill({ json: { work: context ? work : closed ? [dashboardWork(done)] : [dashboardWork(open)], counts: dashboardCounts(work, now, new Date(now).setHours(0, 0, 0, 0)), now: snapshotAt, cursor: snapshotAt, jobs: [], view: closed ? 'closed' : 'dashboard' } });
+      return route.fulfill({ json: { work: context ? work : closed ? work.filter(w => w.stage === 'done').map(dashboardWork) : work.filter(w => w.stage !== 'done').map(dashboardWork), counts: dashboardCounts(work, now, new Date(now).setHours(0, 0, 0, 0)), now: snapshotAt, cursor: snapshotAt, jobs: [], view: closed ? 'closed' : 'dashboard' } });
     }
     return fallback();
   } });
@@ -42,4 +42,8 @@ for (const width of [390, 1280]) test(`e2e:smoke — compact dashboard and lazy 
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await expect(page.locator('[data-since-counts]')).toContainText('1 went live');
   await expect(page.locator('[data-goal="Snapshot goal"]')).toContainText('1 of 2 tasks shipped');
+  open.stage = 'done'; open.delivery = { mergeSha: 'b'.repeat(40), mergedAt: new Date(now + 20_000).toISOString(), authorizationRevision: 1 };
+  snapshotAt = open.delivery.mergedAt;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('[data-toast="GY-1"]')).toContainText(open.title);
 });

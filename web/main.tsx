@@ -147,24 +147,34 @@ function App() {
   // A read answered while the same item is still open is kept even when a work poll re-ran the effect meanwhile, so a later failed read never leaves history empty.
   const selectedRef = useRef(selected); selectedRef.current = selected;
   useEffect(() => { const epoch = sessionEpoch.current, current = () => selectedRef.current === selected && epoch === sessionEpoch.current; if (selected) void api(`events?work=${selected}&payload=details`).then((rows: any[]) => { if (current()) setEvents(rows.map(row => 'details' in row ? (({ details, ...rest }) => ({ ...rest, payload: { details } }))(row) : row)); }).catch(e => { if (current()) setError(e.message); }); }, [selected, work]);
+  // Read newly delivered rows only after the open snapshot reports a delivery during this visit.
+  const visitStart = useRef<string | null>(null), [recentDeliveries, setRecentDeliveries] = useState<Work[]>([]);
+  useEffect(() => {
+    if (!counts) { visitStart.current = null; setRecentDeliveries([]); return; }
+    if (!visitStart.current) { visitStart.current = new Date(observedAt).toISOString(); return; }
+    let active = true; const epoch = sessionEpoch.current;
+    void api(`work-snapshot?view=closed&after=${encodeURIComponent(visitStart.current)}`).then(result => { if (active && epoch === sessionEpoch.current) setRecentDeliveries(result.work); }, () => {});
+    return () => { active = false; };
+  }, [counts?.delivered, api]);
   // GY-3268: an item that goes live while the page is open gets a toast naming its builder, and confetti;
   // GY-3601: live means merged and carried by the live commit, when one is known.
   const merged = useRef<Map<string, boolean> | null>(null);
   const celebratedGoals = useRef<Set<string>>(new Set());
   const [shipped, setShipped] = useState<{ item: Work; goal: string | null } | null>(null);
   useEffect(() => {
-    if (!work.length) return;
+    const visible = [...work, ...recentDeliveries.filter(w => !work.some(o => o.id === w.id))];
+    if (!visible.length) return;
     const waiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : new Set<string>();
     const isLive = (w: Work) => w.stage === 'done' && !!(w.delivery?.mergedAt ?? w.observation?.mergedAt) && !waiting.has(w.key);
-    const fresh = merged.current ? work.filter(w => isLive(w) && merged.current!.get(w.id) === false) : [];
-    merged.current = new Map(work.map(w => [w.id, isLive(w)]));
+    const fresh = merged.current ? visible.filter(w => isLive(w) && merged.current!.get(w.id) === false) : [];
+    merged.current = new Map([...(merged.current ?? []), ...visible.map(w => [w.id, isLive(w)] as const)]);
     if (!fresh.length) return;
     const last = fresh.at(-1)!;
-    const goal = finishedGoal(last, work, isLive);
+    const goal = finishedGoal(last, visible, isLive);
     const celebrate = goal && !celebratedGoals.current.has(goal) ? goal : null;
     if (celebrate) celebratedGoals.current.add(celebrate);
     setShipped({ item: last, goal: celebrate });
-  }, [work, status]);
+  }, [work, recentDeliveries, status]);
   useEffect(() => { if (!shipped) return; const timer = setTimeout(() => setShipped(null), 8000); return () => clearTimeout(timer); }, [shipped]);
   // Every page has an address (GY-3322, GY-3598): following a link to #costs opens Costs under Settings,
   // and old routes like #master redirect to their new place (#lead).
@@ -196,8 +206,7 @@ function App() {
   }, [work, linked, !!status, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
   useEffect(() => {
-    setHistorical([]);
-    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead'].includes(view))) return;
+    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead'].includes(view))) { setHistorical([]); return; }
     let active = true; const epoch = sessionEpoch.current;
     void api(selected ? 'work-snapshot?view=coordination' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
     return () => { active = false; };

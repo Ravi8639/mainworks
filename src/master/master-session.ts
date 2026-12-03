@@ -1,3 +1,5 @@
+import { watchInstantExit } from '../dispatch/launch-failover.js';
+import { recordLoggedOut } from './logged-out.js';
 
 import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { dispatchCauses, deploymentCauses, batchGateCauses, type MasterCause } from '../daemon/master-stalled-delivery.js';
@@ -92,6 +94,7 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
   const nativeId = resume ? current!.nativeId : kind === 'claude' ? randomUUID() : null;
   const origins = resume ? current!.origins : masterInputs(root, launch);
   let continuity: Continuity;
+  const watched = watchInstantExit(run ?? defaultChildRun);
   const abandon = async (error: unknown, note: string) => {
     let failure = error instanceof Error ? error : new Error(failureText(error));
     if (pane || tabId) {
@@ -113,7 +116,7 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
     // Confined exactly as `master start` launches it (GY-1658): the checkout read-only at the OS
     // level, its managed .graphyard state and the shared Git areas writable. A host that cannot
     // apply the confinement refuses the launch; the master is never started unconfined.
-    ({ delivery } = await launchSession({ name, kind, args: [...plan.args, ...conversationArgs(kind, nativeId, resume)], text: request, workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { GRAPHYARD_MASTER: '1', ...(config.forPerson ? { GRAPHYARD_FOR_PERSON: config.forPerson } : {}), GRAPHYARD_URL: config.url, GRAPHYARD_HOST_ID: config.hostId, ...plan.environment }, run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { directory: root, coordinatorRoot: root, retry, contract: plan.contract, environment: plan.environment, timeoutMs: launchStartMs(config), confinement: 'master', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(plan.environment, plan.contract?.homeVariable, plan.kind)), herdrPaths: herdrSessionPaths(config) } }));
+    ({ delivery } = await launchSession({ name, kind, args: [...plan.args, ...conversationArgs(kind, nativeId, resume)], text: request, workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { GRAPHYARD_MASTER: '1', ...(config.forPerson ? { GRAPHYARD_FOR_PERSON: config.forPerson } : {}), GRAPHYARD_URL: config.url, GRAPHYARD_HOST_ID: config.hostId, ...plan.environment }, run: watched.run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { ...watched.start, directory: root, coordinatorRoot: root, retry, contract: plan.contract, environment: plan.environment, timeoutMs: launchStartMs(config), confinement: 'master', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(plan.environment, plan.contract?.homeVariable, plan.kind)), herdrPaths: herdrSessionPaths(config) } }));
     const discovered = await awaitConversation(kind, plan.environment, root, since, nativeId, launchStartMs(config), request);
     const conversation = { launch, runtime: kind, account: selected.account.name, ...discovered,
       record: resume ? current!.record : join(masterRecords(root), `${launch}.jsonl`), origins,
@@ -121,7 +124,15 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
       inherited: context.input ? { ...context.input, delivery: request.split('\n')[0] } : null };
     await captureConversation(conversation);
     continuity = { current: conversation, predecessor: resume ? previous!.predecessor : current ? { ...current, supersededBy: launch } : null };
-  } catch (error) { throw await abandon(error, 'master session launch failed'); }
+  } catch (error) {
+    const failure = await abandon(error, 'master session launch failed');
+    const login = watched.loginReason();
+    if (login) {
+      await recordLoggedOut(config, selected.account.name, login, probe.registry);
+      Object.assign(failure, { signedOutAccount: selected.account.name });
+    }
+    throw failure;
+  }
   return { agentName: name, pane: pane!, runtime: kind, account: selected.account.name, session: selected.account.fleet.session, delivery: delivery!, continuity: continuity! };
 }
 
@@ -132,7 +143,7 @@ export interface MasterSessionEffects {
   /** Delivers an actionable cause even when the runtime still labels the pane working. */
   pendingCauses?: (work: Work[]) => Promise<MasterCause[]>;
   wake?: (target: string, text: string, continuity?: Continuity | null) => Promise<unknown>;
-  /** Holds the session's account until a limit notice's reset (GY-2949), the way a worker's notice holds its account. */
+  /** Holds the session's account after a login refusal or a provider limit, as for a builder. */
   exhaust?: (account: string, notice: ExhaustionSignal) => Promise<{ available?: boolean; until?: string; reason?: string; resetsAt?: string | null } | void>;
   /** Ends the agent-registry session a closed or vanished pane ran under, so the role's next account can be selected (GY-2949). */
   end?: (session: string, reason: string) => Promise<unknown>;

@@ -553,7 +553,7 @@ const workerFleet = (fleet: FleetView | null) => fleet?.roles ? { runtimes: flee
 /** GY-3730: one attention line naming the worker accounts no worker launch can start; they are not counted as workers. */
 const unlaunchableWorkerAttention = (fleet: FleetView | null) => { const fleetView = workerFleet(fleet), line = fleetView && unlaunchableLine(workerAccounts(fleetView).unlaunchable);
   return line ? [{ subject: 'workers', text: line, next: unlaunchableNext }] : []; };
-export const loggedOutAttention = (fleet: Pick<FleetView, 'accounts'> | null) => signedOutLines(fleet).map(({ account, text }) =>
+export const loggedOutAttention = (fleet: (Pick<FleetView, 'accounts'> & Partial<Pick<FleetView, 'roles'>>) | null) => signedOutLines(fleet).map(({ account, text }) =>
   ({ subject: `account ${account}`, text, next: text.slice(text.indexOf(': ') + 2) }));
 /** GY-3499: `NAME: about 24% of this week left, back Sun 22 Nov 05:00`, one line per account. */
 export const accountAllowances = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).map(account => `${account.name}: ${allowanceSentence(account.usage, now)}`);

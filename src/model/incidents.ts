@@ -11,7 +11,7 @@ interface StatusAccount {
   name: string;
   host?: string;
   runtime?: string;
-  liveSessions?: { role: string }[];
+  reason?: string | null;
   enabled?: boolean;
   eligible?: boolean;
   quota?: 'available' | 'exhausted' | 'broken' | 'unknown';
@@ -29,7 +29,7 @@ export interface StatusSnapshot {
   /** Merged items the live commit does not carry yet, by key. */
   live?: { commit?: unknown; waiting?: unknown } | null;
   /** The fleet as the registry holds it: each account's roles, health and quota, each role's live sessions and limit. */
-  fleet?: { accounts?: StatusAccount[]; roles?: { role: string; live: number; limit: number }[] } | null;
+  fleet?: { accounts?: StatusAccount[]; roles?: { role: string; live: number; limit: number; next?: string | null; blocked?: string | null }[] } | null;
   /** The test machines the loop reads; `since` is when an away machine stopped answering. */
   hosts?: { host: string; away: boolean; update?: boolean; at?: string; since?: string }[];
   /** When the live commit was deployed. */
@@ -194,13 +194,13 @@ export function releaseCheckSince(gate: { verifiedAt: string | null; inFlight: {
 
 
 /** One recovery line shared by Status and Home, removed by a fresh successful login. */
-export function signedOutLines(fleet: StatusSnapshot['fleet']) {
-  const accounts = fleet?.accounts ?? [];
+export function signedOutLines(fleet: { accounts?: StatusAccount[]; roles?: { role: string; live: number; next?: string | null }[] } | null | undefined) {
+  const accounts = fleet?.accounts ?? [], lead = fleet?.roles?.find(role => role.role === 'master');
   return accounts.filter(account => account.enabled !== false && account.roles.length && account.loggedIn === false).map(account => {
     const runtime = account.runtime === 'claude' ? 'Claude' : account.runtime === 'codex' ? 'Codex' : account.runtime ?? 'Agent';
     const login = account.runtime === 'claude' ? '/login' : account.runtime === 'codex' ? 'codex login' : account.runtime === 'cursor' ? 'agent login' : account.runtime === 'opencode' ? 'opencode auth login' : `${account.runtime ?? 'agent'} login`;
-    const noLead = account.roles.some(role => role.role === 'master') && !accounts.some(other => other.name !== account.name && other.loggedIn !== false && (other.eligible || other.liveSessions?.some(session => session.role === 'master')));
-    return { account: account.name, text: `${runtime} sign-in expired on ${account.host ?? 'its machine'} (${account.name}): run ${login} there${noLead ? '; Lead has no eligible account' : ''}` };
+    const noLead = account.roles.some(role => role.role === 'master') && lead?.live === 0 && lead.next === null;
+    return { account: account.name, text: `${runtime} sign-in ${/expired|please run .{0,20}login/i.test(account.reason ?? '') ? 'expired' : 'needed'} on ${account.host ?? 'its machine'} (${account.name}): run ${login} there${noLead ? '; Lead has no eligible account' : ''}` };
   });
 }
 

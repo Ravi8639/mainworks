@@ -5,7 +5,7 @@ import { formatAge } from '../../src/model/duration';
 import { COMMAND_NAME } from '../../src/model/product';
 import { sealForHost } from '../seal';
 import type { Dashboard } from './dashboard';
-import { accountStatus, backAt, chipTones, countdown, launchFailure, localTime, monthDay, plainReason, roleLabels, roleLaunch, unconfiguredRoles, type AccountStatus, type RoleLaunch } from '../agent-status';
+import { accountStatus, chipTones, countdown, launchFailure, localTime, monthDay, plainReason, roleLabels, roleLaunch, unconfiguredRoles, type AccountStatus, type RoleLaunch } from '../agent-status';
 import { MoreDetails, PageHeader, PageSection } from '../components/page-layout';
 
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString() : '—';
@@ -107,7 +107,7 @@ export function AccountCard({ account, connect, now = Date.now() }: { account: F
     ? account.reason : null;
   return <div className="account-diagnostics" data-account={account.name} data-probe={probe.tone}>
     <div className="diagnostic-head">
-      <strong className={account.eligible ? undefined : 'amber'}>{account.runtime} · {account.model}{account.modelId ? ` (${account.modelId})` : ' (runtime default model)'}{connect?.provider ? ` · ${connect.provider}` : ''} · {account.eligible ? 'eligible' : 'ineligible'}</strong>
+      <strong className={account.eligible ? undefined : 'amber'}>{account.runtime} · {account.model}{account.modelId ? ` (${account.modelId})` : ''}{connect?.provider ? ` · ${connect.provider}` : ''} · {account.eligible ? 'eligible' : 'ineligible'}</strong>
     </div>
     {!account.modelId && <p className="amber" data-default-model>Unpinned: uses {account.runtime} runtime default model (pin a model id to avoid fallback).</p>}
     {account.ineligible && <p role="status" className="amber diagnostic-stderr">Ineligible: {account.ineligible}</p>}
@@ -157,8 +157,7 @@ export function whyText(account: FleetAccountView, status: AccountStatus, fleet:
   if (status.chip === 'idle') return { text: '', raw: '' };
   if (status.chip === 'spent' && account.quota === 'exhausted') {
     const sentence = account.reason ? parseProbeFailure(account.reason, now).reason.replace(/[{}"]/g, '').trim() : '';
-    const back = status.until ? backAt(status.until) : '';
-    return { text: [sentence, back].filter(Boolean).join(' · ') || 'Limit reached', raw: '' };
+    return { text: sentence || (status.until ? '' : 'Limit reached'), raw: '' };
   }
   if (status.chip === 'working') {
     const full = account.maxSessions !== null && account.liveSessions.length >= account.maxSessions;
@@ -167,7 +166,7 @@ export function whyText(account: FleetAccountView, status: AccountStatus, fleet:
   }
   const raw = status.chip === 'launch-failing' || status.chip === 'spent' ? launchFailure(account, fleet, now)?.reason ?? status.reason : status.reason;
   const text = plainReason(raw, status.chip === 'launch-failing' ? 'Launch failed' : 'Unavailable');
-  return { text: text === 'Limit reached' && status.until ? `Limit reached · back ${monthDay(status.until)}` : text, raw: text === raw ? '' : raw };
+  return { text, raw: text === raw ? '' : raw };
 }
 
 /** Accounts read working, then idle, then out of work: failing, unavailable, spent, role-less, disabled. */
@@ -182,22 +181,14 @@ function modelLabel(account: FleetAccountView): string {
   return account.model;
 }
 
-/** Whether an account needs a sign-in / re-login action. */
-function needsRelogin(account: FleetAccountView, status: AccountStatus): boolean {
-  if (account.loggedIn === false || status.chip === 'not-configured') return true;
-  if (status.chip === 'launch-failing' || status.chip === 'unavailable')
-    return /sign-in|log ?in|auth|credential|api key|token/i.test(status.reason);
-  return false;
-}
-
 /**
  * Every registry account as one table row (GY-1121, GY-1325, GY-4761): fixed 6 columns
  * (Account, Model, Status, Quota, Roles, Actions) with compact Unpinned pills, right-aligned
  * actions, and a click-to-expand Details row for raw stderr, credential paths, and probe timestamps.
  */
-export function AccountsTable({ fleet, connects = [], now, onChangeRoles, onRelogin }: {
+export function AccountsTable({ fleet, connects = [], now, onChangeRoles }: {
   fleet: FleetView; connects?: ConnectView[]; now: number;
-  onChangeRoles?: (account: string) => void; onRelogin?: (account: FleetAccountView) => void;
+  onChangeRoles?: (account: string) => void;
 }) {
   const [opened, setOpened] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -228,7 +219,6 @@ export function AccountsTable({ fleet, connects = [], now, onChangeRoles, onRelo
   const accountRow = ({ account, status, plan, shared }: AccountRow, hidden = false) => {
     const isExpanded = expanded.includes(account.name);
     const why = whyText(account, status, fleet, now);
-    const showRelogin = Boolean(onRelogin && needsRelogin(account, status));
     const mainRow = <tr key={account.name} data-account-row={account.name} data-status={status.chip} data-plan={plan?.name} hidden={hidden}>
       <th scope="row" data-label="Account">
         <div className="account-cell">
@@ -256,9 +246,8 @@ export function AccountsTable({ fleet, connects = [], now, onChangeRoles, onRelo
       <td data-label="Roles" className="account-roles">{account.roles.map(entry => entry.role).join(', ') || '—'}</td>
       <td data-label="Actions" className="account-actions">
         <div className="action-group">
-          {showRelogin && <button type="button" className="action-btn action-relogin" data-relogin-account={account.name} onClick={() => onRelogin!(account)}>Re-login</button>}
           {onChangeRoles && <button type="button" className="action-btn" data-change-roles={account.name} onClick={() => onChangeRoles(account.name)}>Edit</button>}
-          <button type="button" className="action-btn details-toggle" data-account-details-toggle={account.name} aria-expanded={isExpanded} aria-controls={`account-details-${account.name}`} onClick={() => toggleDetails(account.name)}>{isExpanded ? 'Hide' : 'Details'}</button>
+          <button type="button" className="action-btn details-toggle" data-account-details-toggle={account.name} aria-expanded={isExpanded} aria-controls={isExpanded ? `account-details-${account.name}` : undefined} onClick={() => toggleDetails(account.name)}>{isExpanded ? 'Hide' : 'Details'}</button>
         </div>
       </td>
     </tr>;
@@ -318,7 +307,7 @@ export function RoleLaunches({ fleet, now }: { fleet: FleetView; now: number }) 
 
 /** The Agents page body, pure over the view so it renders the same in a test as in the browser. `now` pins the clock (tests); the page passes the dashboard's server snapshot clock (GY-952). */
 const runningColumns = ['Role', 'Work', 'Account', 'Runtime', 'Model', 'Host', 'Since'];
-export function FleetOverview({ fleet, connects = [], now = Date.now(), onChangeRoles, onRelogin, onCancelConnect, onAnswerConnect, onRetryConnect, onRemoveConnect }: { fleet: FleetView; connects?: ConnectView[]; now?: number; onChangeRoles?: (account: string) => void; onRelogin?: (account: FleetAccountView) => void; onCancelConnect?: (id: string) => void; onAnswerConnect?: (id: string, code: string) => Promise<void>; onRetryConnect?: (connect: ConnectView) => void; onRemoveConnect?: (id: string) => void }) {
+export function FleetOverview({ fleet, connects = [], now = Date.now(), onChangeRoles, onCancelConnect, onAnswerConnect, onRetryConnect, onRemoveConnect }: { fleet: FleetView; connects?: ConnectView[]; now?: number; onChangeRoles?: (account: string) => void; onCancelConnect?: (id: string) => void; onAnswerConnect?: (id: string, code: string) => Promise<void>; onRetryConnect?: (connect: ConnectView) => void; onRemoveConnect?: (id: string) => void }) {
   const running = fleet.sessions.filter(session => !session.endedAt);
   return <>
     {!fleet.configured && <div className="notice">No role is configured yet, so sessions still launch from each host's local profiles. Connect an account below — or run <code>{COMMAND_NAME} master registry propose --apply</code> on a host whose agent CLIs are logged in.</div>}
@@ -336,7 +325,7 @@ export function FleetOverview({ fleet, connects = [], now = Date.now(), onChange
         : <p className="muted" data-login-home={fleet.loginHome.host}>
             Login home: <strong>{fleet.loginHome.host}</strong>{fleet.loginHome.factories?.length ? <> · Used by: {fleet.loginHome.factories.join(', ')}</> : null}
           </p>)}
-      {fleet.accounts.length > 0 && <AccountsTable fleet={fleet} connects={connects} now={now} onChangeRoles={onChangeRoles} onRelogin={onRelogin}/>}
+      {fleet.accounts.length > 0 && <AccountsTable fleet={fleet} connects={connects} now={now} onChangeRoles={onChangeRoles}/>}
       {!fleet.accounts.length && !connects.length && <p>No account is connected yet. Connect an account above: pick a provider, paste its key or finish its sign-in — no shell, no configuration files.</p>}
     </PageSection>
     <PageSection title="Running sessions" count={running.length}>
@@ -490,11 +479,6 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
     if (input) { const names = input.value.split(',').map(entry => entry.trim()).filter(Boolean); if (!names.includes(account)) input.value = [...names, account].join(', '); }
     document.getElementById('role-editor')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
-  /** The row's 'Re-login': open the Connect wizard targeted at the account's host and provider. */
-  const relogin = (account: FleetAccountView) => {
-    const provider = providers.find(entry => entry.id === account.runtime || (account.runtime === 'codex' && entry.id === 'chatgpt'))?.id ?? null;
-    setWizard({ ...closedWizard, open: true, provider, host: account.loginHome ? (fleet?.loginHome?.host ?? account.host) : account.host });
-  };
   const launchable = fleet ? fleet.roles.filter(role => roleLaunch(role, fleet, now).canLaunch).length : 0;
   const accounts = fleet ? `${fleet.accounts.length} ${fleet.accounts.length === 1 ? 'account' : 'accounts'}` : '';
   return <><PageHeader title="Agents" fact={!fleet ? (loadError ? 'The agents could not be read.' : 'Reading the agents…') : fleet.roles.length ? `${launchable} of ${fleet.roles.length} roles ready · ${accounts}` : `${accounts}; no role is configured yet.`}
@@ -503,7 +487,7 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
     {fleet && canEdit && wizard.open && <PageSection title="Connect an account">
       <ConnectWizard providers={providers} hosts={hosts} loginHome={fleet.loginHome?.host ?? null} wizard={wizard} setWizard={setWizard} onConnect={(id, targetHost) => void connect(id, targetHost || fleet.loginHome?.host || hosts[0]?.host || '', wizard.key)} onClose={() => setWizard(closedWizard)}/>
     </PageSection>}
-    {fleet && <FleetOverview fleet={fleet} connects={connects.filter(connect => !removed.includes(connect.id))} now={now} onChangeRoles={canEdit ? changeRoles : undefined} onRelogin={canEdit ? relogin : undefined} onCancelConnect={canEdit ? id => void cancel(id) : undefined} onAnswerConnect={status?.actor?.role === 'admin' ? answer : undefined} onRetryConnect={status?.actor?.role === 'admin' ? retry : undefined} onRemoveConnect={canEdit ? remove : undefined}/>}
+    {fleet && <FleetOverview fleet={fleet} connects={connects.filter(connect => !removed.includes(connect.id))} now={now} onChangeRoles={canEdit ? changeRoles : undefined} onCancelConnect={canEdit ? id => void cancel(id) : undefined} onAnswerConnect={status?.actor?.role === 'admin' ? answer : undefined} onRetryConnect={status?.actor?.role === 'admin' ? retry : undefined} onRemoveConnect={canEdit ? remove : undefined}/>}
     {fleet && canEdit && <section className="panel"><MoreDetails className="advanced" detailsRef={advanced} summary="Advanced">
       <p className="muted">Everything below names where a login lives — never the credential. Connect accounts at the top of the page; use this only to shape the fleet itself. Every change is recorded with its reason.</p>
       <FleetReference fleet={fleet}/>

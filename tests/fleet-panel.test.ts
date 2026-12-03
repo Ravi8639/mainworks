@@ -158,20 +158,19 @@ test('unit:fleet-one-row-per-account — a fleet of single-account plans renders
   assert.match(unreported, /<td data-label="Quota"><span class="usage-not-reported" data-not-reported="true" title="usage not reported by Claude">—<\/span><\/td>/);
 });
 
-test('unit:fleet-why-no-duplication — an idle account\'s Why cell holds no role names, a spent account shows its plain sentence and back time, and a working account\'s Why cell names its live work', () => {
+test('unit:fleet-why-no-duplication — an idle account\'s status note holds no role names, a spent account shows its plain sentence without duplicating the reset time, and a working account names its live work', () => {
   const names = ['busy', 'idle', 'spent'];
   const fleet = declutterFleet(names, [{ name: 'worker', accounts: names, concurrency: 4 }, { name: 'reviewer', accounts: names, concurrency: 2 }], ['spent'],
     [['worker', 'busy', 'GY-1236'], ['reviewer', 'busy', 'GY-1315']]);
   const page = render(fleet);
-  const reset = new Date(spentUntil);
   const idleWhy = whyCell(accountRow(page, 'idle'));
   assert.equal(idleWhy, '', `idle's status note is empty: ${idleWhy}`);
   for (const word of ['worker', 'reviewer', 'ready for', 'until', 'in 3d']) assert.ok(!idleWhy.includes(word), `idle's status note repeats "${word}"`);
   const spentWhy = whyCell(accountRow(page, 'spent'));
-  assert.ok(spentWhy.includes('weekly window spent'), `spent's status note shows its sentence: ${spentWhy}`);
-  assert.ok(spentWhy.includes(`back ${reset.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at `), `spent's status note shows back day at time: ${spentWhy}`);
+  assert.equal(spentWhy, 'weekly window spent', `spent's status note shows its sentence once without repeating the reset time: ${spentWhy}`);
+  assert.ok(!spentWhy.includes('back '), `spent's status note does not duplicate status-until: ${spentWhy}`);
   assert.ok(!/[{}"]/.test(spentWhy), `spent's status note has no JSON characters: ${spentWhy}`);
-  // What the other cells already say is still on the row: its roles, and its reset time.
+  // What the other cells already say is still on the row: its roles, and its reset time (shown once in status-until).
   assert.ok(accountRow(page, 'idle').includes('<td data-label="Roles" class="account-roles">worker, reviewer</td>'));
   assert.ok(accountRow(page, 'spent').includes(`<time class="status-until" dateTime="${spentUntil}"`));
   assert.equal(whyCell(accountRow(page, 'busy')), 'worker on GY-1236, reviewer on GY-1315');

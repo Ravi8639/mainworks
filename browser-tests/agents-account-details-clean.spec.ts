@@ -69,7 +69,7 @@ function buildRegistry(): AgentRegistry {
   foldObservation(byName('claude-spent'), {
     loggedIn: true, state: 'exhausted',
     usage: [{ window: '7d', percent: 100, resetsAt: spentReset }],
-    resetsAt: spentReset, reason: 'weekly window spent',
+    resetsAt: spentReset, reason: 'weekly window spent', since: at(-2 * minute),
   }, { actor: 'coordinator', at: at(-2 * minute) });
 
   return doc;
@@ -209,12 +209,16 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(opencodeToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(detailsRow).toHaveCount(0);
 
-    // Real action buttons: Edit opens Advanced and populates the role editor; Re-login opens Connect wizard.
+    // Spent row renders as Spent and shows its reset time once (in status-until, not duplicated in status-note).
+    const spentRow = table.locator('[data-account-row="claude-spent"]');
+    await expect(spentRow).toHaveAttribute('data-status', 'spent');
+    await expect(spentRow.locator('.status-note')).toHaveText('weekly window spent');
+    await expect(spentRow.locator('.status-until')).toBeVisible();
+
+    // Real action buttons: Edit opens Advanced and populates the role editor; no mislabelled Re-login button.
+    await expect(table.locator('[data-relogin-account]')).toHaveCount(0);
     await table.locator('[data-change-roles="claude-work"]').click();
     await expect(main.locator('details.advanced')).toHaveAttribute('open', '');
     await expect(main.locator('#role-editor input[name="accounts"]')).toHaveValue(/claude-work/);
-
-    await table.locator('[data-relogin-account="codex-out"]').click();
-    await expect(main.locator('[data-connect-wizard]')).toBeVisible();
   });
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Term from '../components/term';
-import type { CaseRun, TrackedCase } from '../../src/scenarios';
+import type { CaseRun, CoverageSummary, FeatureCoverage, TrackedCase } from '../../src/scenarios';
 import type { JudgedProof } from '../../src/test-runs';
 import { matrixColumns, type MatrixCell, type MatrixColumn } from '../../src/test-matrix';
 import type { EnvironmentRow } from '../../src/app-environments';
@@ -64,7 +64,7 @@ const filters: { id: Filter; label: string; keep: (entry: TrackedCase) => boolea
   { id: 'flaky', label: 'Flaky', keep: entry => entry.flaky, keepProof: () => false },
   { id: 'never', label: 'Never run', keep: entry => !entry.latest, keepProof: proof => !proof.record },
 ];
-type TestsData = { window: number; cases: TrackedCase[]; manual?: JudgedProof[]; environments?: EnvironmentRow[] };
+type TestsData = { window: number; cases: TrackedCase[]; manual?: JudgedProof[]; environments?: EnvironmentRow[]; coverage?: CoverageSummary };
 
 const lastWords: Record<string, string> = { passed: 'passed', failed: 'failed', waiting: 'waiting for capacity', fault: 'environment fault, retried' };
 /**
@@ -112,6 +112,7 @@ export default function TestsPage({ api, canEdit, setView, openItem }: { api: (p
   const [item, setItem] = useState('');
   const [view, setTestsView] = useState<TestsViewMode>('matrix');
   const [matrix, setMatrix] = useState<MatrixFilter>(allPlaces);
+  const [selectedFeature, setSelectedFeature] = useState<string | null>(null);
   const request = useRef(0);
   const load = async () => {
     const version = ++request.current; setLoading(true); setError('');
@@ -120,7 +121,7 @@ export default function TestsPage({ api, canEdit, setView, openItem }: { api: (p
     finally { if (version === request.current) setLoading(false); }
   };
   useEffect(() => { void load(); return () => { request.current++; }; }, []);
-  return <TestsView data={data} error={error} loading={loading} filter={filter} setFilter={setFilter} item={item} setItem={setItem} view={view} setTestsView={setTestsView} matrix={matrix} setMatrix={setMatrix} retry={() => void load()} api={api} canEdit={canEdit} setView={setView} openItem={openItem}/>;
+  return <TestsView data={data} error={error} loading={loading} filter={filter} setFilter={setFilter} item={item} setItem={setItem} view={view} setTestsView={setTestsView} matrix={matrix} setMatrix={setMatrix} selectedFeature={selectedFeature} setSelectedFeature={setSelectedFeature} retry={() => void load()} api={api} canEdit={canEdit} setView={setView} openItem={openItem}/>;
 }
 
 /** One case's row. */
@@ -239,28 +240,95 @@ function Matrix(props: Omit<Parameters<typeof MatrixView>[0], 'collapsed' | 'tog
   return <MatrixView {...props} collapsed={collapsed} toggle={category => setCollapsed(current => { const next = new Set(current); if (!next.delete(category)) next.add(category); return next; })}/>;
 }
 
+const featureTone = (feature: FeatureCoverage) =>
+  feature.uncovered || feature.failing > 0 ? 'fail' : feature.stale > 0 || (feature.unrun > 0 && feature.passing === 0) ? 'stale' : 'pass';
+
+const featureSummaryText = (feature: FeatureCoverage) => {
+  if (feature.uncovered) return 'Uncovered';
+  const parts: string[] = [];
+  if (feature.passing > 0) parts.push(`${feature.passing} passing`);
+  if (feature.failing > 0) parts.push(`${feature.failing} failing`);
+  if (feature.stale > 0) parts.push(`${feature.stale} stale`);
+  if (feature.unrun > 0) parts.push(`${feature.unrun} unrun`);
+  return `${feature.caseCount} ${feature.caseCount === 1 ? 'case' : 'cases'} · ${parts.join(' · ')}`;
+};
+
+/**
+ * GY-4771: Product E2E coverage map above the case list — Contract Outcomes strip, Freshness bar,
+ * and clickable Feature Coverage tiles that filter the cases below.
+ */
+function CoverageOverview({ coverage, selectedFeature, onSelectFeature }: { coverage: CoverageSummary; selectedFeature: string | null; onSelectFeature(name: string | null): void }) {
+  const { features, outcomes, freshness, blindSpots } = coverage;
+  if (!features.length && !outcomes.length) return null;
+  const totalFreshness = freshness.fresh + freshness.recent + freshness.stale + freshness.failingOrNever;
+  const passingOutcomes = outcomes.filter(outcome => outcome.status === 'pass').length;
+  const coveredFeatures = features.filter(feature => !feature.uncovered).length;
+  return <section className="coverage-overview panel" aria-label="Coverage overview">
+    {outcomes.length > 0 && <div className="outcomes-strip" role="region" aria-label="Contract outcomes">
+      <div className="coverage-heading"><strong>Contract outcomes</strong> <span className="muted">{passingOutcomes}/{outcomes.length} passing</span></div>
+      <div className="outcomes-list">{outcomes.map(outcome => {
+        const mark = outcome.status === 'pass' ? '✓' : outcome.status === 'fail' ? '×' : '○';
+        const tone = outcome.status === 'pass' ? 'pass' : outcome.status === 'fail' ? 'fail' : 'none';
+        return <span key={outcome.id} data-outcome={outcome.id} className={`outcome-pill result-${tone}`} title={`${outcome.passing} passing, ${outcome.failing} failing, ${outcome.unrun} unrun`}>
+          <span aria-hidden="true">{mark}</span> {outcome.title}
+        </span>;
+      })}</div>
+    </div>}
+    {totalFreshness > 0 && <div className="freshness-bar" role="region" aria-label="Coverage freshness">
+      <div className="coverage-heading"><strong>Freshness</strong> <span className="muted">{freshness.fresh} &lt;24h · {freshness.recent} 1–7d · {freshness.stale} stale &gt;7d · {freshness.failingOrNever} failing or never</span></div>
+      <div className="freshness-track" aria-hidden="true">
+        {freshness.fresh > 0 && <span className="freshness-seg seg-fresh" data-freshness="fresh" style={{ flexGrow: freshness.fresh }}/>}
+        {freshness.recent > 0 && <span className="freshness-seg seg-recent" data-freshness="recent" style={{ flexGrow: freshness.recent }}/>}
+        {freshness.stale > 0 && <span className="freshness-seg seg-stale" data-freshness="stale" style={{ flexGrow: freshness.stale }}/>}
+        {freshness.failingOrNever > 0 && <span className="freshness-seg seg-fail" data-freshness="failingOrNever" style={{ flexGrow: freshness.failingOrNever }}/>}
+      </div>
+    </div>}
+    {features.length > 0 && <div className="feature-coverage" role="region" aria-label="Feature coverage">
+      <div className="coverage-heading"><strong>Feature coverage</strong> <span className="muted">{coveredFeatures}/{features.length} covered{blindSpots.length > 0 ? ` · ${blindSpots.length} blind ${blindSpots.length === 1 ? 'spot' : 'spots'}` : ''}</span></div>
+      <div className="feature-tiles">{features.map(feature => {
+        const active = selectedFeature === feature.name;
+        const tone = featureTone(feature);
+        return <button key={feature.name} type="button" data-feature={feature.name} aria-pressed={active}
+          className={`feature-tile tone-${tone}${active ? ' active' : ''}`}
+          onClick={() => onSelectFeature(active ? null : feature.name)}>
+          <span className="feature-tile-top"><span className="feature-name">{feature.name}</span><span className="feature-depth">{feature.proofDepth}</span></span>
+          <span className={`feature-status${feature.uncovered ? ' result-fail' : ''}`}>{featureSummaryText(feature)}</span>
+        </button>;
+      })}</div>
+    </div>}
+  </section>;
+}
+
 /** The page as rendered from one read, so it can be drawn and tested without the network. */
-export function TestsView({ data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, retry, api, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
-  view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; retry(): void; api: (path: string) => Promise<any>; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
+export function TestsView({ data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, selectedFeature = null, setSelectedFeature = () => {}, retry, api, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
+  view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; selectedFeature?: string | null; setSelectedFeature?(feature: string | null): void; retry(): void; api: (path: string) => Promise<any>; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
   const cases = data?.cases ?? [], manual = data?.manual ?? [];
+  const activeFeature = selectedFeature ? data?.coverage?.features.find(f => f.name === selectedFeature) ?? null : null;
+  const featureCaseIds = activeFeature ? new Set(activeFeature.cases) : null;
+  const inFeature = (entry: TrackedCase) => !featureCaseIds || featureCaseIds.has(entry.id);
   const query = item.trim().toLowerCase();
   const forItem = (links: ProofLink[]) => !query || links.some(link => link.key.toLowerCase().includes(query) || link.title.toLowerCase().includes(query));
   const active = filters.find(f => f.id === filter)!;
-  const shown = cases.filter(entry => active.keep(entry) && forItem(entry.links)).sort((a, b) => caseRank(a) - caseRank(b));
+  const shown = cases.filter(entry => inFeature(entry) && active.keep(entry) && forItem(entry.links)).sort((a, b) => caseRank(a) - caseRank(b));
   const proofs = manual.filter(proof => active.keepProof(proof) && forItem([proof.link])).sort((a, b) => proofRank(a) - proofRank(b));
   const [visible, unbuilt] = [shown.filter(entry => !notBuilt(entry)), shown.filter(notBuilt)];
   const [visibleProofs, unbuiltProofs] = [proofs.filter(proof => proof.record || !inBacklog([proof.link])), proofs.filter(proof => !proof.record && inBacklog([proof.link]))];
-  const count = (id: Filter) => { const f = filters.find(entry => entry.id === id)!; return cases.filter(f.keep).length + manual.filter(f.keepProof).length; };
+  const count = (id: Filter) => { const f = filters.find(entry => entry.id === id)!; return cases.filter(entry => inFeature(entry) && f.keep(entry)).length + manual.filter(f.keepProof).length; };
   // GY-3559: the headline counts failing cases exactly as the matrix summary does, over the same cases.
-  const matrixCases = cases.filter(entry => !notBuilt(entry));
-  const total = cases.length + manual.length, failing = matrixCases.filter(entry => caseState(entry, matrixColumns) === 'fail').length, flaky = count('flaky');
-  const viewChips = ([['matrix', 'Where each case runs'], ['cases', 'By item and criterion']] as const).map(([id, label]) =>
-    <button key={id} type="button" className={view === id ? 'chip active' : 'chip'} aria-pressed={view === id} onClick={() => setTestsView(id)}>{label}</button>);
+  const allMatrixCases = cases.filter(entry => !notBuilt(entry));
+  const matrixCases = allMatrixCases.filter(inFeature);
+  const total = cases.length + manual.length, failing = allMatrixCases.filter(entry => caseState(entry, matrixColumns) === 'fail').length, flaky = count('flaky');
+  const viewChips = <>
+    {([['matrix', 'Where each case runs'], ['cases', 'By item and criterion']] as const).map(([id, label]) =>
+      <button key={id} type="button" className={view === id ? 'chip active' : 'chip'} aria-pressed={view === id} onClick={() => setTestsView(id)}>{label}</button>)}
+    {activeFeature && <button type="button" className="chip active" aria-pressed={true} onClick={() => setSelectedFeature(null)}>Feature: {activeFeature.name} ×</button>}
+  </>;
   return <section className="tests-page" aria-label="Tests">
     <PageHeader title="Tests" fact={data ? total ? `${failing ? `${failing} failing` : 'Nothing failing'}${flaky ? ` · ${flaky} flaky` : ''} · ${total} ${total === 1 ? 'proof' : 'proofs'} tracked.` : 'Nothing is tested yet.' : error ? 'Tests could not be read.' : 'Reading tests…'}
       actions={canEdit && setView && <button type="button" onClick={() => setView('scenarios')}>Define test cases</button>}/>
     {error && <div role="alert" className="notice danger">{error} <button type="button" disabled={loading} onClick={retry}>Retry loading tests</button>{data ? <p>Previously loaded results are shown; they may be stale.</p> : null}</div>}
     {loading && !data && <p role="status">Loading tests…</p>}
+    {data?.coverage && <CoverageOverview coverage={data.coverage} selectedFeature={selectedFeature} onSelectFeature={setSelectedFeature}/>}
     {data && !cases.length && !manual.length && <EmptyState title="No test cases yet.">{canEdit && setView ? 'Add the first one with Define test cases; its runs show here.' : 'Cases show here once the owner adds the first one.'}<MoreDetails summary="From the repository">Add a case as <code>e2e/cases/ID.json</code>, register it with <code>mainworks e2e sync</code>, and <code>mainworks e2e run</code> records its runs here.</MoreDetails></EmptyState>}
     {view === 'matrix' && (cases.length > 0 || manual.length > 0) && <Matrix cases={matrixCases} filter={matrix} setFilter={setMatrix} openItem={openItem} showHistory={() => setTestsView('cases')} viewChips={viewChips}/>}
     {view === 'cases' && (cases.length > 0 || manual.length > 0) && <>

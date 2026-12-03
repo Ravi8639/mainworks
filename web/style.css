@@ -558,6 +558,22 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 .case-filters input[type=search]{width:auto;min-width:200px;padding:4px 12px;border-radius:999px}
 .test-matrix .matrix-cell{white-space:nowrap}.test-matrix .matrix-cell small{color:var(--text-2)}.test-matrix .matrix-totals td,.test-matrix .matrix-totals th{font-size:var(--type-small);color:var(--text-2)}.test-matrix .matrix-group th{background:var(--surface);text-align:left}
 .matrix-summary{margin:var(--space-2) 0;font-weight:500}.coverage-grid{width:auto}.coverage-grid td{text-align:center}.coverage-grid td.result-none{color:var(--text-2)}.matrix-help{margin:var(--space-2) 0}.matrix-help>summary{cursor:pointer;color:var(--text-2)}
+/* GY-4771: Product E2E coverage map above the Tests page run list. */
+.coverage-overview{display:flex;flex-direction:column;gap:var(--space-3);margin-bottom:var(--space-3)}
+.coverage-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2);margin-bottom:var(--space-1);font-size:var(--type-small)}
+.outcomes-list{display:flex;flex-wrap:wrap;gap:6px}
+.outcome-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small);max-width:100%;overflow-wrap:anywhere}
+.outcome-pill.result-pass{border-color:color-mix(in srgb,var(--shipped) 45%,var(--border))}
+.outcome-pill.result-fail{border-color:color-mix(in srgb,var(--blocked) 55%,var(--border))}
+.freshness-track{display:flex;height:8px;border-radius:999px;overflow:hidden;background:var(--raised);gap:2px}
+.freshness-seg{min-width:4px;height:100%}.freshness-seg.seg-fresh{background:var(--shipped)}.freshness-seg.seg-recent{background:var(--moving)}.freshness-seg.seg-stale{background:var(--waiting, #d97706)}.freshness-seg.seg-fail{background:var(--blocked)}
+.feature-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--space-2)}
+.feature-tile{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text);text-align:left;cursor:pointer;min-width:0}
+.feature-tile:hover{border-color:var(--accent)}.feature-tile.active{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.feature-tile.tone-pass{border-left:3px solid var(--shipped)}.feature-tile.tone-stale{border-left:3px solid var(--waiting, #d97706)}.feature-tile.tone-fail{border-left:3px solid var(--blocked)}
+.feature-tile-top{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
+.feature-name{font-weight:600;overflow-wrap:anywhere}.feature-depth{font-family:var(--font-mono);font-size:var(--type-tiny);color:var(--text-2);flex-shrink:0}
+.feature-status{font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}
 .where-tests-run ul{margin:var(--space-1) 0;padding-left:var(--space-3)}.where-tests-run li{overflow-wrap:anywhere}.where-tests-run>details>summary{cursor:pointer;color:var(--text-2)}
 
 .work-replay{margin-top:24px;padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}

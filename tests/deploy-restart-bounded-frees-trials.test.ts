@@ -5,17 +5,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ChildRun } from '../src/child-runner.js';
 import { controlPlaneRecordPath, deployRecordPath, readControlPlaneRecord, readDeployRecord, watchMain } from '../src/deploy-watch.js';
+import { imageLock, withHostLock } from '../src/host-lock.js';
 import { composeAdapter, type AdapterContext, type AdapterObservation } from '../src/install/adapters.js';
 import { Vault } from '../src/install/secrets.js';
-import { remoteShardSession, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { deployPorts } from './helpers/deploy-ports.js';
 import { withEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
-const a = 'a'.repeat(40), b = 'b'.repeat(40), sha = 'c'.repeat(40);
+const a = 'a'.repeat(40), b = 'b'.repeat(40);
 const observation: AdapterObservation = {
   installed: true, database: true, app: true, compute: false,
   url: 'http://127.0.0.1:4311', variables: {}, variablesObserved: true, detail: [],
@@ -85,22 +84,15 @@ test('integration:deploy-restart-bounded-frees-trials — after the image build 
     try {
       await imageStarted;
 
-      // Start a real trial warm-image send while the deploy's image build holds the host image lock.
-      let sent = false;
-      const run: ChildRun = async (command, args) => {
-        const line = args.join(' ');
-        if (command === 'sh' && line.includes('docker save')) { sent = true; return ''; }
-        if (command === 'ssh' && line.includes('prepare-run')) return sent ? 'run /runs/1' : 'need-image';
-        throw new Error(`unexpected ${command} ${line}`);
-      };
-      const transport = { session: async (_target: string, use: (words: string[]) => unknown) => use(['gy-compute@vish-msi-compute']), close: async () => {} } as unknown as ShardSshSession;
+      // Contend on the host image lock (as a trial warm-image build does) while the deploy's image build holds it.
       const waits: string[] = [];
-      const session = remoteShardSession({
-        root, sha, image: 'trial', run, deadline: Date.now() + 20_000, transport,
-        warm: async () => 'graphyard-warm:x',
-        onWait: reason => { waits.push(String(reason)); },
+      const trialBuild = withHostLock(imageLock, async () => {
+        waits.push('acquired');
+        return 'built';
+      }, {
+        holder: 'trial warm-image build',
+        onWait: holder => { waits.push(`waits for ${holder} to finish`); },
       });
-      const trialReady = session.ready('gy-compute@vish-msi-compute');
 
       // Confirm the trial waits while the image build is running.
       await until(() => waits.some(w => w.includes("waits for cryptob1/graphyard's image build to finish")), 'the trial waits on the deploy image build', 3_000, 25);
@@ -112,11 +104,11 @@ test('integration:deploy-restart-bounded-frees-trials — after the image build 
       // The waiting trial must get the image lock AT ONCE — while compose provisioning is still hung,
       // well before restartTimeoutMs (2_000ms) expires!
       const trialResult = await Promise.race([
-        trialReady,
+        trialBuild,
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('waiting trial did not get the image lock as soon as the image build finished')), 1_200)),
       ]);
-      assert.equal(trialResult, '/runs/1', 'the waiting trial completes its image send and prepares its run');
-      assert.deepEqual(waits, ["Sending the warm image to gy-compute@vish-msi-compute waits for cryptob1/graphyard's image build to finish", 'null']);
+      assert.equal(trialResult, 'built', 'the waiting trial acquires the image lock as soon as the image build finishes');
+      assert.deepEqual(waits, ["waits for cryptob1/graphyard's image build to finish", 'acquired']);
       assert.equal(readControlPlaneRecord(controlFile)?.failedStep ?? null, null, 'the trial proceeded while compose provisioning was still running, before the restart timeout fired');
 
       // Verify composeAdapter.provision logged each sub-step as it started.

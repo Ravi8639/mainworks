@@ -23,14 +23,14 @@ cat > '${root}/received'
   await withEnv({ MAINWORKS_LOCK_ROOT: root, HOME: root }, async () => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const abort = new AbortController(), sent = new Set<string>();
-    let started = false, finished = false, byteNotifications = '';
+    let started = false, finished = false, stuckProgress = '';
     const run: ChildRun = async (command, args, options) => {
       if (command === 'ssh') return args.at(-1)!.startsWith('prepare-run') ? sent.has(args[0]!) ? 'run /runs/1' : 'need-image' : '';
       assert.equal(command, 'sh');
       assert.equal(options?.group, true, 'the whole pipe is terminated');
       const target = args[1]!.includes("'stuck'") ? 'stuck' : 'good';
       if (target === 'stuck') started = true;
-      const result = await runChild(command, args.map(arg => arg.replace('docker save', `sh '${root}/docker' save`).replace("'ssh'", `sh '${root}/ssh'`)), { ...options, onStderr: chunk => { byteNotifications += chunk; options?.onStderr?.(chunk); }, env: { ...process.env, PATH: `${root}:${process.env.PATH}` }, signal: options?.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal });
+      const result = await runChild(command, args.map(arg => arg.replace('docker save', `sh '${root}/docker' save`).replace("'ssh'", `sh '${root}/ssh'`)), { ...options, onStderr: chunk => { if (target === 'stuck') stuckProgress += chunk; options?.onStderr?.(chunk); }, env: { ...process.env, PATH: `${root}:${process.env.PATH}` }, signal: options?.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal });
       sent.add(target);
       return result;
     };
@@ -46,8 +46,8 @@ cat > '${root}/received'
       await waitFor(() => ready);
       assert.equal(await readFile(join(root, 'received'), 'utf8'), 'image-bytes');
       assert.equal(finished, false);
-      // Allow the byte-forwarder's progress notification to arrive before advancing the clock.
-      await waitFor(() => byteNotifications.includes('mainworks-image-bytes\n'));
+      // Allow stuck's byte-forwarder progress notification to arrive before advancing the clock.
+      await waitFor(() => stuckProgress.includes('mainworks-image-bytes\n'));
       t.mock.timers.tick(299_999);
       assert.equal(finished, false, 'five minutes, not a shorter total-send timeout');
       t.mock.timers.tick(1);

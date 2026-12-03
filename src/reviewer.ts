@@ -709,7 +709,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         const prepared = await prepareAccountLaunch(selected.account);
         approvals = prepared.plan.approvals;
         await verifySessionSandbox('reviewer', { kind: prepared.kind, args: prepared.args, environment: prepared.launchEnvironment }, checkout.directory, writable, dependencies.sandbox, true, prepared.credentialMask, dependencies.coordinatorRoot);
-        const host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root))))(prepared.kind).catch(() => null);
+        const host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
         if (host) await ensureWorktree();
         if (product) {
           let installError: string | null = null;

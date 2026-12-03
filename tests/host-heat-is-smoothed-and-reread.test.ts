@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { hostShimScript } from '../src/host-shim.js';
 import { parseHostProbe, readHostReadings } from '../src/hosts.js';
 import { heatRereadDelayMs, readShardHosts, rereadHotHosts, underHeatLimit, type HostReading } from '../src/merge-writer/remote-shards.js';
 import { trialHotCelsius } from '../src/merge-writer/trial-load.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { fixtureShim, shardHosts } from './helpers/shard-hosts.js';
 
@@ -124,10 +125,7 @@ test(`${proof} — parseHostProbe uses temp-median when present and falls back t
 
 test(`${proof} — installed live helper versions (update-shim:2/receive-image:3/run-shard:2 and oldest verb set) keep working unchanged alongside the new probe`, async () => {
   const fixture = await shardHosts('gy-3948-compat', ['current', 'modern', 'oldest']);
-  const hwmon = join(fixture.root, 'hwmon', 'hwmon0');
-  await mkdir(hwmon, { recursive: true });
-  await writeFile(join(hwmon, 'name'), 'coretemp\n');
-  await writeFile(join(hwmon, 'temp1_input'), '74000\n');
+  await hwmonFixture(join(fixture.root, 'hwmon'), [{ name: 'coretemp', temps: [74] }]);
 
   const liveModernVerbs = 'probe:1 receive-pack:1 receive-image:3 prepare-run:2 run-shard:2 fetch-records:1 clean:1 run-session:1 update-shim:2 share:1';
   const liveOldestVerbs = 'probe:1 receive-pack:1 receive-image:1 prepare-run:1 run-shard:2 fetch-records:1 clean:1';

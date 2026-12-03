@@ -7,6 +7,7 @@ import { gateLimitMs, runGate } from '../src/batch-gate.js';
 import { trialContainerLaunch } from '../src/merge-writer/trial-container.js';
 import { trialLoad } from '../src/merge-writer/trial-load.js';
 import { gatePortsFixture, gateRecord } from './helpers/gate-world.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
@@ -19,9 +20,7 @@ const minute = 60_000;
 test('integration:batch-gate-not-heat-blocked — at 99C a gate check starts within half the cap while a merge trial waits on heat, and a second gate check waits for the halved cap', async () => {
   const base = await temporaryDirectory('gate-heat', process.cwd());
   const bin = join(base, 'bin'), hwmon = join(base, 'hwmon'), slots = join(base, 'slots'), log = join(base, 'docker.log'), children: ChildProcess[] = [];
-  await mkdir(bin); await mkdir(join(hwmon, 'k10temp'), { recursive: true });
-  await writeFile(join(hwmon, 'k10temp', 'name'), 'k10temp\n');
-  await writeFile(join(hwmon, 'k10temp', 'temp1_input'), '99000\n');
+  await mkdir(bin); await hwmonFixture(hwmon, [{ name: 'k10temp', temps: [99] }]);
   await writeFile(join(bin, 'docker'), `#!/bin/sh
 echo "$*" >> ${JSON.stringify(log)}
 case "$3" in

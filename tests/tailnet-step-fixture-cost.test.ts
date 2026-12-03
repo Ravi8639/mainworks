@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { parseStepFile } from '../src/e2e/case.js';
 import { hostPassthrough } from '../src/e2e/steps.js';
 
 // GY-4733: smoke's GY-4551 step timed out at 120 s on loaded build machines. Timed on starved cores
@@ -30,4 +31,14 @@ test('unit:tailnet-step-fixture-cost — both GY-4551 step files load from the c
   assert.match(tailnet, /Promise\.all/, 'tailnet CLI checks run concurrently');
   const context = await readFile(new URL('../src/cli/context.ts', import.meta.url), 'utf8');
   assert.match(context, /ownRelease\.unreadable/, 'an unreadable CLI checkout is not treated as a release handover');
+  const steps = parseStepFile('e2e/cases/smoke.d/GY-4551.json', await readFile(new URL('../e2e/cases/smoke.d/GY-4551.json', import.meta.url), 'utf8'));
+  assert.equal(steps.length, 2, 'GY-4551 runs as two separate smoke steps, one per test file');
+  const expectedFiles = ['tests/install-reached-only-on-its-tailnet.test.ts', 'tests/terminal-open-only-to-permitted-roles.test.ts'];
+  for (const [index, file] of expectedFiles.entries()) {
+    const step = steps[index]!;
+    assert.equal(step.kind, 'command');
+    assert.ok(step.timeoutSeconds <= 120, `step ${index + 1} does not raise the 120 s timeout`);
+    assert.ok(step.run.includes(file), `step ${index + 1} runs ${file}`);
+    assert.equal(step.run.includes(expectedFiles[1 - index]!), false, `step ${index + 1} runs only ${file}`);
+  }
 });

@@ -12,6 +12,7 @@ import {
   plannerTestSelection,
   plannerTrialCriticalPath,
   recentlyClosedDrafts,
+  recentlyClosedItems,
   recentlyDeliveredTitles,
   type GrowingSourceFile,
   type PlannerDraft,
@@ -104,7 +105,7 @@ export async function runPlanner(
   try {
     const brief = input.brief ?? await fleetRequest(config, 'product-brief').then(body => typeof body?.brief?.markdown === 'string' ? body.brief.markdown : null, () => null);
     const flowReport = deps.flow ? await deps.flow().catch(() => null) : await fleetRequest(config, 'flow').then(body => body as FlowReport, () => null);
-    const needSnap = !input.deliveredTitles?.length || !input.closedDrafts?.length;
+    const needSnap = !input.deliveredTitles?.length || !input.closedDrafts?.length || !input.closedItems?.length;
     const snap = needSnap
       ? await (deps.workSnapshot
           ? deps.workSnapshot().catch(() => null)
@@ -117,6 +118,9 @@ export async function runPlanner(
     const closedDrafts = input.closedDrafts?.length
       ? input.closedDrafts
       : Array.isArray(snap?.work) ? recentlyClosedDrafts(snap.work, snapNow) : [];
+    const closedItems = input.closedItems?.length
+      ? input.closedItems
+      : Array.isArray(snap?.work) ? recentlyClosedItems(snap.work, snapNow) : [];
     const trialCriticalPath = plannerTrialCriticalPath(root);
     const growingSourceFiles = deps.growingSourceFiles ? await deps.growingSourceFiles() : await growingSourceFilesInRepo(root, config.baseBranch ?? 'main');
     const testSelection = plannerTestSelection(root);
@@ -126,7 +130,7 @@ export async function runPlanner(
     const starvedNow = Date.now();
     const withStarved = (window: FlowNumbers | undefined, hours: number, fromInput: number | null | undefined): FlowNumbers | null =>
       window ? { ...window, starvedShare: window.starvedShare !== undefined ? window.starvedShare : fromInput !== undefined ? fromInput : starvedShare(daemonState?.supplyHistory ?? [], hours, starvedNow) } : null;
-    const prompt = plannerPrompt({ main: readGateRecord(gateRecordPath(root)), brief, flow6h: withStarved(flowReport?.['6h'], 6, input.starvedShare6h), flow24h: withStarved(flowReport?.['24h'], 24, input.starvedShare24h), trialCriticalPath, growingSourceFiles, testSelection, openTitles: input.openTitles, deliveredTitles, closedDrafts, freeSlots: input.freeSlots });
+    const prompt = plannerPrompt({ main: readGateRecord(gateRecordPath(root)), brief, flow6h: withStarved(flowReport?.['6h'], 6, input.starvedShare6h), flow24h: withStarved(flowReport?.['24h'], 24, input.starvedShare24h), trialCriticalPath, growingSourceFiles, testSelection, openTitles: input.openTitles, deliveredTitles, closedDrafts, closedItems, freeSlots: input.freeSlots });
 
     let captured = '';
     const baseExec = deps.headless ?? defaultHeadlessExec();

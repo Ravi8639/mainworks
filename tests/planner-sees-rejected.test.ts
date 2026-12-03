@@ -24,7 +24,7 @@ test(`${proof} — planner prompt lists planner drafts closed in the last 7 days
     openTitles: ['GY-3912: Keep worker leases warm'],
     closedDrafts: [`GY-3899: ${closedTitle} — ${closeReason}`],
   });
-  assert.match(direct, /closed in the last (?:7|seven) days/i, 'prompt has its own heading for recently closed planner drafts');
+  assert.match(direct, /closed in the last (?:24 hours|7 days)/i, 'prompt has its own heading for recently closed planner drafts');
   assert.ok(direct.includes(closedTitle), 'prompt includes closed draft title');
   assert.ok(direct.includes(closeReason), 'prompt includes close reason');
 
@@ -70,9 +70,9 @@ test(`${proof} — planner prompt lists planner drafts closed in the last 7 days
 
   assert.equal(prompts.length, 1, 'planner ran once');
   const prompt = prompts[0]!;
-  assert.match(prompt, /closed in the last (?:7|seven) days/i, 'cycle prompt has closed drafts heading');
+  assert.match(prompt, /closed in the last (?:24 hours|7 days)/i, 'cycle prompt has closed drafts heading');
   assert.ok(prompt.includes(`GY-3899: ${closedTitle}`), 'cycle prompt lists recently closed planner draft');
   assert.ok(prompt.includes(closeReason), 'cycle prompt includes close reason');
   assert.ok(!prompt.includes('GY-3701'), 'cycle prompt excludes planner drafts closed more than 7 days ago');
-  assert.ok(!prompt.includes('GY-3901'), 'cycle prompt excludes non-planner closed items');
+  assert.ok(prompt.includes('GY-3901'), 'cycle prompt includes non-planner items closed within 24 hours');
 });

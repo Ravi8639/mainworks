@@ -8,6 +8,7 @@ import { containerTrialE2e, trialHarness } from '../src/merge-writer/trial-conta
 import { remoteShardSession } from '../src/merge-writer/remote-shards.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { git as gitInRepo, gitRepo } from './helpers/git-repo.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
@@ -178,16 +179,9 @@ process.exit(failed ? 1 : 0);
     const { wrapper: _wrapper, ...rest } = (options ?? {}) as Record<string, unknown>;
     return defaultChildRun(command, args, rest as Parameters<ChildRun>[2]);
   };
-  const localForged = await runTrial({
-    root,
-    base: trialRoot,
-    mergeSha: sha,
-    changedFiles: ['tests/forge.test.ts'],
-    timeoutMs: 60_000,
-    run: directRun,
-    secretScan: false,
-    retries: 0,
-  });
+  const localForged = await runTrial(trialOptionsFixture({
+    root, base: trialRoot, mergeSha: sha, changedFiles: ['tests/forge.test.ts'], timeoutMs: 60_000, run: directRun, secretScan: false,
+  }));
   assert.ok(localForged.tests.failed.length > 0, `local forging candidate must fail, got: ${JSON.stringify(localForged.tests)}`);
 
   // 3. Remote shard returning records without the right nonce fails with one line saying so.

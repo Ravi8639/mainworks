@@ -477,6 +477,40 @@ export function buildDemoState(heroPhase = 'static') {
       flow: null, item103, item103Timings, item103Diff, leadEvents: [], typed: [],
     };
   }
+  if (heroPhase === 'large') {
+    // GY-4790: the whole-page product review's fixture, at real volume — 25 items not moving, 5 held,
+    // 4,000 delivered, and one read (costs) that fails — so a page is judged as the owner sees it on
+    // a busy install, never on a one-to-three item demo.
+    const titles = ['Fix webhook retry backoff schedule', 'Migrate session store to Postgres', 'Verify email change confirmation link', 'Rotate signing key without downtime',
+      'Add a second test machine for merge trials', 'Show stock levels on product cards', 'Rate-limit the password reset form', 'Cache category pages for five minutes'];
+    const notMoving = Array.from({ length: 25 }, (_, n) => ({
+      key: `DEMO-${300 + n}`, title: titles[n % titles.length], stage: ['build', 'review', 'test', 'ready'][n % 4],
+      ageMs: Math.max(6, 190 - n * 7) * min, owner: n % 3 ? 'a worker' : 'nobody', ...(n % 5 === 0 ? { blocker: 'Waiting for staging database credentials' } : {}),
+    }));
+    const held = Array.from({ length: 5 }, (_, n) => ({
+      key: `DEMO-${350 + n}`, title: titles[(n + 3) % titles.length], stage: 'ready', ageMs: (40 + n * 25) * min,
+      reason: ['Held until the pricing goal is decided', 'Held for the credential the owner adds', 'Held behind the schema migration', 'Held until the test account is back', 'Held for the owner\'s spend approval'][n],
+    }));
+    const delivered = Array.from({ length: 4000 }, (_, n) => {
+      const merged = -((n % 60) * 50 + 8) * min, head = sha(`d${n}`);
+      return makeItem(1000 + n, titles[(n + 1) % titles.length], {
+        goal: n % 2 ? 'Customer sign-in & billing' : 'Storefront polish', stage: 'done', stageEnteredAt: at(merged),
+        submission: { epoch: 1, pr: 200 + n },
+        candidate: makeObservation(200 + n, head, merged).candidate,
+        observation: makeObservation(200 + n, head, merged, { merged: true }),
+        delivery: { mergedAt: at(merged), mergeSha: sha(String((n % 9) + 1)), authorizationRevision: 1 },
+        pipeline: { submittedAt: at(merged - 14 * min), attempts: [{ epoch: 1, claimedAt: at(merged - 30 * min) }] },
+        lastAssignment: { owner: `builder-${(n % 3) + 1}`, epoch: 1, runtime: n % 2 ? 'Codex' : 'Claude' },
+        reasons: {},
+      });
+    });
+    return {
+      work: [...work, ...delivered], board, status, flow, item103, item103Timings, item103Diff, leadEvents, typed,
+      notMoving: { notMoving, waitingOnPerson: [], held },
+      // The failing read: GET /api/costs answers 503 with this line, which the Costs page shows as its one error.
+      failingRead: { route: 'costs', error: 'Costs are not answering; they show again on their own.' },
+    };
+  }
   return { work, board, status, flow, item103, item103Timings, item103Diff, leadEvents, typed };
 }
 

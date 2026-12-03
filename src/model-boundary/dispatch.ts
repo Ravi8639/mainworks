@@ -5,7 +5,7 @@ import { standingProductReview } from './product-review.js';
 import { createHash } from 'node:crypto';
 import { dispatchIneligibility, automatableOutcomes, producerGroupDecisions } from '../model/mechanical-proofs.js';
 export function productReviewNeed(work: Work): { needed: boolean; reason: string; state: ProductReviewState } {
-  if (!needsProductReview(work)) return { needed: false, state: 'not-required', reason: `${work.type} items and items without an e2e: proof owe no product review` };
+  if (!needsProductReview(work)) return { needed: false, state: 'not-required', reason: `${work.type} items that change no web/ file and carry no e2e: proof owe no product review` };
   const candidate = work.candidate, observation = work.observation;
   if (observation?.source !== 'control-plane' || !candidate || !observation || observation.candidate.sha !== candidate.sha || observation.candidate.baseSha !== candidate.baseSha)
     return { needed: false, state: 'not-required', reason: 'a product review launches for a head the control plane observed itself' };
@@ -17,7 +17,7 @@ export function productReviewNeed(work: Work): { needed: boolean; reason: string
   // reviewer is tried, on the same head — never a rework, never a change request.
   if (standing?.review.verdict === 'could-not-run') return { needed: true, state: 'required', reason: `the product review of ${short(candidate.sha)} could not run: ${standing.review.findings.split('\n')[0]!.slice(0, 400)}; another eligible reviewer is tried` };
   if (standing) return { needed: false, state: standing.review.verdict, reason: `product review ${standing.review.verdict === 'changes-requested' ? 'requested changes' : 'rejected'} on ${short(candidate.sha)}; ${standing.review.verdict === 'changes-requested' ? 'the next head is reviewed afresh' : 'the item is owed to the master'}` };
-  return { needed: true, state: 'required', reason: `product review of ${short(candidate.sha)} is required before this user-facing feature merges` };
+  return { needed: true, state: 'required', reason: `product review of ${short(candidate.sha)} is required before this change to the dashboard merges` };
 }
 
 const requestId = (parts: (string | number)[]) => createHash('sha256').update(['dispatch', ...parts].join('\0')).digest('hex').slice(0, 32);

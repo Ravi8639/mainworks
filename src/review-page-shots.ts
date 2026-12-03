@@ -1,0 +1,55 @@
+// Concern: GY-4790 — the whole-page screenshots a product review of a dashboard change is given:
+// which pages a head's diff touches, the files the capture writes, and the capture itself.
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import type { ChildRun } from './child-runner.js';
+
+/**
+ * Every dashboard page, by the `#id` it opens at: the `views` registry of web/pages/index.tsx, in
+ * its order (tests/product-review-any-web-change.test.ts holds the two lists together).
+ */
+export const dashboardPages = ['home', 'work', 'needs-you', 'releases', 'tests', 'scenarios', 'lead', 'product', 'agents', 'workers', 'costs', 'slack', 'setup', 'delivery', 'guide', 'automation'] as const;
+/** The widths each page is captured at, full page; the viewport is 800 px high. */
+export const pageShotWidths = [1280, 390] as const;
+
+/**
+ * The dashboard pages a head's changed paths touch: a change to a page's own file
+ * (web/pages/<id>.tsx; work-details.tsx is the Work page's item view) touches that page, and any
+ * other change under web/ — the shell, a component, a style, the registry — is on every page.
+ * Null when nothing under web/ changed: no page is captured.
+ */
+export function touchedPages(files: readonly string[]): string[] | null {
+  const web = files.filter(file => file.startsWith('web/'));
+  if (!web.length) return null;
+  const own = web.flatMap(file => { const match = /^web\/pages\/([a-z-]+)\.tsx$/.exec(file); return match ? [match[1]!] : []; })
+    .map(id => (id === 'work-details' ? 'work' : id))
+    .filter(id => (dashboardPages as readonly string[]).includes(id));
+  return own.length === web.length ? [...new Set(own)] : [...dashboardPages];
+}
+
+export const pageShotName = (side: 'before' | 'after', page: string, width: number) => `${side}-${page}-${width}.png`;
+/** Every screenshot a capture of `pages` writes — each page's before and after beside each other, at each width — in the order the request lists them. */
+export const pageShotNames = (pages: readonly string[], widths: readonly number[] = pageShotWidths) =>
+  pages.flatMap(page => widths.flatMap(width => (['before', 'after'] as const).map(side => pageShotName(side, page, width))));
+
+/** What a product review request is told about its whole-page screenshots. */
+export interface PageShots { directory: string; pages: string[]; widths: number[]; names: string[]; sideways: string[] }
+
+/** The capture tool, beside this code: scripts/product-review-pages.mjs. */
+export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pages.mjs', import.meta.url));
+
+/**
+ * Captures `pages` from the base tip's built dashboard (`before`) and the head's (`after`), full
+ * page at each width, into `out`, and answers what the request names. The tool runs in this code's
+ * own tree, so its fixture and browser come from there; the two dist directories come from the
+ * review's checkouts. A tool that fails is the reviewer's environment's fault, never the head's.
+ */
+export async function pageShotsFor(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; before: string; after: string; widths?: readonly number[] }): Promise<PageShots> {
+  const widths = [...(input.widths ?? pageShotWidths)];
+  const stdout = String(await input.run(process.execPath, [pageShotsTool, '--before', input.before, '--after', input.after, '--pages', input.pages.join(','), '--out', input.out, '--widths', widths.join(',')], { cwd: input.cwd, timeoutMs: 10 * 60_000 }));
+  const last = stdout.trim().split('\n').at(-1) ?? '';
+  const report = z.object({ shots: z.array(z.string()), sideways: z.array(z.string()).default([]) }).safeParse(last ? JSON.parse(last) : {});
+  const names = pageShotNames(input.pages, widths);
+  if (!report.success || names.some(name => !report.data.shots.includes(name))) throw new Error(`the whole-page screenshots were not all captured: ${last || 'no report'}`);
+  return { directory: input.out, pages: [...input.pages], widths, names, sideways: report.data.sideways };
+}

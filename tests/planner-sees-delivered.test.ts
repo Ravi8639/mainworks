@@ -42,7 +42,7 @@ test(`${proof} — planner prompt lists items delivered in the last 7 days under
   assert.match(direct, /75%\s+of reachable/i, 'prompt labels median selection share of reachable tests');
   assert.match(direct, /50%\s+of all tests/i, 'prompt labels median selection share of all tests');
 
-  // Full cycle -> plannerStep -> runPlanner check: includes <= 7d delivered, excludes > 7d delivered and closed items.
+  // Full cycle -> plannerStep -> runPlanner check: includes <= 7d delivered and keeps recent closures separate from deliveries.
   const work: Work[] = [
     makeWork('GY-3841', { title: 'Wait on sshd stderr', stage: 'backlog', ready: false }),
     makeWork('GY-3838', {
@@ -77,7 +77,9 @@ test(`${proof} — planner prompt lists items delivered in the last 7 days under
   assert.match(prompt, /delivered in the last (?:7|seven) days/i, 'cycle prompt has delivered heading');
   assert.ok(prompt.includes('GY-3838: Record per-file trial test timings'), 'cycle prompt lists recently delivered item');
   assert.ok(!prompt.includes('GY-3700'), 'cycle prompt excludes items delivered more than 7 days ago');
-  assert.ok(!prompt.includes('GY-3842'), 'cycle prompt excludes closed non-delivered items');
+  const deliveredSection = prompt.split('Delivered in the last 7 days (do not redraft):')[1]!.split('\n\n')[0]!;
+  assert.ok(!deliveredSection.includes('GY-3842'), 'delivered section excludes closed non-delivered items');
+  assert.ok(prompt.includes('GY-3842: Closed duplicate not delivered — Duplicate of GY-3838'), 'recent closure appears with its reason in the prompt');
   assert.match(prompt, /75%\s+of reachable/i, 'cycle prompt states selection share of reachable');
   assert.match(prompt, /50%\s+of all tests/i, 'cycle prompt states selection share of all tests');
 });

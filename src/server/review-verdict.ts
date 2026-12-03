@@ -131,10 +131,7 @@ export const launchTokenSql = `
       AND (launch->>'expiresAt')::timestamptz > now()
       AND launch->>'verdict' IS NULL AND launch->>'refused' IS NULL
     LIMIT 1`;
-export async function launchTokenActor(services: Services, tokenHash: string): Promise<Principal | null> {
-  const { rows } = await services.engine.store.pool.query(launchTokenSql, [tokenHash]);
-  return rows[0] ? { id: rows[0].launch.reviewer, role: 'reader' } : null;
-}
+
 
 
 export async function recordReviewLaunch(services: Services, actor: Principal, id: string, body: unknown, key: string) {

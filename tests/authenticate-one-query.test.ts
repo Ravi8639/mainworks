@@ -6,7 +6,6 @@ import { queryCaller } from '../src/store/slow-queries.js';
 import { listen } from './helpers/http-server.js';
 import { api, apiOk } from './helpers/api.js';
 import { pipelineWorld, coordinatorToken } from './helpers/pipeline-world.js';
-import { launchTokenActor } from '../src/server/review-verdict.js';
 import { explainAnalyzeBuffers } from './helpers/query-plan.js';
 import { withDatabase } from './helpers/postgres.js';
 import { Engine } from '../src/engine.js';
@@ -82,7 +81,14 @@ test('integration:authenticate-one-query — review bearers use the indexed HTTP
     } });
     let queries = 0, launchSql = '';
     const query = world.store.pool.query.bind(world.store.pool);
-    world.store.pool.query = ((...args: any[]) => { if (!queryCaller.getStore()) queries++; if (typeof args[0] === 'string' && args[0].trimStart().startsWith('SELECT launch FROM work_items')) launchSql = args[0]; return (query as any)(...args); }) as typeof world.store.pool.query;
+    world.store.pool.query = ((...args: any[]) => {
+      if (!queryCaller.getStore()) queries++;
+      if (typeof args[0] === 'string') {
+        const start = args[0].indexOf('SELECT launch FROM work_items');
+        if (start >= 0) { const end = args[0].indexOf(') launches', start); launchSql = args[0].slice(start, end < 0 ? undefined : end); }
+      }
+      return (query as any)(...args);
+    }) as typeof world.store.pool.query;
     const check = async (bearer: string, status: number) => {
       queries = 0;
       const response = await api(world.url, bearer, 'status');
@@ -103,7 +109,7 @@ test('integration:authenticate-one-query — review bearers use the indexed HTTP
       criteria: [{ id: 'AC-1', text: 'Fixture work', proofs: ['unit:declared', 'e2e:fixture'] }],
     }, randomUUID());
     await world.store.pool.query('ANALYZE work_items');
-    assert.equal(await launchTokenActor({ engine: world.engine } as Parameters<typeof launchTokenActor>[0], hash('unknown')), null);
+    await check(token(), 401);
     assert.ok(launchSql);
     const plan = await explainAnalyzeBuffers(world.store.pool, launchSql, [hash('unknown')]);
     assert.ok(plan.indexes.includes('work_review_token_hashes'), plan.summary);

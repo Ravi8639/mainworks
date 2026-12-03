@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { cp, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
@@ -274,9 +275,10 @@ export async function ensureDashboardBuilt(
       await new Promise(resolve => setTimeout(resolve, pollMs));
     }
   }
-  const staging = join(dist, `.staging-${process.pid}-${Date.now()}`);
+  const staging = join(dist, `.staging-${randomUUID()}`);
   try {
     if (existsSync(index)) return false;
+    mkdirSync(dist, { recursive: true });
     await build(staging);
     for (const name of await readdir(staging)) {
       if (name === 'index.html') continue;

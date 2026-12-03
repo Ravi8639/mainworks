@@ -44,3 +44,17 @@ test('ensureDashboardBuilt leaves dist/ as it was and releases its lock when the
   assert.equal(existsSync(join(checkout, '.graphyard', 'dist-dashboard.lock')), false, 'the lock is released after a failure');
   assert.equal(await ensureDashboardBuilt(checkout, fakeBuild), true, 'the next build proceeds');
 });
+
+test('ensureDashboardBuilt creates dist/ before staging when dist/ does not exist yet', async () => {
+  const checkout = await temporaryDirectory('dashboard-missing-dist');
+  assert.equal(existsSync(join(checkout, 'dist')), false);
+
+  const built = await ensureDashboardBuilt(checkout, async outDir => {
+    mkdirSync(outDir); // non-recursive: requires dist/ to exist before build(staging) runs
+    writeFileSync(join(outDir, 'index.html'), '<html>fresh</html>');
+  });
+
+  assert.equal(built, true);
+  assert.equal(readFileSync(join(checkout, 'dist', 'index.html'), 'utf8'), '<html>fresh</html>');
+  assert.deepEqual(readdirSync(join(checkout, 'dist')), ['index.html'], 'no staging directory is left in dist/');
+});

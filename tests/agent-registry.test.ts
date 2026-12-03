@@ -119,7 +119,7 @@ function network(byToken: Record<string, { five: number; seven: number; fiveRese
     if (!entry) return new Response('{}', { status: 401 });
     return new Response(JSON.stringify({ five_hour: { utilization: entry.five, resets_at: future(entry.fiveResetsIn ?? 2 * hour) }, seven_day: { utilization: entry.seven, resets_at: future(48 * hour) } }));
   }) as unknown as typeof fetch;
-  return { fetch: fetcher, cacheMs: 0, smoke: async account => {
+  return { fetch: fetcher, cacheMs: 0, logins: async () => [], smoke: async account => {
     const entry = byToken[`${account.name}-oauth-token`];
     if (!entry) return { ok: false, error: 'Not logged in' };
     return entry.seven >= 100 || entry.five >= 100

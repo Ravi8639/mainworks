@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { discoverHostLogins, fleetRoleHealth, proposeFleet } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { availableLogins, emptyRegistry, type FleetView } from '../src/model/registry.js';
+import { availableLogins, emptyRegistry, foldObservations, type FleetView } from '../src/model/registry.js';
 import { FleetOverview } from '../web/pages/fleet.js';
 import { useTestStore } from './helpers/test-store.js';
 import { api } from './helpers/api.js';
@@ -112,8 +112,11 @@ test('e2e:agents-available-on-machine — a second install on a machine with fou
   assert.equal(done.available, undefined);
   assert.ok(!renderToStaticMarkup(createElement(FleetOverview, { fleet: done })).includes('Available on this machine'));
 
-  // A report older than a day offers nothing: a machine that stopped reporting is not offering accounts now.
+  // A report older than a day offers nothing, and an unchanged report after half a day refreshes the timestamp so a quiet live host never expires.
   const now = Date.now(), stale = { host: MACHINE, at: new Date(now - 2 * 24 * hour).toISOString(), logins: [{ name: 'claude-b', runtime: 'claude', home: join(directory, 'claude-b'), loggedIn: true, quota: 'available' as const, reason: null }] };
   assert.deepEqual(availableLogins({ ...emptyRegistry(), machineLogins: [stale] }, now), []);
   assert.deepEqual(availableLogins({ ...emptyRegistry(), machineLogins: [{ ...stale, at: new Date(now - hour).toISOString() }] }, now).map(entry => entry.name), ['claude-b']);
+  const quiet = { ...emptyRegistry(), machineLogins: [{ ...stale, at: new Date(now - 13 * hour).toISOString() }] };
+  assert.equal(foldObservations(quiet, { host: MACHINE, observations: [], logins: stale.logins }, { actor: 'loop', at: new Date(now).toISOString() }), true);
+  assert.equal(quiet.machineLogins?.[0]?.at, new Date(now).toISOString());
 });

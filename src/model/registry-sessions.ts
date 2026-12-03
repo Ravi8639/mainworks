@@ -222,11 +222,18 @@ const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason'];
  */
 export function foldObservations(registry: AgentRegistry, request: Pick<SelectionRequest, 'host' | 'observations' | 'loginHomeReachable' | 'factory' | 'logins'>, context: { actor: string; at: string }) {
   let changed = false;
-  // GY-4785: the machine's logins as its executor last read them; a report that says the same thing changes nothing.
+  // GY-4785: the machine's logins as its executor last read them; an unchanged report writes nothing
+  // until half the staleness window has elapsed, so a quiet live host's logins never expire.
   // The stored copy comes back from a jsonb column with its keys reordered, so both are read in one key order.
-  if (request.logins && JSON.stringify(registry.machineLogins?.find(report => report.host === request.host)?.logins ?? null, loginKeys) !== JSON.stringify(request.logins, loginKeys)) {
-    registry.machineLogins = [...(registry.machineLogins ?? []).filter(report => report.host !== request.host), { host: request.host, at: context.at, logins: request.logins }];
-    changed = true;
+  if (request.logins) {
+    const previous = registry.machineLogins?.find(report => report.host === request.host);
+    const hasOffered = request.logins.some(login => login.loggedIn === true && login.home);
+    const same = previous && JSON.stringify(previous.logins, loginKeys) === JSON.stringify(request.logins, loginKeys);
+    const refreshDue = previous && Date.parse(context.at) - Date.parse(previous.at) >= machineLoginsStaleMs / 2;
+    if (previous ? (!same || refreshDue) : hasOffered) {
+      registry.machineLogins = [...(registry.machineLogins ?? []).filter(report => report.host !== request.host), { host: request.host, at: context.at, logins: request.logins }];
+      changed = true;
+    }
   }
   if (registry.loginHome) {
     let nextReachable = registry.loginHome.reachable;

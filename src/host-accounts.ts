@@ -146,3 +146,22 @@ export async function withHostAccountUsageLock<T>(home: string, read: () => Prom
   } catch { /* read unlocked */ }
   try { return await read(); } finally { if (fd !== null) try { closeSync(fd); } catch { /* already closed */ } }
 }
+
+/** GY-4785: how often an executor reads which logins its machine holds; each read is reported to the control plane. */
+export const machineLoginsIntervalMs = 5 * 60_000;
+let machineLoginsAt: number | null = null;
+/**
+ * GY-4785: the logins on this executor's machine that have a home — what an account can name — for
+ * a second install's Agents page to offer. Null when the last read still stands and nothing new is
+ * to report: a read is taken at most every `machineLoginsIntervalMs`, and `cacheMs` 0 reads now.
+ */
+export async function readMachineLogins<T extends { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: 'available' | 'exhausted' | 'unknown'; reason: string | null }>(
+  probe: { now?: () => number; cacheMs?: number; logins?: () => Promise<T[]> },
+  discover: () => Promise<T[]>,
+) {
+  const now = probe.now?.() ?? Date.now();
+  if (probe.cacheMs !== 0 && !probe.logins && machineLoginsAt !== null && now >= machineLoginsAt && now - machineLoginsAt < machineLoginsIntervalMs) return null;
+  machineLoginsAt = now;
+  const found = await (probe.logins ?? discover)();
+  return found.filter(login => login.home).map(({ name, runtime, home, loggedIn, quota, reason }) => ({ name, runtime, home: home!, loggedIn, quota, reason: reason?.trim().slice(0, 500) || null }));
+}

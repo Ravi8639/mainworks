@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the planner prompt names a draft's bet, open question or growing source file in its why and keeps titles to the change, with no \"(Bet N)\" tag (GY-4788)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/planner-title-no-bet-tag.test.ts",
+  "timeoutSeconds": 60
+}

@@ -4,7 +4,7 @@ import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
 import { firstViewOfSection, sections, viewFor, visibleViews, type Section, type View } from '../pages';
 import type { Dashboard } from '../pages/dashboard';
-import { mergedAt } from '../groups';
+import { mergedAt, shippedCounts } from '../groups';
 import { workersView } from '../workers-view';
 import type { Work } from '../../src/model';
 import { OpenApp } from './where-it-runs';
@@ -33,6 +33,18 @@ function ActivityStrip({ work, observedAt, status, onWork }: { work: Work[]; obs
     {/* GY-3987: on Work the Shipped today chip carries today's merges, so the strip leaves them out there. */}
     {!onWork && <><span aria-hidden="true"> · </span><span className="mono">{merged}</span> merged</>}
   </span>;
+}
+
+/**
+ * Shipped and going live (GY-3452): the week's merges the live commit contains, and those it does
+ * not carry yet. With no live commit known the release line already says so, and the strip stays out of the way.
+ */
+function ShippedStrip({ work, observedAt, live }: { work: Work[]; observedAt: number; live?: { commit?: unknown; waiting?: unknown } | null }) {
+  if (typeof live?.commit !== 'string') return null;
+  const { shipped, waiting } = shippedCounts(work, live, Number.isNaN(observedAt) ? Date.now() : observedAt);
+  return <p className="shipped-strip" aria-label="Shipped" data-shipped={shipped.length} data-waiting={waiting.length}>
+    <span className="mono">{shipped.length}</span> shipped this week · <span className="mono">{waiting.length}</span> going live
+  </p>;
 }
 
 /** "· <n> changes not live yet", or nothing when the live commit carries every merge. */
@@ -121,6 +133,15 @@ export const hostsNeedingUpdate = (status?: Dashboard['status']): string[] =>
   Array.isArray(status?.hosts) ? status.hosts.filter((host: { away?: unknown; update?: unknown; host?: unknown }) => host?.away === true && host.update === true && typeof host.host === 'string').map((host: { host: string }) => host.host) : [];
 /** GY-3834: the one command that updates a machine's helper, run in a terminal on the main machine. */
 export const hostUpdateCommand = (host: string) => `mainworks host add YOU@${host.replace(/^.*@/, '').replace(/:\d+$/, '')}`;
+
+/** GY-3517: one line while any compute machine needs its helper updated, naming them and the one command; gone once the next probe reads them ready. */
+function HostUpdateLine({ status }: { status?: Dashboard['status'] }) {
+  const names = hostsNeedingUpdate(status);
+  if (!names.length) return null;
+  return <p className="host-update-line" role="status" data-host-update={names.join(' ')}>
+    <strong>Compute machines need an update: {names.join(', ')}</strong> · in a terminal here, run {names.map((name, index) => <span key={name}>{index ? ', ' : ''}<span className="mono">{hostUpdateCommand(name)}</span></span>)}
+  </p>;
+}
 
 /** The glossary entry a tab's label names, by the label itself or by its singular. */
 const meaning = (label: string): GlossaryTerm | null => {
@@ -320,17 +341,19 @@ function VersionLabel({ status }: { status: any }) {
 
 /**
  * GY-4762: the page's own header under the one top bar — the current place's sub-page tabs and,
- * on Work, the release line and this week's reverts. Nothing here repeats on every page.
+ * on Work, the release line, shipped and going live, and this week's reverts. Nothing here repeats on every page.
  */
 export default function PageHeader(dashboard: Dashboard) {
-  const { view, setView, status, selected, work } = dashboard;
+  const { view, setView, status, selected, work, observedAt } = dashboard;
   const section = viewFor(view).section;
   const pages = section ? visibleViews(dashboard).filter(page => page.section === section && !page.inlineOnly) : [];
   const tabs = pages.filter(page => !page.advanced), advanced = pages.filter(page => page.advanced);
   const onWork = view === 'work' && !selected;
   const tab = (page: View) => { const term = meaning(page.label); return <button key={page.id} type="button" className={page.id === view ? 'tab active' : 'tab'} aria-current={page.id === view ? 'page' : undefined} onClick={() => setView(page.id)}>{term ? <Term term={term} focusable={false}>{page.label}</Term> : page.label}</button>; };
   return <div className="page-header">
+    {status && (view !== 'home' || selected) && <HostUpdateLine status={status}/>}
     {status && onWork && <ReleaseLine status={status}/>}
+    {onWork && <ShippedStrip work={work} observedAt={observedAt} live={status?.live}/>}
     {status && onWork && <WeekLine status={status} work={work} open={dashboard.setSelected}/>}
     {!selected && pages.length >= 2 && <nav className="tabs" aria-label="Pages in this section">{tabs.map(tab)}{advanced.length > 0 && <details className="tabs-advanced" open={advanced.some(page => page.id === view) || undefined}><summary className="tab">Advanced</summary>{advanced.map(tab)}</details>}</nav>}
     {status && <VersionLabel status={status}/>}

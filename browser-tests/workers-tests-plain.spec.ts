@@ -117,7 +117,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // Test cases: an empty library is one line and one button for an admin.
     await go(page, 'Test cases');
     await expect(main).toContainText('No test cases yet.');
-    await expect(main.locator('button:not(.top-bar button)')).toHaveCount(1);
+    await expect(main.locator('button:not(.page-header button)')).toHaveCount(1);
     await expect(main.getByRole('button', { name: '＋ New test case' })).toBeVisible();
     await expect(main).not.toContainText('Versioned scenarios');
     await expect(main).not.toContainText('Definitions live here');

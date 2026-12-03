@@ -63,6 +63,7 @@ abbr.term{text-decoration:underline dotted var(--text-2);text-underline-offset:3
 .page-header{display:flex;flex-direction:column;gap:var(--space-1)}.page-header:empty{display:none}.project-name{margin:0;color:var(--text);font-size:var(--type-sentence);font-weight:600;overflow-wrap:anywhere}
 /* GY-3273: the project's emblem beside the project name — the master's drawing or the default mark. */
 .project-emblem{width:20px;height:20px;margin-right:9px;border-radius:5px;vertical-align:-4px}
+.host-update-line{margin:0;font-size:var(--type-small);overflow-wrap:anywhere}
 .release-line,.week-line{margin:0;font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}.main>.page-heading,.main .page-heading{margin:18px 0 14px}.main .page-heading h1{font-size:28px}
 .stage-strip{margin-bottom:10px}.stage-strip .node{padding:8px 10px}.stage-strip .node strong{font-size:20px;margin:4px 0 0}
 .list-tools{margin:0 0 4px}
@@ -466,7 +467,7 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
    --------------------------------------------------------------------------------------------- */
 /* A condensed display face carries the headings; ids, SHAs and numbers stay monospace. */
 html:not([data-theme='daylight']) h1,html:not([data-theme='daylight']) h2,html:not([data-theme='daylight']) h3,html:not([data-theme='daylight']) .panel>summary{font-family:var(--font-display);letter-spacing:.2px}
-.tile strong,.kpi strong,.trust-strip .mono,.activity-strip .mono{font-variant-numeric:tabular-nums}
+.tile strong,.kpi strong,.trust-strip .mono,.activity-strip .mono,.shipped-strip .mono{font-variant-numeric:tabular-nums}
 /* The street: slow rain in two sheets at two depths — the far one fainter and slower still — for
    parallax. Negative layers sit above the root background but behind all page content, including
    dialogs and toasts. Both sheets are overscanned and moved by transform. */
@@ -523,7 +524,7 @@ html:not([data-theme='daylight']) .task-row.glitch{animation:gy-glitch 2.2s infi
 .activity-strip .beacon{--group:var(--moving);display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--group);animation:gy-halo 1.8s ease-out infinite}
 /* The top bar's live strip and the palette affordance share the repository's own row (GY-3272),
    so the strip adds its news without adding the page a new line of height. */
-.trust-strip,.activity-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;font-size:var(--type-small);color:var(--text-2);white-space:nowrap}
+.trust-strip,.activity-strip,.shipped-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;font-size:var(--type-small);color:var(--text-2);white-space:nowrap}
 .trust-strip .mono,.activity-strip .mono{color:var(--text)}
 .palette-button{display:inline-flex;align-items:center;gap:4px;min-height:30px;padding:2px 10px;font-size:var(--type-small);font-weight:500;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius);color:var(--text-2)}
 .open-app{display:inline-flex;align-items:center;min-height:30px;padding:2px 12px;font-size:var(--type-small);font-weight:600;background:var(--accent);color:var(--on-accent);border-radius:var(--radius);text-decoration:none}

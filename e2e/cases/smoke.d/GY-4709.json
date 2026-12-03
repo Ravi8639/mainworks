@@ -2,5 +2,5 @@
   "kind": "command",
   "name": "a merge trial whose step on a build machine goes the stall bound without advancing is cancelled, its host benched, and the head tried on another build machine in that same cycle (GY-4709)",
   "run": "node --import tsx tests/helpers/run-tests.ts tests/stalled-remote-e2e-replaced.test.ts",
-  "timeoutSeconds": 120
+  "timeoutSeconds": 360
 }

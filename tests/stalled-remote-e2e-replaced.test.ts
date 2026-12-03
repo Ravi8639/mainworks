@@ -1,5 +1,5 @@
-import { existsSync, readdirSync } from 'node:fs';
-import { after, test } from 'node:test';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -15,11 +15,11 @@ import { readMachines, slotsDirectoryVariable, writeMachines, type Machine } fro
 import { benchedHostAttention, readShardHosts, type HostReading } from '../src/merge-writer/remote-shards.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { TrialRunRequest } from '../src/merge-writer/trial-run.js';
-import { runTrial, trialMerge, type TrialRun } from '../src/merge-writer/trial.js';
+import { runTrial, trialMerge, TrialTimeoutError, type TrialRun } from '../src/merge-writer/trial.js';
 import { git } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 import { CycleWorld, cycleConfig, mergeWriterReadsFixture, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
-import { killTrees, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
+import { killTrees, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
@@ -35,13 +35,6 @@ const config = cycleConfig();
 const image = 'mainworks-trial:stalled-remote-e2e';
 const targets = ['gy-compute@host-a', 'gy-compute@host-b'];
 const minute = 60_000;
-const fixtures: ShardHostsFixture[] = [];
-
-after(() => {
-  // A step the test cancelled leaves no stand-in host process behind.
-  for (const fixture of fixtures.splice(0)) killTrees((_pid, cwd) => cwd.startsWith(fixture.root) || cwd.startsWith('/var/tmp/g-'));
-});
-
 // Two build machines of two trial slots each, equal on paper, so placement takes host-a first and host-b once host-a is away.
 const machines: Machine[] = [
   { name: 'lead-box', local: true, away: false, cores: 6, busy: 0, celsius: 50 },
@@ -58,11 +51,14 @@ function lane(work: () => Work[], reads: ReturnType<typeof mergeWriterReadsFixtu
   return { state, actions, step, advance: (ms: number) => { clock += ms; }, position: (key: string) => state.mergeWriter.inFlights?.find(entry => entry.key === key) ?? null };
 }
 
-test(`${proof} — a trial whose e2e step on a build machine never returns is cancelled and re-placed on another build machine in the cycle that flags it stalled; its host is benched and the head is never refused`, { timeout: 240_000 }, async () => {
+test(`${proof} — a trial whose e2e step on a build machine never returns is cancelled and re-placed on another build machine in the cycle that flags it stalled; its host is benched and the head is never refused`, { timeout: 240_000 }, async t => {
   const hosts = await shardHosts('stalled-remote-e2e', ['host-a', 'host-b'], { [image]: `sha256:${'4709'.repeat(16)}` });
-  fixtures.push(hosts);
-  // The machine is busy with other work (the 1-minute load its probe reports), so the trial's own
-  // silence watch, which drops a step only on an idle host, never drops this one.
+  t.after(() => {
+    const log = join(hosts.root, 'ran.log');
+    const pids = new Set(existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line).pid as number) : []);
+    killTrees((pid, cwd) => cwd.startsWith(hosts.root + '/') || pids.has(pid));
+  });
+  // run-e2e has no shard silence watch; its remote step waits for completion until cancelled.
   await writeFile(join(hosts.root, 'loadavg'), '7.00 6.90 6.50 1/100 1\n');
   const slots = join(hosts.root, 'heavy-jobs'), configHome = await temporaryDirectory('stalled-remote-e2e-config'), ranLog = join(hosts.root, 'ran.log');
   writeMachines(slots, machines);
@@ -82,7 +78,7 @@ import { join, resolve } from 'node:path';
 const common = resolve(execSync('git rev-parse --git-common-dir', { encoding: 'utf8' }).trim());
 const alternates = join(common, 'objects', 'info', 'alternates');
 const where = existsSync(alternates) ? readFileSync(alternates, 'utf8').trim() : common;
-appendFileSync(${JSON.stringify(ranLog)}, JSON.stringify({ where }) + '\\n');
+appendFileSync(${JSON.stringify(ranLog)}, JSON.stringify({ where, pid: process.pid }) + '\\n');
 if (/\\/hosts\\/host-a\\//.test(where)) setInterval(() => {}, 1_000);
 `;
   const caseFile = JSON.stringify({ id: 'stalls', title: 'The case that never returns on host-a', tags: ['api'], target: 'any', required: false,
@@ -148,7 +144,7 @@ if (/\\/hosts\\/host-a\\//.test(where)) setInterval(() => {}, 1_000);
 
     await step();
     assert.equal(await until(() => trials[0]?.host, 'the first trial takes a build machine', 60_000, 20), 'gy-compute@host-a', 'the first trial is placed on host-a');
-    await until(() => position('GY-1')?.step === 'tests: e2e on host-a', 'the trial on host-a reaches its e2e step', 120_000, 100);
+    await until(() => { if (trials[0]?.error) throw trials[0].error; if (trials[0]?.verdict) assert.fail(trials[0].verdict.logTail); return position('GY-1')?.step === 'tests: e2e on host-a'; }, 'the trial on host-a reaches its e2e step', 120_000, 100);
     assert.match(await until(() => readFile(ranLog, 'utf8').catch(() => ''), 'the e2e step runs on host-a', 60_000, 100), /\/hosts\/host-a\//);
 
     // The step goes the stall bound without advancing: this cycle flags it stalled, and that same cycle cancels the trial and places the head again.
@@ -232,13 +228,16 @@ test(`${proof} — a detached trial flagged stalled on a build machine is cancel
   const restore = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_VERIFICATION_POLL_MS: '20', MAINWORKS_CONFIG_HOME: configHome });
   try {
     // The reads the loop runs: every trial launches detached, and each launched run reports its e2e step on its machine and then never answers.
+    let expire: ((error: Error) => void) | undefined;
     const world = new CycleWorld(1, start), launched: { spec: TrialRunRequest; cancelled?: string }[] = [];
     const reads = mergeWriterReadsFixture({ ...world.ports(), parallel: 1, cores: 8, memory: async () => null,
       launchTrialRun: spec => {
         const record = { spec, cancelled: undefined as string | undefined };
         launched.push(record);
         return { directory: `/runs/${spec.key}-${launched.length}`, mergeSha: spec.mergeSha, detach: () => {},
-          trial: (onStep: (step: string) => void) => { onStep(`tests: e2e on ${machineName(spec.trialHost!)}`); return new Promise<MergeTrialRun>(() => {}); },
+          trial: (onStep: (step: string) => void) => {
+            if (spec.key === 'GY-2') return Promise.resolve({ build: 'pass' as const, tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: ['src/item.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } });
+            onStep(`tests: e2e on ${machineName(spec.trialHost!)}`); return new Promise<MergeTrialRun>((_resolve, reject) => { expire = reject; }); },
           cancel: reason => { record.cancelled = reason; } };
       } });
     const { state, actions, step, advance, position } = lane(() => world.snapshot(), reads);
@@ -254,8 +253,48 @@ test(`${proof} — a detached trial flagged stalled on a build machine is cancel
     assert.match(launched[0]!.cancelled ?? '', /30 min in 'tests: e2e on host-a' without advancing.*host-a benched for 30 minutes/, 'the stalled run is cancelled naming the stall');
     assert.match((await hostBench('gy-compute@host-a'))?.reason ?? '', /went 30 min in 'tests: e2e on host-a' without advancing/);
     assert.deepEqual([state.mergeWriter.reworks, state.mergeWriter.refusals], [[], []], 'nothing is charged to the head');
+    assert.equal(state.mergeWriter.timeouts?.find(entry => entry.key === 'GY-1')?.count, 1, 'the stall records the first timeout without refusing the head');
+    advance(2 * mergeStallMs);
+    await step();
+    assert.equal(launched.length, 2, 'a replacement stall is left to its deadline, never rotated again');
+    assert.equal(launched[1]!.cancelled, undefined);
+    assert.equal(await hostBench('gy-compute@host-b'), null, 'the replacement host is not benched for a head that hangs again');
+    world.submitted = 2;
+    await step();
+    expire!(new TrialTimeoutError('tests', 1200000, 'tests/hangs.test.ts'));
+    await mergeWriterIdle(state);
+    await step();
+    assert.deepEqual(state.mergeWriter.refusals.map(entry => entry.key), ['GY-1'], 'the second timeout refuses the head while another waits');
+
   } finally { restore(); }
 });
+
+for (const label of ['local-only e2e on this machine', 'build trial image', 'waiting for a trial slot']) {
+  test(`${proof} — a remote placement does not bench its host while ${label}`, async () => {
+    const root = await temporaryDirectory('stalled-local-part');
+    const slots = join(root, 'heavy-jobs');
+    writeMachines(slots, machines);
+    const restore = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_CONFIG_HOME: root });
+    let expire: ((error: Error) => void) | undefined;
+    try {
+      const world = new CycleWorld(1, start);
+      const reads = mergeWriterReadsFixture({ ...world.ports(), parallel: 1, cores: 8, memory: async () => null,
+        launchTrialRun: spec => ({ directory: `/runs/${spec.key}`, mergeSha: spec.mergeSha, detach: () => {}, cancel: () => assert.fail('local work must not cancel its assigned host'),
+          trial: onStep => { onStep?.(label); return new Promise<MergeTrialRun>((_resolve, reject) => { expire = reject; }); } }),
+      });
+      const { state, step, advance, position } = lane(() => world.snapshot(), reads);
+      await step();
+      await until(() => position('GY-1')?.step === label, 'the local part reports its step', 10_000, 5);
+      assert.equal(position('GY-1')?.host, 'host-a');
+      advance(2 * mergeStallMs);
+      await step();
+      assert.equal(await hostBench('gy-compute@host-a'), null);
+      assert.equal(state.mergeWriter.timeouts?.length ?? 0, 0);
+      expire!(new TrialTimeoutError('tests', 1200000, ''));
+      await mergeWriterIdle(state);
+    } finally { restore(); }
+  });
+}
 
 test('unit:benched-host-attention — a bench without an image names its reason and says only when it clears', () => {
   const until = new Date(Date.now() + hostBenchMs).toISOString();

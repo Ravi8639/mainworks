@@ -17,7 +17,9 @@ import { buildPreGy3914Shim, shardHosts, shardRepository, type ShardHostsFixture
 
 const repository = join(import.meta.dirname, '..', '..');
 const tests = ['tests/unit.test.ts'];
-const recordingCase = (id: string, ranLog: string, extra: Record<string, unknown> = {}, run = `node -e "require('fs').appendFileSync(process.argv[1], '${id} ' + require('path').resolve(String(require('child_process').execFileSync('git', ['rev-parse', '--git-common-dir'])).trim()) + '\\\\n')" ${ranLog}`) =>
+const recordWhere = (id: string, extra = '') =>
+  `node -e "const fs=require('fs'),p=require('path'),g=p.resolve(String(require('child_process').execFileSync('git',['rev-parse','--git-common-dir'])).trim()),a=p.join(g,'objects','info','alternates');fs.appendFileSync(process.argv[1],'${id} '+(fs.existsSync(a)?fs.readFileSync(a,'utf8').trim():g)+'\\\\n');${extra}"`;
+const recordingCase = (id: string, ranLog: string, extra: Record<string, unknown> = {}, run = `${recordWhere(id)} ${ranLog}`) =>
   JSON.stringify({ id, title: `The ${id} case`, tags: ['api'], target: 'any', required: false, ...extra, steps: [{ kind: 'command', name: `record ${id}`, run, timeoutSeconds: 60 }] });
 
 /** Hosts `helpers` (name to verbs line, or null for this release's helper) and a repository holding cases alpha, beta and gamma (whose step fails), delta (declaring a secret) and epsilon (naming an environment);
@@ -67,7 +69,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
     'scripts/select.mjs': `console.log(${JSON.stringify(tests.join('\n'))});\n`,
     'e2e/cases/alpha.json': recordingCase('alpha', ranLog),
     'e2e/cases/beta.json': recordingCase('beta', ranLog),
-    'e2e/cases/gamma.json': recordingCase('gamma', ranLog, {}, `node -e "require('fs').appendFileSync(process.argv[1], 'gamma ' + require('path').resolve(String(require('child_process').execFileSync('git', ['rev-parse', '--git-common-dir'])).trim()) + '\\\\n'); process.exit(3)" ${ranLog}`),
+    'e2e/cases/gamma.json': recordingCase('gamma', ranLog, {}, `${recordWhere('gamma', ' process.exit(3)')} ${ranLog}`),
     'e2e/cases/delta.json': recordingCase('delta', ranLog, { secrets: ['FIXTURE_TOKEN'] }),
     'e2e/cases/epsilon.json': recordingCase('epsilon', ranLog, { environment: 'staging' }),
     ...extraFiles,

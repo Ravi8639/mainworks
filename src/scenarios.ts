@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { admin, demand, type Principal } from './model.js';
 import { flakiness, type RunIdentity, type ScenarioRun } from './model/test-cases.js';
-import { trialScreenshotBytesMax, trialScreenshotCasesMax } from './merge-writer/e2e-trial.js';
+import { runScreenshotsMax, trialScreenshotBytesMax } from './merge-writer/e2e-trial.js';
 import { keepTestRunScreenshots } from './server/trial-screenshots.js';
 import { judgedProofs, testSummary, withdrawnEvidence, type CaseSummary, type JudgedProof } from './test-runs.js';
 import { caseCategory, filedItems, gateCells, placedRuns, type CaseMatrix } from './test-matrix.js';
@@ -231,7 +231,7 @@ const runScreenshotInputSchema = z.object({
 }).strict();
 
 /** Maximum JSON body size for POST /api/scenarios/:id/runs when carrying captured PNG screenshots (GY-4732). */
-export const testRunScreenshotBodyLimit = trialScreenshotCasesMax * Math.ceil(trialScreenshotBytesMax / 3) * 4 + 500_000;
+export const testRunScreenshotBodyLimit = runScreenshotsMax * Math.ceil(trialScreenshotBytesMax / 3) * 4 + 500_000;
 
 /** One E2E case run (GY-1351) as `mainworks e2e run` or the batch gate reports it against a registered revision. */
 const caseRunSchema = z.object({
@@ -247,7 +247,7 @@ const caseRunSchema = z.object({
   executed: z.number().int().min(0).max(500),
   failingStep: z.object({ index: z.number().int().min(0).max(499), name: z.string().min(1).max(500), reason: z.string().min(1).max(1000) }).strict().nullable(),
   steps: z.array(runStepEvidenceSchema).max(50).optional(),
-  screenshots: z.array(runScreenshotInputSchema).max(trialScreenshotCasesMax).optional(),
+  screenshots: z.array(runScreenshotInputSchema).max(runScreenshotsMax).optional(),
 }).strict().refine(run => (run.outcome === 'fail') === (run.failingStep !== null), 'A failed run names its failing step, and a passing run names none');
 
 /** The detail an E2E case run adds to a scenario run: where it ran, how long it took, the step that failed. */

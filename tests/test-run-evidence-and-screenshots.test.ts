@@ -15,12 +15,15 @@ import type { Engine } from '../src/engine.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { caseDirectory, loadCases, syncCases } from '../src/e2e/case.js';
 import { recordRuns, runCases } from '../src/e2e/runner.js';
-import { trialScreenshotBytesMax } from '../src/merge-writer/e2e-trial.js';
+import { runScreenshotsMax, trialScreenshotBytesMax, runTrialE2eGroup } from '../src/merge-writer/e2e-trial.js';
+import { commandApplication } from '../src/merge-writer/serve-head.js';
+import { recordGateE2eRuns } from '../src/daemon/catalog-shards.js';
 
 // GY-4732: Tests page shows screenshots and step evidence for completed test runs.
 // Verifies storing and reading per-step evidence and captured PNG screenshots across e2e record,
-// merge trial, and batch gate runs; verifies GET /api/tests/runs/:runId/screenshots/:name returns
-// 200 image/png, 404 for unknown run/name, 401 when unauthenticated, and GET /api/tests stays lean.
+// merge trial, and batch gate runs (each written by its own producer); verifies
+// GET /api/tests/runs/:runId/screenshots/:name returns 200 image/png, 404 for unknown run/name and
+// for a PNG past its retention, 401 when unauthenticated, and GET /api/tests stays lean.
 
 const operator: Principal = { id: 'operator', role: 'admin' };
 const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
@@ -59,12 +62,14 @@ const validPng = Buffer.from(
 );
 const validPngBase64 = validPng.toString('base64');
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
+const asOperator = { headers: { Authorization: `Bearer ${tokens.get(operator.id)}` } };
 
 test('integration:test-run-evidence-and-screenshots — stores and serves run step evidence and PNG screenshots across e2e record, batch gate, and merge trial while keeping GET /api/tests lean', async () => {
   const opApi = apiFor(operator);
   const dir = await temporaryDirectory('gy-4732-cases');
   await mkdir(join(dir, caseDirectory), { recursive: true });
-  await writeFile(join(dir, caseDirectory, 'checkout-ui.json'), JSON.stringify({
+  const put = (name: string, definition: unknown) => writeFile(join(dir, caseDirectory, `${name}.json`), JSON.stringify(definition));
+  await put('checkout-ui', {
     id: 'checkout-ui',
     title: 'Checkout UI renders confirmation',
     tags: ['ui'],
@@ -78,17 +83,31 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
         timeoutSeconds: 30,
       },
     ],
-  }));
+  });
+  // A case the served head fails: it asks for a total the head has no page for.
+  await put('checkout-total', {
+    id: 'checkout-total',
+    title: 'Checkout total renders',
+    tags: ['ui'],
+    target: 'uat',
+    steps: [{ kind: 'http', name: 'open total', method: 'GET', path: '/total', status: 200 }],
+  });
   const loaded = await loadCases(dir);
   await syncCases(opApi, loaded);
 
-  // 1. E2E runner + recordRuns captures step evidence and PNG screenshot automatically.
-  const target = await listen(createServer((_req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, commit: sha('served-1') }));
+  // The head under test: healthy, but its total page is missing.
+  const target = await listen(createServer((request, response) => {
+    if (request.url === '/total') { response.writeHead(404, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: 'no total' })); return; }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ ok: true, commit: sha('served-1') }));
   }));
+  const gateCommit = sha('gate-1');
+  let passed: { failed: number; failingStep?: string | null; durationMs?: number } | undefined;
+  let failing: { failed: number; failedStep?: { index: number; name: string; reason: string } } | undefined;
   try {
-    const report = await runCases(loaded, {
+    // 1. E2E runner + recordRuns captures step evidence and PNG screenshot automatically.
+    const checkoutUi = loaded.filter(entry => entry.definition.id === 'checkout-ui');
+    const report = await runCases(checkoutUi, {
       url: target.url,
       token: 'unused',
       environment: 'uat',
@@ -97,48 +116,27 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
       artifactsDirectory: join(dir, 'artifacts'),
     });
     assert.equal(report.passed, 1, JSON.stringify(report.cases));
-    await recordRuns(opApi, loaded, report);
+    await recordRuns(opApi, checkoutUi, report);
     assert.ok(report.cases[0]?.recorded && 'revision' in report.cases[0].recorded, JSON.stringify(report.cases[0]?.recorded));
+
+    // 2. Batch gate: the trial's e2e group runs both cases against the served head, and the gate records each completed run.
+    const scratch = await temporaryDirectory('gy-4732-scratch');
+    const entries = await runTrialE2eGroup(commandApplication({ command: 'true', url: target.url, readySeconds: 1 }), ['e2e:checkout-ui', 'e2e:checkout-total'],
+      { worktree: dir, mergeSha: gateCommit, proofs: [], env: { PATH: process.env.PATH ?? '' }, scratch, budgetMs: 120_000, holds: async () => true, log: () => {} }, target.url);
+    passed = entries.find(entry => entry.case === 'checkout-ui');
+    failing = entries.find(entry => entry.case === 'checkout-total');
+    assert.ok(passed && failing, JSON.stringify(entries));
+    assert.equal(passed.failed, 0, passed.failingStep ?? '');
+    assert.equal(failing.failed, 1);
+    assert.ok(failing.failedStep, 'the trial names the failing step as the runner did');
+    await recordGateE2eRuns({ now: Date.now, recordCaseRun: async (id, body, key) => {
+      const recorded = await call(coordinator, `scenarios/${id}/runs`, body, key);
+      assert.equal(recorded.status, 200, JSON.stringify(recorded.body));
+      return recorded.body;
+    } }, gateCommit, entries);
   } finally {
     await target.close();
   }
-
-  // 2. Batch gate (coordinator) records a run with step evidence and a PNG screenshot (plus rejects non-PNG / oversized).
-  const gateRes = await call(coordinator, 'scenarios/checkout-ui/runs', {
-    runId: 'gate-run-1',
-    baseUrl: 'https://batch-gate.local',
-    sha: sha('gate-1'),
-    environment: 'batch-gate',
-    durationMs: 250,
-    outcome: 'fail',
-    executed: 2,
-    failingStep: { index: 1, name: 'verify total', reason: 'expected $42, got $0' },
-    steps: [
-      { index: 0, name: 'open page', kind: 'browser', outcome: 'pass', output: ['opened /checkout'] },
-      { index: 1, name: 'verify total', kind: 'command', outcome: 'fail', output: ['expected $42, got $0'] },
-    ],
-    screenshots: [
-      { name: 'gate-fail.png', data: validPngBase64, stepIndex: 1 },
-      { name: 'not-a-png.png', data: Buffer.from('plain text').toString('base64') },
-    ],
-  }, 'gate-run-1');
-  assert.equal(gateRes.status, 200, JSON.stringify(gateRes.body));
-
-  // Oversized screenshot is rejected by schema validation.
-  const oversized = 'A'.repeat(Math.ceil(trialScreenshotBytesMax / 3) * 4 + 8);
-  const tooBigRes = await call(operator, 'scenarios/checkout-ui/runs', {
-    revision: 1,
-    runId: 'oversized-run',
-    baseUrl: 'https://uat.example.test',
-    sha: sha('big'),
-    environment: 'uat',
-    durationMs: 100,
-    outcome: 'pass',
-    executed: 1,
-    failingStep: null,
-    screenshots: [{ name: 'huge.png', data: oversized }],
-  }, 'oversized-run');
-  assert.equal(tooBigRes.status, 400, 'oversized PNG payload is rejected');
 
   // 3. Merge trial records step evidence and candidate PNG screenshot onto the case run.
   const repo = await temporaryDirectory('gy-4732-git');
@@ -180,13 +178,14 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
     screenshots: [{ case: 'checkout-ui', after: validPngBase64 }],
   }, 'trial-1');
 
-  // 4. Read GET /api/tests and verify metadata, URLs, and no inline base64.
+  // 4. Read GET /api/tests: metadata and URLs only, no image bytes, and each run line true to what ran.
   const testsRes = await call(operator, 'tests');
   assert.equal(testsRes.status, 200);
   const rawJson = JSON.stringify(testsRes.body);
   assert.ok(!rawJson.includes(validPngBase64), 'GET /api/tests must never inline base64 screenshot bytes');
 
-  const checkoutCase = (testsRes.body.cases as any[]).find(c => c.id === 'checkout-ui');
+  const cases = testsRes.body.cases as any[];
+  const checkoutCase = cases.find(c => c.id === 'checkout-ui');
   assert.ok(checkoutCase, 'checkout-ui case is listed');
   assert.equal(checkoutCase.history.length, 3, 'all 3 completed runs (e2e record, batch gate, merge trial) are in history');
 
@@ -200,12 +199,24 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   assert.equal(e2eRun.screenshots?.length, 1, 'e2e run has 1 screenshot metadata entry');
   assert.match(e2eRun.screenshots[0].url, /^\/api\/tests\/runs\/e2e-run-1\/screenshots\/.+\.png$/);
 
-  const gateRun = checkoutCase.history.find((r: any) => r.run.id === 'gate-run-1');
+  const gateRun = checkoutCase.history.find((r: any) => r.environment === 'batch-gate');
   assert.ok(gateRun, 'batch gate run present');
+  assert.match(gateRun.run.id, new RegExp(`^gate-${gateCommit.slice(0, 12)}-checkout-ui-\\d+$`));
+  assert.equal(gateRun.e2e.baseUrl, target.url, 'a gate run names the target its case ran against');
+  assert.equal(gateRun.e2e.durationMs, Math.round(passed!.durationMs!), "a gate run's time is the case's own, not the whole gate trial's");
+  assert.equal(gateRun.sha, gateCommit);
   assert.equal(gateRun.steps?.length, 2);
-  assert.equal(gateRun.steps[1].outcome, 'fail');
-  assert.equal(gateRun.screenshots?.length, 1, 'only valid PNG is kept, non-PNG is skipped');
-  assert.equal(gateRun.screenshots[0].url, '/api/tests/runs/gate-run-1/screenshots/gate-fail.png');
+  assert.equal(gateRun.steps[1].outcome, 'pass');
+  assert.equal(gateRun.screenshots?.length, 1);
+  assert.equal(gateRun.screenshots[0].url, `/api/tests/runs/${gateRun.run.id}/screenshots/checkout-ui.png`);
+
+  const gateFailedRun = (cases.find(c => c.id === 'checkout-total')!.history as any[]).find((r: any) => r.environment === 'batch-gate');
+  assert.ok(gateFailedRun, 'the failing gate run is recorded too');
+  assert.equal(gateFailedRun.result, 'fail');
+  assert.equal(gateFailedRun.e2e.baseUrl, target.url);
+  assert.deepEqual(gateFailedRun.e2e.failingStep, failing!.failedStep, 'the failing step is recorded as the runner named it: index, name and bare reason, never the sentence built from them');
+  assert.ok(!gateFailedRun.e2e.failingStep.reason.startsWith('step '), gateFailedRun.e2e.failingStep.reason);
+  assert.equal(gateFailedRun.screenshots, undefined, 'a case that drove no browser keeps no screenshot');
 
   const trialRun = checkoutCase.history.find((r: any) => r.environment === 'merge-writer-trial');
   assert.ok(trialRun, 'merge trial run present');
@@ -217,7 +228,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   // 5. Fetch PNG screenshots at GET /api/tests/runs/:runId/screenshots/:name.
   for (const run of [e2eRun, gateRun, trialRun]) {
     const shotUrl: string = run.screenshots[0].url;
-    const okRes = await fetch(`${url}${shotUrl}`, { headers: { Authorization: `Bearer ${tokens.get(operator.id)}` } });
+    const okRes = await fetch(`${url}${shotUrl}`, asOperator);
     assert.equal(okRes.status, 200, `${shotUrl} returns 200`);
     assert.equal(okRes.headers.get('content-type'), 'image/png', `${shotUrl} returns image/png`);
     const bytes = Buffer.from(await okRes.arrayBuffer());
@@ -225,24 +236,64 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   }
 
   // 6. 404 for unknown runId and unknown name.
-  const unknownRun = await fetch(`${url}/api/tests/runs/no-such-run/screenshots/gate-fail.png`, {
-    headers: { Authorization: `Bearer ${tokens.get(operator.id)}` },
-  });
+  const unknownRun = await fetch(`${url}/api/tests/runs/no-such-run/screenshots/checkout-ui.png`, asOperator);
   assert.equal(unknownRun.status, 404, 'unknown runId returns 404');
 
-  const unknownName = await fetch(`${url}/api/tests/runs/gate-run-1/screenshots/no-such-shot.png`, {
-    headers: { Authorization: `Bearer ${tokens.get(operator.id)}` },
-  });
+  const unknownName = await fetch(`${url}/api/tests/runs/${gateRun.run.id}/screenshots/no-such-shot.png`, asOperator);
   assert.equal(unknownName.status, 404, 'unknown screenshot name returns 404');
 
   // 7. Rejected (401) when unauthenticated (remote Host or invalid token).
-  const unauthRemote = await localRequest(url, '/api/tests/runs/gate-run-1/screenshots/gate-fail.png', {
+  const unauthRemote = await localRequest(url, `/api/tests/runs/${gateRun.run.id}/screenshots/checkout-ui.png`, {
     headers: { Host: 'graphyard.example' },
   });
   assert.equal(unauthRemote.status, 401, 'unauthenticated remote request is rejected with 401');
 
-  const badToken = await fetch(`${url}/api/tests/runs/gate-run-1/screenshots/gate-fail.png`, {
+  const badToken = await fetch(`${url}/api/tests/runs/${gateRun.run.id}/screenshots/checkout-ui.png`, {
     headers: { Authorization: 'Bearer invalid-token' },
   });
   assert.equal(badToken.status, 401, 'invalid bearer token is rejected with 401');
+
+  // 8. The record keeps what is a PNG within the byte bound: a non-PNG is skipped, an oversized body is refused.
+  const mixed = await call(coordinator, 'scenarios/checkout-ui/runs', {
+    runId: 'mixed-run', baseUrl: target.url, sha: sha('mixed'), environment: 'batch-gate', durationMs: 5, outcome: 'pass', executed: 1, failingStep: null,
+    screenshots: [{ name: 'kept.png', data: validPngBase64 }, { name: 'not-a-png.png', data: Buffer.from('plain text').toString('base64') }],
+  }, 'mixed-run');
+  assert.equal(mixed.status, 200, JSON.stringify(mixed.body));
+  assert.deepEqual(mixed.body.screenshots.map((shot: { name: string }) => shot.name), ['kept.png'], 'only the valid PNG is kept; a non-PNG is skipped');
+
+  const oversized = 'A'.repeat(Math.ceil(trialScreenshotBytesMax / 3) * 4 + 8);
+  const tooBigRes = await call(operator, 'scenarios/checkout-ui/runs', {
+    revision: 1,
+    runId: 'oversized-run',
+    baseUrl: 'https://uat.example.test',
+    sha: sha('big'),
+    environment: 'uat',
+    durationMs: 100,
+    outcome: 'pass',
+    executed: 1,
+    failingStep: null,
+    screenshots: [{ name: 'huge.png', data: oversized }],
+  }, 'oversized-run');
+  assert.equal(tooBigRes.status, 400, 'oversized PNG payload is rejected');
+  const tooMany = await call(operator, 'scenarios/checkout-ui/runs', {
+    revision: 1, runId: 'too-many-run', baseUrl: 'https://uat.example.test', sha: sha('many'), environment: 'uat', durationMs: 100, outcome: 'pass', executed: 1, failingStep: null,
+    screenshots: Array.from({ length: runScreenshotsMax + 1 }, (_, index) => ({ name: `shot-${index}.png`, data: validPngBase64 })),
+  }, 'too-many-run');
+  assert.equal(tooMany.status, 400, 'more screenshots than a run keeps is rejected');
+
+  // 9. Retention: a PNG past its 30 days is taken back when another run's screenshots are kept; its run then lists no screenshot it cannot show.
+  await engine.store.pool.query(`UPDATE test_run_screenshots SET recorded_at = now() - interval '31 days' WHERE run_id = $1`, [e2eRun.run.id]);
+  const later = await call(coordinator, 'scenarios/checkout-ui/runs', {
+    runId: 'later-run', baseUrl: target.url, sha: sha('later'), environment: 'batch-gate', durationMs: 5, outcome: 'pass', executed: 1, failingStep: null,
+    screenshots: [{ name: 'later.png', data: validPngBase64 }],
+  }, 'later-run');
+  assert.equal(later.status, 200, JSON.stringify(later.body));
+  const aged = await fetch(`${url}${e2eRun.screenshots[0].url}`, asOperator);
+  assert.equal(aged.status, 404, 'a PNG past its retention is served no more');
+  const fresh = await fetch(`${url}/api/tests/runs/later-run/screenshots/later.png`, asOperator);
+  assert.equal(fresh.status, 200, 'a PNG within its retention is served');
+  const after = ((await call(operator, 'tests')).body.cases as any[]).find(c => c.id === 'checkout-ui')!.history.find((r: any) => r.run.id === 'e2e-run-1');
+  assert.deepEqual(after.screenshots, [], 'a run lists only the screenshots it can still show');
+  const paged = (await apiFor(coordinator)('tests/checkout-ui/runs?limit=50')).runs as any[];
+  assert.deepEqual(paged.find((r: any) => r.run.id === 'e2e-run-1')?.screenshots, [], 'the run ledger page lists only the screenshots it can still show too');
 });

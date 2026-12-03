@@ -19,19 +19,21 @@ const Commit = ({ sha }: { sha: string }) => <Term term="commit"><span className
 const Pr = ({ pr }: { pr: number | null }) => pr ? <> · <Term term="pull request">PR</Term> #{pr}</> : null;
 /** One captured PNG screenshot for a completed test run, fetched with the session token when expanded (GY-4732). */
 function RunScreenshot({ shot, token }: { shot: RunScreenshotMeta; token?: string }) {
-  const [src, setSrc] = useState<string | null>(null), [failed, setFailed] = useState(false);
+  const [src, setSrc] = useState<string | null>(null), [status, setStatus] = useState(0);
   useEffect(() => {
     let url: string | null = null, active = true;
     void fetch(shot.url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined)
       .then(response => { if (!response.ok) throw new Error(String(response.status)); return response.blob(); })
-      .then(blob => { if (active) setSrc(url = URL.createObjectURL(blob)); }, () => { if (active) setFailed(true); });
+      .then(blob => { if (active) setSrc(url = URL.createObjectURL(blob)); }, (error: Error) => { if (active) setStatus(Number(error.message) || 0); });
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [shot.url, token]);
   return <figure className="run-screenshot">
     {src
-      ? <a href={src} target="_blank" rel="noopener noreferrer"><img className="artifact-preview run-screenshot-thumb" src={src} alt={`Screenshot ${shot.name}`}/></a>
-      : <small className="muted">{failed ? `Screenshot ${shot.name} is unavailable` : `Loading ${shot.name}…`}</small>}
-    <figcaption className="mono">{shot.name}</figcaption>
+      ? <><a href={src} target="_blank" rel="noopener noreferrer"><img className="artifact-preview run-screenshot-thumb" src={src} alt={`Screenshot ${shot.name}`}/></a>
+        <figcaption className="mono">{shot.name}</figcaption></>
+      : status === 404
+        ? <small className="muted">{shot.name} is no longer kept: a run keeps its screenshots for 30 days. Run the case again to capture it.</small>
+        : <small className="muted">{status ? `${shot.name} could not be loaded (HTTP ${status}). Close and reopen this section to try again.` : `Loading ${shot.name}…`}</small>}
   </figure>;
 }
 
@@ -42,12 +44,12 @@ function RunEvidence({ run, token }: { run: CaseRun; token?: string }) {
   if (!steps.length && !screenshots.length) return null;
   const parts = [
     steps.length ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : '',
-    screenshots.length ? `${screenshots.length} ${screenshots.length === 1 ? 'screenshot' : 'screenshots'}` : '',
+    screenshots.length ? `${screenshots.length} ${screenshots.length === 1 ? 'screenshot' : 'screenshots'}` : steps.length ? 'no screenshots' : '',
   ].filter(Boolean).join(' · ');
   return <details className="run-evidence" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Evidence &amp; Screenshots{parts ? ` · ${parts}` : ''}</summary>
-    {screenshots.length > 0 && <div className="run-screenshots">
-      {open && screenshots.map(shot => <RunScreenshot key={shot.url} shot={shot} token={token}/>)}
+    {open && screenshots.length > 0 && <div className="run-screenshots">
+      {screenshots.map(shot => <RunScreenshot key={shot.url} shot={shot} token={token}/>)}
     </div>}
     {steps.length > 0 && <ol className="run-steps">
       {steps.map(step => <li key={`${step.index}-${step.name}`} className="run-step">

@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { demand } from '../model.js';
 import type { TrialScreenshots } from '../model/trial-screenshots.js';
 import { runScreenshotUrl, type RunScreenshotMeta } from '../model/test-cases.js';
-import { trialScreenshotBytesMax, trialScreenshotCasesMax } from '../merge-writer/e2e-trial.js';
+import { runScreenshotsMax, trialScreenshotBytesMax } from '../merge-writer/e2e-trial.js';
 import type { Services } from './routes.js';
 
 /** How long the control plane keeps a trial's screenshots (GY-3267). */
@@ -50,7 +50,7 @@ export async function keepTestRunScreenshots(
   const kept: RunScreenshotMeta[] = [];
   const seen = new Set<string>();
   for (const shot of shots) {
-    if (kept.length >= trialScreenshotCasesMax) break;
+    if (kept.length >= runScreenshotsMax) break;
     if (!validScreenshotName.test(shot.name) || seen.has(shot.name)) continue;
     const bytes = Buffer.from(shot.data, 'base64');
     if (!bytes.length || bytes.length > trialScreenshotBytesMax || !bytes.subarray(0, pngSignature.length).equals(pngSignature)) continue;

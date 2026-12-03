@@ -1,9 +1,23 @@
 import type { Evidence, Work } from './model.js';
 import { demand } from './model.js';
-import { flakiness, flakyWindow, runKey, scenarioRun, type RunScreenshotMeta, type RunStepEvidence, type ScenarioRun } from './model/test-cases.js';
+import { flakiness, flakyWindow, runKey, runScreenshotRef, runScreenshotUrl, scenarioRun, type RunScreenshotMeta, type RunStepEvidence, type ScenarioRun } from './model/test-cases.js';
 import type { Scenario } from './scenarios.js';
 
 type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> };
+
+/**
+ * A run lists a screenshot only while its PNG is kept: retention took back the rest (GY-4732), so a
+ * summary counts what the page can still show.
+ */
+export async function withoutDroppedScreenshots(db: Queryable, rows: readonly { document: Pick<ScenarioRun, 'screenshots'> }[]): Promise<void> {
+  const refs = new Map<string, [string, string]>();
+  for (const row of rows) for (const shot of row.document.screenshots ?? []) { const ref = runScreenshotRef(shot.url); if (ref) refs.set(shot.url, ref); }
+  if (!refs.size) return;
+  const ids = [...new Set([...refs.values()].map(([runId]) => runId))];
+  const kept = new Set(((await db.query('SELECT run_id, name FROM test_run_screenshots WHERE run_id = ANY($1::text[])', [ids])).rows as { run_id: string; name: string }[])
+    .map(row => runScreenshotUrl(row.run_id, row.name)));
+  for (const row of rows) if (row.document.screenshots) row.document.screenshots = row.document.screenshots.filter(shot => kept.has(shot.url));
+}
 
 /**
  * Append the run a just-accepted evidence record projects, inside the transaction that accepted
@@ -89,6 +103,7 @@ export async function testSummary(db: Queryable): Promise<{ window: number; case
   const excluded = [...withdrawn];
   const totals = (await db.query(`SELECT scenario, count(*) AS runs, count(*) FILTER (WHERE document->>'result' = 'fail' AND NOT (document->>'evidenceId' = ANY($1::text[]))) AS failures FROM scenario_runs GROUP BY scenario`, [excluded])).rows;
   const lastFailures = (await db.query(`SELECT DISTINCT ON (scenario) seq, scenario, document FROM scenario_runs WHERE document->>'result' = 'fail' AND NOT (document->>'evidenceId' = ANY($1::text[])) ORDER BY scenario, seq DESC`, [excluded])).rows;
+  await withoutDroppedScreenshots(db, [...recent, ...lastFailures]);
   const links = (await criterionRows(db, `p LIKE 'e2e:%'`)).rows.map(row => ({ ...row, scenario: row.proof.slice(4) }));
   // A case work links to is listed even before its definition is synced or it has run (GY-3194).
   const ids = [...new Set([...definitions.map(d => d.id), ...recent.map(row => row.scenario as string), ...links.map(row => row.scenario as string)])].sort();
@@ -116,6 +131,7 @@ export async function runHistory(db: Queryable, id: string, params: URLSearchPar
   demand(Number.isInteger(limit) && limit >= 1 && limit <= 200, 'limit must be between 1 and 200', 400);
   const rows = (await db.query('SELECT seq, document FROM scenario_runs WHERE scenario=$1 AND ($2::bigint IS NULL OR seq < $2::bigint) ORDER BY seq DESC LIMIT $3', [id, before, limit + 1])).rows;
   const withdrawn = await withdrawnEvidence(db);
+  await withoutDroppedScreenshots(db, rows.slice(0, limit));
   const runs = rows.slice(0, limit).map(row => toRun(row, withdrawn));
   return { runs, next: rows.length > limit ? runs.at(-1)!.seq : null };
 }

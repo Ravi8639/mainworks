@@ -39,10 +39,14 @@ export interface TrialE2eCase {
   screenshot?: string;
   /** GY-4732: compact per-step evidence summaries captured during the case's last attempt. */
   steps?: RunStepEvidence[];
+  /** GY-4732: the origin the case ran against and the case's own time across its attempts; the batch gate records both on the run. */
+  target?: string; durationMs?: number;
+  /** GY-4732: the step that failed as the runner named it; `failingStep` is the sentence made of it. */
+  failedStep?: { index: number; name: string; reason: string };
 }
 
-/** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. */
-export const trialScreenshotBytesMax = 512 * 1024, trialScreenshotCasesMax = 10;
+/** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. GY-4732: the most screenshots one recorded test run keeps. */
+export const trialScreenshotBytesMax = 512 * 1024, trialScreenshotCasesMax = 10, runScreenshotsMax = 10;
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** GY-3267: the last screenshot a case's run kept, as base64, when it is a PNG within the byte bound; none otherwise. */
@@ -255,12 +259,13 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         else if (!outcome || outcome.verdict === 'unrun')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, failingStep: outcome?.stoppedBy ? `the run stopped at required case ${outcome.stoppedBy}` : 'the case never ran' });
         else if (outcome.verdict === 'passed')
-          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, target: served.origin, durationMs: outcome.durationMs, ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         else {
           const step = outcome.failingStep;
           const output = step && outcome.attemptResults.findLast(attempt => attempt.failingStep)?.steps?.find(record => record.index === step.index)?.output;
-          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1,
-            failingStep: step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one', ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1, target: served.origin, durationMs: outcome.durationMs,
+            failingStep: step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one', ...(step ? { failedStep: step } : {}),
+            ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         }
       }
     }

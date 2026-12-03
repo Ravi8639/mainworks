@@ -41,6 +41,12 @@ export interface RunScreenshotMeta {
 export const runScreenshotUrl = (runId: string, name: string) =>
   `/api/tests/runs/${encodeURIComponent(runId)}/screenshots/${encodeURIComponent(name)}`;
 
+/** The run id and screenshot name a stored screenshot's URL names; null for any other URL. */
+export const runScreenshotRef = (url: string): [string, string] | null => {
+  const match = /^\/api\/tests\/runs\/([^/]+)\/screenshots\/([^/]+)$/.exec(url);
+  return match ? [decodeURIComponent(match[1]!), decodeURIComponent(match[2]!)] : null;
+};
+
 export interface ScenarioRun {
   seq: number; scenarioId: string; proof: string; result: CaseResult;
   scenarioRevision: number | null; environment: string | null; executed: number; skipped: number;

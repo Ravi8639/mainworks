@@ -711,8 +711,9 @@ const refuseConflict = (ports: MergePorts, item: Work, head: string, conflict: s
 function recordTrialVerdict(ports: MergePorts, item: Work, input: { head: string; baseTip: string; mergeSha: string; run: MergeTrialRun; batch?: string[]; own?: Set<string>; includeFlake: boolean; includeDetails: boolean }) {
   const { head, baseTip, mergeSha, run, batch, own, includeFlake, includeDetails } = input;
   const proofs = own ? Object.fromEntries(Object.entries(run.proofs).filter(([proof]) => own.has(proof))) : run.proofs;
+  // The run's record takes `steps`; where and how long a case ran, and its bare failing step, are the batch gate's own to record.
   const e2e = run.e2e?.length
-    ? (own ? run.e2e.filter(entry => own.has(entry.proof)) : run.e2e).map(({ output: _output, screenshot: _screenshot, ...entry }) => entry)
+    ? (own ? run.e2e.filter(entry => own.has(entry.proof)) : run.e2e).map(({ output: _output, screenshot: _screenshot, target: _target, durationMs: _durationMs, failedStep: _failedStep, ...entry }) => entry)
     : undefined;
   const tests = includeDetails ? { ...recordedTests(run.tests), ...(run.slowest ? { slowest: run.slowest } : {}), ...boundedAssertions(recordedTests(run.tests).failed, run.assertions) } : recordedTests(run.tests);
   const flaked = includeFlake && run.flaked ? trialFlaked({ flaked: run.flaked, assertions: run.assertions }, timestamp(ports)) : null;

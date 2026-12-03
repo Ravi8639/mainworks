@@ -115,8 +115,8 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
       method: 'POST',
       headers: { Authorization: 'Bearer test-human-operator' },
     })).json() as { code: string };
-    const document = await page.goto('/#sign-in=' + code + '&tests');
-    expect(document!.headers()['content-security-policy']).toBe(csp);
+    const opened = await page.goto('/#sign-in=' + code + '&tests');
+    expect(opened!.headers()['content-security-policy']).toBe(csp);
     await expect(page.getByRole('heading', { name: 'Tests', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
     // Switch to By item and criterion view and expand checkout-evidence History.
@@ -129,7 +129,7 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
     const withShotItem = caseRow.locator('ul.run-history > li', { hasText: 'run-with-shot' });
     await expect(withShotItem).toBeVisible();
     const withShotDetails = withShotItem.locator('details.run-evidence');
-    await expect(withShotDetails.locator('summary')).toContainText('Evidence & Screenshots');
+    await expect(withShotDetails.locator('summary')).toContainText('Evidence & Screenshots · 2 steps · 1 screenshot');
     await withShotDetails.locator('summary').click();
 
     await expect(withShotDetails).toContainText('open checkout page');
@@ -144,7 +144,7 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
     const stepsOnlyItem = caseRow.locator('ul.run-history > li', { hasText: 'run-steps-only' });
     await expect(stepsOnlyItem).toBeVisible();
     const stepsOnlyDetails = stepsOnlyItem.locator('details.run-evidence');
-    await expect(stepsOnlyDetails.locator('summary')).toContainText('Evidence & Screenshots');
+    await expect(stepsOnlyDetails.locator('summary')).toContainText('Evidence & Screenshots · 2 steps · no screenshots');
     await stepsOnlyDetails.locator('summary').click();
 
     await expect(stepsOnlyDetails).toContainText('GET /checkout -> 200');

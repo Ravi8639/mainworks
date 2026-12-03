@@ -101,7 +101,8 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
       return nest(index + 1, origins, [...skipped, ...proofs]);
     }
   };
-  const run = await nest(0, {}, []); await recordGateE2eRuns(reads, commit, run.e2e, run.durationMs);
+  const run = await nest(0, {}, []);
+  await recordGateE2eRuns(reads, commit, run.e2e);
   const failed = [...Object.keys(environments.unknown), ...(run.build === 'fail' ? ['build'] : []),
     ...(run.e2e ?? []).filter(caseFailed).map(entry => entry.proof),
     ...run.tests.failed.map(file => `test:${file}`)];

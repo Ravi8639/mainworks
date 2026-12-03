@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { demand, operatorScopeIncludes, Refusal, sessionExpiredCode, type Principal } from '../model.js';
+import { demand, operatorCredentialHash, operatorScopeIncludes, Refusal, sessionExpiredCode, type Principal } from '../model.js';
 import { laneOnlyProducer, type Credential, type PrincipalGrant } from './principals.js';
 import { readImports } from '../validation-import.js';
 import type { Store } from '../store.js';
@@ -15,7 +15,7 @@ import { responderFromEnv, type Responder } from '../closed-question.js';
 import { assembleDelegationLimits } from './limits.js';
 import { Next, type Route, type RouteContext, type RouteModule, type Services } from './routes.js';
 import { leaseCommandRequest } from './routes/work.js';
-import { launchTokenActor } from './review-verdict.js';
+import { launchTokenSql } from './review-verdict.js';
 import { signinClaimFromEnv } from './routes/signin.js';
 import { infraProviders } from '../infra-access.js';
 import { setting } from '../setting.js';
@@ -37,11 +37,36 @@ export async function authenticate(services: Services, authorization: string | u
   const hash = createHash('sha256').update(token).digest();
   const configured = configuredCredential(services, hash);
   if (configured) await services.operatorAgents.assertConfiguredPrincipalSafe({ id: configured.actor.id, tokenHash: hash.toString('hex') }, { lease });
-  const actor = configured?.actor ?? await humanSignIn(services).authenticate(token) ?? await mintedWorker(services, token, lease) ?? await mintedReporter(services, token) ?? await mintedCaretaker(services, token) ?? await services.operatorAgents.authenticate(token) ?? await launchTokenActor(services, hash.toString('hex'));
+  const actor = configured?.actor ?? await persistedActor(services, token, hash.toString('hex'), lease);
   // GY-4072: the server's own word that a presented token stands for nothing; only this answer makes the dashboard drop it.
   if (!actor) throw new Refusal(token.startsWith('gyh_') ? 'This sign-in has ended. Open a new sign-in link.' : 'A valid Mainworks bearer token is required', 401, token ? { code: sessionExpiredCode } : undefined);
   if (actor.role === 'operator-agent') demand(actor.scope?.repositories.includes(repository), 'Repository is outside operator-agent scope', 403);
   return actor;
+}
+
+/** One indexed statement for every persisted kind; retain the original precedence and live revocation checks. */
+async function persistedActor(services: Services, token: string, hash: string, lease: boolean): Promise<Principal | null> {
+  const now = services.clock?.() ?? Date.now();
+  const { rows } = await (lease ? services.engine.store.leasePool : services.engine.store.pool).query(`
+    WITH human AS (
+      UPDATE human_sign_in_sessions SET expires_at=GREATEST(expires_at, $3)
+      WHERE token_hash=$1 AND expires_at > $2 AND starts_with($4::text, 'gyh_') RETURNING actor
+    ), actors AS (
+      SELECT 1 AS priority, actor FROM human
+      UNION ALL SELECT 2, jsonb_build_object('id', id, 'role', 'worker') FROM worker_identities WHERE token_hash=$1 AND starts_with($4::text, 'gyw_')
+      UNION ALL SELECT 3, jsonb_build_object('id', id, 'role', 'reporter') FROM reporter_identities WHERE token_hash=$1 AND starts_with($4::text, 'gyr_')
+      UNION ALL SELECT 4, jsonb_build_object('id', id, 'role', 'caretaker', 'sessionKind', 'ai') FROM caretaker_identities WHERE token_hash=$1 AND starts_with($4::text, 'gyk_')
+      UNION ALL SELECT 5, a.document FROM operator_credentials c JOIN operator_agents a ON a.id=c.agent_id
+        WHERE c.token_hash=$1 AND c.revoked_at IS NULL AND c.valid_from<=clock_timestamp()
+          AND (c.valid_until IS NULL OR c.valid_until>clock_timestamp()) AND a.document->>'revokedAt' IS NULL
+      UNION ALL SELECT 6, jsonb_build_object('id', launch->>'reviewer', 'role', 'reader') FROM (${launchTokenSql}) launches
+    ) SELECT priority, actor FROM actors ORDER BY priority LIMIT 1`, [hash, new Date(now), new Date(now + signInSessionTtlMs), token]);
+  const row = rows[0];
+  if (!row) return null;
+  if (row.priority !== 5) return row.actor;
+  const d = row.actor;
+  demand(!services.principals.some(p => p.actor.id === d.id || p.hash.toString('hex') === hash), 'Persisted operator agent collides with a configured principal', 401);
+  return { id: d.id, role: 'operator-agent', displayName: d.displayName, capabilities: d.capabilities, scope: d.scope, [operatorCredentialHash]: hash };
 }
 
 /**
@@ -58,11 +83,7 @@ export async function mintWorkerIdentity(services: Services, actor: Principal, i
     ON CONFLICT (id) DO UPDATE SET token_hash=EXCLUDED.token_hash, minted_by=EXCLUDED.minted_by, minted_at=EXCLUDED.minted_at`, [id, digest(token), actor.id]);
   return { id, token };
 }
-async function mintedWorker(services: Services, token: string, lease: boolean): Promise<Principal | null> {
-  if (!token.startsWith('gyw_')) return null;
-  const { rows } = await (lease ? services.engine.store.leasePool : services.engine.store.pool).query('SELECT id FROM worker_identities WHERE token_hash=$1', [digest(token)]);
-  return rows[0] ? { id: rows[0].id, role: 'worker' } : null;
-}
+
 
 /**
  * GY-3385: a Master issues another install on its host a reporter identity from its own session,
@@ -78,11 +99,7 @@ export async function mintReporterIdentity(services: Services, actor: Principal,
     ON CONFLICT (id) DO UPDATE SET token_hash=EXCLUDED.token_hash, minted_by=EXCLUDED.minted_by, minted_at=EXCLUDED.minted_at`, [id, digest(token), actor.id]);
   return { id, token };
 }
-async function mintedReporter(services: Services, token: string): Promise<Principal | null> {
-  if (!token.startsWith('gyr_')) return null;
-  const { rows } = await services.engine.store.pool.query('SELECT id FROM reporter_identities WHERE token_hash=$1', [digest(token)]);
-  return rows[0] ? { id: rows[0].id, role: 'reporter' } : null;
-}
+
 
 /**
  * GY-3593: the loop mints the install's caretaker identity before each caretaker run: its own
@@ -95,11 +112,7 @@ export async function mintCaretakerIdentity(services: Services, actor: Principal
     ON CONFLICT (id) DO UPDATE SET token_hash=EXCLUDED.token_hash, minted_by=EXCLUDED.minted_by, minted_at=EXCLUDED.minted_at`, [id, digest(token), actor.id]);
   return { id, token };
 }
-async function mintedCaretaker(services: Services, token: string): Promise<Principal | null> {
-  if (!token.startsWith('gyk_')) return null;
-  const { rows } = await services.engine.store.pool.query('SELECT id FROM caretaker_identities WHERE token_hash=$1', [digest(token)]);
-  return rows[0] ? { id: rows[0].id, role: 'caretaker', sessionKind: 'ai' } : null;
-}
+
 
 /** Whoever reads the dashboard on this machine without signing in: a reader, so every action and human-only decision still needs a signed-in session. */
 const localViewer: Principal = { id: 'local-viewer', role: 'reader', displayName: 'Local viewer' };

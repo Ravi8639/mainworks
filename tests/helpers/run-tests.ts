@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { cp, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
@@ -253,7 +254,8 @@ const defaultBuildDashboard = (cwd: string) => async (outDir: string) => {
 /**
  * Ensures `<cwd>/dist/index.html` exists without wiping sibling files (`dist/cli.mjs`, `dist/server.mjs`)
  * or racing another remote shard sharing the same checkout (GY-3656). Serializes behind a lock directory,
- * builds into a private staging directory, copies assets into `dist/`, and renames `index.html` last.
+ * builds into a private staging directory inside `dist/`, copies assets into `dist/`, and renames `index.html` last.
+ * Staging inside `dist/` keeps that rename on one filesystem: from `.graphyard/` it failed EXDEV on build machines (GY-4727).
  */
 export async function ensureDashboardBuilt(
   cwd: string,
@@ -273,11 +275,11 @@ export async function ensureDashboardBuilt(
       await new Promise(resolve => setTimeout(resolve, pollMs));
     }
   }
-  const staging = join(cwd, '.graphyard', `dist-dashboard-${process.pid}-${Date.now()}`);
+  const staging = join(dist, `.staging-${randomUUID()}`);
   try {
     if (existsSync(index)) return false;
-    await build(staging);
     mkdirSync(dist, { recursive: true });
+    await build(staging);
     for (const name of await readdir(staging)) {
       if (name === 'index.html') continue;
       await cp(join(staging, name), join(dist, name), { recursive: true, force: true });

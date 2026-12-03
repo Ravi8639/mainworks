@@ -87,8 +87,11 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(main.locator('[data-runtime="pi"]')).toContainText('account home in PI_CODING_AGENT_DIR');
   await expect(main.locator('[data-runtime="pi"]')).toContainText('tools flag --tools');
 
-  // Every account: host, credential home, login, quota state and reset time.
+  // Every account: host, credential home, login, quota state and reset time (revealed via each row's Details toggle).
   const resetShown = await page.evaluate(iso => new Date(iso).toLocaleString(), resetsAt);
+  for (const name of ['claude-a', 'claude-b', 'codex', 'pi-b']) {
+    await main.locator(`[data-account-details-toggle="${name}"]`).click();
+  }
   const account = (name: string) => main.locator(`[data-account="${name}"]`);
   await expect(account('claude-a')).toContainText('Credential by reference: /home/agent/.coding_agents/claude-a on agent-host-1');
   await expect(account('claude-a')).toContainText('Login: logged in');

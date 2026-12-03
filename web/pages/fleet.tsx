@@ -117,7 +117,7 @@ export function AccountCard({ account, connect, now = Date.now() }: { account: F
     <p>Quota: {account.quota}{account.usage.length ? ` — ${usageText(account.usage)}` : ''} · Resets: {account.resetUnknown ? `unknown (held until ${when(account.resetsAt)})` : when(account.resetsAt)} · Login: {account.loggedIn === null ? 'not observed' : account.loggedIn ? 'logged in' : 'logged out'} · Observed {when(account.observedAt)}{account.quotaSource === 'operator' ? ' (marked by an operator)' : ''} <span className={`probe ${probe.tone}`} data-probe={probe.tone}>{probe.text}</span></p>
     {account.spend && <p data-spend="extra-usage">{account.spend}</p>}
     {connect?.placement && <p className="muted">Joined by default: {connect.placement.join(', ')}</p>}
-    <p className="muted">Capability: {account.capability?.tier ?? 'unknown'}{account.capability?.contextTokens ? ` · ${account.capability.contextTokens.toLocaleString()} token context` : ''} · {cost(account)} · Credential: {account.home ?? 'the runtime\'s own default login'} on {account.host}{account.loginHome ? ' (login home)' : ''}{account.runsOn ? ` · Runs on: ${account.runsOn}` : ''}{account.enabled ? '' : ' · disabled'}</p>
+    <p className="muted">Capability: {account.capability?.tier ?? 'unknown'}{account.capability?.contextTokens ? ` · ${account.capability.contextTokens.toLocaleString()} token context` : ''} · {cost(account)} · Credential by reference: {account.home ?? 'the runtime\'s own default login'} on {account.host}{account.loginHome ? ' (login home)' : ''}{account.runsOn ? ` · Runs on: ${account.runsOn}` : ''}{account.enabled ? '' : ' · disabled'}</p>
   </div>;
 }
 

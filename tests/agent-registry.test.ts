@@ -567,7 +567,7 @@ test('unit:registry-visibility — the fleet view and the dashboard show each ac
     + view.accounts.map(account => renderToStaticMarkup(createElement(AccountCard, { account }))).join('')
     + renderToStaticMarkup(createElement(FleetReference, { fleet: view }));
   for (const shown of ['claude · opus (claude-opus-5) · ineligible', `Ineligible: claude-b quota is exhausted until ${resetsAt} (weekly window spent)`, 'worker (2 of 3), reviewer (2 of 2), producer (1 of 1)', 'Quota: exhausted — 7d 100%', 'worker on GY-5 since', '(limit 1)', 'Ineligible: codex-out is not logged in', 'Login: logged out', 'Ineligible: codex-a is placed on build-host-2', '$15 in / $75 out per MTok', 'Capability: frontier',
-    'worker · 1 of 12 running · next: none', 'claude-a → claude-b → codex-a', 'role producer is paused (concurrency 0)', 'Credential: /agents/claude-a on build-host-1', 'CLAUDE_CONFIG_DIR'])
+    'worker · 1 of 12 running · next: none', 'claude-a → claude-b → codex-a', 'role producer is paused (concurrency 0)', 'Credential by reference: /agents/claude-a on build-host-1', 'CLAUDE_CONFIG_DIR'])
     assert.ok(page.includes(shown.replaceAll('\'', '&#x27;')), shown);
   assert.ok(page.includes(new Date(resetsAt).toLocaleString()), 'the reset time');
 });

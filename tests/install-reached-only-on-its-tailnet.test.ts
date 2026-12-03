@@ -53,8 +53,10 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
 
     // AC-1: up shares the install with tailscale serve on its own port, never Funnel, and no source runs Funnel.
     assert.deepEqual(tailnetShare('http://127.0.0.1:4310', { dnsName: 'yard.tail-test.ts.net.', ip: '100.64.0.7' })?.command, ['tailscale', 'serve', '--bg', '--http=4310', 'http://127.0.0.1:4310']);
-    for (const file of [...await sources('src'), ...await sources('web')]) {
-      const text = await readFile(join(root, file), 'utf8');
+    // GY-4733: the 713 files are read at once, not one awaited read at a time (a thread-pool round trip each).
+    const files = [...await sources('src'), ...await sources('web')];
+    const texts = await Promise.all(files.map(file => readFile(join(root, file), 'utf8')));
+    for (const [file, text] of files.map((file, index) => [file, texts[index]!] as const)) {
       assert.doesNotMatch(text, /'funnel'|tailscale funnel|AllowFunnel/, `${file} never runs Tailscale Funnel`);
       assert.doesNotMatch(text, /team-access|team_members|team_invites|\/api\/invites|'invites'|public-link/, `${file} references no team access, invite or public link`);
     }

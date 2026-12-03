@@ -56,7 +56,7 @@ test('integration:code-size-trend — master status and Home status line show so
     baselineDay: '2030-05-01',
   });
 
-  // Home's status line renders today's counts with the 7-day change in plain wording.
+  // statusLine still carries codeSize for master status, while HomeStatus omits LOC vanity prose (GY-4763 AC-1).
   const now = Date.parse('2030-05-08T12:00:00Z');
   const line = statusLine({ codeSize: report.codeSize } as any, [], [], now) as any;
   assert.equal(line.codeSize, 'Code 1,120 lines (−80 this week) · Tests 2,550 lines (+150)');
@@ -67,7 +67,7 @@ test('integration:code-size-trend — master status and Home status line show so
     setView: () => {},
     setSelected: () => {},
   }));
-  assert.match(html, /Code 1,120 lines \(−80 this week\) · Tests 2,550 lines \(\+150\)/);
+  assert.doesNotMatch(html, /Code 1,120 lines/);
 
   // Zero-count readings (repositories without src/ or tests/) are omitted from Home's status line.
   assert.equal(statusLine({ codeSize: { source: 0, tests: 0, sourceChange: null, testsChange: null } }, [], [], now).codeSize, null);

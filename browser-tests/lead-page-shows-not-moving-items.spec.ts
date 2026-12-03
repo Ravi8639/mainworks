@@ -69,7 +69,7 @@ for (const width of [390, 1280]) {
     const openItems = state.work.filter((w: any) => w.stage !== 'done').map((w: any) => ({ key: w.key as string, title: w.title as string }));
     const occurrences = await page.evaluate((items) => {
       const buttons = [...document.querySelectorAll('section.panel li button, aside.lead-rail li button')].map(el => el.textContent ?? '');
-      const railText = document.querySelector('aside.lead-rail')?.textContent ?? '';
+      const railText = document.querySelector('aside.lead-rail [data-goal-order]')?.textContent ?? '';
       return items.map(item => ({
         key: item.key,
         count: buttons.filter(text => text.includes(item.key) || text.includes(item.title)).length,

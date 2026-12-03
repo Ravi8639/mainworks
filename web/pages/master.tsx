@@ -90,6 +90,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [tab, setTab] = useState<MasterTab>(() => masterTabFromHash(typeof location === 'undefined' ? '' : location.hash));
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
+  const [railOpen, setRailOpen] = useState(true);
   const [pane, setPane] = useState<{ session: { state: string; since?: string | null } | null; mode: string; reason: string }>({ session: null, mode: 'connecting', reason: '' });
   const tabRefs = useRef<Partial<Record<MasterTab, HTMLButtonElement | null>>>({});
   const terminal = useRef<TerminalHandle | null>(null);
@@ -214,25 +215,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   };
   const line = leadStatus(pane, now);
   return <>
-    <PageHeader title="Lead" fact="Steer the Lead and act on its cards."/>
+    <PageHeader title="Lead" fact="Steer the Lead and act on its cards." actions={activeTab === 'conversation' && <button type="button" className="text-button" data-rail-toggle aria-expanded={railOpen} aria-controls="lead-status-rail" onClick={() => setRailOpen(open => !open)}>{railOpen ? 'Hide status rail' : 'Show status rail'}</button>}/>
     {stall && <p className="stall-alarm" role="alert">{stall}</p>}
-    {stalled.length > 0 && <section className="panel" data-not-moving aria-label="Not moving"><h2>Not moving ({stalled.length})</h2>
-      <ul className="master-owes">
-        {stalled.slice(0, 5).map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
-          {entry.blocker && <span className="muted master-owes-blocker" title={entry.blocker}>{entry.blocker}</span>}
-        </li>)}
-        {stalled.length > 5 && <li key="more"><span className="muted">+{stalled.length - 5} more not moving</span></li>}
-      </ul>
-    </section>}
-    {held.length > 0 && <section className="panel" data-held aria-label="Held"><h2>Held ({held.length})</h2>
-      <ul className="master-owes">
-        {held.map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
-          <span className="muted master-owes-blocker" title={entry.reason}>{entry.reason}</span>
-        </li>)}
-      </ul>
-    </section>}
     <div className="tabs master-tabs" role="tablist" aria-label="Lead views">
       {tabs.map((entry, index) => <button
         key={entry.id}
@@ -321,8 +305,27 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
             {maySteer && boxNote && <p className="lead-box-note muted" role="alert">{boxNote}</p>}
             {maySteer && pane.mode !== 'control' && !boxNote && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>}
           </div>
-          <aside className="lead-rail" aria-label="Lead context">
-            <div>
+          {railOpen && <aside id="lead-status-rail" className="lead-rail" aria-label="Lead context">
+            {stalled.length > 0 && <section className="lead-rail-section" data-not-moving aria-label="Not moving">
+              <h2>Not moving ({stalled.length})</h2>
+              <ul className="master-owes">
+                {stalled.slice(0, 5).map(entry => <li key={entry.key}>
+                  {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
+                  {entry.blocker && <span className="muted master-owes-blocker" title={entry.blocker}>{entry.blocker}</span>}
+                </li>)}
+                {stalled.length > 5 && <li key="more"><span className="muted">+{stalled.length - 5} more not moving</span></li>}
+              </ul>
+            </section>}
+            {held.length > 0 && <section className="lead-rail-section" data-held aria-label="Held">
+              <h2>Held ({held.length})</h2>
+              <ul className="master-owes">
+                {held.map(entry => <li key={entry.key}>
+                  {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
+                  <span className="muted master-owes-blocker" title={entry.reason}>{entry.reason}</span>
+                </li>)}
+              </ul>
+            </section>}
+            <div data-goal-order>
               <h3>Goal order</h3>
               {goals.length ? <ol>{goals.map(goal => <li key={goal.id}><button className="text-button" onClick={() => setSelected(goal.id)}><span data-title>{goal.title}</span></button></li>)}</ol> : <p className="muted">No open goals; file one on Work and it shows here.</p>}
             </div>
@@ -334,7 +337,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
               <h3>Who can steer</h3>
               <p>{operator ? 'You' : 'The operator'}</p>
             </div>
-          </aside>
+          </aside>}
         </div>
       </section>}
       {/* GY-3514: what people typed into the Lead, newest first. */}

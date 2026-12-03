@@ -98,18 +98,25 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
       ],
     }, 'gy-4732-run-steps-only');
 
+    // The bundle's preview server sends no Content-Security-Policy, so the page is served here under
+    // the control plane's own, read from the plane: a thumbnail its img-src refuses is a broken image
+    // in this test exactly as in the served app.
+    const csp = (await fetch(`${plane.url}/healthz`)).headers.get('content-security-policy');
+    expect(csp, 'the control plane answers with its Content-Security-Policy').toBeTruthy();
     await page.route('**/*', async route => {
       const { pathname, search } = new URL(route.request().url());
-      const response = await route.fetch(pathname.startsWith('/api/') ? { url: plane.url + pathname + search } : {}).catch(() => null);
+      const fromPlane = pathname.startsWith('/api/');
+      const response = await route.fetch(fromPlane ? { url: plane.url + pathname + search } : {}).catch(() => null);
       if (!response) return route.abort('connectionrefused').catch(() => {});
-      await route.fulfill({ response }).catch(() => {});
+      await route.fulfill(fromPlane ? { response } : { response, headers: { ...response.headers(), 'content-security-policy': csp! } }).catch(() => {});
     });
 
     const { code } = await (await fetch(`${plane.url}/api/sign-in-links`, {
       method: 'POST',
       headers: { Authorization: 'Bearer test-human-operator' },
     })).json() as { code: string };
-    await page.goto('/#sign-in=' + code + '&tests');
+    const document = await page.goto('/#sign-in=' + code + '&tests');
+    expect(document!.headers()['content-security-policy']).toBe(csp);
     await expect(page.getByRole('heading', { name: 'Tests', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
     // Switch to By item and criterion view and expand checkout-evidence History.
@@ -129,11 +136,9 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
     await expect(withShotDetails).toContainText('order total verified: $42');
     const thumb = withShotDetails.locator('img.run-screenshot-thumb');
     await expect(thumb).toHaveCount(1, { timeout: 15_000 });
-    const decodedWidth = await thumb.evaluate(async (img: HTMLImageElement) => {
-      await img.decode();
-      return img.naturalWidth;
-    });
-    expect(decodedWidth).toBeGreaterThan(0);
+    // An image a policy refuses never decodes: the width stays 0, which is the broken thumbnail.
+    const decodedWidth = await thumb.evaluate(async (img: HTMLImageElement) => img.decode().then(() => img.naturalWidth, () => img.naturalWidth));
+    expect(decodedWidth, 'the thumbnail renders under the control plane\'s Content-Security-Policy').toBeGreaterThan(0);
 
     // Run without screenshots: expands Evidence & Screenshots, shows step evidence, zero <img> elements.
     const stepsOnlyItem = caseRow.locator('ul.run-history > li', { hasText: 'run-steps-only' });

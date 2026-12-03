@@ -11,7 +11,9 @@ import { deliverThroughLedger } from './helpers/ledger-delivery.js';
 import { api, apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
-import type { Engine } from '../src/engine.js';
+import { withDatabase } from './helpers/postgres.js';
+import { insertInto } from './helpers/locked-read-bench.js';
+import { Engine } from '../src/engine.js';
 import type { Principal, Work } from '../src/model.js';
 
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
@@ -21,21 +23,21 @@ const token = 'snapshot-owner-' + 'x'.repeat(32);
 let engine: Engine, url: string;
 useTestStore('work-snapshot-open-only', { credentials: [{ ...operator, token }] }, ctx => { ({ engine, url } = ctx); });
 const head = 'a'.repeat(40), base = 'b'.repeat(40), merge = 'c'.repeat(40);
-const review = 'Detailed independent review. '.repeat(6000);
+const review = 'AC-1 met — the workload passes.\n' + Array.from({ length: 150 }, (_, line) => `tests/workload.test.ts:${line + 1} — kept meaning`).join('\n') + '\n' + 'Detailed independent review. '.repeat(1900);
 const trialFiles = Array.from({ length: 1500 }, (_, n) => `tests/${'workload-'.repeat(20)}${n}.test.ts`);
 
-test('integration:work-snapshot-open-only — first load stays below 2 MB with 4,000 deliveries and 20 open items; details and subsequent reads remain complete', async () => {
+test('integration:work-snapshot-open-only — first load stays below 2 MB with 4,000 deliveries and 20 open items; details and subsequent reads remain complete', async t => {
   const root = await temporaryDirectory('snapshot-workload');
   let delivered!: Work;
   const open: Work[] = [];
   // Real creation, claim, submission, independent observation and ledger delivery writes.
   // Only the external checkout ancestry read is doubled by deliverThroughLedger.
-  for (let n = 0; n < 4020; n++) {
+  async function createItem(engine: Engine, n: number) {
     const workspace = await temporaryDirectory(`item-${n}`, root);
     let item = await lifecycle(engine, operator, { type: 'chore', title: `Snapshot workload ${n}`, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] }, { claim: worker, workspace: { path: workspace }, submit: { pr: n + 1 } });
     item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED', body: n >= 3999 ? review : 'Reviewed and approved.' }], ...(n >= 3999 ? { source: 'control-plane' as const } : {}) }));
     if (n >= 3999) {
-      const services = { engine } as Services, coordinator: Principal = { id: 'loop', role: 'coordinator' }, reviewToken = 'r'.repeat(64);
+      const services = { engine } as Services, coordinator: Principal = { id: 'loop', role: 'coordinator' }, reviewToken = 'e'.repeat(64);
       await recordReviewLaunch(services, coordinator, item.id, { reviewer: 'independent', head, baseTip: base, tokenHash: tokenHashOf(reviewToken), expiresAt: new Date(Date.now() + 60_000).toISOString(),
         changedAssertions: Array.from({ length: 150 }, (_, line) => ({ path: 'tests/workload.test.ts', line: line + 1, before: 'assertion '.repeat(90), after: 'new assertion '.repeat(70) })) }, randomUUID());
       await recordReviewVerdict(services, { id: 'independent', role: 'reader' }, item.id, { sha: head, event: 'APPROVE', body: review, token: reviewToken }, randomUUID());
@@ -44,15 +46,38 @@ test('integration:work-snapshot-open-only — first load stays below 2 MB with 4
         proofs: { 'e2e:fixture': { executed: 1, failed: 0 } }, durationMs: 100, attempts: [] }, randomUUID());
       item = (await engine.store.workDocument(item.id))!;
     }
-    if (n < 4000) delivered = await deliverThroughLedger(engine, item.id, merge);
-    else open.push(item);
+    return n < 4000 ? deliverThroughLedger(engine, item.id, merge) : item;
   }
+  delivered = await createItem(engine, 3999);
+  for (let n = 4000; n < 4020; n++) open.push(await createItem(engine, n));
+  // Produce every remaining delivery through the same real lifecycle in small databases.
+  // Copy their persisted documents unchanged with the existing workload loader. This avoids
+  // quadratic create/workspace scans during setup; no lifecycle state is fabricated.
+  let batch = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (true) {
+      const start = batch++ * 250;
+      if (start >= 3999) return;
+      const store = await withDatabase(`snapshot-batch-${start}`, { migrated: true });
+      try {
+        await store.init();
+        await store.pool.query("SELECT setval(pg_get_serial_sequence('work_items', 'number'), $1, false)", [22 + start]);
+        const batchEngine = new Engine(store, 120, 'owner/project');
+        const documents: Work[] = [];
+        for (let n = start; n < Math.min(start + 250, 3999); n++) documents.push(await createItem(batchEngine, n));
+        await insertInto(engine.store, documents);
+      } finally { await store.close(); }
+    }
+  }));
   const read = async (suffix = '') => {
     const response = await fetch(`${url}/api/work-snapshot${suffix}`, { headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard' } });
     const text = await response.text(); assert.equal(response.status, 200, text.slice(0, 300));
     return { bytes: Buffer.byteLength(text), body: JSON.parse(text) };
   };
   const first = await read();
+  t.diagnostic(`First dashboard snapshot: ${first.bytes} bytes, ${first.body.work.length} open items`);
+  const legacy = await read('?view=bounded');
+  assert.ok(legacy.bytes > 2_000_000, `the unchanged base read is ${legacy.bytes} bytes`);
   assert.ok(first.bytes < 2_000_000, `first snapshot is ${first.bytes} bytes`);
   assert.deepEqual(first.body.work.map((w: Work) => w.id).sort(), open.map(w => w.id).sort());
   assert.equal(first.body.counts.delivered, 4000);

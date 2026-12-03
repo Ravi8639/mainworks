@@ -52,7 +52,7 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
     const section = page.locator('[data-not-moving]');
     await expect(section).toBeVisible({ timeout: 15_000 });
-    await expect(section.locator('summary')).toBeVisible();
+    await expect(section.locator('summary')).toHaveText('Not moving (2)');
     await section.locator('summary').click();
     await expect(section).toContainText(`DEMO-104 ${item104.title}`);
     await expect(section).toContainText('1h 25m');

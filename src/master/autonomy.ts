@@ -18,7 +18,7 @@ import type { SessionHandleInput } from '../model/sessions.js';
 import { registeredLaunch } from '../model/session-state.js';
 import { liveReviewRequest } from '../model/dispatch.js';
 import { autonomyPlan, autonomyReason, humanOnlyDecisions, masterHarness } from './harness.js';
-import { attemptKey, unblockWithRetry } from './unblock.js';
+import { attemptKey, releaseWithRetry, unblockWithRetry } from './unblock.js';
 import { restartMasterLoop, type RestartOptions } from './loop-restart.js';
 
 type AutonomyFetch = typeof fetch;
@@ -181,8 +181,8 @@ export async function runAutonomyCommand(root: string, config: MasterConfig, id:
     return call(await operator(), 'work', { ...input, reason: reason(args.slice(1)) });
   }
   if (id === 'release' || id === 'unblock') {
-    const work = await item(args[0]), text = reason(args.slice(1)), write = async (work: Work, attempt = 1) => call(await operator(), `work/${work.id}/${id === 'release' ? 'ready' : 'unblock'}`, { expectedRevision: work.revision, reason: text }, attemptKey(attempt));
-    return id === 'release' ? write(work) : unblockWithRetry(work, write, item);
+    const work = await item(args[0]), text = reason(args.slice(1)), write = async (work: Work, attempt = 1) => call(await operator(), `work/${work.id}/${id === 'release' ? 'ready' : 'unblock'}`, { expectedRevision: work.revision, reason: text }, attemptKey(attempt, undefined, id));
+    return id === 'release' ? releaseWithRetry(work, write, item) : unblockWithRetry(work, write, item);
   }
   // GY-3298: hold a released item out of dispatch (release resumes it); message whichever worker holds it.
   if (id === 'hold') { const work = await item(args[0]); return call(await operator(), `work/${work.id}/hold`, { expectedRevision: work.revision, reason: reason(args.slice(1)) }); }

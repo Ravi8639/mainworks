@@ -1,3 +1,4 @@
+import type { DashboardCounts } from '../src/model/dashboard-snapshot';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Work } from '../src/model';
@@ -39,10 +40,12 @@ function App() {
   // The last snapshot's cursor (GY-3231): a poll asks for what changed since it, and a delta answer
   // keeps the settled summaries it already holds, so a poll carries the open items, not the ledger.
   const snapshotCursor = useRef('');
+  const [counts, setCounts] = useState<DashboardCounts>();
   // A mutation refresh supersedes background reads already in flight, including their errors.
   const refreshVersion = useRef(0);
-  const keepSnapshot = (items: { work: Work[]; cursor?: string; delta?: boolean }) => {
+  const keepSnapshot = (items: { work: Work[]; cursor?: string; delta?: boolean; counts?: DashboardCounts }) => {
     snapshotCursor.current = items.cursor ?? '';
+    setCounts(items.counts);
     setWork(previous => {
       if (!items.delta) return items.work;
       const fresh = new Set(items.work.map(w => w.id)), number = (w: Work) => Number(w.key.split('-').pop());
@@ -73,7 +76,7 @@ function App() {
   const [palette, setPalette] = useState(false);
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
   const api = useCallback(async (path: string, data?: unknown) => {
-    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data) });
+    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data) });
     const body = await response.json(); if (!response.ok) throw new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')); return body;
   }, [token]);
   async function signOut() {
@@ -87,11 +90,11 @@ function App() {
   }
   /** Drop this browser's stored session and return to the sign-in page, without asking the server. */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setWork([]); setJobs([]); setView('work'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView('work'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /** Once status accepts the token, read the independent snapshot and board together before opening the dashboard. */
   async function firstLoad(system: any, signal: AbortSignal) {
-    const epoch = sessionEpoch.current, headers = { Authorization: `Bearer ${token}` };
+    const epoch = sessionEpoch.current, headers = { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
     const [response, served] = await Promise.all([
       fetch('/api/work-snapshot', { headers, signal }),
       fetch('/api/board', { headers, signal }).then(r => r.ok ? r.json() : null, () => null),
@@ -111,7 +114,7 @@ function App() {
       const version = refreshVersion.current;
       try {
         const read = async (path: string) => {
-          const response = await fetch(`/api/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+          const response = await fetch(`/api/${path}`, { headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
           // GY-4072: only the server saying the session ended drops it; a refusal shows its reason, anything else reconnects.
           if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
           if (response.status === 403) throw Object.assign(new Error('refused'), { refusal: (await response.json().catch(() => null))?.error });
@@ -183,11 +186,27 @@ function App() {
   // GY-3415: #GY-N is an item's address, so the link the master hands an owner opens that item with its Answer.
   const [linked, setLinked] = useState(() => itemLink(location.hash));
   useEffect(() => { const follow = () => setLinked(itemLink(location.hash)); addEventListener('hashchange', follow); return () => removeEventListener('hashchange', follow); }, []);
-  useEffect(() => { const found = linked && work.find(w => w.key === linked); if (found) { setSelected(found.id); setLinked(null); } }, [work, linked]);
+  useEffect(() => {
+    if (!linked || !status) return;
+    const found = work.find(w => w.key === linked);
+    if (found) { setSelected(found.id); setLinked(null); return; }
+    let active = true;
+    void api(`work/${encodeURIComponent(linked)}`).then(item => { if (active) { setSelected(item.id); setLinked(null); } }, error => { if (active) { setError(error.message); setLinked(null); } });
+    return () => { active = false; };
+  }, [work, linked, !!status, api]);
+  const [historical, setHistorical] = useState<Work[]>([]);
+  useEffect(() => {
+    setHistorical([]);
+    if (!status || !counts || !['workers', 'releases', 'needs-you', 'lead'].includes(view)) return;
+    let active = true; const epoch = sessionEpoch.current;
+    void api(`work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
+    return () => { active = false; };
+  }, [view, !!status, api, counts?.delivered, counts?.closed]);
+  const pageWork = [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
-  const dashboard: Dashboard = { token, work, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected, creating, setCreating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
+  const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected, creating, setCreating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
   if (!status) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onVerified={firstLoad}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard}/>

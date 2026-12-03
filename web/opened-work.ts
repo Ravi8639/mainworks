@@ -10,11 +10,11 @@ import { isSummary } from '../src/model/work-summary';
 export function useOpenedWork(work: Work[], selected: string | null, token: string, api: (path: string) => Promise<any>, sessionEpoch: RefObject<number>, setError: (message: string) => void): Work | undefined {
   const [opened, setOpened] = useState<Work | null>(null);
   const listed = work.find(w => w.id === selected);
-  const summarized = isSummary(listed);
+  const summarized = !listed || isSummary(listed);
   useEffect(() => {
     let active = true; const epoch = sessionEpoch.current; setOpened(null);
     if (selected && summarized) void api(`work/${selected}`).then(document => { if (active && epoch === sessionEpoch.current) setOpened(document); }, e => { if (active && epoch === sessionEpoch.current) setError(e.message); });
     return () => { active = false; };
-  }, [selected, summarized, token]);
+  }, [selected, summarized, listed?.revision, token]);
   return summarized ? (opened?.id === selected ? opened : undefined) : listed;
 }

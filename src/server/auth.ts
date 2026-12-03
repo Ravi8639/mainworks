@@ -50,17 +50,17 @@ async function persistedActor(services: Services, token: string, hash: string, l
   const { rows } = await (lease ? services.engine.store.leasePool : services.engine.store.pool).query(`
     WITH human AS (
       UPDATE human_sign_in_sessions SET expires_at=GREATEST(expires_at, $3)
-      WHERE token_hash=$1 AND expires_at > $2 AND starts_with($4::text, 'gyh_') RETURNING actor
+      WHERE token_hash=$1 AND expires_at > $2 AND $4::text = 'gyh_' RETURNING actor
     ), actors AS (
       SELECT 1 AS priority, actor FROM human
-      UNION ALL SELECT 2, jsonb_build_object('id', id, 'role', 'worker') FROM worker_identities WHERE token_hash=$1 AND starts_with($4::text, 'gyw_')
-      UNION ALL SELECT 3, jsonb_build_object('id', id, 'role', 'reporter') FROM reporter_identities WHERE token_hash=$1 AND starts_with($4::text, 'gyr_')
-      UNION ALL SELECT 4, jsonb_build_object('id', id, 'role', 'caretaker', 'sessionKind', 'ai') FROM caretaker_identities WHERE token_hash=$1 AND starts_with($4::text, 'gyk_')
+      UNION ALL SELECT 2, jsonb_build_object('id', id, 'role', 'worker') FROM worker_identities WHERE token_hash=$1 AND $4::text = 'gyw_'
+      UNION ALL SELECT 3, jsonb_build_object('id', id, 'role', 'reporter') FROM reporter_identities WHERE token_hash=$1 AND $4::text = 'gyr_'
+      UNION ALL SELECT 4, jsonb_build_object('id', id, 'role', 'caretaker', 'sessionKind', 'ai') FROM caretaker_identities WHERE token_hash=$1 AND $4::text = 'gyk_'
       UNION ALL SELECT 5, a.document FROM operator_credentials c JOIN operator_agents a ON a.id=c.agent_id
         WHERE c.token_hash=$1 AND c.revoked_at IS NULL AND c.valid_from<=clock_timestamp()
           AND (c.valid_until IS NULL OR c.valid_until>clock_timestamp()) AND a.document->>'revokedAt' IS NULL
       UNION ALL SELECT 6, jsonb_build_object('id', launch->>'reviewer', 'role', 'reader') FROM (${launchTokenSql}) launches
-    ) SELECT priority, actor FROM actors ORDER BY priority LIMIT 1`, [hash, new Date(now), new Date(now + signInSessionTtlMs), token]);
+    ) SELECT priority, actor FROM actors ORDER BY priority LIMIT 1`, [hash, new Date(now), new Date(now + signInSessionTtlMs), token.slice(0, 4)]);
   const row = rows[0];
   if (!row) return null;
   if (row.priority !== 5) return row.actor;
@@ -84,7 +84,6 @@ export async function mintWorkerIdentity(services: Services, actor: Principal, i
   return { id, token };
 }
 
-
 /**
  * GY-3385: a Master issues another install on its host a reporter identity from its own session,
  * the one way installs peer without an operator's roster edit and redeploy. Only the coordinator
@@ -100,7 +99,6 @@ export async function mintReporterIdentity(services: Services, actor: Principal,
   return { id, token };
 }
 
-
 /**
  * GY-3593: the loop mints the install's caretaker identity before each caretaker run: its own
  * principal, apart from the master's and the workers'. Minting again replaces its token.
@@ -112,7 +110,6 @@ export async function mintCaretakerIdentity(services: Services, actor: Principal
     ON CONFLICT (id) DO UPDATE SET token_hash=EXCLUDED.token_hash, minted_by=EXCLUDED.minted_by, minted_at=EXCLUDED.minted_at`, [id, digest(token), actor.id]);
   return { id, token };
 }
-
 
 /** Whoever reads the dashboard on this machine without signing in: a reader, so every action and human-only decision still needs a signed-in session. */
 const localViewer: Principal = { id: 'local-viewer', role: 'reader', displayName: 'Local viewer' };
@@ -306,7 +303,6 @@ export function humanSignIn(services: Services) {
   if (!table) signIns.set(services, table = new HumanSignIn(services.engine.store, services.clock));
   return table;
 }
-
 
 /**
  * What an embedder tells the control plane about the installation: the principals it already

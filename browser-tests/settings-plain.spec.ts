@@ -83,13 +83,13 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await expect(main.locator('[data-role-launch="worker"]')).toHaveText('Workers · ready (claude-b)');
   await expect(main.locator('[data-role-launch="master"]')).toHaveText('Master · running (claude-m)');
   await expect(main.locator('[data-role-launch="reviewer"]')).toHaveText(`Reviewers · waiting: limit reached until ${day(NOW + 20 * minute)}`);
-  const why = main.locator('[data-account-row="spent-a"] td.why');
+  const why = main.locator('[data-account-row="spent-a"] .status-note');
   await expect(why).toHaveText(`Limit reached · back ${day(NOW + 20 * minute)}`);
   await expect(why).toHaveAttribute('title', /\{"code":"rate_limit_exceeded"/);
-  await expect(main.locator('details.more-details > summary')).toContainText(['Account details', 'Advanced']);
+  await expect(main.locator('details.more-details > summary')).toContainText(['Advanced']);
   await plain(page, 'Agents');
-  await main.locator('details.more-details > summary', { hasText: 'Account details' }).click();
-  await expect(main.locator('details.more-details', { hasText: 'Account details' })).toContainText('/home/agent/.coding_agents/spent-a');
+  await main.locator('[data-account-details-toggle="spent-a"]').click();
+  await expect(main.locator('[data-account-details="spent-a"]')).toContainText('/home/agent/.coding_agents/spent-a');
 
   // Setup: stall alerts in one line, the terminal commands in one closed fold.
   await openTab(page, 'Setup', 'Set up Mainworks');

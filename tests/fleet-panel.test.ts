@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fleetView, foldObservation, type AgentRegistry, type FleetView } from '../src/model/registry.js';
 import { registryDocFixture } from './helpers/registry-fixture.js';
-import { FleetOverview, probeStatus, quotaStaleThresholdMs } from '../web/pages/fleet.js';
+import { AccountCard, FleetOverview, probeStatus, quotaStaleThresholdMs } from '../web/pages/fleet.js';
 
 /**
  * GY-945: the fleet panel — Settings › Agents (web/pages/fleet.tsx) — is where the dashboard shows
@@ -50,14 +50,17 @@ const card = (page: string, name: string) => {
 
 test('unit:fleet-panel-renders-registry — the fleet panel lists every account the registry holds, each with its runtime and model, quota state, per-window usage percentages with reset times, eligibility and the reason when false, role preferences, and its live session count against its limit', () => {
   const view: FleetView = fleetView(registryFixture(), now, HOST);
-  const page = renderToStaticMarkup(createElement(FleetOverview, { fleet: view, now }));
-  // Every registry account opens as a card — the same fleet `master registry` reports, from the
-  // same fleetView the /api/agent-registry route serves.
+  const overview = renderToStaticMarkup(createElement(FleetOverview, { fleet: view, now }));
+  const page = view.accounts.map(account => renderToStaticMarkup(createElement(AccountCard, { account, now }))).join('');
+  // Every registry account has a row in the table and its diagnostics panel on expand.
   assert.equal(view.accounts.length, 3);
-  for (const account of view.accounts) assert.ok(page.includes(`data-account="${account.name}"`), `${account.name} is listed`);
+  for (const account of view.accounts) {
+    assert.ok(overview.includes(`data-account-row="${account.name}"`), `${account.name} has a table row`);
+    assert.ok(page.includes(`data-account="${account.name}"`), `${account.name} has diagnostics`);
+  }
   const claudeA = card(page, 'claude-a');
   // What it runs, and that it cannot launch right now, with the registry's own reason.
-  assert.ok(claudeA.includes('claude-a · claude · opus (claude-opus-5) · ineligible'), claudeA);
+  assert.ok(claudeA.includes('claude · opus (claude-opus-5) · ineligible'), claudeA);
   assert.ok(claudeA.includes('Ineligible: claude-a quota is exhausted'), 'the ineligible reason');
   // Quota state and every window's usage percentage, each with the reset time the registry holds
   // for it — and a window without a reset reads without one rather than inventing a time.
@@ -77,7 +80,7 @@ test('unit:fleet-panel-renders-registry — the fleet panel lists every account 
   assert.ok(!codexA.includes('(limit '), 'an account without a limit names none');
   const claudeB = card(page, 'claude-b');
   assert.ok(claudeB.includes('Quota: available — 5h 12%'), claudeB);
-  assert.ok(claudeB.includes('claude-b · claude · opus (claude-opus-5) · eligible'), 'an eligible account says so');
+  assert.ok(claudeB.includes('claude · opus (claude-opus-5) · eligible'), 'an eligible account says so');
 });
 
 test('unit:fleet-panel-marks-stale-probe — each card shows when its quota was last observed, an account whose reading is older than the freshness bound reads as an old probe and one whose probe failed reads as failed, each visually distinct from a healthy account', async () => {
@@ -89,7 +92,7 @@ test('unit:fleet-panel-marks-stale-probe — each card shows when its quota was 
   codex.smoke = { result: 'fail', reason: 'the model refused the smoke prompt', at: iso(-minute), by: 'coordinator' };
 
   const view = fleetView(registry, now, HOST);
-  const page = renderToStaticMarkup(createElement(FleetOverview, { fleet: view, now }));
+  const page = view.accounts.map(account => renderToStaticMarkup(createElement(AccountCard, { account, now }))).join('');
   // Three tones, one per card: fresh within the bound, stale past it (or never observed), failed on the smoke test.
   assert.match(card(page, 'claude-a'), /data-probe="fresh"[^>]*>quota observed 5m ago</);
   assert.match(card(page, 'claude-b'), /data-probe="stale"[^>]*>old probe — quota observed 2h ago</);
@@ -135,7 +138,7 @@ const accountRow = (page: string, name: string) => {
   assert.ok(start >= 0, `${name} has a row`);
   return page.slice(start, page.indexOf('</tr>', start));
 };
-const whyCell = (row: string) => /<td data-label="Why" class="why">(.*?)<\/td>/.exec(row)?.[1] ?? assert.fail(`no Why cell in ${row}`);
+const whyCell = (row: string) => /<span class="status-note"[^>]*>(.*?)<\/span>/.exec(row)?.[1] ?? '';
 
 test('unit:fleet-one-row-per-account — a fleet of single-account plans renders exactly one table row per account and no plan header row, each row carrying its own usage windows, and unreported usage as a muted dash with its reason in the title', () => {
   const names = ['row-a', 'row-b', 'row-c', 'unreported'];
@@ -149,10 +152,10 @@ test('unit:fleet-one-row-per-account — a fleet of single-account plans renders
   assert.ok(!table.includes('plan-header'), 'no plan header row');
   // The usage windows sit in the account's own row: a compact bar and percent, the reset in its title.
   const rowA = accountRow(page, 'row-a');
-  assert.match(rowA, /<td data-label="Usage">.*data-window="5h" title="5h: 31% used, resets [^"]+".*role="progressbar".*31%/);
+  assert.match(rowA, /<td data-label="Quota">.*data-window="5h" title="5h: 31% used, resets [^"]+".*role="progressbar".*31%/);
   // Unreported usage is a short muted dash, never a full-width row, with why in its title.
   const unreported = accountRow(page, 'unreported');
-  assert.match(unreported, /<td data-label="Usage"><span class="usage-not-reported" data-not-reported="true" title="usage not reported by Claude">—<\/span><\/td>/);
+  assert.match(unreported, /<td data-label="Quota"><span class="usage-not-reported" data-not-reported="true" title="usage not reported by Claude">—<\/span><\/td>/);
 });
 
 test('unit:fleet-why-no-duplication — an idle account\'s Why cell holds no role names, a spent account shows its plain sentence and back time, and a working account\'s Why cell names its live work', () => {
@@ -162,15 +165,15 @@ test('unit:fleet-why-no-duplication — an idle account\'s Why cell holds no rol
   const page = render(fleet);
   const reset = new Date(spentUntil);
   const idleWhy = whyCell(accountRow(page, 'idle'));
-  assert.equal(idleWhy, '<span class="muted">—</span>', `idle's Why cell is empty: ${idleWhy}`);
-  for (const word of ['worker', 'reviewer', 'ready for', 'until', 'in 3d']) assert.ok(!idleWhy.includes(word), `idle's Why repeats "${word}"`);
+  assert.equal(idleWhy, '', `idle's status note is empty: ${idleWhy}`);
+  for (const word of ['worker', 'reviewer', 'ready for', 'until', 'in 3d']) assert.ok(!idleWhy.includes(word), `idle's status note repeats "${word}"`);
   const spentWhy = whyCell(accountRow(page, 'spent'));
-  assert.ok(spentWhy.includes('weekly window spent'), `spent's Why shows its sentence: ${spentWhy}`);
-  assert.ok(spentWhy.includes(`back ${reset.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at `), `spent's Why shows back day at time: ${spentWhy}`);
-  assert.ok(!/[{}"]/.test(spentWhy), `spent's Why has no JSON characters: ${spentWhy}`);
-  // What the other cells already say is still on the row: its roles, and its Back time.
-  assert.ok(accountRow(page, 'idle').includes('<td data-label="Roles">worker, reviewer</td>'));
-  assert.ok(accountRow(page, 'spent').includes(`<time dateTime="${spentUntil}"`));
+  assert.ok(spentWhy.includes('weekly window spent'), `spent's status note shows its sentence: ${spentWhy}`);
+  assert.ok(spentWhy.includes(`back ${reset.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at `), `spent's status note shows back day at time: ${spentWhy}`);
+  assert.ok(!/[{}"]/.test(spentWhy), `spent's status note has no JSON characters: ${spentWhy}`);
+  // What the other cells already say is still on the row: its roles, and its reset time.
+  assert.ok(accountRow(page, 'idle').includes('<td data-label="Roles" class="account-roles">worker, reviewer</td>'));
+  assert.ok(accountRow(page, 'spent').includes(`<time class="status-until" dateTime="${spentUntil}"`));
   assert.equal(whyCell(accountRow(page, 'busy')), 'worker on GY-1236, reviewer on GY-1315');
 });
 

@@ -336,7 +336,7 @@ test(`${proof} — host B dispatches local and build-machine sessions borrowing 
     const rowStart = page.indexOf('data-account-row="claude-a"');
     assert.ok(rowStart >= 0, 'claude-a has a row in Settings › Agents');
     const rowHtml = page.slice(rowStart, page.indexOf('</tr>', rowStart));
-    assert.ok(rowHtml.includes('<td data-label="Why" class="why" title="login home unreachable (host-a)">login home unreachable</td>'), `expected plain unreachable text in Why cell, got: ${rowHtml}`);
+    assert.ok(rowHtml.includes('<span class="status-note" title="login home unreachable (host-a)">login home unreachable</span>'), `expected plain unreachable text in status note, got: ${rowHtml}`);
     assert.ok(!rowHtml.includes('Sign-in needed'), `row must never show false Sign-in needed: ${rowHtml}`);
     assert.ok(!rowHtml.includes('claude-a: login home unreachable'), `row must omit account-name prefix: ${rowHtml}`);
 

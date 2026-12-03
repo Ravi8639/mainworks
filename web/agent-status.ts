@@ -38,11 +38,13 @@ const limitPattern = /\b429\b|rate.?limit|usage.?limit|quota|too many requests|r
  * the raw text belongs in the element's title. A short plain reason passes through unchanged.
  */
 export function plainReason(raw: string, fallback = 'Launch failed'): string {
-  if (/login home unreachable/i.test(raw)) return 'login home unreachable';
-  if (limitPattern.test(raw)) return 'Limit reached';
-  if (/model/i.test(raw) && /not.?found|unavailable|does not exist|not supported|\b404\b|no access/i.test(raw)) return 'Model unavailable';
-  if (/\b40[13]\b|unauthori[sz]ed|authenticat|log ?in|sign.?in|credential|api key|expired token|token expired/i.test(raw)) return 'Sign-in needed';
-  return /[{}]|\bHTTP\b|\b[45]\d\d\b/.test(raw) || raw.length > 80 ? fallback : raw;
+  const cleaned = raw.replace(/;\s*checked again within \d+ minutes/gi, '').trim();
+  if (/login home unreachable/i.test(cleaned)) return 'login home unreachable';
+  if (limitPattern.test(cleaned)) return 'Limit reached';
+  if (/model/i.test(cleaned) && /not.?found|unavailable|does not exist|not supported|\b404\b|no access/i.test(cleaned)) return 'Model unavailable';
+  if (/\b40[13]\b|unauthori[sz]ed|authenticat|log ?in|sign.?in|credential|api key|expired token|token expired/i.test(cleaned)) return 'Sign-in needed';
+  if (/^is broken: its live request failed/i.test(cleaned)) return fallback;
+  return /[{}]|\bHTTP\b|\b[45]\d\d\b|stderr|ENOENT/i.test(cleaned) || cleaned.length > 80 ? fallback : cleaned;
 }
 
 /** How long a failed launch keeps its account marked as launch failing. */

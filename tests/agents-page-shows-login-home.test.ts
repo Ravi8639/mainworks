@@ -69,10 +69,10 @@ test('e2e:agents-page-shows-login-home — Settings → Agents shows login home 
   assert.equal(tableHtml.includes('factory-alpha'), false, 'factory list is not repeated inside the accounts table');
   assert.equal(tableHtml.includes(LOGIN_HOME), false, 'login home host is not repeated on every login-home account row');
 
-  // Login column: accounts on login home read "Login home"; differing host shows its own host.
-  assert.ok(rowMarkup(tableHtml, 'claude-a').includes('data-label="Login"'), 'claude-a has a Login cell');
-  assert.match(rowMarkup(tableHtml, 'claude-a'), /Login home/i, 'claude-a Login cell points to Login home');
-  assert.ok(rowMarkup(tableHtml, 'codex-a').includes(OTHER_HOST), 'codex-a Login cell names its differing host');
+  // Account cell: accounts on login home read "Login home"; differing host shows its own host.
+  assert.ok(rowMarkup(tableHtml, 'claude-a').includes('class="account-host"'), 'claude-a shows its login host label');
+  assert.match(rowMarkup(tableHtml, 'claude-a'), /Login home/i, 'claude-a points to Login home');
+  assert.ok(rowMarkup(tableHtml, 'codex-a').includes(OTHER_HOST), 'codex-a names its differing host');
 
   // Pi, muse and agy list where they can run (not build machines), without repeating another host's name.
   for (const name of ['pi-a', 'muse-a', 'agy-a']) {
@@ -80,9 +80,9 @@ test('e2e:agents-page-shows-login-home — Settings → Agents shows login home 
     assert.ok(row.includes('Lead machines only (not build machines)'), `${name} states where it can run: ${row}`);
   }
   const piBRow = rowMarkup(tableHtml, 'pi-b');
-  assert.ok(piBRow.includes(`<td data-label="Login">${OTHER_HOST}</td>`), `pi-b Login cell names its host: ${piBRow}`);
-  assert.ok(piBRow.includes('This machine only (not build machines)</small>'), `pi-b Runs cell says This machine only without repeating host: ${piBRow}`);
-  assert.equal(piBRow.includes(`${OTHER_HOST} only (not build machines)</small>`), false, `pi-b Runs cell does not repeat host in visible text: ${piBRow}`);
+  assert.ok(piBRow.includes(`<span class="account-host">${OTHER_HOST}</span>`), `pi-b names its host: ${piBRow}`);
+  assert.ok(piBRow.includes('This machine only (not build machines)</small>'), `pi-b says This machine only without repeating host: ${piBRow}`);
+  assert.equal(piBRow.includes(`${OTHER_HOST} only (not build machines)</small>`), false, `pi-b does not repeat host in visible text: ${piBRow}`);
 
   // Unreachable login home: host named once in the alert, includes a plain next step, row Why omits host, no false "not logged in".
   foldObservations(doc, {
@@ -99,8 +99,8 @@ test('e2e:agents-page-shows-login-home — Settings → Agents shows login home 
   assert.equal(alertHtml.split(LOGIN_HOME).length - 1, 1, `unreachable alert names ${LOGIN_HOME} once, not twice: ${alertHtml}`);
   assert.match(alertHtml, /login-home serve|tailnet/i, `unreachable alert gives a concrete next step: ${alertHtml}`);
   const claudeUnreachableRow = rowMarkup(unreachableHtml, 'claude-a');
-  assert.ok(claudeUnreachableRow.includes('>login home unreachable</td>'), `account row Why shows login home unreachable without repeating host: ${claudeUnreachableRow}`);
-  assert.equal(claudeUnreachableRow.includes(`>login home unreachable (${LOGIN_HOME})</td>`), false, 'account row Why does not repeat login home host');
+  assert.ok(claudeUnreachableRow.includes('>login home unreachable</span>'), `account row status shows login home unreachable without repeating host: ${claudeUnreachableRow}`);
+  assert.equal(claudeUnreachableRow.includes(`>login home unreachable (${LOGIN_HOME})</span>`), false, 'account row status does not repeat login home host');
   assert.equal(claudeUnreachableRow.includes('not logged in'), false, 'account row never shows a false not logged in');
 
   // ConnectWizard defaults to the login home host when set.

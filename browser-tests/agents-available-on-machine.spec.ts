@@ -13,6 +13,8 @@ import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 // is added before it.
 
 const MACHINE = 'vishrog';
+// The executor's coordinator credential: a real token file holds at least 32 characters.
+const LOOP = `loop-${'t'.repeat(40)}`;
 const others = ['claude-b', 'claude-c', 'claude-d'];
 
 /** A machine four Claude accounts are logged in on, each home as the agent CLI leaves it. */
@@ -25,6 +27,11 @@ async function machine(root: string) {
   }
   return { directory, home };
 }
+
+/** One install's own control plane: the operator signs in, the loop's coordinator credential reports the machine. */
+const plane = (context: Parameters<typeof openLivePlane>[0], label: string, repository: string) => openLivePlane(context, label, {
+  repository, principals: [{ id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' }, { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: LOOP }],
+});
 
 async function post(url: string, token: string, path: string, body: unknown) {
   const response = await fetch(`${url}/api/${path}`, {
@@ -60,21 +67,21 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
 
     // Install alpha holds the whole machine, as master registry propose --apply stores it.
     const neighbour = await browser.newContext();
-    const alpha = await openLivePlane(neighbour, `agents_available_alpha_${viewport.width}`, { repository: 'fixture/alpha' });
-    try { await post(alpha.url, 'test-loop', 'agent-registry/apply', { ...proposeFleet(found, MACHINE), ...setup }); }
+    const alpha = await plane(neighbour, `agents_available_alpha_${viewport.width}`, 'fixture/alpha');
+    try { await post(alpha.url, LOOP, 'agent-registry/apply', { ...proposeFleet(found, MACHINE), ...setup }); }
     finally { await alpha.close(); await neighbour.close(); }
 
     // Install cortex holds claude-a alone, the one account a fresh install starts with.
-    const cortex = await openLivePlane(context, `agents_available_cortex_${viewport.width}`, { repository: 'fixture/cortex' });
+    const cortex = await plane(context, `agents_available_cortex_${viewport.width}`, 'fixture/cortex');
     const registry = async () => {
-      const document = await fetch(`${cortex.url}/api/agent-registry/document`, { headers: { Authorization: 'Bearer test-loop' } }).then(response => response.json());
+      const document = await fetch(`${cortex.url}/api/agent-registry/document`, { headers: { Authorization: `Bearer ${LOOP}` } }).then(response => response.json());
       return document as { accounts: { name: string; credential: { host: string; home: string | null } }[] };
     };
     try {
-      await post(cortex.url, 'test-loop', 'agent-registry/apply', { ...proposeFleet(found.filter(entry => entry.name === 'claude-a'), MACHINE), ...setup });
+      await post(cortex.url, LOOP, 'agent-registry/apply', { ...proposeFleet(found.filter(entry => entry.name === 'claude-a'), MACHINE), ...setup });
       // Its executor reports the machine it shares with alpha, the way its master loop does every few minutes.
       const credentialFile = join(root, 'loop.token');
-      await writeFile(credentialFile, 'test-loop\n', { mode: 0o600 });
+      await writeFile(credentialFile, `${LOOP}\n`, { mode: 0o600 });
       const health = await fleetRoleHealth({ url: cortex.url, credentialFile, hostId: MACHINE, repository: 'fixture/cortex' }, 'worker', { logins, cacheMs: 0 });
       expect(health?.available).toBe(true);
       expect((await registry()).accounts.map(account => account.name)).toEqual(['claude-a']);

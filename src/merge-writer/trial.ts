@@ -323,12 +323,18 @@ export async function useKeptBaseBuild(base: string, sha: string): Promise<{ tre
   if (!existsSync(keptBaseBuildMarker(entry)) || await lockLive(entry)) { await held.release(); return null; }
   return { tree: await realpath(entry), release: held.release };
 }
+const keptLockWaiters = new Map<string, Set<() => void>>();
+const notifyKeptLock = (entry: string) => { const set = keptLockWaiters.get(entry); if (!set) return; keptLockWaiters.delete(entry); for (const wake of set) wake(); };
+const waitKeptLock = (entry: string, signal?: AbortSignal) => new Promise<void>(resolve => {
+  const set = keptLockWaiters.get(entry) ?? keptLockWaiters.set(entry, new Set()).get(entry)!, done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); set.delete(done); if (!set.size) keptLockWaiters.delete(entry); resolve(); };
+  set.add(done); const timer = setTimeout(done, 500); signal?.addEventListener('abort', done, { once: true });
+});
 async function acquireKeptBaseBuild(options: {
   base: string; sha: string; entry: string; needsExclusive: boolean; deadline: number; now: () => number; signal?: AbortSignal;
   nearRoot: () => Promise<string | null>; gitAt: (cwd: string, args: string[], signal?: AbortSignal) => Promise<string>; gitRoot: (args: string[], signal?: AbortSignal) => Promise<string>;
-  onTimeout: (detail: string) => Error;
+  onTimeout: (detail: string) => Error; onWait?: () => void;
 }): Promise<{ tree: string; reused: boolean; releaseLock(): Promise<void>; releaseUse(): Promise<void> } | null> {
-  const { base, sha, entry, needsExclusive, deadline, now, signal, nearRoot, gitAt, gitRoot, onTimeout } = options;
+  const { base, sha, entry, needsExclusive, deadline, now, signal, nearRoot, gitAt, gitRoot, onTimeout, onWait } = options;
   const takeBack = async (target: string) => {
     await rm(keptBaseBuildMarker(target), { force: true }).catch(() => {});
     const tree = await readlink(target).catch(() => target);
@@ -348,7 +354,7 @@ async function acquireKeptBaseBuild(options: {
     await dropOwned(`${target}.lock`);
   }
   let lock: string | null = null, heldUse: { use: string; release: () => Promise<void> } | null = null, reused = false;
-  const releaseLock = async () => { if (lock) await dropOwned(lock); lock = null; };
+  const releaseLock = async () => { if (!lock) return; const held = lock; lock = null; await dropOwned(held); notifyKeptLock(entry); };
   const releaseUse = async () => { if (heldUse) await heldUse.release(); heldUse = null; };
   const ready = async () => {
     if (!existsSync(keptBaseBuildMarker(entry)) || (lock === null && await lockLive(entry))) return false;
@@ -375,7 +381,7 @@ async function acquireKeptBaseBuild(options: {
       }
       if (now() >= deadline) throw onTimeout(`waited for another pass to build ${sha.slice(0, 12)}`);
       signal?.throwIfAborted();
-      await new Promise(next => setTimeout(next, 500));
+      onWait?.(); await waitKeptLock(entry, signal);
     }
     const tree = await realpath(entry);
     if (reused) { const at = new Date(); await utimes(keptBaseBuildMarker(entry), at, at).catch(() => {}); }
@@ -951,7 +957,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     e2eOverlay = input.e2eProofs?.length ? await diffFromE2e(input.root, ['e2e/', 'tests/']) : [];
     proofOverlay = await editedProofFiles(input.root);
     needsExclusive = e2eOverlay.length > 0 || proofOverlay.length > 0;
-    const held = await acquireKeptBaseBuild({ base: input.base, sha: keptSha!, entry: keptEntry!, needsExclusive, deadline, now, signal: input.signal, nearRoot: nearCheckoutRoot, gitAt, gitRoot, onTimeout: detail => timeoutError('install', detail) });
+    let waited = false; const held = await acquireKeptBaseBuild({ base: input.base, sha: keptSha!, entry: keptEntry!, needsExclusive, deadline, now, signal: input.signal, nearRoot: nearCheckoutRoot, gitAt, gitRoot, onTimeout: detail => timeoutError('install', detail), onWait: () => { if (!waited) { waited = true; input.onStep?.('waiting for base build'); } } });
+    if (waited) input.onStep?.(stepLabel);
     if (!held) { needsExclusive = false; e2eOverlay = []; proofOverlay = []; return false; }
     ({ tree: worktree, reused, releaseLock: releaseKeptLock, releaseUse: releaseKeptUse } = held);
     kept = worktree;

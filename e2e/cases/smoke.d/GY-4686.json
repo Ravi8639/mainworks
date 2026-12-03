@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "slot-bound whole-trial cases run serially and the reclaim case keeps its own slots and machines.json, so a sibling marking hosts away before the reclaim still leaves it a build host (GY-4686)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/merge-trials-run-whole-on-build-machines.test.ts",
+  "timeoutSeconds": 120
+}

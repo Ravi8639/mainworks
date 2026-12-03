@@ -234,7 +234,12 @@ test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You str
   const groups = bottlenecks.locator('[data-bottleneck-group]');
   await expect(groups).toHaveCount(2);
   await expect(groups.first()).toContainText('3');
-  await expect(groups.first()).toContainText('Docker daemon unreachable');
+  await expect(groups.first().locator('.home-bottleneck-reason')).toHaveText('Docker daemon unreachable on runner-2 while building trial image (GY-501)');
+  await expect(page.locator('[data-building-now]')).toHaveCount(0);
+  for (const title of ['Stream live build logs into task view', 'Compact merge queue latency breakdown', 'Deduplicate trial artifact uploads']) {
+    await expect(active.getByRole('button', { name: title, exact: true })).toBeVisible();
+    expect((await page.locator('main').innerText()).split(title)).toHaveLength(2);
+  }
 
   // No LOC vanity prose anywhere on Home.
   const bodyText = await page.locator('main').innerText();

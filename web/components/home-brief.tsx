@@ -5,7 +5,7 @@ import { mergedAt } from '../groups';
 
 /**
  * GY-3671: what changed since this person last looked (counted from their own last visit), the
- * active goals and what is being built now, and a box that sends its text to the Lead.
+ * active goals, and a box that sends its text to the Lead.
  */
 interface Props { work: Work[]; status: any; now: number; api(path: string, data?: unknown): Promise<any> }
 
@@ -33,7 +33,6 @@ export default function HomeBrief({ work, status, now, api }: Props) {
   // Active goals as Work groups them (a task's own `goal`): any goal with a task still open, and how many of its tasks shipped.
   const goals = [...new Set(work.flatMap(w => w.goal && w.stage !== 'done' && !isClosed(w) ? [w.goal] : []))].sort((a, b) => a.localeCompare(b))
     .map(goal => { const all = work.filter(w => w.goal === goal && !isClosed(w)); return { goal, shipped: all.filter(w => w.stage === 'done').length, total: all.length }; });
-  const building = work.filter(w => w.stage !== 'done' && w.lease && Date.parse(w.lease.expiresAt) > now);
   async function send() {
     try { await api('master/messages', { text: draft }); setSent('Sent to the Lead.'); setDraft(''); } catch (e) { setSent((e as Error).message); }
   }
@@ -48,7 +47,6 @@ export default function HomeBrief({ work, status, now, api }: Props) {
     {goals.length > 0 && <section className="panel goals" aria-label="Active goals"><h2>Active goals</h2>
       <ul>{goals.map(({ goal, shipped, total }) => <li key={goal} data-goal={goal}><strong>{goal}</strong> <span className="muted">{shipped} of {plural(total, 'task')} shipped</span></li>)}</ul>
     </section>}
-    {building.length > 0 && <p className="building-now" data-building-now>Now: {building.slice(0, 3).map(t => t.title).join(', ')}{building.length > 3 && ` and ${building.length - 3} more`}</p>}
     {failed && <p className="muted" role="alert">Could not load your last visit. Reload to try again.</p>}
     {operator && <form className="panel tell-lead" aria-label="Tell the Lead" onSubmit={event => { event.preventDefault(); if (draft.trim()) void send(); }}>
       <label htmlFor="tell-lead">Tell the Lead</label>

@@ -33,8 +33,8 @@ function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
   for (const item of items) {
     const raw = item.blocker?.trim() || plainStatus(item, now).blocking || 'Blocked';
     const cleaned = normaliseFailureLine(raw).replace(/\(\s*\)\s*$/, '').trim();
-    const label = cleaned || raw;
-    const key = label.toLowerCase();
+    const label = raw;
+    const key = (cleaned || raw).toLowerCase();
     const at = Date.parse(item.blockedAt ?? item.stageEnteredAt);
     const ts = Number.isFinite(at) ? at : now;
     const existing = groups.get(key);

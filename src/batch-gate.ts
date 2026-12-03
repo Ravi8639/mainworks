@@ -123,7 +123,6 @@ export interface GateRecord {
   attempt: { recuts: number; timeouts: number };
   published?: string | null;
   releaseTagged?: string | null;
-  /** `serving` (GY-4726): the Graphyard commit the loop ran when a master fault held, so the gate reruns once it changes. */
   held: { tip: string; reason: string; at: string; serving?: string | null } | null;
   results: Record<string, Record<string, boolean>>;
   merges: GateMerge[];
@@ -183,7 +182,7 @@ export interface GatePorts {
   flaky?(check: string): string | null;
   /** GY-4436: current machine load and reachability readings for flake-burst reporting. */
   machines?(): readonly FlakeBurstMachine[];
-  /** GY-4726: the Graphyard commit this loop runs, which a master-fault hold records and reruns under once it changes. */
+  /** GY-4726: the Mainworks commit this loop runs; a master-fault hold records it (as `held.serving`) and reruns once it changes. */
   servingCommit?(): string | null;
   publish?(commit: string): Promise<void>;
   codeSize?(commit: string): Promise<{ source: number; tests: number } | null>;
@@ -332,9 +331,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const tip = overrideTip ?? adopted?.tip ?? (await ports.fetch()).toLowerCase();
   visitedTips.add(tip);
   if (tip === verified) return { outcome: 'idle' };
-  const held = record.held, serving = ports.servingCommit?.() ?? null;
-  // GY-4726: a master-fault hold on the same tip reruns once the Graphyard commit it recorded is no longer the one running.
-  const rerun = !!ports.servingCommit && masterFaultHold(held) && held?.serving !== serving;
+  const held = record.held, serving = ports.servingCommit?.() ?? null, rerun = !!ports.servingCommit && !!held && masterFault(held.reason) && held.serving !== serving;
   if (held && held.tip === tip && !timeoutHold(held) && !rerun) return { outcome: 'idle' };
   if (held) { record.held = null; record.attempt = { recuts: 0, timeouts: 0 }; }
   if (!adopted && gateFailedNamingNoTest(record, tip) && ports.now() - Date.parse(record.lastOutcome!.finishedAt) < gateNoTestRetryMs) return { outcome: 'idle' };
@@ -391,10 +388,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     } finally { clearInterval(timer); }
   };
   const inStep = async <T>(label: string, action: () => Promise<T>) => { await step(label); return action(); };
-  const hold = (reason: string): GateOutcome => {
-    record.held = { tip, reason, at: at(), ...(masterFault(reason) ? { serving } : {}) };
-    return { outcome: 'held', tip, reason };
-  };
+  const hold = (reason: string): GateOutcome => { record.held = { tip, reason, at: at(), ...(masterFault(reason) ? { serving } : {}) }; return { outcome: 'held', tip, reason }; };
   try {
     const failed = await inStep(`running ${checks.length} check(s) on ${short(tip)}`, () => run(tip, checks));
     if (!mainCached) measure(ports.now() - mainStarted);
@@ -632,23 +626,16 @@ export function diagnosticsAttention(record: Pick<GateRecord, 'diagnosticsAt' | 
 }
 
 export const timeoutHold = (held: GateRecord['held']): boolean => !!held && /timed out twice/.test(held.reason);
-
+/** GY-4726: a hold blaming a master (Mainworks) fault, not the project's own change, so it also clears under a new Mainworks commit. */
 const masterFault = (reason: string) => reason.startsWith('Master fault:');
-/** GY-4726: a hold blaming a master (Graphyard) fault, not the project's own change, so it also reruns under a new Graphyard commit. */
-const masterFaultHold = (held: GateRecord['held']): boolean => !!held && masterFault(held.reason);
 
 /** Any held gate is one master status attention line naming the hold, reason, and what clears it. */
 export function gateHoldAttention(record: Pick<GateRecord, 'held'> | null, now: number): { subject: string; text: string; next: string }[] {
   const held = record?.held;
   if (!held) return [];
-  const clears = masterFault(held.reason) ? 'the Graphyard commit changes or a merge moves main off the held tip' : 'a merge moves main off the held tip';
-  return [{
-    subject: 'the batch gate',
-    text: `The batch gate is held on ${short(held.tip)} (for ${formatAge(held.at, now)}): ${held.reason}`,
-    next: timeoutHold(held)
-      ? 'A timeout is the host, not the change: the gate retries on the newest main within one cycle'
-      : `The hold clears when ${clears}: repair what the reason names`,
-  }];
+  const clears = masterFault(held.reason) ? 'the Mainworks commit changes or a merge moves main off the held tip' : 'a merge moves main off the held tip';
+  return [{ subject: 'the batch gate', text: `The batch gate is held on ${short(held.tip)} (for ${formatAge(held.at, now)}): ${held.reason}`,
+    next: timeoutHold(held) ? 'A timeout is the host, not the change: the gate retries on the newest main within one cycle' : `The hold clears when ${clears}: repair what the reason names` }];
 }
 
 /** The commit the deploy watch serves for `owner`: the verified one, or null when no gate record matches. */

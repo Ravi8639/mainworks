@@ -511,14 +511,13 @@ async function requestPendingReworks(cycle: ServeRevertCycle, reads: MergeWriter
 export const mergeWriterKeptBaseReverts = 20;
 const baseRevertState = (state: DaemonState) => state.mergeWriter.baseRevert ??= { searching: null, answered: [], retry: null };
 
-/** GY-4779: the base failures a landed revert or one in flight answers, by the tip its trial failed on: the hold lifts for them and the Lead is not woken for them. */
-export const answeredBaseFailures = (writer: Partial<MergeWriterState> | null | undefined): string[] => {
+/** GY-4779: the base failures a landed revert answers, by the tip its trial failed on: the hold lifts for them. */
+export const answeredBaseFailures = (writer: Partial<MergeWriterState> | null | undefined): string[] =>
+  (writer?.baseRevert?.answered ?? []).filter(entry => entry.revert).map(entry => entry.failureTip);
+/** GY-4779: the base failures the writer answered or is answering itself (a landed revert, a bisect or revert in flight): the Lead is not woken for them. */
+export const quietedBaseFailures = (writer: Partial<MergeWriterState> | null | undefined): string[] => {
   const cursor = writer?.baseRevert, revert = writer?.inFlight?.revert;
-  return [
-    ...(cursor?.answered ?? []).filter(entry => entry.revert).map(entry => entry.failureTip),
-    ...(cursor?.searching ? [cursor.searching.tip] : []),
-    ...(revert && isBaseRevert(revert) ? [revert.failureTip] : []),
-  ];
+  return [...answeredBaseFailures(writer), ...(cursor?.searching ? [cursor.searching.tip] : []), ...(revert && isBaseRevert(revert) ? [revert.failureTip] : [])];
 };
 
 /** GY-4779: the base failure standing on main's tip now, with that tip, as the hold reads it; null when none stands. */
@@ -1082,8 +1081,6 @@ export async function mergeWriterStep(cycle: Cycle) {
   if (await fileOwedRelands(cycle, reads)) changed = true;
   revertWaiting.delete(state);
   if (await serveRevertAttempt(cycle, reads)) changed = true;
-  if (await baseRevertAttempt(cycle, reads)) changed = true;
-  if (await fileOwedBaseRelands(cycle, reads)) changed = true;
   const unconfirmedBefore = new Set((writer.unconfirmed ?? []).map(entry => entry.key));
   if (await replayUnconfirmed(cycle, reads.record)) changed = true;
   const heldByUnconfirmed = (key: string) => unconfirmedBefore.has(key) || (writer.unconfirmed ?? []).some(entry => entry.key === key);
@@ -1168,6 +1165,9 @@ export async function mergeWriterStep(cycle: Cycle) {
       if (due?.candidate && heads.length) await startMergeFlight(cycle, reads, heads);
     }
   }
+  // GY-4779: after the queue, so a cycle first holds what the failure holds and trials what it exempts; the bisect then takes main as it stands.
+  if (await baseRevertAttempt(cycle, reads)) changed = true;
+  if (await fileOwedBaseRelands(cycle, reads)) changed = true;
   const pushHold = gatePushHold(state) ?? undefined;
   if (JSON.stringify(pushHold) !== JSON.stringify(writer.pushHold)) { writer.pushHold = pushHold; changed = true; }
   if (changed) await effects.persist(state);

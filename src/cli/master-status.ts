@@ -26,7 +26,7 @@ import { budgetLine, fallbackLine, machineLine, machineName, mergeFactories, str
 import { lastHostFallbacks } from '../merge-writer/trial-run.js';
 import { standingLimit } from '../master/profiles.js';
 import { attemptBoundSummary } from '../master/attempt-bound.js';
-import { answeredBaseFailures, mergeWriterSummary, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
+import { mergeWriterSummary, quietedBaseFailures, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
 import { baseFailureName } from '../merge-writer/base-failure-revert.js';
 import { leadRepairAttention } from '../daemon/lead-repair.js';
 import { servingReport, controlPlaneRecordPath, controlPlaneSummary, controlPlaneUpdateAttention, deployWatchStatus, readControlPlaneRecord } from '../deploy-watch.js';
@@ -228,8 +228,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   });
   // GY-4779: a base failure the merge writer's own revert answered or is answering is no stall: the hold lifts by itself.
   const searching = state?.mergeWriter.baseRevert?.searching, inFlightRevert = state?.mergeWriter.inFlight?.revert;
-  const answered = answeredBaseFailures(state?.mergeWriter);
-  const stalled = stalledDelivery(open, answered);
+  const stalled = stalledDelivery(open, quietedBaseFailures(state?.mergeWriter));
   const reverting = searching ? { tip: searching.tip, files: searching.files, e2e: searching.e2e }
     : inFlightRevert && 'failureTip' in inFlightRevert ? { tip: inFlightRevert.failureTip, files: inFlightRevert.failingFiles, e2e: inFlightRevert.e2e } : null;
   const launched = await Promise.all(open.map(item => readAttemptLaunch(root, item.key)));

@@ -21,6 +21,8 @@ export function clampStrings(schema: unknown, value: unknown): unknown {
     case 'string': return typeof value === 'string' && value.length > (zod.bag?.maximum ?? Infinity) ? boundDetail(value, zod.bag!.maximum) : value;
     case 'optional': case 'nullable': case 'default': case 'prefault': case 'readonly': case 'catch': return clampStrings(def.innerType, value);
     case 'pipe': return clampStrings(def.in._zod.def.type === 'transform' ? def.out : def.in, value);
+    // A union's options each clamp the fields they share with the value (GY-4779: a revert in flight is a serve's or a base failure's).
+    case 'union': return (def.options as unknown[]).reduce((current: unknown, option: unknown) => clampStrings(option, current), value);
     case 'lazy': return clampStrings(def.getter(), value);
     case 'array': if (Array.isArray(value)) value.forEach((entry, index) => { value[index] = clampStrings(def.element, entry); }); return value;
     case 'tuple': if (Array.isArray(value)) def.items.forEach((item: unknown, index: number) => { if (index < value.length) value[index] = clampStrings(item, value[index]); }); return value;

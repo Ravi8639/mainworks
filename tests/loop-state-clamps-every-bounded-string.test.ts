@@ -43,6 +43,8 @@ function overLong(schema: any): unknown {
     }
     case 'optional': case 'nullable': case 'default': case 'prefault': case 'readonly': case 'catch': return overLong(def.innerType);
     case 'pipe': return overLong(def.in._zod.def.type === 'transform' ? def.out : def.in);
+    // A union (GY-4779: the revert in flight, a serve's or a base failure's) is covered by its first option; the others clamp by the same walk.
+    case 'union': return overLong(def.options[0]);
     case 'literal': return def.values[0];
     case 'enum': return Object.values(def.entries)[0];
     case 'number': return Math.min(Math.max(zod.bag?.minimum ?? 1, 1), zod.bag?.maximum ?? Infinity);
@@ -63,6 +65,7 @@ function boundedStrings(schema: any, value: unknown, path: string, out: Array<{ 
   if (def.type === 'string' && zod.bag?.maximum !== undefined && !zod.bag.patterns?.size) out.push({ path, value: value as string, max: zod.bag.maximum });
   else if (def.innerType) boundedStrings(def.innerType, value, path, out);
   else if (def.type === 'pipe') boundedStrings(def.in._zod.def.type === 'transform' ? def.out : def.in, value, path, out);
+  else if (def.type === 'union') for (const option of def.options) boundedStrings(option, value, path, out);
   else if (def.type === 'array') (value as unknown[]).forEach((entry, index) => boundedStrings(def.element, entry, `${path}[${index}]`, out));
   else if (def.type === 'tuple') def.items.forEach((item: unknown, index: number) => boundedStrings(item, (value as unknown[])[index], `${path}[${index}]`, out));
   else if (def.type === 'object') for (const [key, field] of Object.entries(def.shape)) boundedStrings(field, (value as any)[key], `${path}.${key}`, out);

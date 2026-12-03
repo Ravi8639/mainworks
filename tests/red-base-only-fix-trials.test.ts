@@ -55,11 +55,12 @@ function substitutedGit(tip: { at: string }): ChildRun {
 }
 
 function harness(work: Work[]) {
-  const tip = { at: red }, trialled: string[] = [], recorded: { key: string; event: any }[] = [], performed: any[] = [];
+  const tip = { at: red }, trialled: string[] = [], probes: string[] = [], recorded: { key: string; event: any }[] = [], performed: any[] = [];
   const reads = mergeWriterReads(config, '/repo/checkout', substitutedGit(tip), {
     base: 'main',
     record: async (target, event) => { recorded.push({ key: target.key, event }); return {}; },
-    trial: async (input): Promise<MergeTrialRun> => { trialled.push(input.key!); return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [failingTest], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }; },
+    // GY-4779: the writer's own bisect probe (key `base-revert`) is a trial of the failing test on main, never of a head; the stub passes it, so no landing is red and the hold stays.
+    trial: async (input): Promise<MergeTrialRun> => { (input.key === 'base-revert' ? probes : trialled).push(input.key!); return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [failingTest], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }; },
   });
   // GY-3609: two heads are trialled in one cycle here, so the harness states the slots itself instead
   // of reading the live host — a loaded trial machine's memory once computed parallel 1 and broke it.
@@ -76,7 +77,7 @@ function harness(work: Work[]) {
       else if (event.kind === 'refused') work[at] = { ...work[at]!, mergeLedger: refusedOn(key, event.head, event.reason) };
     }
   };
-  return { tip, trialled, recorded, state, step, settle, reads: placed, waiting: () => mergeWriterSummary(state.mergeWriter).queue.filter(entry => (entry as { waiting?: string }).waiting).map(entry => entry.key) };
+  return { tip, trialled, probes, recorded, state, step, settle, reads: placed, waiting: () => mergeWriterSummary(state.mergeWriter).queue.filter(entry => (entry as { waiting?: string }).waiting).map(entry => entry.key) };
 }
 
 test('integration:red-base-only-fix-trials — while main fails, only the base repair (here changing what the failing test reads) is trialled; the others wait for a green base, across a merge that leaves main red, and start once main changes what fails', async () => {
@@ -87,6 +88,7 @@ test('integration:red-base-only-fix-trials — while main fails, only the base r
 
   await run.step();
   assert.deepEqual(run.trialled, [], 'the unrelated head starts no trial on the red base');
+  assert.deepEqual(run.probes, ['base-revert'], 'the writer ran the failing test on main\'s tip once to find the merge that turned it red; nothing is red for the stub, so the hold stays');
   assert.deepEqual(run.waiting(), ['GY-1'], 'it is shown waiting for a green base');
   assert.match((mergeWriterSummary(run.state.mergeWriter).queue[0] as { waiting?: string }).waiting!, /^a green main: base failure: tests tests\/budget\.test\.ts fail/);
   run.settle();

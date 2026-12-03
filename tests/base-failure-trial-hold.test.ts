@@ -48,11 +48,12 @@ function substitutedGit(tip: { at: string }): ChildRun {
 }
 
 test('unit:base-failure-holds-unrelated-trials — while main fails, only the base repair is trialled; the rest are refused at once and trialled once main moves on', async () => {
-  const tip = { at: broken }, trialled: string[] = [], recorded: { key: string; event: any }[] = [], performed: any[] = [];
+  const tip = { at: broken }, trialled: string[] = [], probes: string[] = [], recorded: { key: string; event: any }[] = [], performed: any[] = [];
   const reads = mergeWriterReads(config, '/repo/checkout', substitutedGit(tip), {
     base: 'main',
     record: async (target, event) => { recorded.push({ key: target.key, event }); return {}; },
-    trial: async (input): Promise<MergeTrialRun> => { trialled.push(input.key!); return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [failingTest], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }; },
+    // GY-4779: the writer's own bisect probe (key `base-revert`) is a trial of the failing test on main, never of a head; the stub passes it, so no landing is red and the hold stays.
+    trial: async (input): Promise<MergeTrialRun> => { (input.key === 'base-revert' ? probes : trialled).push(input.key!); return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [failingTest], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }; },
   });
   const state = emptyDaemonState(config);
   // GY-3 is the head whose trial found the base failure (since returned to its worker); GY-1 (older, so first in the queue) touches nothing the failing test selects; GY-2 is the repair.
@@ -63,6 +64,7 @@ test('unit:base-failure-holds-unrelated-trials — while main fails, only the ba
 
   await step();
   assert.deepEqual(trialled, ['GY-2'], 'only the repair head is trialled while main fails');
+  assert.deepEqual(probes, [], 'the bisect waits for the repair\'s trial: it takes main as it stands once no flight is live');
   const held = recorded.filter(entry => entry.key === 'GY-1');
   assert.deepEqual(held.map(entry => entry.event), [{ kind: 'refused', head: unrelated, reason, cause: 'host-fault' }], 'the unrelated head is refused at once with the base failure, no intent and no trial');
   assert.match(state.actions[`merge-writer-base-hold:GY-1:${unrelated}`]!.detail, /the trial slots go to its hotfixes and base repairs/);
@@ -75,6 +77,7 @@ test('unit:base-failure-holds-unrelated-trials — while main fails, only the ba
   await step();
   assert.deepEqual(trialled, ['GY-2']);
   assert.equal(recorded.length, before, 'a held head is refused once, not on every cycle');
+  assert.equal(probes.length, 1, 'the writer ran the failing test on main\'s tip once to find the merge that turned it red, and keeps the hold while no landing is red');
 
   // Main moves on (the repair landed and passes): the held head is queued again and trialled.
   tip.at = repaired;

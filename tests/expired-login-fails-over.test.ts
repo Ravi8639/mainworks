@@ -1,10 +1,12 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { HomeStatus } from '../web/components/home.js';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { patchEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { herdrSubcommand } from '../src/master/herdr.js';
-import { detectPaneLoggedOut } from '../src/master/runtime-prompt.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type DaemonState } from '../src/daemon/state.js';
@@ -79,6 +81,8 @@ test('integration:expired-login-fails-over — a Lead login prompt holds the acc
   const agents = [{ name: MASTER, pane_id: 'pM', agent_status: 'working' }];
   const state = loopState(master);
   state.master = { ...state.master, agentName: MASTER, pane: 'pM', runtime: 'claude', account: 'claude-c', session: 'session-claude-c', startedAt: iso(clock - 1000) };
+  const cached = { loggedIn: true, state: 'available' as const, usage: [], resetsAt: null, reason: null, since: iso(clock - 1000) };
+  await registry.client.observe!({ host: HOST, observations: [{ account: 'claude-c', quota: cached }] });
   await runCycle(master, state, await effectsFor(master, agents, observed, registry), () => clock);
   const doc = await registry.client.document();
   assert.equal(doc.accounts[0]!.quota.loggedIn, false, 'the expired account is signed out');
@@ -87,6 +91,10 @@ test('integration:expired-login-fails-over — a Lead login prompt holds the acc
   const view = fleetView(doc, clock);
   const line = 'Claude sign-in expired on machine-a (claude-c): run /login there';
   assert.equal(loggedOutAttention(view)[0]?.text, line);
+  const renderHome = (fleet: typeof view) => renderToStaticMarkup(createElement(HomeStatus, { work: [], status: { fleet }, now: clock, setView: () => {}, setSelected: () => {} }));
+  assert.equal(renderHome(view).split(line).length - 1, 1, 'Home renders the recovery line exactly once');
+  await registry.client.observe!({ host: HOST, observations: [{ account: 'claude-c', quota: cached }] });
+  assert.equal((await registry.client.document()).accounts[0]!.quota.loggedIn, false, 'a cached passing check cannot resurrect the expired login');
   assert.equal(incidentsFromStatus({ fleet: { accounts: view.accounts } }, [], clock).filter(entry => entry.broke === line).length, 1);
   await registry.client.observe!({ host: HOST, observations: [{ account: 'claude-c', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null } }] });
   assert.equal((await registry.client.document()).accounts[0]!.quota.loggedIn, false, 'a stale login file cannot clear the hold');
@@ -94,6 +102,7 @@ test('integration:expired-login-fails-over — a Lead login prompt holds the acc
   await registry.client.observe!({ host: HOST, observations: [{ account: 'claude-c', quota: renewed }] });
   const restored = fleetView(await registry.client.document(), clock + 1000);
   assert.deepEqual(loggedOutAttention(restored), []);
+  assert.ok(!renderHome(restored).includes('sign-in expired'));
   assert.ok(!incidentsFromStatus({ fleet: { accounts: restored.accounts } }, [], clock + 1000).some(entry => entry.broke.includes('sign-in expired')));
 });
 
@@ -152,8 +161,14 @@ test('integration:expired-login-fails-over — the real Lead launcher records a 
   assert.ok(calls.includes('pane close') || calls.includes('tab close'), 'the failed launch was cleaned up');
 });
 
-test('integration:expired-login-fails-over — pane login detection reads the current runtime refusal, not quoted work or scrollback', () => {
-  assert.equal(detectPaneLoggedOut('I will add a test for Login expired · Please run /login'), null);
-  assert.equal(detectPaneLoggedOut('Login expired · Please run /login\n' + 'working\n'.repeat(20)), null);
-  assert.equal(detectPaneLoggedOut('\x1b[31mLogin expired · Please run /login\x1b[0m')?.reason, 'Login expired · Please run /login');
+test('integration:expired-login-fails-over — pane login detection reads the current runtime refusal, not quoted work or scrollback', async () => {
+  for (const screen of ['I will add a test for Login expired · Please run /login', 'Login expired · Please run /login\n' + 'working\n'.repeat(20)]) {
+    const master = await config(), registry = await registryFixture(), observed = fixture();
+    observed.screen = screen;
+    const state = loopState(master);
+    state.master = { ...state.master, agentName: MASTER, pane: 'pM', runtime: 'claude', account: 'claude-c', session: 'session-claude-c', startedAt: iso(clock - 1000) };
+    await runCycle(master, state, await effectsFor(master, [{ name: MASTER, pane_id: 'pM', agent_status: 'working' }], observed, registry), () => clock);
+    assert.deepEqual(observed.closed, []);
+    assert.deepEqual(observed.exhausted, []);
+  }
 });

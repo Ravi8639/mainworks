@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import type { Work } from '../src/model/work.js';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -58,7 +59,7 @@ test('integration:planner-sees-open-and-closed-items — planner sees all open t
     assert.equal(closed.stage, 'done', 'closed draft moved to done');
     assert.equal(closed.closure?.reason, closeReason, 'closed draft recorded its reason');
 
-    const openItems = [];
+    const openItems: Work[] = [];
     for (let index = 0; index < 21; index++) {
       openItems.push(await masterApi('work', {
         title: `Open subject ${index}: keep worker leases warm`,
@@ -94,7 +95,7 @@ test('integration:planner-sees-open-and-closed-items — planner sees all open t
         config,
         state,
         loopEffects({
-          // Simulate the live loop's open-only coordination snapshot so runPlanner fetches closed drafts from /api/work-snapshot.
+          // Cover the live open-only snapshot fallback and a full snapshot with a failed refresh.
           snapshot: async () => ({ work: fullSnapshot ? [...openItems, closed] : openItems, now: new Date(now).toISOString() }),
           agents: () => [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }],
           herdr: () => ({ agents: [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }], available: true }),
@@ -115,7 +116,7 @@ test('integration:planner-sees-open-and-closed-items — planner sees all open t
           planner: (input: PlannerInput) =>
             runPlanner(world.root, config, input, {
               flow: async () => masterApi('flow'),
-            ...(fullSnapshot ? { workSnapshot: async () => { throw new Error('Snapshot unavailable'); } } : {}),
+              ...(fullSnapshot ? { workSnapshot: async () => { throw new Error('Snapshot unavailable'); } } : {}),
               select: async () => ({
                 account: { name: 'planner-acct', kind: 'claude', environment: {} } as any,
                 health: null,

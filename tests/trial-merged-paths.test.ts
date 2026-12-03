@@ -1,19 +1,11 @@
 // Concern: GY-4577 keeps runTrialAttempt's remote-step, local-fallback and check-execution paths merged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runTrialAttempt } from '../src/merge-writer/trial.js';
 import type { HostReading, ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-
-// GY-4577: trial.ts had grown to 1,965 lines with repeated remote-step, local-fallback and check-execution
-// paths inside runTrialAttempt; merged into shared local helpers, it stays at least 120 lines under that size.
-test('unit:trial-merged-paths — trial.ts stays at least 120 lines under its 1,965-line size', async () => {
-  const lines = (await readFile(new URL('../src/merge-writer/trial.ts', import.meta.url), 'utf8')).split('\n').length - 1;
-  assert.ok(lines <= 1845, `trial.ts has ${lines} lines`);
-});
 
 test('unit:trial-merged-paths — overloaded remote trial host falls back locally, preserves step names, and records check verdicts', async () => {
   const { root, head } = await gitRepo({

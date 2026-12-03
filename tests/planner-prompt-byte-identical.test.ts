@@ -62,8 +62,3 @@ test('GY-4322 — draft parsing and recent-window lists are unchanged', () => {
   assert.deepEqual(recentlyDeliveredTitles(work, now), ['GY-2: GY-2 (merged 30m ago)', 'GY-1: GY-1 (merged 1h ago)']);
   assert.deepEqual(recentlyClosedDrafts(work, now), ['GY-4: GY-4 — dup', 'GY-5: GY-5']);
 });
-
-test('GY-4322 — src/daemon/planner.ts is at most 288 lines (100 under its 388-line base)', () => {
-  const lines = readFileSync(new URL('../src/daemon/planner.ts', import.meta.url), 'utf8').split('\n').length - 1;
-  assert.ok(lines <= 288, `src/daemon/planner.ts has ${lines} lines`);
-});

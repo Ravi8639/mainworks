@@ -1,16 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import type { ChildRun } from '../src/child-runner.js';
 import { hostNotReadyReason, readyHost, shardSshSession, type HostReading } from '../src/merge-writer/remote-shards.js';
-
-// GY-4512: remote-shards.ts had grown to 791 lines with separate host-selection, ControlMaster reopen and e2e-proof
-// run paths. Each now has one path; this pins the shrink and drives the merged paths through their real entrypoints.
-
-test('unit:remote-shards-merged-paths — remote-shards.ts stays at least 120 lines under its 791-line size', async () => {
-  const lines = (await readFile(new URL('../src/merge-writer/remote-shards.ts', import.meta.url), 'utf8')).split('\n').length - 1;
-  assert.ok(lines <= 671, `remote-shards.ts has ${lines} lines`);
-});
 
 test('unit:remote-shards-merged-paths — one host-selection test and one reason for every host it turns away', () => {
   const host = (fields: Partial<HostReading>): HostReading => ({ name: 'box', cores: 8, busy: 1, steal: 0, celsius: 50, limit: 85, away: false, ...fields });

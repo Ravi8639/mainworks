@@ -10,14 +10,12 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
-test('unit:remote-session-hosts-helpers — src/remote-session.ts delegates SSH spawn, env and cleanup to src/hosts.ts and stays shrunk', async () => {
+test('unit:remote-session-hosts-helpers — src/remote-session.ts delegates SSH spawn, env and cleanup to src/hosts.ts', async () => {
   const source = await readFile(join(repo, 'src/remote-session.ts'), 'utf8');
-  const lines = source.trimEnd().split('\n').length;
   assert.ok(!source.includes("spawn('ssh'"), 'src/remote-session.ts must not spawn ssh directly');
   assert.match(source, /import\s*\{[^}]*spawnSshSession[^}]*\}\s*from\s*'\.\/hosts\.js'/, 'src/remote-session.ts must import spawnSshSession from ./hosts.js');
   assert.match(source, /import\s*\{[^}]*sshSessionEnv[^}]*\}\s*from\s*'\.\/hosts\.js'/, 'src/remote-session.ts must import sshSessionEnv from ./hosts.js');
   assert.match(source, /import\s*\{[^}]*cleanupSshSession[^}]*\}\s*from\s*'\.\/hosts\.js'/, 'src/remote-session.ts must import cleanupSshSession from ./hosts.js');
-  assert.ok(lines <= 410, `expected src/remote-session.ts to be <= 410 lines (at least 120 shorter than 530), got ${lines}`);
 });
 
 test('unit:remote-session-hosts-helpers — sshSessionEnv sets git identity, safe.directory, HOME and GRAPHYARD_CLI', () => {

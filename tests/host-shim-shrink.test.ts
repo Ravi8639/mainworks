@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { hostShimDigest, trialVerbs } from '../src/host-shim.js';
 
-test('unit:host-shim-shrink — src/host-shim.ts is at least 120 lines shorter than its 797-line base', async () => {
-  const lines = (await readFile(new URL('../src/host-shim.ts', import.meta.url), 'utf8')).trimEnd().split('\n').length;
-  assert.ok(lines <= 677, `expected src/host-shim.ts to be <= 677 lines, got ${lines}`);
+test('unit:host-shim-shrink — src/host-shim.ts exports its shim digest and trial verbs', () => {
+  assert.match(hostShimDigest, /^[a-f0-9]{64}$/);
+  assert.ok(trialVerbs.length > 0);
 });

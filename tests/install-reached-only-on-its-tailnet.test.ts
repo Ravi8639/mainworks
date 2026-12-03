@@ -35,13 +35,20 @@ const overSocket = (socketPath: string, path: string, headers: Record<string, st
 });
 
 test('e2e:install-reached-only-on-its-tailnet — no public link, invite or teammate route, command or control remains; up serves tailnet-only; the owner and agent principals sign in as before', async () => {
+  const started = Date.now();
+  const phase = (name: string) => process.stderr.write(`[tailnet-phase +${Date.now() - started}ms ${new Date().toISOString()}] ${name}\n`);
+  phase('served-install:start');
   const install = await servedInstall('reached_on_tailnet', { principals: [{ id: 'viewer', role: 'reader', sessionKind: 'human', token: reader }] });
+  phase('served-install:ready');
+  phase('fixture:start');
   const directory = await temporaryDirectory('reached-on-tailnet');
   const socket = await install.http.serveSocket(join(directory, 'serve.sock'));
+  phase('fixture:ready');
   try {
     const as = (token: string, path: string, body?: unknown) => api(install.base, token, path, { body });
 
     // AC-1, AC-2: the public link, invite and teammate routes are gone, for the owner too.
+    phase('routes-and-socket:start');
     for (const [path, body] of [['team-access', undefined], ['team-access/public-link', undefined], ['team-access/public-link', { on: true }], ['team-access/host', undefined],
       ['invites', { name: 'ana@example.com', role: 'viewer', days: 7 }], ['invites/ana%40example.com/revoke', {}]] as const)
       assert.equal((await as(install.operator, path, body)).status, 404, `${path} is not served`);
@@ -52,10 +59,12 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     // AC-2: a Tailscale login on the serve socket is nobody: the tailnet reaches the install, and the owner still signs in.
     assert.equal(await overSocket(join(directory, 'serve.sock'), '/api/status', { 'Tailscale-User-Login': 'ana@example.com' }), 401, 'a Tailscale login header admits no one');
     assert.equal(await overSocket(join(directory, 'serve.sock'), '/api/status', { Authorization: `Bearer ${install.operator}` }), 200, 'the owner reaches the install over the tailnet');
+    phase('routes-and-socket:done');
 
     // AC-1: up shares the install with tailscale serve on its own port, never Funnel, and no source runs Funnel.
     assert.deepEqual(tailnetShare('http://127.0.0.1:4310', { dnsName: 'yard.tail-test.ts.net.', ip: '100.64.0.7' })?.command, ['tailscale', 'serve', '--bg', '--http=4310', 'http://127.0.0.1:4310']);
     // GY-4733: the 713 files are read at once, not one awaited read at a time (a thread-pool round trip each).
+    phase('source-scan:start');
     const files = [...await sources('src'), ...await sources('web')];
     const texts = await Promise.all(files.map(file => readFile(join(root, file), 'utf8')));
     for (const [file, text] of files.map((file, index) => [file, texts[index]!] as const)) {
@@ -63,12 +72,18 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
       assert.doesNotMatch(text, /team-access|team_members|team_invites|\/api\/invites|'invites'|public-link/, `${file} references no team access, invite or public link`);
     }
     assert.equal((await readdir(join(root, 'web', 'components'))).some(name => /invite|public-link/.test(name)), false, 'no invite or public-link component');
+    phase('source-scan:done');
 
     // AC-1, AC-2: the CLI has no invite, team-access or public-link command.
     // Run the 4 CLI checks concurrently on the in-process compile-cache path, with handover retry off (GY-4733).
     // A check that has not exited by cliExitBoundMs fails as that check, naming itself: never a step that times out with no output.
     const env = { ...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(directory, 'compile-cache'), MAINWORKS_RELEASE_HANDOVER_MS: '0', GRAPHYARD_URL: install.base, GRAPHYARD_TOKEN: install.operator };
-    const run = (args: string[]) => promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env, timeout: cliExitBoundMs });
+    const run = async (args: string[]) => {
+      const label = `cli:${args.join(' ')}`;
+      phase(`${label}:start`);
+      try { return await promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env, timeout: cliExitBoundMs, killSignal: 'SIGKILL' }); }
+      finally { phase(`${label}:done`); }
+    };
     const [failedChecks, help] = await Promise.all([
       Promise.all(([['invite', 'ana@example.com', '--role', 'viewer'], ['team-access', 'status'], ['lead', 'public-link', 'off']] as const).map(async args => ({
         args,
@@ -83,6 +98,7 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     assert.doesNotMatch(help, /\binvite NAME|team-access|public-link/, 'help lists no sharing command');
 
     // AC-3: the owner's one-time sign-in link opens a human admin session once; a spent link is refused.
+    phase('sign-in-and-principals:start');
     const { code } = (await as(install.operator, 'sign-in-links', {})).body;
     const opened = await as('', 'sign-in', { code });
     assert.equal(opened.status, 200, JSON.stringify(opened.body));
@@ -103,5 +119,6 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     assert.equal((await as(reader, 'typed-input')).status, 403, 'a reader never sees the Lead\'s pane');
     const filed = await as(reader, 'work', { type: 'chore', priority: 3, title: 'Filed by a reader', why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'x', proofs: ['e2e:smoke'] }] });
     assert.equal(filed.status, 403, `a reader files no work: ${JSON.stringify(filed.body)}`);
-  } finally { socket.closeAllConnections(); socket.close(); await install.close(); }
+    phase('sign-in-and-principals:done');
+  } finally { phase('teardown:start'); socket.closeAllConnections(); socket.close(); await install.close(); phase('teardown:done'); }
 });

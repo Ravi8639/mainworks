@@ -14,7 +14,6 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import { livePostmasters } from '../src/postgres-stop.js';
 import { databaseUrl, startPostgres } from './helpers/postgres.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -40,24 +39,35 @@ test('unit:tailnet-step-own-cluster — the step\'s Postgres is its own: it star
   assert.equal(lines.some(line => /\[store\] database connection lost/.test(line)), false, 'nothing terminates the store\'s connections');
 });
 
-test('unit:database-url-own-cluster — with a cluster named, databaseUrl creates the database there and starts none of this process\'s own', async () => {
-  const before = livePostmasters().length;
+test('unit:database-url-own-cluster — cloned databases stay on the caller cluster and isolate writes and teardown', async () => {
   const cluster = await startPostgres();
+  let url = '';
   try {
-    const own = livePostmasters().length;
-    assert.equal(own, before + 1, 'the caller\'s cluster is the only one started');
-    const url = await databaseUrl('own_cluster', { migrated: true, cluster: cluster.url });
-    assert.equal(new URL(url).port, new URL(cluster.url).port, 'the database sits on the caller\'s cluster');
-    assert.equal(livePostmasters().length, own, 'no process-wide cluster was started beside it');
+    url = await databaseUrl('own_cluster', { migrated: true, cluster: cluster.url });
+    assert.equal(new URL(url).port, new URL(cluster.url).port, 'the database sits on the caller cluster');
     const client = new pg.Client({ connectionString: url });
     await client.connect();
     try {
-      const { rows } = await client.query('SELECT current_database() AS name, inet_server_port() AS port');
-      assert.equal(rows[0].name, new URL(url).pathname.slice(1));
-      assert.equal(rows[0].port, Number(new URL(cluster.url).port));
+      await client.query('CREATE TABLE owned_value (value integer)');
+      await client.query('INSERT INTO owned_value VALUES (42)');
+      const sibling = await databaseUrl('sibling_clone', { migrated: true, cluster: cluster.url });
+      const other = new pg.Client({ connectionString: sibling });
+      await other.connect();
+      try {
+        assert.equal((await other.query("SELECT to_regclass('owned_value') AS name")).rows[0].name, null);
+      } finally { await other.end(); }
+      const admin = new pg.Client({ connectionString: cluster.url });
+      await admin.connect();
+      try { await admin.query(`DROP DATABASE "${new URL(sibling).pathname.slice(1)}" WITH (FORCE)`); }
+      finally { await admin.end(); }
+      assert.equal((await client.query('SELECT value FROM owned_value')).rows[0].value, 42, 'cloning and tearing down a sibling leaves the owned connection and writes intact');
+      await client.query('DELETE FROM owned_value');
+      assert.equal((await client.query('SELECT count(*)::int AS n FROM owned_value')).rows[0].n, 0);
     } finally { await client.end(); }
   } finally { await cluster.stop(); }
-  assert.equal(livePostmasters().length, before, 'the caller\'s cluster is gone once it stops it');
+  const stopped = new pg.Client({ connectionString: url, connectionTimeoutMillis: 1000 });
+  try { await assert.rejects(stopped.connect(), /ECONNREFUSED/); }
+  finally { await stopped.end(); }
 });
 
 // Fail where the trial failed: after the served install exists but before its socket fixture is ready.

@@ -42,7 +42,7 @@ import { attemptBoundMs, attemptCeilingMs, boundMinutes } from '../master/attemp
 import { backedOffAccounts, canaryOffer, canaryVerdict, profileHealth, recordLaunchFailure } from './sessions.js';
 import { pinnedInstall, repinRuntime, type CanaryOffer } from '../model/registry.js';
 import { type DaemonEffects, record } from './effects.js';
-import { mergeWriterStep, snapshotLedger } from './cycle-merge-writer.js';
+import { answeredBaseFailures, mergeWriterStep, snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
 import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain } from '../master/verification-slots.js';
@@ -855,7 +855,8 @@ async function collectMasterCauses(cycle: Cycle, open: Work[], sessions: NonNull
   const { config, state, effects } = cycle;
   const notMoving = config.forPerson ? [] : (await Promise.resolve(effects.flow?.() ?? null).catch(() => null))?.notMoving ?? [];
   const checks = cycle.snapshot.workerVerifications?.filter(job => job.state === 'queued' && job.host === config.hostId).map(job => job.key);
-  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }), ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
+  // GY-4779: a base failure the merge writer's own revert answered or is answering is no cause: the hold lifts by itself.
+  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }, answeredBaseFailures(state.mergeWriter)), ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
 }
 
 /** The loop's master: launched when absent, adopted when visible, failed over on limit/exit (GY-2949), woken on changed causes. */

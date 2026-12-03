@@ -30,10 +30,12 @@ import { remoteTrialSlots, slotsDirectoryVariable, testMergeLabel, waitStep, wit
 import { machineName } from '../model/machine-load.js';
 import { adoptTrialRun, finishedTrialRun, launchTrialRun, stopTrialRun, trialRunsDirectory, type TrialRunHandle, type TrialRunRequest } from '../merge-writer/trial-run.js';
 import { loadProjectDelivery } from '../model-boundary/project-applications.js';
-import { standingBaseFailure } from '../merge-writer/base-failure-hold.js';
+import { standingBaseFailure as standingFailureOn } from '../merge-writer/base-failure-hold.js';
+import { baseFailureName, baseRevertItemFor, runBaseFailureRevert, type BaseFailure, type BaseRevertResult } from '../merge-writer/base-failure-revert.js';
+import { isBaseRevert, type BaseRevertFlight } from './merge-writer-state.js';
 import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
-import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
+import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, parseBaseFailureReason, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
 import { mainworksVerifiedRef, publishedVersion } from '../release.js';
 import { message, storeAction, type DaemonActionKind, type DaemonState } from './state.js';
 import { cpuPressureHeld, trialCapNow } from './cpu-pressure.js';
@@ -207,9 +209,10 @@ async function tipFailureHolds(reads: MergeWriterReads, due: readonly Work[], ex
     return reason === null ? none : { red: true, held: new Set(due.filter(work => !exempt(work)).map(work => work.id)), reason };
   } catch { return none; }
 }
-const baseFailureHolds = (reads: MergeWriterReads, ledger: Readonly<Record<string, MergeLedgerState>>, due: readonly Work[]) =>
+/** GY-4779: `answered` names the tips whose base failure a landed revert (or one in flight) already answered; the hold lifts for them. */
+const baseFailureHolds = (reads: MergeWriterReads, ledger: Readonly<Record<string, MergeLedgerState>>, due: readonly Work[], answered: readonly string[] = []) =>
   reads.git && Object.values(ledger).some(entry => entry.state === 'refused' && entry.refusal?.cause === 'host-fault')
-    ? tipFailureHolds(reads, due, work => isHotfix(work) || isBaseRepair(work), async tip => (await standingBaseFailure(args => reads.git!(args), ledger, tip))?.reason ?? null)
+    ? tipFailureHolds(reads, due, work => isHotfix(work) || isBaseRepair(work), async tip => (await standingFailureOn(args => reads.git!(args), ledger, tip, answered))?.reason ?? null)
     : Promise.resolve({ red: false, held: new Set<string>(), reason: '' });
 const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]) => {
   const record = due.length ? gateRedRecord(reads) : null;
@@ -219,7 +222,7 @@ const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]) => {
 };
 
 export type RevertSettled = { ok: true } | { ok: false; reason: string; retry?: boolean };
-interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; done?: Promise<void>; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle> }
+interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | { baseRevert: BaseRevertResult } | null; done?: Promise<void>; revert?: RevertFlight | BaseRevertFlight; baseFailure?: BaseFailure; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle> }
 interface RunningTrial { heads: { key: string; head: string }[]; controller: AbortController }
 const flights = new WeakMap<DaemonState, Set<Flight>>();
 const flightsOf = (state: DaemonState) => { let live = flights.get(state); if (!live) flights.set(state, live = new Set()); return live; };
@@ -502,6 +505,138 @@ async function requestPendingReworks(cycle: ServeRevertCycle, reads: MergeWriter
   return true;
 }
 
+// ---- The base-failure revert: the merge that turned main red comes back out (GY-4779) ------------------
+
+/** How many answered base failures `state.mergeWriter` keeps. */
+export const mergeWriterKeptBaseReverts = 20;
+const baseRevertState = (state: DaemonState) => state.mergeWriter.baseRevert ??= { searching: null, answered: [], retry: null };
+
+/** GY-4779: the base failures a landed revert or one in flight answers, by the tip its trial failed on: the hold lifts for them and the Lead is not woken for them. */
+export const answeredBaseFailures = (writer: Partial<MergeWriterState> | null | undefined): string[] => {
+  const cursor = writer?.baseRevert, revert = writer?.inFlight?.revert;
+  return [
+    ...(cursor?.answered ?? []).filter(entry => entry.revert).map(entry => entry.failureTip),
+    ...(cursor?.searching ? [cursor.searching.tip] : []),
+    ...(revert && isBaseRevert(revert) ? [revert.failureTip] : []),
+  ];
+};
+
+/** GY-4779: the base failure standing on main's tip now, with that tip, as the hold reads it; null when none stands. */
+async function standingBaseFailure(cycle: ServeRevertCycle, reads: MergeWriterReads): Promise<{ tip: string; failure: BaseFailure } | null> {
+  const ledger = snapshotLedger(cycle.snapshot.work);
+  if (!reads.git || !Object.values(ledger).some(entry => entry.state === 'refused' && entry.refusal?.cause === 'host-fault')) return null;
+  try {
+    const tip = (await reads.fetch()).toLowerCase();
+    const standing = await standingFailureOn(args => reads.git!(args), ledger, tip, answeredBaseFailures(cycle.state.mergeWriter));
+    const parsed = standing ? parseBaseFailureReason(standing.reason) : null;
+    if (!parsed) return null;
+    // A failing e2e case is probed by its case alone: its file is no test the selection would run.
+    return { tip, failure: { tip: parsed.tip, files: parsed.e2e?.length ? [] : parsed.files, tests: parsed.tests, ...(parsed.e2e?.length ? { e2e: parsed.e2e } : {}) } };
+  } catch { return null; }
+}
+
+/** Files the re-land of a landed base revert, carrying the culprit's criteria and the failing checks; null when this loop cannot file or the control plane did not answer. */
+async function fileBaseRevertReland(cycle: ServeRevertCycle, reads: MergeWriterReads, culprit: string, mergeSha: string, failure: BaseFailure): Promise<string | null> {
+  if (!reads.createWork) return null;
+  const original = cycle.snapshot.work.find(item => item.key === culprit) ?? null;
+  return (await reads.createWork(baseRevertItemFor(original, { ...failure, key: culprit, mergeSha, baseBranch: reads.baseBranch }), `base-reland:${mergeSha}`))?.key ?? null;
+}
+
+/** GY-4779: one base-failure revert attempt. The standing failure's landings are bisected and its culprit's revert tried and pushed beside the cycle, merges waiting meanwhile; true when this cycle started one. */
+async function baseRevertAttempt(cycle: ServeRevertCycle, reads: MergeWriterReads): Promise<boolean> {
+  const { state, snapshot } = cycle, writer = state.mergeWriter, cursor = baseRevertState(state);
+  if (writer.inFlight?.revert || flying(state)) return false;
+  cursor.searching = null;
+  const standing = await standingBaseFailure(cycle, reads);
+  if (!standing) return false;
+  const { tip, failure } = standing, named = baseFailureName(failure);
+  if (cursor.answered.some(entry => entry.failureTip === failure.tip)) return false;
+  if (state.diskHeadroom || cpuPressureHeld(state) || reads.drain?.()) return false;
+  if (cursor.retry?.failureTip === failure.tip && cursor.retry.baseTip === tip && cycle.now() - Date.parse(cursor.retry.at) < baseFailureHoldMs) return false;
+  cursor.retry = null;
+  const at = () => nowIso(cycle), share = Math.max(1, busyTrialSlots(state)), actionKey = `merge-writer-base-revert:${failure.tip.slice(0, 12)}`;
+  const timed = timedMergePorts(reads, writer, () => cycle.effects.persist(state));
+  let onStep: ((step: string) => void) | undefined;
+  const entry: Flight = { key: 'main', id: 'main', head: tip, startedAt: at(), settled: null, baseFailure: failure };
+  cursor.searching = { tip: failure.tip, files: failure.files, tests: failure.tests, ...(failure.e2e ? { e2e: failure.e2e } : {}) };
+  flightsOf(state).add(entry);
+  recordAction(cycle, actionKey, null, 'done', `Main fails ${named} on ${tip.slice(0, 12)}: finding the merge that turned it red`, 1);
+  const retry = (reason: string): BaseRevertResult => ({ outcome: 'retry', culprit: null, reason: reason.slice(0, 2000) });
+  entry.done = runBaseFailureRevert({ git: reads.git!, push: timed.push, file: async () => null,
+    trial: (sha, files, item, options) => timed.trial(sha, files, item, undefined, options?.onStep, undefined, [{ key: item.key, head: sha }], share) },
+  failure, snapshot.work,
+  step => {
+    if (entry.settled) return;
+    if (!entry.revert) { writer.progress = { at: at(), what: step }; void cycle.effects.persist(state).catch(() => {}); return; }
+    onStep?.(step);
+  },
+  async (prepared, run) => {
+    const { culprit } = prepared, startedAt = at();
+    const context: BaseRevertFlight = { failureTip: failure.tip, failingFiles: failure.files, failingTests: failure.tests, ...(failure.e2e ? { e2e: failure.e2e } : {}),
+      culprit: culprit.key, mergeSha: culprit.mergeSha, revertSha: prepared.revertSha, baseTip: tip };
+    writer.inFlight = { key: culprit.key, id: culprit.item?.id ?? culprit.key, head: prepared.revertSha, startedAt, attempt: randomUUID(), step: 'revert trial', stepStartedAt: startedAt, revert: context };
+    try { await cycle.effects.persist(state); } catch (error) { writer.inFlight = null; throw error; }
+    Object.assign(entry, { key: culprit.key, id: culprit.item?.id ?? culprit.key, head: prepared.revertSha, revert: context });
+    onStep = step => {
+      if (writer.inFlight?.head !== prepared.revertSha) return;
+      if (step !== writer.inFlight.step) writer.inFlight = { ...writer.inFlight, step, stepStartedAt: at() };
+      void cycle.effects.persist(state).catch(() => {});
+    };
+    await run().then(decided => { entry.settled = { baseRevert: decided }; }, error => { entry.settled = { baseRevert: retry(errorText(error)) }; });
+  }).then(decided => { if (decided.outcome !== 'scheduled') entry.settled = { baseRevert: decided }; }, error => { entry.settled ??= { baseRevert: retry(errorText(error)) }; });
+  return true;
+}
+
+/** GY-4779: settles one base-failure revert flight: a landed revert is remembered (its hold lifts) and its re-land filed; a failure no revert answers is remembered too, so nothing tries it twice; a push to retry is waited for. */
+async function settleBaseRevert(cycle: ServeRevertCycle, reads: MergeWriterReads, flight: { key: string; baseFailure?: BaseFailure; revert?: RevertFlight | BaseRevertFlight }, result: BaseRevertResult) {
+  const cursor = baseRevertState(cycle.state), revert = flight.revert && isBaseRevert(flight.revert) ? flight.revert : null;
+  const failure: BaseFailure | null = flight.baseFailure ?? (revert ? { tip: revert.failureTip, files: revert.failingFiles, tests: revert.failingTests, ...(revert.e2e?.length ? { e2e: revert.e2e } : {}) } : null);
+  if (!failure || result.outcome === 'scheduled') return;
+  if (cursor.searching?.tip === failure.tip) cursor.searching = null;
+  const named = baseFailureName(failure), actionKey = `merge-writer-base-revert:${failure.tip.slice(0, 12)}`, attempts = (cycle.state.actions[actionKey]?.attempts ?? 0) + 1;
+  const culprit = result.culprit;
+  const remember = (answer: Omit<(typeof cursor.answered)[number], 'failureTip'>) => {
+    cursor.answered = [...cursor.answered.filter(entry => entry.failureTip !== failure.tip), { failureTip: failure.tip, ...answer }].slice(-mergeWriterKeptBaseReverts);
+    if (cursor.retry?.failureTip === failure.tip) cursor.retry = null;
+  };
+  if (result.outcome === 'retry') {
+    cursor.retry = { failureTip: failure.tip, baseTip: revert?.baseTip ?? failure.tip, reason: result.reason.slice(0, 2000), at: nowIso(cycle) };
+    recordAction(cycle, actionKey, culprit?.key ?? null, 'failed', `The revert of ${culprit ? `${culprit.key}'s merge ${culprit.mergeSha.slice(0, 12)}` : named} for main's ${named.slice(0, 200)} on ${failure.tip.slice(0, 12)} was not pushed: ${result.reason}; it is tried again once the base tip moves or the hold elapses`, attempts);
+    return;
+  }
+  if (result.outcome === 'held') {
+    remember({ failingFiles: failure.files, failingTests: failure.tests, ...(failure.e2e ? { e2e: failure.e2e } : {}), at: nowIso(cycle), culprit: culprit?.key ?? null, revert: null, reason: result.reason.slice(0, 2000) });
+    recordAction(cycle, actionKey, culprit?.key ?? null, 'failed', `Main fails ${named} on ${failure.tip.slice(0, 12)} and no revert answers it: ${result.reason}; the hold stays for its repair`, attempts);
+    return;
+  }
+  if (!culprit) return;
+  let reland: string | null = null, filing: string | null = null;
+  try { reland = await fileBaseRevertReland(cycle, reads, culprit.key, culprit.mergeSha, failure); }
+  catch (error) { filing = errorText(error); }
+  remember({ failingFiles: failure.files, failingTests: failure.tests, ...(failure.e2e ? { e2e: failure.e2e } : {}), at: nowIso(cycle), culprit: culprit.key, revert: { mergeSha: culprit.mergeSha, revertSha: result.revertSha, reland }, reason: null });
+  cycle.state.mergeWriter.lastMergeAt = nowIso(cycle);
+  recordAction(cycle, actionKey, culprit.key, 'done', `Reverted ${culprit.key}'s merge ${culprit.mergeSha.slice(0, 12)} from ${reads.baseBranch} as ${result.revertSha.slice(0, 12)} after ${named} failed on ${failure.tip.slice(0, 12)}${reland ? `; filed ${reland} to re-land it with that passing` : `; its re-land is filed next cycle${filing ? ` (${filing.slice(0, 300)})` : ''}`}`, attempts);
+}
+
+/** GY-4779: files every re-land a landed base revert still owes, once the control plane answers. */
+async function fileOwedBaseRelands(cycle: ServeRevertCycle, reads: MergeWriterReads): Promise<boolean> {
+  const owed = (cycle.state.mergeWriter.baseRevert?.answered ?? []).filter(entry => entry.revert && !entry.revert.reland);
+  if (!owed.length || !reads.createWork) return false;
+  let changed = false;
+  await drainRetryQueue(cycle, owed,
+    done => ({ key: `base-revert:${done.revert!.revertSha.slice(0, 12)}`, work: done.culprit ?? done.revert!.mergeSha.slice(0, 12), attempts: (cycle.state.actions[`base-revert:${done.revert!.revertSha.slice(0, 12)}`]?.attempts ?? 0) + 1 }),
+    async (done, _kept, action) => {
+      try {
+        const reland = await fileBaseRevertReland(cycle, reads, done.culprit!, done.revert!.mergeSha, { tip: done.failureTip, files: done.failingFiles, tests: done.failingTests, ...(done.e2e?.length ? { e2e: done.e2e } : {}) });
+        if (!reland) return;
+        done.revert!.reland = reland;
+        action('done', `Filed ${reland} for the revert of ${done.culprit}'s merge ${done.revert!.mergeSha.slice(0, 12)}`);
+      } catch (error) { action('failed', `Filing the re-land for the revert of ${done.culprit}'s merge ${done.revert!.mergeSha.slice(0, 12)} failed and is retried: ${message(error)}`); }
+      changed = true;
+    });
+  return changed;
+}
+
 // ---- The serve revert: one failing item comes back out (GY-2990) ----------------------------------
 
 const serveRevertState = (state: DaemonState) => state.mergeWriter.serveRevert ??= { lastVerified: null, reverts: [], held: null, retry: null, answered: null };
@@ -562,8 +697,12 @@ async function holdServeRevert(cycle: ServeRevertCycle, reads: MergeWriterReads,
   cycle.performed.push(writerAction(cycle.state, actionKey, culprit.key, 'failed', `Held: ${reason}`, at, attempts));
 }
 
-async function settleServeRevertFlight(cycle: ServeRevertCycle, reads: MergeWriterReads, flight: { key: string; head: string; revert: RevertFlight }, settled: RevertSettled) {
+async function settleServeRevertFlight(cycle: ServeRevertCycle, reads: MergeWriterReads, flight: { key: string; head: string; revert: RevertFlight | BaseRevertFlight }, settled: RevertSettled) {
   const revert = flight.revert, writer = cycle.state.mergeWriter, revertState = serveRevertState(cycle.state), short = (sha: string) => sha.slice(0, 12);
+  // GY-4779: a base-failure revert answers its own cursor, not the serve's.
+  if (isBaseRevert(revert)) return settleBaseRevert(cycle, reads, { key: flight.key, revert }, settled.ok ? { outcome: 'reverted', culprit: { key: revert.culprit, item: cycle.snapshot.work.find(item => item.key === revert.culprit) ?? null, mergeSha: revert.mergeSha, before: '', subject: '' }, revertSha: revert.revertSha }
+    : settled.retry ? { outcome: 'retry', culprit: { key: revert.culprit, item: null, mergeSha: revert.mergeSha, before: '', subject: '' }, revertSha: revert.revertSha, reason: settled.reason }
+    : { outcome: 'held', culprit: { key: revert.culprit, item: null, mergeSha: revert.mergeSha, before: '', subject: '' }, reason: settled.reason });
   const actionKey = mergeWriterActionKey(flight.key, flight.head);
   if (!settled.ok && settled.retry) {
     revertState.retry = { serve: revert.serve, culprit: flight.key, mergeSha: revert.mergeSha, baseTip: revert.baseTip, reason: settled.reason.slice(0, 2000), at: nowIso(cycle) };
@@ -812,6 +951,7 @@ async function settleFlights(cycle: Cycle, reads: MergeWriterReads, live: Set<Fl
   if (!settled.length) return { changed: false, settledNow };
   for (const flight of settled) {
     const settledAs = flight.settled!;
+    if ('baseRevert' in settledAs) { await settleBaseRevert(cycle, reads, flight, settledAs.baseRevert); continue; }
     if (flight.revert) {
       const revert: RevertSettled = 'revert' in settledAs ? settledAs.revert
         : { ok: false, reason: `the revert trial failed before it was recorded: ${message('error' in settledAs ? settledAs.error : 'no verdict')}`, retry: true };
@@ -942,6 +1082,8 @@ export async function mergeWriterStep(cycle: Cycle) {
   if (await fileOwedRelands(cycle, reads)) changed = true;
   revertWaiting.delete(state);
   if (await serveRevertAttempt(cycle, reads)) changed = true;
+  if (await baseRevertAttempt(cycle, reads)) changed = true;
+  if (await fileOwedBaseRelands(cycle, reads)) changed = true;
   const unconfirmedBefore = new Set((writer.unconfirmed ?? []).map(entry => entry.key));
   if (await replayUnconfirmed(cycle, reads.record)) changed = true;
   const heldByUnconfirmed = (key: string) => unconfirmedBefore.has(key) || (writer.unconfirmed ?? []).some(entry => entry.key === key);
@@ -956,7 +1098,7 @@ export async function mergeWriterStep(cycle: Cycle) {
   const gateRedBypass = !!gateRedRecord(reads) && trialCapNow(state, fullCap) >= 1 && snapshot.work.some(item => isHotfix(item) || isGateRepair(item));
   const admitSlots = gateRedBypass ? Math.max(parallel, 1) : parallel;
   const busy = new Set([...live].flatMap(flight => flight.keys ?? [flight.key])), busySlots = flightSlots(state);
-  const revertHolds = [...live].some(flight => flight.revert) || revertWaiting.has(state) || !!writer.inFlight?.revert;
+  const revertHolds = [...live].some(flight => flight.revert || flight.baseFailure) || revertWaiting.has(state) || !!writer.inFlight?.revert;
   const persistUnconfirmed = async (error: unknown) => { if (writer.unconfirmed?.length) await effects.persist(state); throw error; };
   if (!revertHolds) {
     const ledger = snapshotLedger(snapshot.work);
@@ -1003,7 +1145,7 @@ export async function mergeWriterStep(cycle: Cycle) {
     if (reconciled.every(entry => entry.outcome === 'held')) {
       const held = new Set(reconciled.map(entry => entry.key));
       const queue = mergeQueue(free.filter(item => !held.has(item.key)), ledger, now()), ordered = queue.queue;
-      const holding = await baseFailureHolds(reads, ledger, queue.due), gateHolding = await gateFailureHolds(reads, queue.due);
+      const holding = await baseFailureHolds(reads, ledger, queue.due, answeredBaseFailures(writer)), gateHolding = await gateFailureHolds(reads, queue.due);
       const summary = ordered.slice(0, mergeWriterKeptQueue).map(entry =>
         holding.held.has(entry.id) ? { ...entry, waiting: `a green ${reads.baseBranch}: ${holding.reason}`.slice(0, 500) }
           : gateHolding.held.has(entry.id) ? { ...entry, waiting: `the batch gate on ${reads.baseBranch}: ${gateHolding.reason}`.slice(0, 500) } : entry);
@@ -1045,6 +1187,8 @@ export type MergeWriterSummary = {
   refusals: MergeWriterState['refusals']; reworks: MergeWriterState['reworks'];
   progress?: MergeWriterState['progress']; motionBoundMs?: MergeWriterState['motionBoundMs'];
   serveRevert?: MergeWriterState['serveRevert']; unconfirmed?: string[]; pushHold?: MergeWriterState['pushHold'];
+  /** GY-4779: the base failures this writer answered, and the failure it is bisecting now. */
+  baseRevert?: MergeWriterState['baseRevert'];
 };
 export const mergeWriterSummary = (writer: MergeWriterState | null | undefined, now?: number): MergeWriterSummary => {
   if (!writer) return { queue: [], inFlight: null, lastMergeAt: null, refusals: [], reworks: [] };
@@ -1053,5 +1197,5 @@ export const mergeWriterSummary = (writer: MergeWriterState | null | undefined, 
     return Number.isFinite(at) && now !== undefined ? { ...entry, stepMs: Math.max(0, now - at), stalled: now - at >= mergeStallMs } : entry;
   };
   const inFlight = writer.inFlight && timed(writer.inFlight);
-  return { trials: writer.trials, stepMedians: trialStepMedians(writer.trials ?? []), queue: writer.queue, inFlight, ...(writer.inFlights ? { inFlights: writer.inFlights.map(timed) } : {}), lastMergeAt: writer.lastMergeAt, untrialledLandings: writer.untrialledLandings ?? 0, refusals: writer.refusals, reworks: writer.reworks, progress: writer.progress, motionBoundMs: writer.motionBoundMs, serveRevert: writer.serveRevert, ...(writer.pushHold ? { pushHold: writer.pushHold } : {}), ...(writer.unconfirmed?.length ? { unconfirmed: writer.unconfirmed.map(entry => unconfirmedWriteLine(entry, now ?? Date.now())) } : {}) };
+  return { trials: writer.trials, stepMedians: trialStepMedians(writer.trials ?? []), queue: writer.queue, inFlight, ...(writer.inFlights ? { inFlights: writer.inFlights.map(timed) } : {}), lastMergeAt: writer.lastMergeAt, untrialledLandings: writer.untrialledLandings ?? 0, refusals: writer.refusals, reworks: writer.reworks, progress: writer.progress, motionBoundMs: writer.motionBoundMs, serveRevert: writer.serveRevert, ...(writer.baseRevert ? { baseRevert: writer.baseRevert } : {}), ...(writer.pushHold ? { pushHold: writer.pushHold } : {}), ...(writer.unconfirmed?.length ? { unconfirmed: writer.unconfirmed.map(entry => unconfirmedWriteLine(entry, now ?? Date.now())) } : {}) };
 };

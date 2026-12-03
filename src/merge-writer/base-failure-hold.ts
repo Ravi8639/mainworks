@@ -1,4 +1,4 @@
-// Concern: GY-3140, GY-3451 — while a base failure stands on main, the merge writer trials only hotfixes and base repairs (GY-3563).
+// Concern: GY-3140, GY-3451 — while a base failure stands on main, the merge writer trials only hotfixes and base repairs (GY-3563); one a landed revert answered stands no longer (GY-4779).
 import type { MergeLedgerState } from '../model/merge-ledger.js';
 import { parseBaseFailureReason } from './executor.js';
 
@@ -8,14 +8,15 @@ const codeExtension = /\.(?:[cm]?[jt]sx?)$/;
 /**
  * GY-3451: the base failure that still stands on main's `tip`, with its failing test files and their scope: one the
  * ledger records on `tip` itself, or on an earlier tip when nothing main changed since touches the failing tests or
- * the files they select — a change that misses them cannot have turned main green. Null once one does.
+ * the files they select — a change that misses them cannot have turned main green. Null once one does, and for a
+ * failure a landed revert already answered (`answered`, GY-4779).
  */
-export async function standingBaseFailure(git: Git, ledger: Readonly<Record<string, MergeLedgerState>>, tip: string): Promise<{ reason: string; files: string[]; scope: Set<string> } | null> {
+export async function standingBaseFailure(git: Git, ledger: Readonly<Record<string, MergeLedgerState>>, tip: string, answered: readonly string[] = []): Promise<{ reason: string; files: string[]; scope: Set<string> } | null> {
   const seen = new Set<string>();
   for (const state of Object.values(ledger)) {
     const reason = state.state === 'refused' ? state.refusal?.reason ?? '' : '';
     const parsed = parseBaseFailureReason(reason);
-    if (!parsed || seen.has(`${parsed.tip}:${parsed.files.join(',')}`)) continue;
+    if (!parsed || answered.includes(parsed.tip) || seen.has(`${parsed.tip}:${parsed.files.join(',')}`)) continue;
     seen.add(`${parsed.tip}:${parsed.files.join(',')}`);
     try {
       const scope = await scopeOf(git, parsed.tip, parsed.files);

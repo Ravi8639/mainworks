@@ -53,13 +53,14 @@ export const signoffAttention = (work: readonly Work[], now: number) => signoffW
 
 export const stalledDeliveryAction = 'Diagnose the shared base failure, file or advance its repair, and resume delivery with every test and merge requirement intact. Act as the operator-agent; no human review or approval is needed.';
 
-export function stalledDelivery(work: readonly Work[]) {
+/** `answered` (GY-4779) names the tips whose base failure the merge writer's own revert answered or is answering: nothing is left for the Lead there. */
+export function stalledDelivery(work: readonly Work[], answered: readonly string[] = []) {
   const reasons = new Map<string, Set<string>>();
   for (const item of work) {
     const ledger = item.mergeLedger;
     if (item.stage === 'done' || item.reworkRequested || !item.candidate || ledger?.head !== item.candidate.sha || ledger.state !== 'refused' || ledger.refusal?.kind !== 'merge') continue;
     const failure = parseBaseFailureReason(ledger.refusal.reason);
-    if (!failure) continue;
+    if (!failure || answered.includes(failure.tip)) continue;
     const key = `base:${failure.tip}`;
     if (!reasons.has(key)) reasons.set(key, new Set());
     reasons.get(key)!.add(ledger.refusal.reason);
@@ -80,9 +81,9 @@ const subject = (kind: string, id: string) => `${kind}:${createHash('sha1').upda
  * item in a run of repeated equal failures (GY-3104) wakes the master by its run's one cause; its
  * per-failure causes are kept quiet.
  */
-export function masterCauses(work: readonly Work[], actions: DaemonState['actions'] = {}, runs: DaemonState['failureRuns'] = {}, now = Date.now(), notMoving: readonly NotMovingItem[] = [], paused: { heavy?: boolean; builders?: boolean; checks?: readonly string[] } = {}): MasterCause[] {
+export function masterCauses(work: readonly Work[], actions: DaemonState['actions'] = {}, runs: DaemonState['failureRuns'] = {}, now = Date.now(), notMoving: readonly NotMovingItem[] = [], paused: { heavy?: boolean; builders?: boolean; checks?: readonly string[] } = {}, answered: readonly string[] = []): MasterCause[] {
   const open = work.filter(item => item.stage !== 'done');
-  const causes: MasterCause[] = stalledDelivery(open);
+  const causes: MasterCause[] = stalledDelivery(open, answered);
   const heldKeys = new Set(open.filter(isHeldWithReason).map(item => item.key));
   const activeNotMoving = notMoving.filter(item => {
     if (heldKeys.has(item.key)) return false;

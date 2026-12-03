@@ -60,10 +60,10 @@ function baseFiles(e2e: boolean): Record<string, string> {
     'scripts/select.mjs': selector, 'scripts/run-tests.mjs': runner,
     'src/lib.ts': 'export const value = 1;\n', 'src/app.ts': "import { value } from './lib.ts';\nexport const app = value + 1;\n" , 'src/alpha.ts': 'export const alpha = 1;\n',
     // With e2e the test watches a file no merge breaks, so the case is the only failure.
-    'tests/size.test.ts': `import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { readFileSync } from 'node:fs';\ntest('unit:size — ${e2e ? 'src/alpha.ts' : brokenFile} never says broken', () => { assert.ok(!readFileSync('${e2e ? 'src/alpha.ts' : brokenFile}', 'utf8').includes('broken'), 'it says broken'); });\n`,
+    'tests/size.test.ts': `import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { existsSync, readFileSync } from 'node:fs';\ntest('unit:size — ${e2e ? 'src/alpha.ts' : brokenFile} never says broken', () => { const file = '${e2e ? 'src/alpha.ts' : brokenFile}'; assert.ok(!existsSync(file) || !readFileSync(file, 'utf8').includes('broken'), file + ' says broken'); });\n`,
     'tests/app.test.ts': `import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { app } from '../src/app.ts';\ntest('unit:app — the app adds one', () => { assert.equal(app, 2); });\n`,
     ...(e2e ? {
-      'serve.js': `const fs = require('node:fs'); require('node:http').createServer((q, r) => { r.writeHead(200, {'Content-Type':'application/json'}); r.end(JSON.stringify({ message: fs.readFileSync('${brokenFile}', 'utf8').includes('broken') ? 'broken' : 'ok' })); }).listen(${servePort}, '127.0.0.1');\n`,
+      'serve.js': `const fs = require('node:fs'); require('node:http').createServer((q, r) => { r.writeHead(200, {'Content-Type':'application/json'}); r.end(JSON.stringify({ message: fs.existsSync('${brokenFile}') && fs.readFileSync('${brokenFile}', 'utf8').includes('broken') ? 'broken' : 'ok' })); }).listen(${servePort}, '127.0.0.1');\n`,
       'e2e/cases/home.json': JSON.stringify(homeCase),
     } : {}),
   };
@@ -86,7 +86,7 @@ const run: ChildRun = async (command, args, options) => {
 /** A delivered item whose ledger names its landing: `title`, `criteria` and `why`/`simplest` carry into its re-land. */
 function delivered(key: string, title: string, mergeSha: string, at: number, criteria: Work['criteria'] = [{ id: 'AC-1', text: `${title} works`, proofs: ['unit:app'] }]): Work {
   const candidate = { sha: mergeSha, baseSha: 'b'.repeat(40), pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' };
-  return workFixture({ id: `id-${key}`, key, title, description: `${title} change`, type: 'feature', priority: 1, criteria,
+  return workFixture({ id: `00000000-0000-4000-8000-${key.slice(3).padStart(12, '0')}`, key, title, description: `${title} change`, type: 'feature', priority: 1, criteria,
     candidate, submission: { epoch: 1, pr: 1 }, stage: 'done', createdAt: iso(at), stageEnteredAt: iso(at),
     observation: { source: 'control-plane', candidate, merged: true, mergeSha, files: ['src/app.ts'] } as never,
     gates: ['ready', 'build', 'review'].map(name => ({ name, passed: true, reasons: [] })),
@@ -114,7 +114,9 @@ async function world(label: string, e2e: boolean) {
     git(pusher, 'checkout', '-q', '-b', `graphyard/${key.toLowerCase()}-1`, 'main');
     await put(files); git(pusher, 'commit', '-q', '-m', `${key}: head`); const sha = git(pusher, 'rev-parse', 'HEAD');
     git(pusher, 'push', '-q', 'origin', `graphyard/${key.toLowerCase()}-1`); git(pusher, 'checkout', '-q', 'main');
-    return { ...testStageItem(key, 1, start, { head: sha, baseTip: tip, files: Object.keys(files) }), title: `Item ${key.slice(3)}`, ...(criteria ? { criteria, type: 'chore' } : {}) };
+    // Chores prove nothing new: a feature's or bug's proof must fail on the base tip (GY-2984), which a green base never gives.
+    return { ...testStageItem(key, 1, start, { head: sha, baseTip: tip, files: Object.keys(files) }), title: `Item ${key.slice(3)}`, type: 'chore' as const,
+      criteria: criteria ?? [{ id: 'AC-1', text: 'The app still adds one', proofs: ['unit:app'] }] };
   };
   // Neither head breaks a test of its own: each adds an export, so its trial's failures are main's.
   const discovering = await head('GY-3004', { 'src/lib.ts': 'export const value = 1;\nexport const other = 0;\n' }, e2e ? [{ id: 'AC-1', text: 'The home page answers ok', proofs: ['e2e:home'] }] : undefined);
@@ -129,10 +131,10 @@ const tipOf = (origin: string) => git(origin, 'rev-parse', 'main');
 const show = (origin: string, rev: string, path: string) => { try { return git(origin, 'show', `${rev}:${path}`); } catch { return null; } };
 
 /** The loop's own reads over the coordinator checkout: real git, trial, fetch, push and holds; a ledger folded from what the flights record; a capturing filing route. */
-function readsOf(world: Awaited<ReturnType<typeof world>>, work: Work[], filed: { input: RelandInput; key: string }[], trials: string[]) {
+function readsOf(yard: Awaited<ReturnType<typeof world>>, work: Work[], filed: { input: RelandInput; key: string }[], trials: string[]) {
   const config = cycleConfig({ repository: 'owner/project', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
   const ledger = workLedger(work), rows: LedgerRow[] = [];
-  const reads = mergeWriterReads(config, world.coordinator, run, { base: join(world.base, 'trials'), environment: { PATH: process.env.PATH! }, now: () => clock.now,
+  const reads = mergeWriterReads(config, yard.coordinator, run, { base: join(yard.base, 'trials'), environment: { PATH: process.env.PATH! }, now: () => clock.now,
     record: async (target, event) => { rows.push(ledgerRow(target.key, event as never)); return ledger.record(target, event as never); } }) as MergeWriterReads & { launchTrialRun?: unknown; adoptTrialRun?: unknown };
   // The flights' trials run in this process, as the serve revert's do.
   delete reads.launchTrialRun; delete reads.adoptTrialRun;
@@ -160,25 +162,26 @@ async function exercise(e2e: boolean) {
   const refused = ledgerOfKey(yard.discovering.key);
   assert.equal(refused?.state, 'refused', JSON.stringify({ rows: ledger.rows, actions: Object.values(state.actions).map(action => action.detail), trials, performed }));
   assert.equal(refused.refusal?.cause, 'host-fault', JSON.stringify({ reason: refused.refusal?.reason, actions: Object.values(state.actions).map(action => action.detail) }));
-  assert.match(refused.refusal!.reason, e2e ? /^base failure: e2e case home .* fail on the base tip/ : /^base failure: tests tests\/size\.test\.ts fail on the base tip/);
-  const failureTip = ledger.rows.find(row => row.work === yard.discovering.key && row.kind === 'merge.intent')!.payload.baseTip as string;
+  assert.match(refused.refusal!.reason, e2e ? /^base failure: e2e case home fails? on the base tip/ : /^base failure: tests tests\/size\.test\.ts fail on the base tip/);
+  const failureTip = (ledger.rows.find(row => row.work === yard.discovering.key && row.kind === 'merge.intent')!.payload as { baseTip: string }).baseTip;
   assert.equal(failureTip, yard.tip, 'the failure was found on main\'s tip');
 
   // The writer answered it itself: the second merge's revert is on main, through its own trial, and the first and third merges stay.
   const revert = tipOf(yard.origin);
-  assert.notEqual(revert, yard.tip, 'a revert landed on main');
+  assert.notEqual(revert, yard.tip, `a revert landed on main: ${JSON.stringify({ actions: Object.values(state.actions).map(action => action.detail), trials, baseRevert: state.mergeWriter.baseRevert })}`);
   assert.equal(git(yard.origin, 'rev-parse', `${revert}^`), failureTip, 'the revert sits on the tip whose trial failed');
   assert.equal(git(yard.origin, 'log', '-1', '--format=%s', revert), `Revert "Merge GY-3002: beta page"`);
   assert.match(git(yard.origin, 'log', '-1', '--format=%B', revert), new RegExp(`This reverts commit ${yard.second.sha}\\.`));
   assert.equal(show(yard.origin, revert, brokenFile), null, 'the second merge\'s file came back out');
-  assert.equal(show(yard.origin, revert, 'src/alpha.ts'), 'export const alpha = 2;\n');
-  assert.equal(show(yard.origin, revert, 'src/gamma.ts'), 'export const gamma = 3;\n');
+  assert.equal(show(yard.origin, revert, 'src/alpha.ts'), 'export const alpha = 2;');
+  assert.equal(show(yard.origin, revert, 'src/gamma.ts'), 'export const gamma = 3;');
   assert.equal(show(yard.origin, revert, 'src/lib.ts'), 'export const value = 1;', 'no queued head landed with it');
   assert.equal(show(yard.origin, revert, 'src/app.ts'), "import { value } from './lib.ts';\nexport const app = value + 1;", 'no queued head landed with it');
   // The failing check ran at main's landings (galloping back to the green base, then bisecting) and at the revert.
   const failing = e2e ? 'e2e:home' : sizeTest;
   const probed = new Set(trials.filter(line => line.includes(failing)).map(line => line.slice(0, 12)));
-  assert.ok(probed.size >= 4 && probed.has(yard.green.slice(0, 12)) && probed.has(yard.first.sha.slice(0, 12)), `the gallop reached the green base and the bisect the landings: ${trials.join('\n')}`);
+  // Main's tip, the first merge (the gallop's last green landing), the culprit and the revert: nothing newer was probed twice.
+  assert.ok(probed.size >= 4 && probed.has(yard.first.sha.slice(0, 12)) && probed.has(yard.second.sha.slice(0, 12)) && probed.has(yard.tip.slice(0, 12)), `the gallop stopped at the first merge and the bisect named the second: ${trials.join('\n')}`);
   assert.ok(probed.has(revert.slice(0, 12)), 'the revert went through the writer\'s trial');
   assert.equal(mergeWriterInFlight(state), false);
   assert.equal(state.mergeWriter.inFlight, null);
@@ -193,10 +196,11 @@ async function exercise(e2e: boolean) {
   assert.deepEqual(reland.criteria[0], { id: 'AC-1', text: 'beta page works', proofs: ['unit:app'] });
   assert.match(reland.criteria[1]!.text, /tests\/size\.test\.ts|home/);
   assert.deepEqual(reland.criteria[1]!.proofs, [e2e ? 'e2e:home' : 'unit:size']);
-  assert.match(reland.description, /tests\/size\.test\.ts|case "home"/);
+  assert.match(reland.description, e2e ? /e2e case home/ : /tests\/size\.test\.ts/);
   assert.match(reland.description, new RegExp(yard.second.sha.slice(0, 12)));
   assert.doesNotMatch(reland.description, new RegExp(`Merge GY-3001`), 'the innocent merges are not named');
-  createSchema.parse(reland);
+  const { reason: _reason, ...created } = reland;
+  createSchema.parse(created);
   assert.equal(state.mergeWriter.baseRevert!.answered.length, 1);
   assert.equal(state.mergeWriter.baseRevert!.answered[0]!.revert?.reland, 'GY-3006');
 
@@ -214,19 +218,21 @@ async function exercise(e2e: boolean) {
   await step();
   assert.equal(ledgerOfKey(yard.discovering.key).state, 'reconciled', JSON.stringify(ledger.rows.filter(row => row.work === yard.discovering.key)));
   assert.equal(show(yard.origin, 'main', 'src/lib.ts'), 'export const value = 1;\nexport const other = 0;', 'GY-3004 landed last');
-  assert.equal(git(yard.origin, 'log', '--first-parent', '--format=%s', `${revert}..main`), 'Merge GY-3005: Item 5\nMerge GY-3004: Item 4', 'nothing but the two heads landed after the revert');
+  assert.equal(git(yard.origin, 'log', '--first-parent', '--format=%s', `${revert}..main`), 'Merge GY-3004: Item 3004\nMerge GY-3005: Item 3005', 'nothing but the two heads landed after the revert');
   return { yard, state, trials };
 }
 
 test(`${own} — the second of three merges breaks a test: the writer reverts it through its trial and push, reopens its item with the test named, and the held heads land`, { timeout: 600_000 }, async () => {
   const { state, yard } = await exercise(false);
-  assert.equal(state.mergeWriter.baseRevert!.held, null);
+  assert.equal(state.mergeWriter.baseRevert!.retry, null);
+  assert.equal(state.mergeWriter.baseRevert!.searching, null);
   assert.ok(Object.values(state.actions).some(action => /Reverted GY-3002's merge/.test(action.detail)), 'the loop\'s actions name the revert');
   assert.equal(show(yard.origin, 'main', brokenFile), null);
 });
 
 test(`${own} — an e2e case step failing on the base tip gets the same answer: the merge that broke the case is reverted and its item reopened with the case`, { timeout: 600_000 }, async () => {
   const { state, trials } = await exercise(true);
-  assert.equal(state.mergeWriter.baseRevert!.held, null);
+  assert.equal(state.mergeWriter.baseRevert!.retry, null);
+  assert.equal(state.mergeWriter.baseRevert!.searching, null);
   assert.ok(trials.filter(line => line.includes('e2e:home') && !line.includes(sizeTest)).length >= 4, `the case ran alone at main's landings: ${trials.join('\n')}`);
 });

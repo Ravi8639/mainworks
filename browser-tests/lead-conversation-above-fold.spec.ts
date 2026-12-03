@@ -81,9 +81,11 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
       failRead = false;
       await expect(page.locator('.caretaker-pill')).not.toContainText(/Reconnecting|Offline/, { timeout: 15_000 });
 
+      await page.unrouteAll({ behavior: 'wait' });
       await page.close();
     }
   } finally {
+    for (const page of context?.pages() ?? []) await page.unrouteAll({ behavior: 'wait' });
     await context?.close().catch(() => {});
     if (child.exitCode === null) { const ended = once(child, 'exit'); child.send('stop'); await ended; }
     await rm(site, { recursive: true, force: true });

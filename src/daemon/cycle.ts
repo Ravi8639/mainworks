@@ -49,7 +49,7 @@ import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain } from '../master/ver
 import { batchGateStep } from './cycle-batch-gate.js';
 import { benchStep } from '../bench.js';
 import { lessonsToCode } from './lessons-to-code.js';
-import { workerLaunchHealth, earlyExitKey } from './worker-launch-health.js';
+import { workerLaunchHealth, earlyExitKey, silentLaunchMs } from './worker-launch-health.js';
 import { actionStallDelay, actionStallThreshold } from '../model/action-progress.js';
 import { syncProjectMemory } from '../project-memory.js';
 import { reconcileMasterMemory } from '../model/project-memory.js';
@@ -329,7 +329,27 @@ async function closeStep(cycle: Cycle) {
       });
       return;
     }
-    if (!here || session.kind !== 'implementation' || !effects.endAttemptBound) return;
+    if (!here || session.kind !== 'implementation') return;
+    // GY-4719: a launched Builder session that writes no run log line within 5 minutes is ended as a failed launch.
+    const launchStartedAt = session.runtimeStartedAt ?? session.startedAt;
+    const launchAge = clock - Date.parse(launchStartedAt);
+    if (effects.sessionHasLog && effects.endSilentLaunch && Number.isFinite(launchAge) && launchAge >= silentLaunchMs) {
+      const hasLog = await Promise.resolve(effects.sessionHasLog(session)).catch(() => null);
+      if (hasLog === false) {
+        const mins = Math.round(silentLaunchMs / 60_000);
+        const why = `${item.key} epoch ${epoch}: failed launch — the ${session.runtime ?? 'worker'} session wrote no run log line within ${mins} minutes of launch`;
+        await closeAndRecord(why, `Could not end silent launch ${session.id}`, async () => {
+          await effects.endSilentLaunch!(item, session, why);
+          recordLaunchFailure(state, session.runtime ?? null, item, why, clock);
+          const previous = state.actions[earlyExitKey(item)];
+          await record(state, earlyExitKey(item), { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: why.slice(0, 500),
+            attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);
+          return `Ended ${session.id}: ${why}`;
+        });
+        return;
+      }
+    }
+    if (!effects.endAttemptBound) return;
     const claimedAt = attemptClaimedAt(item, epoch);
     if (!claimedAt || !Number.isFinite(Date.parse(claimedAt))) return;
     const space = item.workspaces?.find(entry => entry.epoch === epoch && entry.host === config.hostId);

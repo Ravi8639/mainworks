@@ -88,7 +88,9 @@ export function awaitHeadlessRun(directory: string, options: { signal?: AbortSig
   const files = runFiles(directory);
   return new Promise((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | null = null, settled = false;
-    const done = (fn: () => void) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); fn(); };
+    const onAbort = () => { if (!settled) tick(); };
+    const done = (fn: () => void) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); options.signal?.removeEventListener('abort', onAbort); fn(); };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
     const tick = (): void => {
       if (settled) return;
       if (timer) { clearTimeout(timer); timer = null; }
@@ -482,6 +484,20 @@ export const runningReviewPlaces = (root: string): { work: string; host: string 
   scanRuns(headlessRunsDirectory(root), sessionRecordSchema).filter(entry => entry.running).map(entry => ({ work: entry.record.work, host: entry.record.host ?? null }));
 export const liveSessionHosts = (root: string) => [...liveWorkerHosts(root), ...runningReviewPlaces(root).flatMap(run => run.host ? [run.host] : [])];
 
+/** Whether a worker run this installation holds has written at least one run log line; null if unknown (GY-4719). */
+export function runHasLog(root: string, id: string): boolean | null {
+  if (!z.string().uuid().safeParse(id).success || !existsSync(join(workerRunsDirectory(root), id))) return null;
+  const log = readRunLog(root, id, 0);
+  return log ? log.lines.length > 0 : false;
+}
+/** Stop a live headless worker run by agent name or run directory (GY-4719). */
+export function cancelWorkerRun(root: string, id: string | null, agentName: string | null | undefined, reason: string): void {
+  const live = agentName ? liveRun(agentName) : undefined;
+  if (live && (!id || live.run.id === id)) { live.run.cancel(reason); return; }
+  if (!id || !z.string().uuid().safeParse(id).success) return;
+  const directory = join(workerRunsDirectory(root), id), meta = readRunMeta(directory);
+  if (meta && readText(runFiles(directory).exit) === null && runAlive(meta)) signalRun(meta, 'SIGTERM');
+}
 /** The last of what a worker run printed, as text. Null for a run this installation does not hold. */
 export function runLogTail(root: string, id: string, bytes = 4000): string | null {
   if (!z.string().uuid().safeParse(id).success || !existsSync(join(workerRunsDirectory(root), id))) return null;

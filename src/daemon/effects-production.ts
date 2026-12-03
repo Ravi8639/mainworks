@@ -55,7 +55,7 @@ import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
-import { runLogTail } from '../headless-session.js';
+import { cancelWorkerRun, runHasLog, runLogTail } from '../headless-session.js';
 import { transcriptRun } from '../model/sessions.js';
 import { refusedBodyDetail, type DaemonEffects } from './effects.js';
 import { composeServer } from './compose-recovery.js';
@@ -169,6 +169,21 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     recordSession: (work, handle) => mutate(`work/${work.id}/session`, handle),
     // A headless worker's screen is the tail of its run log (GY-3259).
     sessionScreen: session => transcriptRun(session.transcript) ? runLogTail(root, transcriptRun(session.transcript)!) : session.pane || session.agentName ? readSessionScreen(session.pane ?? session.agentName!, run) : null,
+    // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.
+    sessionHasLog: session => {
+      const id = transcriptRun(session.transcript);
+      return id ? runHasLog(root, id) : null;
+    },
+    endSilentLaunch: async (item, session, reason) => {
+      cancelWorkerRun(root, transcriptRun(session.transcript), session.agentName, reason);
+      const epoch = session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
+      await mutate(`work/${item.id}/capacity`, {
+        event: 'exhausted', role: 'worker', epoch, cause: 'interrupted',
+        profile: session.principal.slice(0, 80), account: null, runtime: session.runtime?.slice(0, 40) ?? null,
+        reason: reason.slice(0, 500), resetsAt: null,
+        partialWork: { state: 'not-applicable' as const, detail: 'the silent launch wrote no run log line' },
+      }, randomUUID());
+    },
     // GY-2953: a lease a supervisor's time bound or a worker's silence ended without a submission
     // still holds the attempt's work in its worktree. Before the cleanup removes that tree, the
     // uncommitted rest is committed on the attempt's own branch and the capacity record that ends

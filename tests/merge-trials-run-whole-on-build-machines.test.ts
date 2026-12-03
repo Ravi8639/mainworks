@@ -34,6 +34,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
 
@@ -219,7 +220,9 @@ async function makeTrialRepo(label: string, key: string) {
 }
 
 describe('merge-trials-run-whole-on-build-machines', { concurrency: true }, () => {
-describe('slot-bound whole-trial scenarios', () => {
+// GY-4686: the cases below share the env slots directory and its machines.json (the first marks both hosts away), so they
+// run serially, and the reclaim case takes host slots from its own directory and machines.json.
+describe('slot-bound whole-trial scenarios', { concurrency: false }, () => {
 test('integration:merge-trials-run-whole-on-build-machines — two host fixtures and a Lead machine with one slot run three trials at once (two on hosts, one local), status shows where each runs in one line, and no free host runs locally', { timeout: 600_000 }, async () => {
   writeMachines(slots, machinesTwoHosts(false));
   assert.equal(totalTrialBudget(slots), 3, 'budget is 1 Lead slot + 1 host-a slot + 1 host-b slot = 3');
@@ -271,19 +274,11 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
     assert.ok(taken?.host, 'vitest trial is placed on a build host');
     let verdict;
     try {
-      verdict = await runTrial({
-        root: vitestRepo.root,
-        base: vitestBase,
-        mergeSha: vitestRepo.sha,
-        changedFiles: ['src/index.ts'],
-        timeoutMs: 240_000,
-        key: 'GY-PROOF',
-        run: vitestRun,
-        cores: 6,
-        trialHost: taken.host,
+      verdict = await runTrial(trialOptionsFixture({
+        root: vitestRepo.root, base: vitestBase, mergeSha: vitestRepo.sha, key: 'GY-PROOF', run: vitestRun, cores: 6, trialHost: taken.host,
         countProofs: async checkout => { countedProofs = await countByRunner({ ...checkout, proofs: ['unit:remote-proof'] }); },
         remote: { hosts: ['gy-compute@host-a', 'gy-compute@host-b'], read: vitestRead },
-      });
+      }));
     } finally {
       taken.release();
     }
@@ -301,20 +296,11 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
 
   const launchOne = (key: string, repo: { root: string; sha: string }, base: string) =>
     withTrialHeavyJob(testMergeLabel(key), async trialHost => {
-      const verdict = await runTrial({
-        root: repo.root,
-        base,
-        mergeSha: repo.sha,
-        changedFiles: ['src/index.ts'],
-        timeoutMs: 240_000,
-        key,
-        run,
-        cores: 6,
-        secretScan: runSecretScan,
+      const verdict = await runTrial(trialOptionsFixture({
+        root: repo.root, base, mergeSha: repo.sha, key, run, cores: 6, secretScan: runSecretScan, ...(trialHost ? { trialHost } : {}),
         countProofs: async checkout => { await countByRunner({ ...checkout, proofs: [`unit:${key.toLowerCase()}`] }); },
-        ...(trialHost ? { trialHost } : {}),
         remote: { hosts: ['gy-compute@host-a', 'gy-compute@host-b'], read },
-      });
+      }));
       return { key, trialHost: trialHost ?? null, verdict };
     });
 
@@ -396,18 +382,9 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
 
   const localResult = await withTrialHeavyJob(testMergeLabel('GY-4'), async trialHost => {
     assert.equal(trialHost, undefined, 'with no free host, acquires Lead slot');
-    return runTrial({
-      root: localRepo.root,
-      base: localBase,
-      mergeSha: localRepo.sha,
-      changedFiles: ['src/index.ts'],
-      timeoutMs: 240_000,
-      key: 'GY-4',
-      run,
-      cores: 6,
-      secretScan: runSecretScan,
-      remote: { hosts: [] },
-    });
+    return runTrial(trialOptionsFixture({
+      root: localRepo.root, base: localBase, mergeSha: localRepo.sha, key: 'GY-4', run, cores: 6, secretScan: runSecretScan, remote: { hosts: [] },
+    }));
   });
   assert.equal(localResult.build, 'pass', localResult.logTail);
   assert.equal(localResult.tests.passed, 2);
@@ -449,26 +426,33 @@ test('GY-4176: batch gate keeps reserved local slot and shards spend no whole-tr
   }, undefined, true);
   assert.deepEqual(slotHolders(slots), [], 'gate slot released');
 
+  const ownSlots = join(await temporaryDirectory('whole-trial-reclaim-slots'), 'heavy-jobs');
+  mkdirSync(ownSlots, { recursive: true });
+  writeMachines(ownSlots, machinesTwoHosts(false));
+
   // Nested withTrialHeavyJob (GY-4170's withTrialSlot -> trial) keeps the outer build machine host without taking a second slot.
   await withTrialHeavyJob(testMergeLabel('GY-NESTED'), async outerHost => {
     assert.ok(outerHost, 'outer slot claims a build host');
     await withTrialHeavyJob(testMergeLabel('GY-NESTED'), async innerHost => {
       assert.equal(innerHost, outerHost, 'nested withTrialHeavyJob preserves the acquired build host');
-      assert.equal(slotHolders(slots).length, 1, 'nested withTrialHeavyJob holds only the outer slot');
-    });
-  });
-  assert.deepEqual(slotHolders(slots), [], 'nested trial slot released');
+      assert.equal(slotHolders(ownSlots).length, 1, 'nested withTrialHeavyJob holds only the outer slot');
+    }, { directory: ownSlots });
+  }, { directory: ownSlots });
+  assert.deepEqual(slotHolders(ownSlots), [], 'nested trial slot released');
 
   // GY-4536: a shard placed on a host spends none of its whole-trial slots; shards yield to whole trials instead.
-  const shardHeld = await takeHostSlot(slots, 'gy-compute@host-a', 'test merge GY-9 shard 1');
+  const shardHeld = await takeHostSlot(ownSlots, 'gy-compute@host-a', 'test merge GY-9 shard 1');
   assert.ok(shardHeld, 'took shard slot on host-a');
   try {
-    const ready = readyTrialHosts(slots);
+    const ready = readyTrialHosts(ownSlots);
     assert.equal(ready.find(host => host.name === 'gy-compute@host-a')?.freeSlots, 1, 'host-a with an active shard keeps its whole-trial slot');
     assert.equal(ready.find(host => host.name === 'gy-compute@host-b')?.freeSlots, 1, 'host-b remains free');
-    const taken = await tryTakeHostTrialSlot(slots, testMergeLabel('GY-10'));
+    // GY-4686: force the racing order once: the sibling case marks the shared slots directory's hosts away (its line
+    // `writeMachines(slots, machinesTwoHosts(true))`) before this reclaim; this case's own machines.json keeps its hosts.
+    writeMachines(slots, machinesTwoHosts(true));
+    const taken = await tryTakeHostTrialSlot(ownSlots, testMergeLabel('GY-10'));
     assert.ok(taken?.host, 'whole trial takes a build host');
-    assert.equal(hostShardRoom(slots, taken.host), 0, 'a host with a whole trial leaves 0 shard room on 6 cores');
+    assert.equal(hostShardRoom(ownSlots, taken.host), 0, 'a host with a whole trial leaves 0 shard room on 6 cores');
     taken.release();
   } finally {
     shardHeld.release();
@@ -532,22 +516,11 @@ done < "$files_from"
     assert.ok(trialHost, 'mixed trial is placed on a build host');
     return {
       trialHost,
-      verdict: await runTrial({
-        root: mixedRepo.root,
-        base: mixedBase,
-        mergeSha: mixedRepo.sha,
-        changedFiles: ['src/index.ts'],
-        timeoutMs: 240_000,
-        key: 'GY-MIXED',
-        run: mixedRun,
-        cores: 6,
-        secretScan: runSecretScan,
-        onStep: label => mixedSteps.push(label),
-        onTiming: label => mixedTimings.push(label),
-        trialHost,
-        slotsDirectory: mixedSlots,
+      verdict: await runTrial(trialOptionsFixture({
+        root: mixedRepo.root, base: mixedBase, mergeSha: mixedRepo.sha, key: 'GY-MIXED', run: mixedRun, cores: 6, secretScan: runSecretScan,
+        onStep: label => mixedSteps.push(label), onTiming: label => mixedTimings.push(label), trialHost, slotsDirectory: mixedSlots,
         remote: { hosts: ['gy-compute@host-a', 'gy-compute@host-b'], read: mixedRead },
-      }),
+      })),
     };
   }, { directory: mixedSlots });
   try {
@@ -641,36 +614,18 @@ test('GY-4176: remote trials use the same test-result cache and check E2E hostab
   // First remote trial populates the test-result cache; second remote trial skips both cached files.
   const base = await temporaryDirectory('whole-cache-base');
   const read = sharedRead;
-  const first = await runTrial({
-    root: repo.root,
-    base,
-    caches: true,
-    mergeSha: repo.sha,
-    changedFiles: ['src/index.ts'],
-    timeoutMs: 240_000,
-    key: 'GY-CACHE-1',
-    run,
-    cores: 6,
-    trialHost: 'gy-compute@host-a',
+  const first = await runTrial(trialOptionsFixture({
+    root: repo.root, base, caches: true, mergeSha: repo.sha, key: 'GY-CACHE-1', run, cores: 6, trialHost: 'gy-compute@host-a',
     remote: { hosts: ['gy-compute@host-a'], read },
-  });
+  }));
   assert.equal(first.build, 'pass', first.logTail);
   assert.equal(first.tests.passed, 2);
   assert.deepEqual(first.testCache, { cached: 0, ran: 2 }, 'first remote trial runs both files and records passes');
 
-  const second = await runTrial({
-    root: repo.root,
-    base,
-    caches: true,
-    mergeSha: repo.sha,
-    changedFiles: ['src/index.ts'],
-    timeoutMs: 240_000,
-    key: 'GY-CACHE-2',
-    run,
-    cores: 6,
-    trialHost: 'gy-compute@host-a',
+  const second = await runTrial(trialOptionsFixture({
+    root: repo.root, base, caches: true, mergeSha: repo.sha, key: 'GY-CACHE-2', run, cores: 6, trialHost: 'gy-compute@host-a',
     remote: { hosts: ['gy-compute@host-a'], read },
-  });
+  }));
   assert.equal(second.build, 'pass', second.logTail);
   assert.equal(second.tests.passed, 2);
   assert.deepEqual(second.testCache, { cached: 2, ran: 0 }, 'second remote trial reuses cached passes from the first');

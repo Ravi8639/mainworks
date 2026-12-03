@@ -21,6 +21,7 @@ import { remoteSessionHost } from '../src/remote-session.js';
 import { withEnv } from './helpers/env.js';
 import { fakeHosts, ownerLogin } from './helpers/fake-hosts.js';
 import { gitRepo } from './helpers/git-repo.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCreates, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { useTestStore } from './helpers/test-store.js';
@@ -152,20 +153,10 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
   };
   const trialResult = await withMoved(async () => {
     const targets = (await readHosts()).map(h => h.target);
-    return runTrial({
-      root: repo.root,
-      base: await temporaryDirectory('gy4290-trial-base'),
-      mergeSha: repo.sha,
-      changedFiles: trialFiles,
-      timeoutMs: 240_000,
-      cores: 2,
-      run: shardRun,
-      retries: 0,
-      remote: {
-        hosts: targets,
-        read: async named => (await readShardHosts(named, shardRun, 2)).map(r => ({ ...r, cores: r.away ? 0 : 2, busy: 0, steal: 0, celsius: null })),
-      },
-    });
+    return runTrial(trialOptionsFixture({
+      root: repo.root, base: await temporaryDirectory('gy4290-trial-base'), mergeSha: repo.sha, changedFiles: trialFiles, cores: 2, run: shardRun,
+      remote: { hosts: targets, read: async named => (await readShardHosts(named, shardRun, 2)).map(r => ({ ...r, cores: r.away ? 0 : 2, busy: 0, steal: 0, celsius: null })) },
+    }));
   }, { GRAPHYARD_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(shards.root, 'slots') });
   assert.equal(trialResult.build, 'pass', trialResult.logTail);
   assert.ok((await dockerCreates(shards.state('box'))).length > 0, 'moved install ran trial shards on the host without host add');

@@ -12,7 +12,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
-import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3704: a check with services that falls back from a compute host to this machine records why in
 // the run's steps.jsonl, and master status shows the host's last fallback beside its load line until
@@ -37,10 +37,10 @@ test('unit:check-fallback-reason-is-recorded — a host whose SSH fails leaves i
   };
   const transport = { session: async () => { throw Object.assign(new Error('ssh exited 255'), { stderr }); }, close: async () => {} } as unknown as ShardSshSession;
   const ready = { cores: 8, busy: 0, steal: 0, celsius: null, limit: 90, away: false };
-  const result = await runTrial({ root: repository.root, base: await temporaryDirectory('fallback-reason-base'), mergeSha: repository.sha, changedFiles: ['scripts/db.mjs'], timeoutMs: 120_000, cores: 2, run, retries: 0,
+  const result = await runTrial(trialOptionsFixture({ root: repository.root, base: await temporaryDirectory('fallback-reason-base'), mergeSha: repository.sha, changedFiles: ['scripts/db.mjs'], timeoutMs: 120_000, cores: 2, run,
     services: async () => ({ network: 'container:local-postgres', close: async () => {} }),
     onHostCheck: entry => appendFileSync(steps, `${JSON.stringify({ ...entry, at: '2026-11-22T07:00:00.000Z' })}\n`),
-    remote: { hosts: [target], transport, read: async () => [{ name: 'here', ...ready }, { name: target, ...ready, compose: true }] } });
+    remote: { hosts: [target], transport, read: async () => [{ name: 'here', ...ready }, { name: target, ...ready, compose: true }] } }));
   assert.deepEqual(result.tests, { passed: 1, failed: [], files: 1 }, result.logTail);
   assert.equal(local.filter(args => args.includes('scripts/db.mjs')).length, 1, 'the check ran on this machine');
 

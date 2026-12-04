@@ -12,7 +12,7 @@ export interface QueuedMessage {
   /** Once it is typed into the Lead's pane: how many history lines with its who and text stood before it, so the entry knows which line it became. */
   delivered?: { baseline: number };
 }
-export const queueKey = 'graphyard-lead-queue';
+export const queueKey = 'mainworks-lead-queue';
 /** A delivered entry steps aside for its history line after a day; an unsent one never ages out. */
 const deliveredKeptMs = 24 * 60 * 60_000;
 

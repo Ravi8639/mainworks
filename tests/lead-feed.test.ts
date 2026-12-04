@@ -123,7 +123,8 @@ test('unit:lead-unattached — a message sent with no Lead session is queued wit
   const twice = [{ who: 'operator', at: iso(start + 3 * minute), text: queued.text }, ...typed];
   assert.deepEqual(shownHistory(twice, [delivered, again]), history);
   // Both typed in one flush take their own place: the same words twice become two lines, each hidden by its own entry.
-  const { deliveredEntries } = await import('../web/lead-queue');
+  const { queueKey, deliveredEntries } = await import('../web/lead-queue');
+  assert.equal(queueKey, 'mainworks-lead-queue', 'the browser key says the product’s name');
   const pair = deliveredEntries([queued, { ...queued, id: 'q2', at: iso(start + minute) }], history);
   assert.deepEqual(pair.map(entry => entry.delivered), [{ baseline: 0 }, { baseline: 1 }]);
   assert.deepEqual(shownHistory(twice, pair).filter(line => line.text === queued.text), [], 'neither typed line shows twice');
@@ -132,7 +133,7 @@ test('unit:lead-unattached — a message sent with no Lead session is queued wit
   assert.deepEqual(shownHistory([{ who: 'steerer', at: iso(start), text: queued.text }], [delivered]), [{ who: 'steerer', at: iso(start), text: queued.text }]);
   // A delivered entry a day old steps aside for its history line; an unsent one never ages out.
   const old = { ...delivered, at: iso(start - 25 * 60 * minute) };
-  store.set('graphyard-lead-queue', JSON.stringify([old, queued]));
+  store.set(queueKey, JSON.stringify([old, queued]));
   assert.deepEqual(readQueue(storage, start + 26 * 60 * minute), [queued]);
   assert.deepEqual(readQueue({ getItem: () => '{not json', setItem: () => {} }), [], 'an unreadable queue queues nothing');
   assert.deepEqual(readQueue({ getItem: () => { throw new Error('refused'); }, setItem: () => {} }), [], 'a browser that refuses its storage queues nothing');

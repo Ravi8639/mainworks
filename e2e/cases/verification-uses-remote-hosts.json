@@ -191,7 +191,7 @@
     },
     {
       "kind": "command",
-      "name": "Preparing a build machine persists its user slice's CPUWeight=20, probes and repairs it, and a cgroup-v2 host keeps the factory responsive under build-user CPU saturation (GY-4816)",
+      "name": "Preparing a build machine persists its user slice's CPUWeight=20, probes and repairs it, and reports one status line while older helpers keep working (GY-4816)",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/build-machine-slice-yields-cpu.test.ts",
       "timeoutSeconds": 480
     }

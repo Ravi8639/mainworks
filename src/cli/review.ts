@@ -18,13 +18,15 @@ const selfGit = (...args: string[]) => {
 
 /**
  * GY-4837: what `review self` adds for a Builder whose own diff changes web/. Of the five 'UI
- * defect' review refusals in the 24 h to 2026-12-04 09:42Z, four changed web/ and each passed its
- * bound browser spec while the defect was plain in a screenshot: GY-4732, GY-4652 and GY-4761
- * showed a fact twice, GY-4761's Re-login changed nothing on screen, and GY-4762's bar wrapped at
- * 1024 px, a width its proof never opened (the fifth, GY-4806, changed no web/ file: a browser
- * test's clock seam). The launch brief cannot see the diff and is at its 450-word budget (GY-3489),
- * so the rule reaches the Builder here, on the real diff, before complete: the UX standard's rule
- * in one sentence, with the page read as the product reviewer reads it.
+ * defect' review refusals in the 24 h to 2026-12-04 09:42Z, four changed web/, each passed its
+ * bound browser spec, and each defect was plain on the page as the head served it: GY-4732,
+ * GY-4652 and GY-4761 showed a fact twice, GY-4761's Re-login changed nothing on screen, and
+ * GY-4762's bar wrapped at 1024 px, a width its proof never opened (the fifth, GY-4806, changed
+ * no web/ file: a browser test's clock seam). The launch brief cannot be where the rule reaches
+ * them: it cannot see the diff, only 5 of the 33 merges that changed web/ in the week to 12-04
+ * name a web/ path in the item, and it is at its 450-word budget (GY-3489). So the rule reaches the
+ * Builder here, on the real diff, before complete: the UX standard's rule in one sentence, with
+ * the page read as the product reviewer reads it.
  */
 const webChangeLesson = 'Your diff changes web/, which is judged on the page as it renders, not on a passing spec: show nothing twice on it, and before complete open each changed page as your own head serves it at 390 px, 1280 px and the narrowest width a criterion names, with every disclosure expanded and every action you added clicked, fixing anything clipped, overflowing or unchanged after a click.';
 

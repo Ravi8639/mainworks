@@ -14,10 +14,12 @@ import { gitRepo } from './helpers/git-repo.js';
 // review In review') and GY-4761 (a Status cell with one fact twice) break "Show nothing twice";
 // GY-4761's Re-login changed nothing on screen and GY-4762's top bar wrapped at 1024 px, a width its
 // proof never opened. GY-4806 is no UI defect at all: a browser test's clock seam, labelled one
-// because its finding says "page.evaluate". Every web/ one passed its bound browser spec and was
-// plain in a screenshot: the Builder never read the page as its own head renders it. `review self`,
-// which the Builder's brief sends it to before complete, states the rule for a diff that changes web/.
-// The launch brief cannot see the diff and is at its 450-word budget (GY-3489), so this is the one place.
+// because its finding says "page.evaluate". Every web/ one passed its bound browser spec, and the
+// defect was plain on the page as the head served it: the Builder never read the page it changed.
+// `review self`, which the brief sends every Builder to before complete, states the rule for a diff
+// that changes web/. The launch brief cannot be where the rule reaches them: it cannot see the diff
+// (5 of the 33 merges that changed web/ in the week to 12-04 name a web/ path in the item) and it is
+// at its 450-word budget (GY-3489).
 
 const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
 const criteria = [{ id: 'AC-1', text: 'The page shows each step once', proofs: ['e2e:page-steps'] }];
@@ -59,18 +61,18 @@ async function reviewSelf(t: TestContext, changes: Record<string, string | null>
   return { code, stdout, stderr, requests };
 }
 
-test('integration:builder-web-lesson AC-2 — review self states the rule to a Builder whose own diff changes web/: one sentence, after the standard, from a command that still only reads', async t => {
-  const run = await reviewSelf(t, { 'web/pages/home.tsx': 'changed\n' });
+test('integration:builder-web-lesson AC-2 — review self states the rule to a Builder whose own diff changes web/: once, in one sentence, after the standard, from a command that still only reads', async t => {
+  const run = await reviewSelf(t, { 'web/pages/home.tsx': 'changed\n', 'web/style.css': 'body { margin: 0 }\n' });
   assert.equal(run.code, 0, `review self exits 0: ${run.stderr}`);
-  assert.equal(lessons(run.stdout).length, 1, `the lesson is printed once, as its own line:\n${run.stdout}`);
+  assert.equal(lessons(run.stdout).length, 1, `the lesson is printed once, as its own line, however many web/ files changed:\n${run.stdout}`);
   const lesson = lessons(run.stdout)[0]!;
   assert.ok(run.stdout.indexOf(lesson) > run.stdout.indexOf('Judge your own diff exactly as the independent reviewer will'), 'it follows the standard the reviewer judges by');
+  assert.equal(lesson.match(/[.!?](?:\s|$)/g)?.length, 1, 'the rule is stated in one sentence');
   assert.deepEqual(run.requests.map(entry => entry.method), run.requests.map(() => 'GET'), 'the lesson adds no gate: the command still only reads');
 });
 
 test('integration:builder-web-lesson AC-2 — the sentence is the five findings\' lesson: it names "show nothing twice" and sends the Builder to read the rendered page', async t => {
   const lesson = lessons((await reviewSelf(t, { 'web/pages/home.tsx': 'changed\n' })).stdout)[0]!;
-  assert.equal(lesson.match(/[.!?](?:\s|$)/g)?.length, 1, 'the rule is stated in one sentence');
   assert.match(lesson, /show nothing twice/i, 'GY-4732, GY-4652 and GY-4761: the one rule most of the five break');
   // Each finding was visible on the page as the head served it, while its bound browser spec passed.
   assert.match(lesson, /open each changed page as your own head serves it/, 'the Builder reads the page, not its passing spec');
@@ -97,7 +99,7 @@ test('integration:builder-web-lesson AC-2 — no reviewer\'s request gains the B
   const code = reviewStandard({ key: 'GY-1', head, base }, criteria, files);
   assert.ok(code.includes('Show nothing twice.'), 'the code review of a web/ change still carries the UX standard');
   assert.ok(!code.includes(lessonOpening), 'and not the Builder\'s sentence');
-  const product = reviewPrompt({ repository: 'owner/project', cliPath: cli }, { key: 'GY-1', pr: 1, sha: head, baseSha: base, policyRevision: 1 }, undefined, undefined, criteria, undefined, files, undefined, undefined, undefined,
+  const product = reviewPrompt({ repository: 'owner/project', cliPath: cli }, { key: 'GY-1', pr: 1, sha: head, baseSha: base, policyRevision: 1 }, undefined, undefined, criteria, undefined, undefined, undefined, undefined, undefined,
     { product: true, head, baseTip: base, noApp: true });
   assert.ok(product.includes('Request changes on any violation of this UX standard, with a screenshot of it'), 'the product review still judges by the UX standard');
   assert.ok(!product.includes(lessonOpening), 'and not the Builder\'s sentence');

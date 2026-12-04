@@ -55,6 +55,11 @@ test('e2e:agents-available-on-machine — a second install on a machine with fou
   const names = ['claude-b', 'claude-c', 'claude-d'];
   const others = names.map(name => [name, 'claude', true, join(directory, name)]);
 
+  // A fresh install with an empty registry still reports its machine, and its Agents page offers all four before any role exists.
+  assert.equal(await report(), null, 'an empty registry decides no role');
+  assert.deepEqual(offered(await view()), [['claude-a', 'claude', true, join(directory, 'claude-a')], ...others]);
+  assert.deepEqual((await view()).accounts, [], 'the fresh report adds nothing by itself');
+
   // The machine holds four logged-in Claude accounts; this install registered one, as master registry propose --apply does.
   const found = await logins();
   assert.deepEqual(found.map(entry => [entry.name, entry.loggedIn]), [['claude-a', true], ...names.map(name => [name, true])]);

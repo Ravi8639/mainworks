@@ -85,7 +85,7 @@ export function httpFleetClient(config: Required<Pick<FleetConfig, 'url'>> & Pic
 const unreachable = new Map<string, { at: number; error: FleetUnreachableError }>();
 const unreachableRetryMs = 30_000;
 
-export type FleetRead = { managed: true; registry: AgentRegistry; client: FleetClient } | { managed: false; reason: string };
+export type FleetRead = { managed: true; registry: AgentRegistry; client: FleetClient } | { managed: false; reason: string; client?: FleetClient };
 /** Whether the registry decides `role` for this executor, and the registry when it does. */
 async function readFleet(config: FleetConfig, role: FleetRoleName, probe: FleetProbe = {}): Promise<FleetRead> {
   if (!probe.registry && (!config.url || !config.hostId)) return { managed: false, reason: 'this configuration names no control plane' };
@@ -102,7 +102,7 @@ async function readFleet(config: FleetConfig, role: FleetRoleName, probe: FleetP
     throw error;
   }
   const roles = (registry.roles ?? []).map(entry => entry.name);
-  if (!roles.includes(role)) return { managed: false, reason: registry.roles?.length ? `role ${role} is not configured in the agent registry` : 'the agent registry is empty' };
+  if (!roles.includes(role)) return { managed: false, reason: registry.roles?.length ? `role ${role} is not configured in the agent registry` : 'the agent registry is empty', client };
   return { managed: true, registry, client };
 }
 
@@ -312,14 +312,14 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
 export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, probe: FleetProbe = {}) {
   let fleet: FleetRead;
   try { fleet = await readFleet(config, role, probe); } catch (error) { return { available: false, reason: error instanceof Error ? error.message : 'The agent registry is unreachable', accounts: [], running: null, failover: null }; }
-  if (!fleet.managed) return null;
-  const host = config.hostId ?? null, now = probe.now?.() ?? Date.now(), definition = fleet.registry.roles.find(entry => entry.name === role)!;
+  const host = config.hostId ?? null, now = probe.now?.() ?? Date.now(), logins = host ? await readMachineLogins(probe, () => discoverHostLogins()) : null;
+  if (!fleet.managed) { if (logins && host && fleet.client?.observe) await fleet.client.observe({ host, observations: [], logins }); return null; } // GY-4785: a fresh install reports its machine's logins too
+  const definition = fleet.registry.roles.find(entry => entry.name === role)!;
   const observations = await observeLocalAccounts(fleet.registry, host, probe, (account, runtime) =>
     needsSmoke(account, runtime, now) || !!(account.credential.home && hostAccountCheck(account.credential.home)));
   const install = config.repository ?? config.url ?? host ?? undefined;
   const loginHomeReachable = await probeRemoteLoginHome(fleet.registry, config, host, install, probe);
   const factory = fleet.registry.loginHome && install ? install : undefined;
-  const logins = host ? await readMachineLogins(probe, () => discoverHostLogins()) : null;
   if ((observations.length || loginHomeReachable || logins || factory && fleet.registry.loginHome?.host === host) && fleet.client.observe && host) {
     const report = { host, observations: observations.map(({ account, quota }) => ({ account, quota })), ...(loginHomeReachable ? { loginHomeReachable } : {}), ...(factory ? { factory } : {}), ...(logins ? { logins } : {}) };
     await fleet.client.observe(report); foldObservations(fleet.registry, report, { actor: host, at: new Date(now).toISOString() });

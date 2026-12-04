@@ -260,7 +260,7 @@ export function AvailableLogins({ logins, onAdd }: { logins: AvailableLogin[]; o
   const hosts = new Set(logins.map(login => login.host)).size;
   return <PageSection title="Available on this machine" count={logins.length}>
     <div data-available-on-machine>
-      <p className="muted">Logged in on this machine and not registered by this install. Add the ones this install should use; nothing is added until you do.</p>
+      <p className="muted">Logged in on this machine and not registered by this install.{onAdd ? ' Add the ones this install should use; nothing is added until you do.' : ''}</p>
       <ul className="available-logins">
         {logins.map(login => <li key={`${login.host}:${login.home}`} data-available-login={login.name} data-runtime={login.runtime}>
           <strong>{login.name}</strong> · {login.runtime} · Logged in{hosts > 1 ? ` · on ${login.host}` : ''}

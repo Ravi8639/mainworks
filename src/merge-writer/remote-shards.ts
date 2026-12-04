@@ -434,7 +434,7 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
     const installed = hostsByName.get(target)?.shim;
     if (installed && installed !== hostShimDigest) {
       const problem = await refreshHostHelper(target, { run: input.run }).catch(error => `this machine could not offer its helper: ${error instanceof Error ? error.message : String(error)}`);
-      input.onLog?.(`[remote] ${target} ${problem ? `keeps an older helper: ${problem}` : "took this release's helper before its first shard"}`);
+      input.onLog?.(`[remote] ${target} ${problem ? `keeps an older helper: ${problem}` : "runs this release's helper before its first shard"}`);
     }
     const image = await warmImage(supportsWarmImageV2(verbsOf(target)) ? 'v2' : 'v1').catch(error => { throw new HostDroppedError(target, error instanceof Error ? error.message : String(error)); });
     for (let step = 0; step < 3; step++) {

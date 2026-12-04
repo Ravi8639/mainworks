@@ -6,7 +6,7 @@
 /** The step a trial's failing-case detail names (`step N NAME: reason`), else the whole detail. */
 export const failingStepName = (detail: string | null | undefined): string => /^step \d+ (.+?)(?:: |$)/.exec(detail ?? '')?.[1] ?? detail ?? '';
 /** The 1-based position of the step a trial's failing-case detail names, or null when it names none. */
-export const failingStepIndex = (detail: string | null | undefined): number | null => { const index = /^step (\d+) /.exec(detail ?? '')?.[1]; return index ? Number(index) : null; };
+const failingStepIndex = (detail: string | null | undefined): number | null => { const index = /^step (\d+) /.exec(detail ?? '')?.[1]; return index ? Number(index) : null; };
 
 /** The gate's reading of smoke's failure on the batch tip. */
 export interface SmokeFailure {

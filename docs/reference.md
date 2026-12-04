@@ -36,14 +36,6 @@ The detail the [getting-started guide](setup.md) leaves out.
 - `mainworks master status` → `sessionUsage` and Settings → Workers show each session's use beside its share.
 - The overload alarm fires only when a session is saturated and over twice its share for five minutes.
 
-## Lead sandbox
-
-- The Lead runs in a sandbox by default, like every agent.
-- On a host that is already a sandbox, such as a cloud machine, turn it off from the host shell: `mainworks lead config leadSandbox=off`.
-- It takes effect at the next Lead launch; the Lead then sees host processes and the install directory, and its `lead restart` acts directly.
-- `mainworks lead status` says when the Lead runs unconfined; `leadSandbox=on` restores the sandbox.
-- Builders, reviewers, planners and caretakers stay sandboxed either way.
-
 ## Compute machines
 
 - A compute machine lends Mainworks its CPU and nothing else.

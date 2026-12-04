@@ -8,6 +8,7 @@ import * as remoteShards from '../src/merge-writer/remote-shards.js';
 import { HostDroppedError, runShardsOnHosts, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
 
@@ -62,17 +63,10 @@ for (const file of list) appendFileSync(at('--durations'), JSON.stringify({ file
   };
 
   await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
-    const result = await runTrial({
-      root,
-      base: await temporaryDirectory('load-placement-base'),
-      mergeSha: sha,
-      changedFiles: files,
-      timeoutMs: 90_000,
-      cores: 4,
-      run,
-      retries: 0,
+    const result = await runTrial(trialOptionsFixture({
+      root, base: await temporaryDirectory('load-placement-base'), mergeSha: sha, changedFiles: files, timeoutMs: 90_000, cores: 4, run,
       remote: { hosts: ['gy-compute@box-a'], read: async () => [reading('local', 4, 0), reading('gy-compute@box-a', 4, 0)] },
-    });
+    }));
     assert.equal(result.build, 'pass', result.logTail);
     assert.deepEqual({ passed: result.tests.passed, failed: result.tests.failed }, { passed: files.length, failed: [] }, result.logTail);
   });

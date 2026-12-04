@@ -8,7 +8,7 @@ import { cgroupBrowserWorkers } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
-import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-4529: In the burst trials after GY-4482 (GY-4496 seq 4612138, GY-4503 seq 4613102 and 4615838,
 // plus GY-4482 seq 4594852 and GY-4495), browser-tests/ ran on omarchypc-compute (32 cores) via a
@@ -66,24 +66,12 @@ test('integration:browser-check-skips-overloaded-host — browser-tests/ avoids 
   const overloadedTimings: string[] = [];
   let spiked = false;
   await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
-    const result = await runTrial({
-      root,
-      base: await temporaryDirectory('browser-overloaded-base'),
-      mergeSha: sha,
-      changedFiles: ['web/main.tsx', ...files],
-      timeoutMs: 90_000,
-      cores: 4,
-      run,
-      retries: 0,
-      trialHost: 'gy-compute@omarchy',
-      onStep: step => {
-        if (!spiked && step.startsWith('build on omarchy')) {
-          spiked = true;
-          void loadControl.setLoad('50.41');
-        }
-      },
+    const result = await runTrial(trialOptionsFixture({
+      root, base: await temporaryDirectory('browser-overloaded-base'), mergeSha: sha,
+      changedFiles: ['web/main.tsx', ...files], timeoutMs: 90_000, cores: 4, run, trialHost: 'gy-compute@omarchy',
+      onStep: step => { if (!spiked && step.startsWith('build on omarchy')) { spiked = true; void loadControl.setLoad('50.41'); } },
       onTiming: step => overloadedTimings.push(step),
-    });
+    }));
 
     assert.equal(result.build, 'pass', result.logTail);
     assert.equal(result.checks?.['browser-tests/'], 'pass', result.logTail);
@@ -108,18 +96,11 @@ test('integration:browser-check-skips-overloaded-host — browser-tests/ avoids 
   await loadControl.setLoad('2.00');
   const healthyTimings: string[] = [];
   await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
-    const result = await runTrial({
-      root,
-      base: await temporaryDirectory('browser-healthy-base'),
-      mergeSha: sha,
-      changedFiles: ['web/main.tsx', ...files],
-      timeoutMs: 90_000,
-      cores: 4,
-      run,
-      retries: 0,
-      trialHost: 'gy-compute@omarchy',
+    const result = await runTrial(trialOptionsFixture({
+      root, base: await temporaryDirectory('browser-healthy-base'), mergeSha: sha,
+      changedFiles: ['web/main.tsx', ...files], timeoutMs: 90_000, cores: 4, run, trialHost: 'gy-compute@omarchy',
       onTiming: step => healthyTimings.push(step),
-    });
+    }));
 
     assert.equal(result.build, 'pass', result.logTail);
     assert.equal(result.checks?.['browser-tests/'], 'pass', result.logTail);

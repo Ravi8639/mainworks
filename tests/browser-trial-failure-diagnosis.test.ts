@@ -10,7 +10,7 @@ import { trialFailureReason, type MergeTrialRun } from '../src/merge-writer/exec
 import { trialAndPushRevert } from '../src/merge-writer/serve-revert.js';
 import { bootstrapGate, runDiagnostics } from '../src/batch-gate.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
-import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mergeWriterReadsFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
@@ -94,10 +94,10 @@ test('e2e:browser-trial-failure-diagnosis — a browser run failing beside passi
     if (args[0] === 'run' && args[1] === 'test:browser') throw Object.assign(new Error('Command failed: npm run test:browser'), { status: 1, signal: null, stdout: stdout(), stderr: '' });
     return '';
   }) as never;
-  const trialOf = (mergeSha: string, changedFiles: readonly string[], stdout: () => string) => runTrial({
+  const trialOf = (mergeSha: string, changedFiles: readonly string[], stdout: () => string) => runTrial(trialOptionsFixture({
     root, base: session, mergeSha, changedFiles: [...changedFiles], timeoutMs: 120_000, key: 'GY-3305',
-    environment: { PATH: process.env.PATH! }, retries: 0, run: recordingRunner(stdout),
-  });
+    environment: { PATH: process.env.PATH! }, run: recordingRunner(stdout),
+  }));
 
   // The verdict keeps the failing specs, the first failing test and its error; the trial's cleanup
   // (its checkout is gone) takes everything else, and the teardown noise none of the identity.

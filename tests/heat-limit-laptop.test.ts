@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cpuPressureStep, cpuCelsius } from '../src/daemon/cpu-pressure.js';
@@ -12,6 +12,7 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 import { cycleConfig, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { encodeLoopCpu, loopCpu } from '../src/model/loop-presence.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // e2e:heat-limit-laptop (GY-3416): the operator's laptop read package 95C and core 96C against a
@@ -23,16 +24,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // shows them there).
 
 test('e2e:heat-limit-laptop — with a fixture hwmon reporting package 95C and core 96C against a 105C critical, master status shows the hottest reading and the halved trial cap, and no launch waits', async () => {
-  const sensors = await temporaryDirectory('heat-limit-laptop-hwmon');
-  await mkdir(join(sensors, 'hwmon0'));
-  await writeFile(join(sensors, 'hwmon0', 'name'), 'coretemp\n');
-  await writeFile(join(sensors, 'hwmon0', 'temp1_input'), '95000\n');   // Package id 0
-  await writeFile(join(sensors, 'hwmon0', 'temp1_crit'), '105000\n');
-  await writeFile(join(sensors, 'hwmon0', 'temp2_input'), '96000\n');   // Core 16
-  await writeFile(join(sensors, 'hwmon0', 'temp2_crit'), '105000\n');
-  await mkdir(join(sensors, 'hwmon1'));
-  await writeFile(join(sensors, 'hwmon1', 'name'), 'nvme\n');
-  await writeFile(join(sensors, 'hwmon1', 'temp1_input'), '110000\n');
+  const sensors = await hwmonFixture('heat-limit-laptop-hwmon', [{ name: 'coretemp', temps: [{ celsius: 95, crit: 105 }, { celsius: 96, crit: 105 }] }, { name: 'nvme', temps: [110] }]);
 
   const credentials = await temporaryDirectory('heat-limit-laptop');
   const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/laptop', hostId: 'laptop-host', masterAgentName: 'graphyard-master-laptop' });

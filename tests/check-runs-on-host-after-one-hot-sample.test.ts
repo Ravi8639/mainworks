@@ -1,17 +1,18 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { heatFallbacksInLastHour, heatRereadDelayMs, readHeatFallbacks, readShardHosts } from '../src/merge-writer/remote-shards.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import type { startCheckServices } from '../src/compose-preview.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { dockerCalls, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { freePort } from './helpers/http-server.js';
 import { patchEnv } from './helpers/env.js';
-import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3948 AC-1: a declared check with a host whose first probe is hot and second is cool runs on
 // that host; a host hot on both probes falls back to this machine with both values in the reason
@@ -39,9 +40,7 @@ before(async () => {
   port = await freePort();
   ran = join(hosts.root, 'ran.jsonl');
   // The host's CPU sensor, which its probe samples five times, and its `sleep`, which records each wait.
-  sensor = join(hosts.root, 'hwmon', 'hwmon0');
-  await mkdir(sensor, { recursive: true });
-  await writeFile(join(sensor, 'name'), 'k10temp\n');
+  sensor = join(await hwmonFixture(join(hosts.root, 'hwmon'), [{ name: 'k10temp' }]), 'hwmon0');
   sampleWaits = join(hosts.root, 'sample-waits.log');
   await writeFile(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), `#!/bin/sh\necho "$1" >> ${JSON.stringify(sampleWaits)}\n`);
   await chmod(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), 0o755);
@@ -78,16 +77,9 @@ async function runCheckWithTemperatures(sequence: number[]) {
     started.push(request);
     return { network: 'container:local-postgres', close: async () => {} };
   };
-  const result = await runTrial({
-    root: repository.root,
-    base: await temporaryDirectory('gy-3948-check-base'),
-    mergeSha: repository.sha,
-    changedFiles: ['scripts/needs-postgres.mjs'],
-    timeoutMs: 180_000,
-    cores: 2,
-    run,
-    retries: 0,
-    services,
+  const result = await runTrial(trialOptionsFixture({
+    root: repository.root, base: await temporaryDirectory('gy-3948-check-base'), mergeSha: repository.sha,
+    changedFiles: ['scripts/needs-postgres.mjs'], timeoutMs: 180_000, cores: 2, run, services,
     remote: {
       hosts: [target],
       heatSleep: async ms => { rereadWaits.push(ms); },
@@ -98,7 +90,7 @@ async function runCheckWithTemperatures(sequence: number[]) {
           index === 0 ? reading : { ...reading, cores: 24, busy: 2, steal: 0 });
       },
     },
-  });
+  }));
   const lines = existsSync(ran) ? readFileSync(ran, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as { cwd: string }) : [];
   const waits = existsSync(sampleWaits) ? readFileSync(sampleWaits, 'utf8').split('\n').filter(Boolean) : [];
   return { result, lines, probeCall, started, rereadWaits, sampleWaits: waits, localCheck: local.filter(args => args.includes('scripts/needs-postgres.mjs')) };

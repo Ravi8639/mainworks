@@ -107,9 +107,24 @@ export function FlowLine({ flow }: { flow?: FlowReport | null }) {
 
 /**
  * Work (GY-3600): one list of real tasks, grouped by goal, with Needs you pinned on top. The groups
- * are the board's (`GET /api/board`), never derived here; a task's goal is its own `goal` field. Hook-free, so unit tests render it.
+ * are the board's (`GET /api/board`), never derived here; a task's goal is its own `goal` field. Historical rows load when the list opens.
  */
-export default function WorkPage({ work, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api }: Dashboard) {
+export default function WorkPage(props: Dashboard) {
+  const { work: openWork, counts: totals, query, observedAt, filter, api } = props;
+  const [closed, setClosed] = useState<Work[]>([]), [closedError, setClosedError] = useState('');
+  const work = [...openWork, ...closed.filter(w => !openWork.some(o => o.id === w.id))];
+  const dayStart = new Date(Number.isNaN(observedAt) ? Date.now() : observedAt).setHours(0, 0, 0, 0);
+  useEffect(() => {
+    if (!totals || (filter && filter !== 'shipped-today' && !query.trim())) { setClosed([]); return; }
+    let active = true;
+    const after = query.trim() ? '' : `&after=${encodeURIComponent(new Date(dayStart).toISOString())}`;
+    void api(`work-snapshot?view=closed${after}`).then(result => { if (active) { setClosed(result.work); setClosedError(''); } }, () => { if (active) setClosedError('Could not load shipped tasks. Reload to try again.'); });
+    return () => { active = false; };
+  }, [api, filter, query, dayStart, totals?.delivered, totals?.closed]);
+  return <WorkList {...props} work={work} closedError={closedError}/>;
+}
+
+export function WorkList({ work, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api, closedError = '' }: Dashboard & { closedError?: string }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status), serve = serveView(status);
   const byId = new Map(work.map(item => [item.id, item]));
@@ -128,6 +143,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     ...delivered.sort((a, b) => mergedAt(b) - mergedAt(a)).map(item => makeRow(item, 'shipped', mergedAt(item) >= today)),
   ];
   const counts = Object.fromEntries(workFilters.map(name => [name, rows.filter(row => inFilter[name](row)).length])) as Record<WorkFilter, number>;
+  if (totals) counts['shipped-today'] = totals.mergedToday;
   const needle = query.trim().toLowerCase().replace(/^#/, '');
   const pr = (item: Work) => item.candidate?.pr ?? item.submission?.pr;
   const shown = needle
@@ -135,8 +151,8 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     : rows.filter(row => filter ? inFilter[filter](row) : row.group !== 'shipped' || row.today);
 
   // The header line: merges an hour over the last 6 hours and the median review-to-live time of the last day's releases; the filter chips carry the counts, shown once (GY-3987).
-  const merges = delivered.filter(item => now - mergedAt(item) <= 6 * 3_600_000).length / 6;
-  const reviewToLive = median(delivered.flatMap(item => {
+  const merges = (totals?.merged6h ?? delivered.filter(item => now - mergedAt(item) <= 6 * 3_600_000).length) / 6;
+  const reviewToLive = totals ? totals.reviewToLive : median(delivered.flatMap(item => {
     const live = releasedAt(item, release), started = Date.parse(item.pipeline?.submittedAt ?? item.candidate?.createdAt ?? '');
     return live !== null && now - live <= 24 * 3_600_000 && Number.isFinite(started) && live >= started ? [live - started] : [];
   }));
@@ -147,7 +163,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   const caretaker: string[] = status?.caretaker?.needsOwner ?? [];
   const ordered = [...shown].sort((a, b) => rowOrder(a) - rowOrder(b));
   const goalsOf = (list: Row[]) => [...new Set(list.flatMap(({ item }) => item.goal ? [item.goal] : []))].sort((a, b) => a.localeCompare(b));
-  const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
+  const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return totals?.goals[goal] ?? { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
   /** What a row's task is doing now, in plain words; a held task says what holds it. */
   const doingNow = ({ item, group, entry, state, blocked }: Row): string => {
     if (group === 'shipped') return plainStage(item, now, release, serve);
@@ -203,6 +219,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={filter === name ? 'chip active' : 'chip'} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
       {filterLabel[name]} <span className="count">{counts[name]}</span>
     </button>)}</div>
+    {closedError && <p role="alert">{closedError}</p>}
     <Paged key={`${filter}:${needle}`} total={ordered.length}>{limit => { const page = ordered.slice(0, limit), goals = goalsOf(page), noGoal = page.filter(({ item }) => !item.goal); return <>
       {goals.map(goal => { const { shipped, total } = progress(goal); return <section key={goal} className="panel goal-group" data-goal={goal}>
         <h2>{goal}</h2>
@@ -214,7 +231,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
         {table(noGoal)}
       </details>}
     </>; }}</Paged>
-    {work.length === 0 ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
+    {work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
       : shown.length === 0 && <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now.'}</p>}
   </>;
 }

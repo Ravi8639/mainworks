@@ -99,7 +99,7 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 run_verbs() {
   exec python3 -I -c "$(cat <<'GRAPHYARD_VERBS'
-import contextlib, fcntl, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import contextlib, fcntl, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time, zlib
 LAUNCHER = ${JSON.stringify(trialLauncher)}
 asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 def refuse():
@@ -233,39 +233,29 @@ base_image_receive = verb == 'receive-image' and (matches_shape([BASE_IMAGE], ar
 if shared and verb in ('update-shim', 'share', 'unshare', 'share-key') or not check_image_receive and not base_image_receive and (verb not in SHAPES or not matches_shape(SHAPES[verb], args)):
     refuse()
 mirrors, runs, check_images = os.path.join(home, '.graphyard', 'mirrors'), os.path.join(home, '.graphyard', 'runs'), os.path.join(home, '.graphyard', 'check-images')
-def quiet(*command, **options):
-    return subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) == 0
-def has_image(image):
-    return quiet('docker', 'image', 'inspect', image)
+def quiet(*command, **options): return subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) == 0
+def has_image(image): return quiet('docker', 'image', 'inspect', image)
 def atomic_write(path, data, mode=None, dir_mode=None):
     parent = os.path.dirname(path)
     os.makedirs(parent, exist_ok=True) if dir_mode is None else os.makedirs(parent, mode=dir_mode, exist_ok=True)
     with tempfile.NamedTemporaryFile('wb' if isinstance(data, bytes) else 'w', dir=parent, delete=False) as fh: fh.write(data)
     if mode is not None: os.chmod(fh.name, mode)
     os.replace(fh.name, path)
-def valid_rel_path(value):
-    return isinstance(value, str) and bool(value) and not value.startswith('/') and '..' not in value.split('/') and '\\0' not in value
-def mem_total_mb():
-    return next((int(line.split()[1]) for line in open('/proc/meminfo') if line.startswith('MemTotal:')), 4 << 20) // 1024
-def has_apparmor():
-    return 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+def valid_rel_path(value): return isinstance(value, str) and bool(value) and not value.startswith('/') and '..' not in value.split('/') and '\\0' not in value
+def mem_total_mb(): return next((int(line.split()[1]) for line in open('/proc/meminfo') if line.startswith('MemTotal:')), 4 << 20) // 1024
+def has_apparmor(): return 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
 def require_run_image(run_dir):
     img = open(os.path.join(run_dir, 'image')).read().strip()
     if not has_image(img): sys.exit('${trialFaultLine}missing image ' + img)
     return img
-def yield_borrowed(code):
-    print('graphyard-host-shim: yielded borrowed share', file=sys.stderr, flush=True)
-    sys.exit(code)
+def yield_borrowed(code): print('graphyard-host-shim: yielded borrowed share', file=sys.stderr, flush=True); sys.exit(code)
 def read_or_empty(path):
     try: return open(path).read()
     except OSError: return ''
-def compose_down(*base_cmd):
-    return quiet(*base_cmd, 'down', '--volumes', '--remove-orphans', '--rmi', 'local', '--timeout', '5')
+def compose_down(*base_cmd): return quiet(*base_cmd, 'down', '--volumes', '--remove-orphans', '--rmi', 'local', '--timeout', '5')
 # GY-3952: when a run of this install last named each warm image; no upload on this host removes one any install named within the hour.
 named = os.path.join(home, '.graphyard', 'warm-named')
-def name_image(image):
-    os.makedirs(named, exist_ok=True)
-    open(os.path.join(named, image.replace(':', '_').replace('/', '_')), 'w').close()
+def name_image(image): os.makedirs(named, exist_ok=True); open(os.path.join(named, image.replace(':', '_').replace('/', '_')), 'w').close()
 def image_id(image):
     result = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else ''
@@ -290,10 +280,8 @@ def verify_signed(limit, noun, digest=None):
     signer_lines = list(dict.fromkeys(line.strip() for line in signer_lines if line.strip()))
     if not signer_lines: sys.exit('this helper has no trusted signer: run mainworks host add USER@HOST once')
     with tempfile.NamedTemporaryFile('w') as combined, tempfile.NamedTemporaryFile() as sig_file:
-        combined.write('\\n'.join(signer_lines) + '\\n')
-        combined.flush()
-        sig_file.write(signature + signed)
-        sig_file.flush()
+        combined.write('\\n'.join(signer_lines) + '\\n'); combined.flush()
+        sig_file.write(signature + signed); sig_file.flush()
         verified = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', combined.name, '-I', 'mainworks-helper', '-n', 'mainworks-helper', '-s', sig_file.name],
                                   input=content, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if verified.returncode != 0 or b'Good "mainworks-helper" signature' not in verified.stdout:
@@ -332,13 +320,10 @@ def load_compose_config(run_dir, project_name, file_path):
     problems = []
     for name, entry in (config.get('services') or {}).items():
         for volume in entry.get('volumes') or []:
-            if volume.get('type') == 'bind' and not within(volume.get('source')):
-                problems.append('binds ' + str(volume.get('source')) + ', outside the run directory')
-            elif volume.get('type') not in ('bind', 'volume', 'tmpfs'):
-                problems.append('service ' + name + ' mounts a ' + str(volume.get('type')) + ' volume')
+            if volume.get('type') == 'bind' and not within(volume.get('source')): problems.append('binds ' + str(volume.get('source')) + ', outside the run directory')
+            elif volume.get('type') not in ('bind', 'volume', 'tmpfs'): problems.append('service ' + name + ' mounts a ' + str(volume.get('type')) + ' volume')
         for env in entry.get('env_file') or []:
-            if not within(env.get('path') if isinstance(env, dict) else env):
-                problems.append('service ' + name + ' reads an env file outside the run directory')
+            if not within(env.get('path') if isinstance(env, dict) else env): problems.append('service ' + name + ' reads an env file outside the run directory')
         for key in ('build', 'privileged', 'cap_add', 'devices', 'device_cgroup_rules', 'use_api_socket', 'volumes_from', 'external_links', 'security_opt', 'post_start', 'pre_stop', 'provider', 'runtime', 'storage_opt', 'credential_spec'):
             if entry.get(key): problems.append('service ' + name + ' sets ' + key)
         for key in ('network_mode', 'pid', 'ipc', 'userns_mode', 'uts', 'cgroup'):
@@ -391,7 +376,19 @@ elif verb == 'receive-image':
             print('have')
         else: print('need-image')
         sys.exit(0)
-    subprocess.check_call(['docker', 'load', '-q'], stdout=subprocess.DEVNULL)
+    head, proc = sys.stdin.buffer.read(2), subprocess.Popen(['docker', 'load', '-q'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS) if head == b'\\x1f\\x8b' else None
+    try:
+        while head:
+            data = dec.decompress(head) if dec else head
+            if data: proc.stdin.write(data)
+            head = sys.stdin.buffer.read(65536)
+        if dec: proc.stdin.write(dec.flush())
+    except (BrokenPipeError, zlib.error) as err:
+        if isinstance(err, zlib.error): proc.kill(); proc.wait(); sys.exit('graphyard-host-shim: invalid compressed image stream')
+    finally:
+        with contextlib.suppress(OSError): proc.stdin.close()
+    if proc.wait() != 0 or (dec and not dec.eof): sys.exit('graphyard-host-shim: image stream failed to load')
     if not has_image(expected_id or target): sys.exit('graphyard-host-shim: the image stream does not hold ' + target)
     if expected_id and image_id(target) != expected_id: subprocess.check_call(['docker', 'tag', expected_id, target], stdout=subprocess.DEVNULL)
     elif not expected_id and shared and before and image_id(target) != before:

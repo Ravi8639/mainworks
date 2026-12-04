@@ -180,6 +180,8 @@ export interface DaemonEffects {
   dispatchTick?: (snapshot: { work: Work[]; now: string }, held?: string) => Promise<unknown>;
   /** GY-3432: the commit the deploy unit serves, for the stall alarm's stale-loop cause; absent or null when none is recorded. */
   servingCommit?: () => string | null;
+  /** GY-4917: whether the served commit is `sha` or descends from it, for a hold until a commit is deployed. */
+  deployed?: (sha: string) => Promise<boolean>;
   /** The loop's own master session (GY-898): absent, none is launched. */
   masterSession?: MasterSessionEffects;
   /** GY-4029: record that no account can serve a role on an item (`POST work/:id/capacity`). */

@@ -653,7 +653,7 @@ export interface RunTrialInput {
   checkProofs?: readonly string[];
   e2eFrom?: string;
   candidateProofFiles?: readonly string[];
-  e2eOrigins?: Record<string, string>;
+  e2eOrigins?: Record<string, string>; e2eSilenceMs?: number;
   countProofs?: (checkout: { root: string; rev?: string; scratch: string; runner: (command: string, args: string[]) => Promise<unknown>; readReport?: (report: string) => Promise<string | null>; git: ChildRun }) => Promise<void>;
   hidden?: readonly string[];
   services?: typeof startCheckServices;
@@ -1450,7 +1450,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const cpuBefore = cpu.sample();
       const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env, wrapper, origins: input.e2eOrigins,
-        networkWrapper: boundary, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line),
+        networkWrapper: boundary, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const hosts = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());

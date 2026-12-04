@@ -37,7 +37,7 @@ const warmImagePattern = /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)(?:-
 /** GY-3405: no agent session runs longer on a host; Mainworks ends every session well before. */
 const sessionHours = 8;
 /** GY-3517: the verbs this shim speaks, each with a revision; bump only when a release changes behaviour a trial relies on. */
-export const hostShimVerbs = ['probe:1', 'probe:2', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
+export const hostShimVerbs = ['probe:1', 'probe:2', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
 /** The verbs a merge trial uses: a host whose shim lacks any of them (and every older form the coordinator still speaks) takes no shards until prepare runs again there. */
 export const trialVerbs = hostShimVerbs.filter(verb => !/^(?:run-session|update-shim|shares?|run-e2e):/.test(verb));
 /** GY-3804: older verb revisions the coordinator still speaks beside the current one in `hostShimVerbs`. */
@@ -535,14 +535,14 @@ else:
             refuse()
     if not os.path.isdir(run): sys.exit('graphyard-host-shim: no run ' + args[0])
     if verb in ('run-shard', 'run-e2e', 'run-check'): name_image(open(os.path.join(run, 'image')).read().strip())
-    def launch(network, command, variables={}, held_share=None, hot_override=None, **options):
+    def launch(network, command, variables={}, held_share=None, hot_override=None, extra_mounts=(), **options):
         run_image = require_run_image(run)
         cores = len(os.sched_getaffinity(0))
         cap = held_share['totals']['containers'] if held_share else max(2, max(${minimumTrialContainers}, cores // 2))
         load_spec = {'slots': os.path.join(base_home, '.gy', 'trial-slots'), 'cap': cap, 'order': ${trialStartOrder.merge}, 'hotCelsius': ${trialHotCelsius},
                      'floorBytes': float(os.environ.get('GRAPHYARD_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': ${trialPressureBoundSeconds}}
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
-        spec = {'image': run_image, 'mounts': [[run, run, False]], 'network': network,
+        spec = {'image': run_image, 'mounts': [[run, run, False], *extra_mounts], 'network': network,
                 'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
                 'limits': {'cpus': max(1, min(cpus, cores)), 'pids': 4096},
                 'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}
@@ -587,18 +587,18 @@ else:
                 if removed: _drop(marker)
     elif verb == 'fetch-records': sys.stdout.write(read_or_empty(os.path.join(run, 'tests-' + args[1] + '.jsonl')))
     elif verb in ('run-shard', 'run-e2e'):
-        files = request['files']
-        if not strings(files, '\\0\\n'): refuse()
+        if not strings(request['files'], '\\0\\n'): refuse()
         listed, records = os.path.join(run, 'tests-' + args[1] + '.txt'), os.path.join(run, 'tests-' + args[1] + '.jsonl')
-        with open(listed, 'w') as file: file.write('\\n'.join(files) + '\\n')
-        held_share = acquire_shares(('shards', 'containers'))
+        with open(listed, 'w') as file: file.write('\\n'.join(request['files']) + '\\n')
+        held_share, shard_root = acquire_shares(('shards', 'containers')), None
+        with contextlib.suppress(OSError): shard_root = tempfile.mkdtemp(prefix='g-', dir='/var/tmp') if verb == 'run-e2e' else None
         try:
-            code = launch('bridge' if verb == 'run-e2e' else 'none', [{'{list}': listed, '{records}': records}.get(word, word) for word in argv], held_share=held_share, hot_override=hot_celsius)
+            if shard_root: os.chmod(shard_root, 0o2770)
+            code = launch('bridge' if verb == 'run-e2e' else 'none', [{'{list}': listed, '{records}': records}.get(word, word) for word in argv], {'MAINWORKS_E2E_ROOT': shard_root} if shard_root else {}, held_share=held_share, hot_override=hot_celsius, extra_mounts=[[shard_root, shard_root, False]] if shard_root else ())
         finally:
+            if shard_root: shutil.rmtree(shard_root, ignore_errors=True)
             release_shares(held_share)
-        if nonce is not None:
-            sys.stdout.write('\\nmainworks-verdict:' + nonce + ' ' + json.dumps({'status': code, 'records': read_or_empty(records)}) + '\\n')
-            sys.stdout.flush()
+        if nonce is not None: print('\\nmainworks-verdict:' + nonce + ' ' + json.dumps({'status': code, 'records': read_or_empty(records)}), flush=True)
         sys.exit(code)
     else:
         file, services = request['file'], request['services']

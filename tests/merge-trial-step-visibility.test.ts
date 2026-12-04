@@ -21,7 +21,7 @@ import type { MergeRecordEvent } from '../src/merge-writer/executor.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model/work.js';
-import { mergeTrialRunFixture, base, cycleConfig, iso, mergePortsFixture, mergeWriterReadsFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
+import { mergeTrialRunFixture, base, cycleConfig, iso, mergePortsFixture, mergeWriterReadsFixture, sha, testStageItem, trialOptionsFixture, workLedger } from './helpers/merge-writer-cycle.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
 import WorkPage from '../web/pages/work.js';
 import { boardFromStatus } from '../src/model/board.js';
@@ -199,10 +199,10 @@ test('unit:trial-checkout-starts-promptly — the trial\'s checkout step starts 
     fetch: async () => repo.baseTip,
     merge: (mergeHead, mergeBase) => trialMerge(repo.git, { head: mergeHead, baseTip: mergeBase }).then(merged => ('conflict' in merged ? merged : { mergeSha: merged.mergeSha, files: ['src.ts'] })),
     trial: async (mergeSha, files, picked, _baseTip, onStep, onTiming) => {
-      const verdict = await runTrial({
+      const verdict = await runTrial(trialOptionsFixture({
         root: repo.root, base: managedBase, mergeSha, changedFiles: files, timeoutMs: 120_000, key: picked.key, run, secretScan: async () => ({ ok: true }),
-        environment: { PATH: process.env.PATH! }, temporaryRoots: [temporary], checkoutRoots: [trials], retries: 0, ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}),
-      });
+        environment: { PATH: process.env.PATH! }, temporaryRoots: [temporary], checkoutRoots: [trials], ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}),
+      }));
       return { ...verdict, files: [...files], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } };
     },
     holds: candidate => firstParentHolds(repo.git, 'refs/heads/main', candidate),
@@ -235,10 +235,10 @@ test('unit:trial-checkout-starts-promptly — the trial\'s checkout step starts 
 
   // Every step's duration is in the trial's log, the last one included.
   const steps: string[] = [];
-  const verdict = await runTrial({
+  const verdict = await runTrial(trialOptionsFixture({
     root: repo.root, base: managedBase, mergeSha: repo.mergeSha, changedFiles: ['src.ts'], timeoutMs: 120_000, key: 'GY-1', run,
-    environment: { PATH: process.env.PATH! }, temporaryRoots: [temporary], checkoutRoots: [trials], retries: 0, onStep: step => steps.push(step),
-  });
+    environment: { PATH: process.env.PATH! }, temporaryRoots: [temporary], checkoutRoots: [trials], onStep: step => steps.push(step),
+  }));
   assert.deepEqual(steps, ['checkout', 'install', 'build', 'tests: test']);
   for (const step of steps) assert.match(verdict.logTail, new RegExp(`\\[step\\] ${step} took [0-9.]+s`), step);
 });
@@ -304,10 +304,10 @@ test('integration:trial-step-timings — parallel test shards report their own d
     }
     return defaultChildRun(command, args, options);
   }) as never;
-  const result = await runTrial({ root: repo.root, base: scratch, mergeSha, changedFiles: ['scripts/ci-tests.mjs'],
-    timeoutMs: 120_000, run, now: () => clock, groupSize: 1, cores: 2, retries: 0,
+  const result = await runTrial(trialOptionsFixture({ root: repo.root, base: scratch, mergeSha, changedFiles: ['scripts/ci-tests.mjs'],
+    timeoutMs: 120_000, run, now: () => clock, groupSize: 1, cores: 2,
     environment: { PATH: process.env.PATH! }, temporaryRoots: [scratch], checkoutRoots: [scratch],
-    onTiming: (step, durationMs) => timings.push({ step, durationMs }) });
+    onTiming: (step, durationMs) => timings.push({ step, durationMs }) }));
   assert.equal(result.build, 'pass');
   assert.equal(result.groups?.length, 2);
   assert.deepEqual(timings.filter(entry => entry.step.startsWith('tests: shard')).map(entry => entry.step).sort(), ['tests: shard 1', 'tests: shard 2']);

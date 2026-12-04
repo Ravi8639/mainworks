@@ -9,6 +9,7 @@ import { TrialHeatError } from '../src/merge-writer/trial-load.js';
 import { serializeTrialError } from '../src/merge-writer/trial-run.js';
 import { acquireVerificationSlot, projectVariable } from '../src/master/verification-slots.js';
 import { gateWorld, passingTrial } from './helpers/gate-world.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { patchEnv } from './helpers/env.js';
@@ -136,9 +137,7 @@ test('unit:trial-heat-error-serialization — TrialHeatError carries its failed 
 test('unit:batch-gate-slot-priority-pinned — the slot world never waits on host heat: with the CPU at 95C the deploy-path waiter still queues for a slot and takes the first freed one ahead of an older merge trial', { timeout: 30_000 }, async () => {
   const base = await temporaryDirectory('gate-slot-hot-host');
   const slots = join(base, 'heavy-jobs'), hwmon = join(base, 'hwmon');
-  await mkdir(join(hwmon, 'hwmon0'), { recursive: true });
-  await writeFile(join(hwmon, 'hwmon0', 'name'), 'k10temp\n');
-  await writeFile(join(hwmon, 'hwmon0', 'temp1_input'), '95000\n');
+  await hwmonFixture(hwmon, [{ name: 'k10temp', temps: [95] }]);
   await mkdir(slots, { recursive: true });
   await writeFile(join(slots, 'limit'), '2\n');
   const { held1, release } = await holdEverySlot(slots);

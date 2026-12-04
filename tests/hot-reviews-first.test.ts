@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { Store } from '../src/store.js';
 import { daemonStatePath, emptyDaemonState, type DaemonState } from '../src/daemon/state.js';
@@ -93,19 +94,10 @@ async function status(config: MasterConfig, state: DaemonState) {
 }
 
 /** A /sys/class/hwmon tree: a CPU sensor at `celsius` and a hotter non-CPU one the reading ignores. */
-async function hwmon(celsius: number | null) {
-  const root = await temporaryDirectory('cpu-temperature-hwmon');
-  if (celsius !== null) {
-    await mkdir(join(root, 'hwmon0'));
-    await writeFile(join(root, 'hwmon0', 'name'), 'k10temp\n');
-    await writeFile(join(root, 'hwmon0', 'temp1_input'), `${celsius * 1000}\n`);
-    await writeFile(join(root, 'hwmon0', 'temp2_input'), `${(celsius - 10) * 1000}\n`);
-  }
-  await mkdir(join(root, 'hwmon1'));
-  await writeFile(join(root, 'hwmon1', 'name'), 'nvme\n');
-  await writeFile(join(root, 'hwmon1', 'temp1_input'), '110000\n');
-  return root;
-}
+const hwmon = (celsius: number | null) => hwmonFixture('cpu-temperature-hwmon', [
+  ...(celsius === null ? [] : [{ name: 'k10temp', temps: [celsius, celsius - 10] }]),
+  { name: 'nvme', temps: [110] },
+]);
 const calm = (stat: number) => ({ pressure: pressureText(20), stat: statText(stat, 0) });
 
 /** A ready implementation item, and a submitted head whose review is owed and whose trial is queued. */

@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-3250: a candidate that changes only pm and has back-merged a main commit touching sites
@@ -108,11 +109,11 @@ test('integration:affected-after-back-merge — a candidate changing only pm tha
 
   const merged = await trialMerge(async args => git(root, ...args), { head, baseTip });
   assert.ok('mergeSha' in merged);
-  const trial = await runTrial({
+  const trial = await runTrial(trialOptionsFixture({
     root, base: await temporaryDirectory('affected-after-back-merge-root', tmpdir()), mergeSha: merged.mergeSha, baseTip,
     changedFiles: git(root, 'diff', '--name-only', baseTip, merged.mergeSha).split('\n').filter(Boolean),
-    timeoutMs: 300_000, environment: { PATH: process.env.PATH! }, run, retries: 0,
-  });
+    timeoutMs: 300_000, environment: { PATH: process.env.PATH! }, run,
+  }));
   assert.equal(trial.build, 'pass', trial.logTail);
   const built = ['pm', 'sites', 'console'].filter(name => new RegExp(`^${name}:build: `, 'm').test(trial.logTail));
   assert.deepEqual(built, ['pm', 'console'], trial.logTail);

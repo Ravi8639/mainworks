@@ -72,7 +72,7 @@ async function run(id: string, key: string, document: Record<string, unknown>) {
     executed: 2, skipped: 0, sha: 'a'.repeat(40), baseSha: '', policyRevision: 0, workId: '', workKey: '', pr: null, evidenceId: '', producer: 'operator', ...document })]);
 }
 
-test('e2e:tests-page-matrix — the matrix shows each case\'s result per place, group counts and column totals, and only failing leaves the failing case', async () => {
+test('e2e:tests-page-matrix — the matrix shows each case\'s result per place, group counts and column totals; the failing case is listed first and only failing leaves it; a group unfolds on click and the search box filters by name', async () => {
   const work = await engine.execute(operator, 'create', null, { title: 'Dashboard loads', criteria: [{ id: 'AC-1', text: 'The dashboard loads', proofs: ['e2e:case-a'] }] }, randomUUID()) as Work;
   // Case A (dashboard) is registered after the last nightly run, so the nightly never ran it; case B (review) is older.
   await define('case-a', ['dashboard', 'ui'], iso(0), true);
@@ -159,10 +159,11 @@ test('e2e:tests-page-matrix — the matrix shows each case\'s result per place, 
   assert.equal([...html.matchAll(/class="case-filters"/g)].length, 1);
   assert.match(html, /<div class="case-filters" role="group" aria-label="Filter the matrix">[\s\S]*<input type="search" aria-label="Search cases" placeholder="Search cases"(?: value="")?\/><\/div>/);
   assert.match(filtered, /aria-pressed="true">dashboard in Served ×</);
-  // Required or optional narrows what the lines count; the cases themselves stay behind their line.
+  // Required or optional narrows what the lines count; the cases themselves stay behind their line until it is clicked.
   const optional = render({ matrix: { ...all, required: 'optional' } });
   assert.deepEqual(rows(optional), []);
   assert.equal(group(optional, 'review'), '▸ review 1 passing · 0 failing');
+  assert.deepEqual(rows(view({ filter: { ...all, required: 'optional' }, expanded: new Set(['review']) })), ['case-b'], 'the line holds exactly the optional case');
   // GY-4829: the search box filters by name, id or title, across groups folded or not: a match shows open in its group, and a failing match stays on top.
   const searched = view({ query: ' case-b ' });
   assert.deepEqual(rows(searched), ['case-b']);

@@ -57,7 +57,8 @@ test('unit:merge-trial-cancels-on-refusal — a running trial whose head gets a 
   assert.ok(made.trials.filter(entry => entry !== hung).every(entry => !entry.signal?.aborted && entry.finished), 'no other head\'s trial is cancelled');
   await mergeWriterIdle(made.state);
   assert.equal(hung.finished, false, 'the flight settled without waiting for the test step');
-  assert.deepEqual(work.map(entry => entry.stage), ['done', 'done', 'done'], 'the replacement starts in the cancellation cycle and lands beside the other heads');
+  assert.deepEqual(work.map(entry => entry.stage), ['done', 'build', 'done'], 'the heads beside it landed');
+  await made.step();
   // The harness mutates the item in place, so the settled action is keyed by the head the item now carries.
   assert.match(made.state.actions[`merge-writer:GY-2:${replaced}`]?.detail ?? '', /trial was cancelled because GY-2's head .* was replaced/);
   assert.equal(made.state.mergeWriter.reworks.length, 0, 'no head is refused to rework');

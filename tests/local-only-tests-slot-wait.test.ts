@@ -128,3 +128,39 @@ test('integration:local-only-tests-slot-wait — the waiting step names all four
     assert.ok(step.length <= 100);
   } finally { held.forEach(slot => slot.release()); }
 });
+
+for (const waitingAt of ['intent', 'pushed'] as const) test(`integration:local-only-tests-slot-wait — cancelling one head does not wait for a sibling recording ${waitingAt}`, { timeout: 15_000 }, async () => {
+  const work = [testStageItem('GY-1', 30, start), testStageItem('GY-2', 20, start)];
+  const state = emptyDaemonState(cycleConfig()), ledger = workLedger(work);
+  let release!: () => void, recording = false, oldSignal: AbortSignal | undefined;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const reads = mergeWriterReadsFixture({ parallel: 2, cores: 8, memory: async () => null, now: () => start,
+    record: async (item, event) => {
+      if (item.key === 'GY-2' && event.kind === waitingAt) { recording = true; await pending; }
+      return ledger.record(item, event);
+    },
+    trial: async (_merge, _files, item, _base, _step, _timing, _heads, _share, signal) => {
+      if (item.key === 'GY-1') { oldSignal = signal; await new Promise(() => {}); }
+      return mergeTrialRunFixture({ files: ['src/app.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } });
+    },
+  });
+  const step = () => mergeWriterStep({ state, effects: { mergeWriter: reads, persist: async () => {}, rework: async () => {} }, now: () => start, snapshot: { work }, performed: [] } as unknown as Cycle);
+  let cancellation: Promise<void> | undefined;
+  try {
+    await step();
+    await until(() => recording && !!oldSignal, 'one trial runs while its sibling records outside trial()', 5000, 10);
+    work[0]!.reworkRequested = true;
+    let returned = false;
+    cancellation = step().then(() => { returned = true; });
+    await until(() => returned, 'cancellation returns without waiting for the unaffected sibling', 1000, 10);
+    assert.equal(oldSignal!.aborted, true);
+    assert.notEqual(work[1]!.stage, 'done');
+  } finally {
+    release();
+    await cancellation;
+    await mergeWriterIdle(state);
+  }
+  await step();
+  assert.equal(work[1]!.stage, 'done', 'the unaffected sibling lands after its record succeeds');
+  assert.equal(state.mergeWriter.reworks.length, 0);
+});

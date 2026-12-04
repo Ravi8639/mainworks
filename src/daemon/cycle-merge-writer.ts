@@ -322,6 +322,18 @@ const stepAge = (position: { startedAt: string; stepStartedAt?: string; step?: s
   return Number.isFinite(at) ? Math.max(0, now - at) : null;
 };
 
+/** Cancelled trials can settle immediately, but siblings outside trial() still need the loop. */
+async function settleCancelledTrials(live: Iterable<Flight>): Promise<void> {
+  const pending = [...live].filter(flight => {
+    const trials = [...flight.trials ?? []];
+    return trials.length > 0 && trials.every(running => running.controller.signal.aborted)
+      && (flight.keys ?? [flight.key]).every(key => trials.some(running => running.heads.some(head => head.key === key)));
+  }).flatMap(flight => flight.done ? [flight.done] : []);
+  if (!pending.length) return;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.allSettled(pending), new Promise<void>(done => { timer = setTimeout(done, 10_000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
+}
+
 /** Replace the first stalled remote step per head; its replacement keeps the normal timeout bound.
  * run-e2e has no shard silence watch. Only a step explicitly running on the assigned host can
  * bench it: local fallbacks, image builds and slot waits are not evidence against that host.
@@ -352,10 +364,7 @@ async function replaceStalledHostTrials(cycle: Cycle, live: Set<Flight>): Promis
     }
   }
   if (!stalled.length) return replaced;
-  // A flight whose trials all ended with this cancel settles now, its result recorded before the head is queued again; another settles when its running trial does.
-  const settled = stalled.filter(({ flight }) => [...flight.trials ?? []].every(running => running.controller.signal.aborted)).map(({ flight }) => flight.done).filter((done): done is Promise<void> => !!done);
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([Promise.allSettled(settled), new Promise<void>(done => { timer = setTimeout(done, 10_000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
+  await settleCancelledTrials(new Set(stalled.map(({ flight }) => flight)));
   for (const { flight, heads } of stalled) if (flight.settled) for (const key of heads) replaced.add(key);
   return replaced;
 }
@@ -1044,7 +1053,7 @@ export async function mergeWriterStep(cycle: Cycle) {
     }
   }
   // Settle cancelled flights before counting occupied lanes for this cycle.
-  await Promise.all([...live].filter(flight => flight.trials?.size && [...flight.trials].every(running => running.controller.signal.aborted)).map(flight => flight.done));
+  await settleCancelledTrials(live);
   const replaced = await replaceStalledHostTrials(cycle, live);
   for (const key of cancelled) replaced.add(key);
   for (const [directory, collect] of awaitedRuns.get(state) ?? []) {

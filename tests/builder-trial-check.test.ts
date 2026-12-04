@@ -12,7 +12,7 @@ import { trialHarness } from '../src/merge-writer/trial-container.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { patchEnv } from './helpers/env.js';
 import { workerVerificationPump } from '../src/daemon/worker-verification.js';
-import { acquireTrialSlot, acquireVerificationSlot, heavyJobLimit, heldSlots, setStrictCap, tryTakeHostTrialSlot, testMergeLabel, writeMachines } from '../src/master/verification-slots.js';
+import { acquireTrialSlot, acquireVerificationSlot, heavyJobLimit, heldSlots, requestHeavyDrain, setStrictCap, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, testMergeLabel, writeMachines } from '../src/master/verification-slots.js';
 import { workerPrompt } from '../src/master/dispatch.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { useTestStore } from './helpers/test-store.js';
@@ -116,6 +116,7 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   assert.equal(placed[0]!.trialHost, build);
   assert.equal(placed[0]!.mergeSha, head);
   assert.equal(placed[0]!.keepGoing, true);
+  assert.ok(placed[0]!.signal instanceof AbortSignal && !placed[0]!.signal.aborted, 'the run carries its deadline as a signal');
   assert.deepEqual(placed[0]!.e2eProofs, ['e2e:flow', 'e2e:solo']);
   assert.equal(heldSlots(slots).length, 0, 'every slot is free once the run ends');
 
@@ -175,6 +176,25 @@ test('integration:builder-trial-check — when the build machine drops, the run\
   assert.equal(verdict.build, 'pass', verdict.logTail);
   assert.deepEqual(verdict.tests.failed, [], verdict.logTail);
   assert.ok(existsSync(marker), 'the check ran on this machine under one slot');
+  assert.equal(heldSlots(slots).length, 0);
+});
+
+test('integration:builder-trial-check — a local fallback waiting on a drained machine ends at the run\'s deadline, and a drain holds back the build machine too', { timeout: 60_000 }, async t => {
+  const root = await temporaryDirectory('builder-trial-deadline', process.cwd());
+  const slots = await temporaryDirectory('slots', root);
+  patchEnv({ GRAPHYARD_VERIFICATION_SLOTS_DIR: slots }, t);
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
+  requestHeavyDrain(slots, 'test drain', 'test');
+  assert.equal(await tryTakeIdleHostTrialSlot(slots, 'builder trial check GY-D'), null, 'a drain holds back the build machine');
+  const { head } = await gitRepo({ root: join(root, 'repo'), files: { 'graphyard.json': mergeGateConfigFixture([{ check: 'pass', command: 'node -e 0' }]) } });
+  const run: ChildRun = async (command, args, options = {}) => {
+    if (command === 'ssh') throw Object.assign(new Error('ssh: No route to host'), { status: 255, stdout: '', stderr: 'ssh: No route to host' });
+    return defaultChildRun(command, args, command === 'git' ? options : { ...options, wrapper: undefined });
+  };
+  const started = Date.now();
+  await assert.rejects(runTrial({ root: join(root, 'repo'), base: await temporaryDirectory('trials', root), mergeSha: head, changedFiles: ['graphyard.json'], timeoutMs: 30_000, retries: 0, secretScan: false,
+    key: 'GY-D', trialHost: build, keepGoing: true, localSlot: 'builder trial check GY-D', run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, signal: AbortSignal.timeout(1_500) }));
+  assert.ok(Date.now() - started < 20_000, 'the wait ended at the deadline');
   assert.equal(heldSlots(slots).length, 0);
 });
 

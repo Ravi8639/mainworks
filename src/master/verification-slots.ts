@@ -430,10 +430,10 @@ async function liveWaiters(directory: string, drained: boolean) {
   }
   return waiters;
 }
-/** GY-4908: a build machine's trial slot for a Builder's `check trial`, only while one is free and no job (a merge trial) waits for a slot; never queues. */
+/** GY-4908: a build machine's trial slot for a Builder's `check trial`, only while one is free, nothing is drained and no job (a merge trial) waits for a slot; never queues. */
 export async function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string) {
   mkdirSync(queueDirectory(directory), { recursive: true });
-  if ((await liveWaiters(directory, false)).length) return null;
+  if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return null;
   return tryTakeHostTrialSlot(directory, label, project, 'builder trial check');
 }
 /** GY-4908: a slot on this machine for a `check trial`'s local part, taken only while one is free, nothing is drained and no job waits; it never queues. */

@@ -49,9 +49,10 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable));
   }
   try {
-    const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work);
+    const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
+    // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
-      root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs: Math.max(60_000, deadline - Date.now()), key: work.key, retries: 0, secretScan: false,
+      root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.timeout(timeoutMs), key: work.key, retries: 0, secretScan: false,
       hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: held.host, keepGoing: true, attribute: false,
       proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),

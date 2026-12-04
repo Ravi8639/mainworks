@@ -25,7 +25,7 @@ test('integration:login-home-every-role-borrows — the whole file passes with r
   const { NODE_TEST_CONTEXT: _, ...environment } = process.env;
   const { stdout } = await promisify(execFile)('bwrap', [
     '--bind', '/', '/', '--ro-bind', '/tmp', '/tmp', '--ro-bind', '/var/tmp', '/var/tmp',
-    '--setenv', 'TMPDIR', redirected,
+    '--bind', process.cwd(), process.cwd(), '--setenv', 'TMPDIR', redirected,
     '--', process.execPath, '--import', 'tsx', '--import', probe, '--test', '--test-reporter=tap',
     'tests/login-home-every-role-borrows.test.ts',
   ], { env: environment, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });

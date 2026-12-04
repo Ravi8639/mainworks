@@ -143,8 +143,8 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
         // scrollback and sent the retry into the same 2 s race.
         // GY-4598: retry directly from the deadline instead of waiting for attempt.onclose and another
         // backoff delay, and cap the first unanswered-upgrade wait at 1 s (growing with backoff as
-        // delay * 2). That cuts the client wait on a held first reconnect from 2.75 s (250 + 2000 + 500)
-        // to 1.25 s (250 + 1000) and never stalls if a hung CONNECTING socket's close() is slow.
+        // delay * 2). A stuck CONNECTING socket's slow close cannot stall the retry.
+        // Established drops now start their first replacement directly in onclose below.
         clearTimeout(unanswered);
         unanswered = setTimeout(() => {
           if (!live || attempt.readyState !== WebSocket.CONNECTING) return;

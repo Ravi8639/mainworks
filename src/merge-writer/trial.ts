@@ -659,7 +659,7 @@ export interface RunTrialInput {
   services?: typeof startCheckServices;
   reporter?: { args: readonly string[]; output: (out: string) => void };
   only?: string;
-  remote?: { hosts: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
+  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
   trialHost?: string;
   slotsDirectory?: string;
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;

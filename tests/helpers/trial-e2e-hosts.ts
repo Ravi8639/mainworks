@@ -107,7 +107,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
       root, base: await temporaryDirectory(`${label}-base`), mergeSha: sha, changedFiles: tests, timeoutMs: 240_000, cores: 2, run, retries: 0, secretScan: false,
       e2eProofs: proofs,
       remote: {
-        hosts: targets,
+        ...(targets ? { hosts: [...targets] } : {}),
         heatSleep: async ms => { heatWaits.push(ms); },
         read: async (named, transport) => (await readShardHosts(named, run, 2, transport)).map((reading, index) => index === 0
           ? { ...reading, cores: 2, busy: 2, steal: 0, celsius: null }

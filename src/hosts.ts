@@ -16,7 +16,7 @@ import { cpuStatTotals, stealPercent } from './daemon/cpu-pressure.js';
 import { cpuSysfs, hasSharedTrialSlots, hasUncappedTrialMemory, hostProbeScript, hostShimDigest, hostShimScript, hostShimScriptWithSigner, missingHelperVerbs, missingTrialVerbs, probeShimVerbs, supportsNetworkedE2e, trialVerbs } from './host-shim.js';
 import { trialAppArmorProfilePath, trialAppArmorProfileText } from './merge-writer/trial-apparmor.js';
 import { shellQuote } from './install/transport.js';
-import { machineName, mergeFactories } from './model/machine-load.js';
+import { dockerNotAnswering, machineName, mergeFactories } from './model/machine-load.js';
 import { isMissingSignersUpdateError } from './model/loop-presence.js';
 
 /** GY-4010: this install's share on a shared compute host, reported by its helper when ~/.graphyard/shares.json exists. */
@@ -387,7 +387,9 @@ const sshShare = (target: string, verb: string, input: string, action: string, l
 const shimUpdateForm = (verbs?: readonly string[] | null): 'v2' | 'v1' | null => verbs?.includes('update-shim:2') ? 'v2' : verbs?.includes('update-shim:1') ? 'v1' : null;
 function noDockerReason(name: string, output: string, login?: string) {
   const [, enabled, active] = /^docker-unit (\S*) ?(\S*)$/m.exec(output) ?? [];
-  return active === 'failed' ? `${name} answers but its Docker failed (docker.service failed): see journalctl --user -u docker.service as ${hostUser} there, or run ${hostAddCommand(name, login)}`
+  // GY-4884: its Docker took too long to answer, or one of the helper's Docker calls timed out since Docker last answered.
+  return /^docker-hung$/m.test(output) ? `${name}: ${dockerNotAnswering}; restart it there: sudo systemctl --user -M ${hostUser}@ restart docker`
+    : active === 'failed' ? `${name} answers but its Docker failed (docker.service failed): see journalctl --user -u docker.service as ${hostUser} there, or run ${hostAddCommand(name, login)}`
     : enabled && enabled !== 'enabled' ? `${name} answers but its Docker is not enabled (docker.service is ${enabled}), so it stops at reboot: run ${hostAddCommand(name, login)}`
     : `${name} answers but its Docker does not: run ${hostAddCommand(name, login)}`;
 }

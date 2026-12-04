@@ -305,7 +305,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
         }
         hostsLatest = readings;
         // GY-3528: every install on this machine budgets heavy jobs from these readings.
-        writeMachines(heavyJobsDirectory(), readings.map(reading => ({ name: reading.host, local: reading.local, away: reading.away, cores: reading.cores, busy: reading.busy ?? null, celsius: reading.celsius, ...(reading.limit !== undefined ? { limit: reading.limit } : {}), ...(reading.sensor ? { sensor: reading.sensor } : {}), ...(reading.share ? { share: reading.share } : {}), ...(reading.factories?.length ? { factories: reading.factories } : {}) })));
+        writeMachines(heavyJobsDirectory(), readings.map(reading => ({ name: reading.host, local: reading.local, away: reading.away, ...(reading.reason ? { reason: reading.reason } : {}), cores: reading.cores, busy: reading.busy ?? null, celsius: reading.celsius, ...(reading.limit !== undefined ? { limit: reading.limit } : {}), ...(reading.sensor ? { sensor: reading.sensor } : {}), ...(reading.share ? { share: reading.share } : {}), ...(reading.factories?.length ? { factories: reading.factories } : {}) })));
       })().catch(() => {}).finally(() => { hostsReading = null; });
       return hostsLatest ?? previous;
     },

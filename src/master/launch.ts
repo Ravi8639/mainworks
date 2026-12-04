@@ -1,7 +1,7 @@
 // Concern: launching an agent session — request files, start observation, prompt delivery and acknowledgement.
 import { PRODUCT_NAME } from '../model/product.js';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { heavyJobsDirectory, slotsDirectoryVariable } from './verification-slots.js';
@@ -140,16 +140,6 @@ export function prepareConfinedGitPaths(root: string): void {
   if (!existsSync(fetchHead)) closeSync(openSync(fetchHead, 'a'));
 }
 export { masterConfinementVariable };
-/** GY-4899: present while the running Lead was launched without its sandbox; under master-records, which the sandboxed Lead cannot write. */
-export const leadUnconfinedMarker = (root: string) => join(masterRecords(root), 'lead-unconfined');
-/** GY-4899: the one status line for the Lead's sandbox — what the running Lead has, and what its next launch changes; null while both are sandboxed. */
-export function leadSandboxLine(root: string, setting: 'off' | undefined): string | null {
-  const running = existsSync(leadUnconfinedMarker(root)), wanted = setting === 'off';
-  if (running && wanted) return 'The Lead runs unconfined (leadSandbox=off)';
-  if (running) return 'The Lead still runs unconfined; close its tab and the loop relaunches it sandboxed';
-  if (wanted) return 'The Lead is still sandboxed; close its tab and the loop relaunches it unconfined';
-  return null;
-}
 /** What a master-session confinement is judged against; tests name an absent bubblewrap or another platform. */
 export interface MasterConfinementProbe { bwrap?: string | null; platform?: string; mountNamespaceWorks?: boolean }
 /**
@@ -488,8 +478,6 @@ export async function awaitRuntimeStart(pane: string, kind: string, command: str
 export interface SessionStart extends PromptDelivery, StartBounds { directory: string; role?: string | null; prefix?: string[]; confirm?: 'inline' | 'follow'; retry?: string; contract?: RegisteredLaunch | null;
   /** `'master'`: the master session's own confinement (masterSessionConfinement, GY-1658), judged with `confinementProbe`. `false` is a test seam for launches whose runner is faked: no production launch passes it (GY-1658). */
   confinement?: false | 'master';
-  /** GY-4899: the install's leadSandbox=off — honoured only with `confinement: 'master'`: the Lead runtime starts with no wrapper and no GRAPHYARD_CONFINEMENT. */
-  unconfined?: boolean;
   confinementProbe?: MasterConfinementProbe;
   /** The master's private coordinator state beside its credential, granted explicitly by its launcher. */
   masterStateDirectory?: string;
@@ -519,7 +507,7 @@ export async function startAgentSession(name: string, kind: string, pane: string
   // A runtime whose trust prompt no flag suppresses has its folder recorded as trusted first (GY-184).
   const trust = await launchRecipe(kind)?.trust?.(options.cwd ?? options.directory, options.environment ?? {}, args);
   // The coordinator checkout is unwritable for this session at the OS level (GY-888), or the launch is refused.
-  const masterRoot = options.confinement === 'master' && !options.unconfined ? confinementRoot(kind, options.directory, options.coordinatorRoot) : null;
+  const masterRoot = options.confinement === 'master' ? confinementRoot(kind, options.directory, options.coordinatorRoot) : null;
   const confinement = masterRoot ? await masterSessionConfinement(kind, masterRoot, options.confinementProbe, [
       ...runtimeLoginHomes(options.environment, options.contract?.homeVariable, kind),
       ...(options.masterStateDirectory ? [options.masterStateDirectory] : []),
@@ -537,12 +525,6 @@ export async function startAgentSession(name: string, kind: string, pane: string
   const own = !!coordinator && sameFolder(options.cwd ?? options.directory, coordinator);
   // The trust record is read back right before the runtime starts: a running session may have rewritten the config (GY-1306).
   if (trust) await launchRecipe(kind)?.verify?.(trust);
-  // GY-4899: the running Lead's sandbox is recorded as it starts, so status reports what runs, not only what is set.
-  if (options.confinement === 'master') {
-    const marker = leadUnconfinedMarker(options.directory);
-    if (options.unconfined) { mkdirSync(dirname(marker), { recursive: true, mode: 0o700 }); writeFileSync(marker, `${new Date().toISOString()}\n`, { mode: 0o600 }); }
-    else rmSync(marker, { force: true });
-  }
   await herdrRun(['pane', 'run', pane, command], run);
   options.onRun?.();
   const log = options.log ?? (line => process.stderr.write(`${line}\n`));

@@ -653,13 +653,13 @@ export interface RunTrialInput {
   checkProofs?: readonly string[];
   e2eFrom?: string;
   candidateProofFiles?: readonly string[];
-  e2eOrigins?: Record<string, string>;
+  e2eOrigins?: Record<string, string>; e2eSilenceMs?: number;
   countProofs?: (checkout: { root: string; rev?: string; scratch: string; runner: (command: string, args: string[]) => Promise<unknown>; readReport?: (report: string) => Promise<string | null>; git: ChildRun }) => Promise<void>;
   hidden?: readonly string[];
   services?: typeof startCheckServices;
   reporter?: { args: readonly string[]; output: (out: string) => void };
   only?: string;
-  remote?: { hosts: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
+  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
   trialHost?: string;
   slotsDirectory?: string;
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
@@ -906,7 +906,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let localPrepared = false, localDepsReady = false, localBuilt = false;
   const makeGate = () => { let wait: Promise<void> | null = null; return async (fn: () => Promise<void>) => { while (wait) await wait; let done!: () => void; wait = new Promise<void>(resolve => { done = resolve; }); try { await fn(); } finally { wait = null; done(); } }; };
   const slotGate = makeGate(), readyGate = makeGate();
-  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0;
+  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
   const firstRemoteStepIndex = 9001;
   let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname());
@@ -973,6 +973,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     if (!input.trialHost) return part();
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
+      localFallbackPreviousStep = stepLabel; enterStep(`${step} on this machine`);
       const slots = await import('../master/verification-slots.js');
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
@@ -987,7 +988,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       localFallbackSlotDepth++;
     });
     try { return await part(); }
-    finally { if (--localFallbackSlotDepth === 0 && localFallbackSlot) { localFallbackSlot.release(); localFallbackSlot = null; } }
+    finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
     withLocalFallbackSlot(step, async () => { await ensureLocalReady({ build }); return part(); });
@@ -1060,7 +1061,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const entries = options.entries ?? log, cpuBefore = cpu.sample();
     let out: string;
     if (input.signal?.aborted) throw input.signal.reason;
-    try { out = String(await run(command, args, { cwd: worktree, env: (options.env ?? env) as Record<string, string>, timeoutMs: remaining(), ...(options.wrapper ?? wrapper ? { wrapper: options.wrapper ?? wrapper } : {}), ...(input.signal ? { signal: input.signal } : {}) })); }
+    try { out = String(await run(command, args, { group: true, cwd: worktree, env: (options.env ?? env) as Record<string, string>, timeoutMs: remaining(), ...(options.wrapper ?? wrapper ? { wrapper: options.wrapper ?? wrapper } : {}), ...(input.signal ? { signal: input.signal } : {}) })); }
     catch (error) {
       const out = output(error), ended = endedOf(error, out);
       const timedOut = isTimedOut(error) || now() >= deadline || repositoryCheckFailure(out).timedOut || /Timed out waiting \d+ms from config\.webServer|file timed out|file timeout/i.test(out);
@@ -1419,7 +1420,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     try {
       const readHosts = readHostsFor(transport);
       const readings = await rereadHot(readHosts, (await readHosts(hosts)).slice(1), reading => Boolean(reading.compose));
-      session = openRemoteSession(transport, readings);
+      session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
       const host = readings.filter(reading => readyHost(reading) && reading.compose)
         .sort((a, b) => Number(supportsCheckImages(b.verbs)) - Number(supportsCheckImages(a.verbs)) || realFreeCores(b) - realFreeCores(a))[0];
       if (!host) {
@@ -1449,7 +1450,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const cpuBefore = cpu.sample();
       const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env, wrapper, origins: input.e2eOrigins,
-        networkWrapper: boundary, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line),
+        networkWrapper: boundary, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const hosts = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
@@ -1457,14 +1458,14 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
         if (!hostable.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
-          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal })
+          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
           here(stay),
         ]);
         e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
         for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
         for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);
-        local.push(...await here(remote.here));
+        if (input.signal?.aborted) throw input.signal.reason; else local.push(...await here(remote.here));
         const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
         return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
       });
@@ -1473,7 +1474,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       cpu.finish(stepLabel, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
       const host = ran.find(entry => entry.hostFailure);
       if (host && !ran.some(entry => entry.executed && entry.failed)) throw runnerFailure('tests', { ok: false, out: '', status: null, signal: null, cause: `e2e case ${host.case}: ${host.failingStep}` });
-      e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, 1000) } : entry));
+      e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, 2000) } : entry));
       e2eDone = true;
     }
     const edited = kept ? proofOverlay : await editedProofFiles(localPrepared ? worktree : input.root);

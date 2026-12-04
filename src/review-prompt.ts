@@ -19,6 +19,13 @@ export const simplicityParagraph = 'Keep it simple. Build the simplest thing tha
  * so every worker, every review of a web/ change and the product reviewer judge UI by the same text.
  */
 const uxStandard = 'UX standard: write for the owner first. One plain sentence per idea. Show state, numbers and the one next action, not prose. Keep internal ids, jargon and agent-to-agent chatter out of the primary view; Details holds the rest. An error says what to do in one line and is never false. Show nothing twice. Every page works at 390 and 1280 px with no horizontal scroll. ';
+/**
+ * GY-4790: the four page rules the UX standard adds for the product reviewer, who checks each on
+ * the whole-page screenshots of every dashboard page a web/ change touches. A page that breaks one
+ * at real volume — the conversation pushed below the fold by banners, a list that never folds — is
+ * returned to the worker like any other defect.
+ */
+export const uxPageRules = 'Page rules, checked on every whole-page screenshot: each page\'s primary content (for example the Lead conversation) is visible above the fold at 1280x800; at most one banner per page; any list over 5 rows shows 5 and a count that expands; no fact appears twice on a page. A change that breaks one is changes-requested. ';
 export const itemLeadBrief = 'Write why and simplest first in each item. ';
 export const itemLeadRule = 'Before anything else in an item you file, write why (one sentence: how it helps users) and simplest (one sentence: why it is the simplest thing that works); keep the description short, and cut scope until the second sentence can be written. ';
 /** The blocking standard (GY-2000): the only findings a review may hold a head with, stated beside the simplicity paragraph in both review prompts; anything else is at most a Nit. */
@@ -115,6 +122,7 @@ export function reviewStandards(work: Pick<Work, 'key'> & { criteria?: ReviewCri
     repetition: repetitionReviewSection(files),
     product: productQuestions,
     ux: uxStandard,
+    pages: uxPageRules,
   };
 }
 

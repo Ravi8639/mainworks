@@ -103,6 +103,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:0f81409c920c8457f1806d0f64d5cf57fad5e91510b655b288b4869afd0f4878',
   // GY-4781: indexed persisted reviewer token lookup.
   'sha256:cc768776d72bf9c28b6dc9c298bea80b85c0959e56a5c92f2ab139d6390619ba',
+  // GY-4828: goals that named a brief entry as Bet N take the entry's plain title, once, now the brief's mirror exists.
+  'sha256:dbbedc5be0e9783aeddee161afddf12f37b1f04734cd9f2fba21633a75e66bbf',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

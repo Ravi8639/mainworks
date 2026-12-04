@@ -120,6 +120,21 @@ export function briefSection(markdown: string, heading: string): string | null {
 }
 
 /**
+ * The plain title of the brief entry a goal names (GY-4828): `Bet N` or `Bet N: Title` is the Nth entry of
+ * Current bets, titled before its first colon, so drafts for one entry carry one goal however the planner
+ * spelled it. A number the brief lacks keeps the title after the prefix, else no goal. Any other goal
+ * stands as written. The startup migration renames stored goals by the same rule (store/tables/product-brief.ts).
+ */
+export function plainGoal(goal: string, brief: string | null | undefined): string {
+  const bet = /^bet\s+(\d+)[\s:.–—-]*(.*)$/is.exec(goal.trim());
+  if (!bet) return goal.trim().slice(0, 120);
+  const titles = (briefSection(brief ?? '', 'Current bets') ?? '').split('\n')
+    .filter(line => /^\s*(?:[-*+]|\d+[.)])\s*\S/i.test(line))
+    .map(line => line.replace(/^\s*(?:[-*+]|\d+[.)])\s*(?:bet\s+\S+\s*[:.–—-]\s*)?/i, '').split(':')[0]!.trim());
+  return (titles[Number(bet[1]) - 1] || bet[2].trim() || '').slice(0, 120);
+}
+
+/**
  * Set the install's one product brief (GY-3274): Markdown of at most 800 words whose sections are
  * exactly the required ones, each change kept in history with who and why, newest first.
  */

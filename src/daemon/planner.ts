@@ -7,7 +7,7 @@ import { consumePlannerRunRequest } from './state.js';
 import { emptyBoardAlarmSince } from './stall-alarm.js';
 import type { Work } from '../model/work.js';
 import { formatAge } from '../model/duration.js';
-import { briefSection } from '../model/project-memory.js';
+import { briefSection, plainGoal } from '../model/project-memory.js';
 import { percent, reworkCauses, type FlowNumbers } from '../flow-numbers.js';
 import { readTestSelections, testSelectionSummary } from '../merge-writer/test-selection.js';
 import { readTrialTimings, trialCriticalPath, type TrialCriticalPath } from '../merge-writer/trial-timings.js';
@@ -194,14 +194,14 @@ function parsePlannerRows(output: string): unknown[] | undefined {
   return undefined;
 }
 
-/** Parses at most plannerDraftLimit(freeSlots) valid drafts (title, why, simplest; no criteria) from the planner session's output, dropping placeholder drafts. */
-export function parsePlannerDrafts(output: string, options?: { freeSlots?: number }): PlannerDraft[] {
+/** Parses at most plannerDraftLimit(freeSlots) valid drafts (title, why, simplest; no criteria) from the planner session's output, dropping placeholder drafts; a goal naming a brief entry as Bet N takes the entry's plain title (GY-4828). */
+export function parsePlannerDrafts(output: string, options?: { freeSlots?: number; brief?: string | null }): PlannerDraft[] {
   const limit = plannerDraftLimit(options?.freeSlots);
   const drafts: PlannerDraft[] = [];
   for (const row of parsePlannerRows(output) ?? []) {
     if (drafts.length >= limit) break;
     const entry = (row && typeof row === 'object' ? row : {}) as Record<string, unknown>;
-    const [title, why, simplest, goal] = [cleanText(entry.title, 200), cleanText(entry.why, 300), cleanText(entry.simplest, 300), cleanText(entry.goal, 120)];
+    const [title, why, simplest, goal] = [cleanText(entry.title, 200), cleanText(entry.why, 300), cleanText(entry.simplest, 300), plainGoal(cleanText(entry.goal, 120), options?.brief)];
     if (!title || !why || !simplest || placeholderDraftPattern.test(title) || placeholderDraftPattern.test(why)) continue;
     const type = (['feature', 'bug', 'chore'] as const).find(kind => kind === entry.type);
     const priority = typeof entry.priority === 'number' && Number.isInteger(entry.priority) && entry.priority >= 0 && entry.priority <= 4 ? entry.priority : undefined;

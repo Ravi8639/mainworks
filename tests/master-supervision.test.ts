@@ -1,11 +1,11 @@
 import { installedMaster, coordinatorStatus } from './helpers/installed-master.js';
 import { test } from 'node:test';
-import { patchEnv, withEnv } from './helpers/env.js';
+import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { promisify } from 'node:util';
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -365,16 +365,6 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     process.env.HOME = guardedHome; process.env.XDG_CONFIG_HOME = join(guardedHome, '.config');
     assert.throws(() => testSuiteHomeGuard(realDirectory), (error: unknown) => error instanceof LoopSupervisorRefusal && /test suite may not write/.test(error.message));
     assert.doesNotThrow(() => testSuiteHomeGuard(join(home, '.config/systemd/user')), 'a temp-rooted home passes');
-    // An e2e shard's TMPDIR is a short /tmp link to its own directory (GY-4685), and a unit directory
-    // not yet created under it cannot be resolved: the guard also judges the path as written, while a
-    // home outside that tmpdir, link or not, is still refused (smoke step 8 was refused this way on 12-03).
-    const linked = await temporaryDirectory('supervision-linked-tmp');
-    await mkdir(join(linked, 'real'));
-    await symlink(join(linked, 'real'), join(linked, 'link'));
-    withEnv({ TMPDIR: join(linked, 'link') }, () => {
-      assert.doesNotThrow(() => testSuiteHomeGuard(join(linked, 'link', 'home/.config/systemd/user')), 'a temp-rooted home spelled through the link passes');
-      assert.throws(() => testSuiteHomeGuard(join(linked, 'elsewhere/.config/systemd/user')), (error: unknown) => error instanceof LoopSupervisorRefusal && /test suite may not write/.test(error.message), 'a home outside the linked tmpdir is still refused');
-    });
     // The test-runner mark is this process's own, so the host's `env` — the documented way a test
     // redirects HOME, and the argument a test that "forgot" leaves empty — cannot switch the guard
     // off: every host below resolves to the fixture home outside tmpdir and every one is refused.

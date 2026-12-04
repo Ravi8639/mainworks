@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "local trial slot waits name holders and superseded trials free their slots (GY-4846)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/local-only-tests-slot-wait.test.ts tests/slot-holder-names-step.test.ts",
+  "timeoutSeconds": 180
+}

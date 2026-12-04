@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import { Engine } from '../src/engine.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
+import { withDatabase } from './helpers/postgres.js';
+import { lifecycle } from './helpers/work-lifecycle.js';
+import { git, gitRepo } from './helpers/git-repo.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -7,20 +13,45 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import { runChild } from '../src/child-runner.js';
 import { acquireVerificationSlot, slotHolders, slotsDirectoryVariable, waitStep } from '../src/master/verification-slots.js';
 import { currentMergeStep } from '../src/model/merge-ledger.js';
+import type { Work } from '../src/model/work.js';
 import type { Cycle } from '../src/daemon/cycle.js';
-import { candidateOf, cycleConfig, mergeWriterReadsFixture, mergeTrialRunFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
+import { cycleConfig, mergeWriterReadsFixture, mergeTrialRunFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
 const start = Date.parse('2030-05-01T00:00:00Z');
 
-test('integration:local-only-tests-slot-wait — superseding a running trial frees its real heavy-job slot and starts the next waiter in that cycle', { timeout: 30_000 }, async () => {
+test('integration:local-only-tests-slot-wait — superseding a running trial frees its real heavy-job slot and starts the next waiter in that cycle', { timeout: 30_000 }, async t => {
   const slots = join(await temporaryDirectory('superseded-trial-slot'), 'slots');
   await mkdir(slots);
   await writeFile(join(slots, 'limit'), '1');
   const restore = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_VERIFICATION_POLL_MS: '10' });
-  const work = [testStageItem('GY-1', 30, start), testStageItem('GY-2', 20, start)];
+  t.after(restore);
+  const store = await withDatabase('superseded-trial-slot');
+  t.after(() => store.close());
+  await store.init();
+  const engine = new Engine(store, 120, 'owner/project');
+  const operator = { id: 'operator', role: 'admin' as const }, worker = { id: 'worker', role: 'worker' as const };
+  const repo = await gitRepo({ files: {
+    'README.md': 'base',
+    'package.json': JSON.stringify({ scripts: { build: 'true', test: 'true' } }),
+    'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }),
+    'e2e/cases/fixture.json': JSON.stringify({ id: 'fixture', title: 'Fixture', target: 'any', steps: [{ kind: 'command', name: 'fixture', run: 'true' }] }),
+  }, origin: true });
+  const base = git(repo.root, 'rev-parse', 'HEAD');
+  engine.gitRunner = gitRunnerFor(repo.root);
+  engine.baseBranch = 'main';
+  const work: Work[] = [];
+  for (let n = 1; n <= 2; n++) {
+    const branch = `graphyard/gy-${n}-1`;
+    const path = await temporaryDirectory(`slot-worker-${n}`);
+    git(repo.root, 'worktree', 'add', '-qb', branch, path, base);
+    await writeFile(join(path, `change-${n}.txt`), 'change');
+    git(path, 'add', '.'); git(path, 'commit', '-qm', `change ${n}`);
+    work.push(await lifecycle(engine, operator, { type: 'chore', title: `Slot trial ${n}`, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works', 'e2e:fixture'] }] },
+      { claim: worker, workspace: { path, branch }, submit: { head: git(path, 'rev-parse', 'HEAD') } }));
+  }
   const old = work[0]!.candidate!.sha;
   const state = emptyDaemonState(cycleConfig());
   const ledger = workLedger(work), began: string[] = [];
@@ -42,20 +73,29 @@ test('integration:local-only-tests-slot-wait — superseding a running trial fre
     // An unchanged head must keep running.
     await step();
     assert.equal(childEnded, false);
-    const candidate = candidateOf('GY-1', sha('replacement'));
-    work[0] = { ...work[0]!, candidate, observation: { ...work[0]!.observation!, candidate } };
+    await engine.execute(operator, 'rework', work[0]!.id, { reason: 'Replace the old head', previousWorkerStopped: true }, randomUUID());
+    const claimed = await engine.execute(worker, 'claim', work[0]!.id, {}, randomUUID());
+    const replacementPath = await temporaryDirectory('slot-worker-replacement');
+    git(work[0]!.workspaces[0]!.path, 'checkout', '--detach', '-q');
+    git(repo.root, 'worktree', 'add', '-q', replacementPath, 'graphyard/gy-1-1');
+    await writeFile(join(replacementPath, 'replacement.txt'), 'replacement');
+    git(replacementPath, 'add', '.'); git(replacementPath, 'commit', '-qm', 'replacement');
+    await engine.execute(worker, 'workspace', claimed.id, { epoch: claimed.epoch, host: 'fixture', path: replacementPath, branch: 'graphyard/gy-1-1' }, randomUUID());
+    work[0] = await engine.execute(worker, 'submit', claimed.id, { epoch: claimed.epoch, head: git(replacementPath, 'rev-parse', 'HEAD') }, randomUUID());
+    assert.notEqual(work[0]!.candidate!.sha, old);
     await step();
     await until(() => began.length > 1, 'the same cycle starts a waiter after supersession', 3000, 10);
     await until(() => childEnded, 'the old trial child exits', 3000, 10);
     await mergeWriterIdle(state);
-    assert.ok(began.length > 1);
+    assert.equal(began[1], 'GY-2', 'the next queued item takes the freed slot');
+    for (let cycle = 0; cycle < 3; cycle++) { await step(); await mergeWriterIdle(state); }
+    assert.equal(began.filter(key => key === 'GY-1').length, 2, 'the replacement head trials afresh after the waiter');
     assert.deepEqual(slotHolders(slots), [], 'no cancelled or completed trial keeps a slot');
     assert.equal(state.mergeWriter.reworks.length, 0);
   } finally {
     work[0]!.hold = true;
     await step();
     await mergeWriterIdle(state);
-    restore();
   }
 });
 
@@ -70,6 +110,10 @@ test('integration:local-only-tests-slot-wait — a slot wait is never judged a s
   await record(work, { kind: 'intent', head: work.candidate!.sha, baseTip: sha('base'), mergeSha: sha('merge'), risk: 'normal', at: new Date(start).toISOString() });
   await record(work, { kind: 'trial-step', head: work.candidate!.sha, step, at: new Date(start).toISOString() });
   assert.equal(currentMergeStep(work, start + 40 * 60_000)?.fresh, true);
+  state.mergeWriter.inFlight.step = 'local-only tests on this machine';
+  assert.equal(mergeWriterSummary(state.mergeWriter, start + 40 * 60_000).inFlight?.stalled, true);
+  await record(work, { kind: 'trial-step', head: work.candidate!.sha, step: 'local-only tests on this machine', at: new Date(start).toISOString() });
+  assert.equal(currentMergeStep(work, start + 40 * 60_000)?.fresh, false, 'a running test still has the silence bound');
 });
 
 

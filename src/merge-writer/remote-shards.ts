@@ -21,6 +21,7 @@ import { localEnvironment } from '../app-environments.js';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
 import { isMissingSignersUpdateError } from '../model/loop-presence.js';
+import { sendImagePipe, sendInTurn } from './image-send.js';
 
 export interface HostReading { name: string; cores: number; busy: number; steal: number; celsius: number | null; limit: number; sensor?: string; hotCelsiusOverride?: number; away: boolean; reason?: string; compose?: boolean; sandbox?: boolean; verbs?: readonly string[]; share?: HostShareProbe | null }
 export interface RemoteCheckEnd { out: string; status: number; steps: { step: string; ms: number }[] }
@@ -356,18 +357,12 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
     await Promise.all(readings.filter(reading => !reading.away).map(async ({ name, verbs }) => {
       try {
         const tag = supportsWarmImageV2(verbs) ? built.tag : await (v1Tag ??= warmBase({ root: input.root, sha: input.commit, image, run: input.run, deadline }, 'v1'));
-        await transport.session(name, words => sendInTurn(name, () => input.run('sh', ['-c', sshPipe(`docker save ${shellQuote(tag)}`, words, `receive-image ${tag}`)], { timeoutMs: remainingMs(deadline) }))); pushed.push(name);
+        await transport.session(name, words => sendInTurn(name, () => sendImagePipe(input.run, s => sshPipe(s, words, `receive-image ${tag}`), `docker save ${shellQuote(tag)}`, remainingMs(deadline)))); pushed.push(name);
       } catch (error) { failed.push({ host: name, reason: (error instanceof Error ? error.message : String(error)).slice(-300) }); }
     }));
   } finally { await transport.close(); }
   return { ...built, pushed, failed };
 }
-
-const sendInTurn = <T>(target: string, work: () => T | Promise<T>, onWait?: (reason: string | null) => unknown) => {
-  let waited = false;
-  return withHostLock(imageLock, async () => { if (waited) await onWait?.(null); return work(); },
-    { holder: `a warm image send to ${target}`, onWait: holder => { waited = true; return onWait?.(`Sending the warm image to ${target} waits for ${holder} to finish`); } });
-};
 
 export const warmInUseDirectory = (home = homedir()) => join(home, '.graphyard', 'warm-in-use');
 
@@ -411,7 +406,7 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
       return await transport.session(target, async words => {
         const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline) });
         return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: remainingMs(input.deadline) })
-          : source.startsWith('docker save ') ? await sendInTurn(target, piped, input.onWait) : await piped());
+          : source.startsWith('docker save ') ? await sendInTurn(target, () => sendImagePipe(input.run, s => sshPipe(s, words, verb), source, remainingMs(input.deadline), input.signal), input.onWait) : await piped());
       });
     } catch (error) {
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;

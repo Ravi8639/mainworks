@@ -219,7 +219,7 @@ const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]) => {
 };
 
 export type RevertSettled = { ok: true } | { ok: false; reason: string; retry?: boolean };
-interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; done?: Promise<void>; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle> }
+interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; done?: Promise<void>; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle>; reworked?: Set<string> }
 interface RunningTrial { heads: { key: string; head: string }[]; controller: AbortController }
 const flights = new WeakMap<DaemonState, Set<Flight>>();
 const flightsOf = (state: DaemonState) => { let live = flights.get(state); if (!live) flights.set(state, live = new Set()); return live; };
@@ -453,6 +453,27 @@ export async function replayUnconfirmed(cycle: RetryCycle, record: MergePorts['r
 
 /** The action key a pending rework of `key`'s `head` is recorded under. */
 export const mergeWriterReworkKey = (key: string, head: string) => `${mergeWriterActionKey(key, head)}:rework`;
+
+/** Re-checks a conflict refusal against main (GY-4016) and applies its rework immediately (GY-4819); returns true once settled, false to fall back to `writer.reworks`. */
+async function reworkConflictRefusal(cycle: Pick<Cycle, 'state' | 'effects' | 'now' | 'performed'>, reads: MergeWriterReads, item: Work, head: string, reason: string): Promise<boolean> {
+  const writer = cycle.state.mergeWriter;
+  if (!cycle.effects.rework || hasUnconfirmed(writer, item.id)) return false;
+  const key = mergeWriterReworkKey(item.key, head), attempts = (cycle.state.actions[key]?.attempts ?? 0) + 1;
+  try {
+    const tip = await reads.fetch(), merged = await reads.merge(head, tip, item);
+    if (!('conflict' in merged)) {
+      await attemptRecorder(writer, reads.record, randomUUID(), () => nowIso(cycle))(item, { kind: 'refused', head, reason: `${reads.baseBranch} moved to ${tip.slice(0, 12)}, onto which head ${head.slice(0, 12)} merges without conflict, so the head is queued again for its trial there`, cause: 'stale' });
+      recordAction(cycle, key, item.key, 'done', `${item.key} head ${head.slice(0, 12)} now merges cleanly onto ${reads.baseBranch} ${tip.slice(0, 12)}: it is trialled there instead of returned to a worker`, attempts, 'judgement');
+      return true;
+    }
+  } catch { return false; }
+  const rework = trialFailureRework(item, head, reason, 'conflict');
+  try {
+    await cycle.effects.rework(item, rework.reason, rework.input.binding);
+    recordAction(cycle, key, item.key, 'done', `Returned ${item.key} to a worker on the merge writer's refusal of head ${head}`, attempts, 'judgement');
+    return true;
+  } catch { return false; }
+}
 
 /** Requests every owed rework (AC-3) unless already applied; re-checks conflicts against main (GY-4016). */
 async function requestPendingReworks(cycle: ServeRevertCycle, reads: MergeWriterReads): Promise<boolean> {
@@ -730,7 +751,7 @@ function mergeFlightTrials(reads: MergeWriterReads, state: DaemonState, persist:
 }
 
 /** GY-3120, GY-3159: starts one merge flight beside the cycle for `heads`, persisting in-flight entries first. */
-async function startMergeFlight(cycle: Pick<Cycle, 'state' | 'effects' | 'now'> & Partial<Pick<Cycle, 'log'>>, reads: MergeWriterReads, heads: readonly Work[], options: { adopted?: Map<string, TrialRunHandle> } = {}) {
+async function startMergeFlight(cycle: ServeRevertCycle & Partial<Pick<Cycle, 'log'>>, reads: MergeWriterReads, heads: readonly Work[], options: { adopted?: Map<string, TrialRunHandle> } = {}) {
   const { state, effects } = cycle, writer = state.mergeWriter, live = flightsOf(state);
   const running = new Set([...live].flatMap(flight => flight.keys ?? [flight.key]));
   const runningHeads = new Set([...live].map(flight => flight.head).concat((writer.inFlights ?? []).filter(position => running.has(position.key)).map(position => position.head)));
@@ -765,7 +786,16 @@ async function startMergeFlight(cycle: Pick<Cycle, 'state' | 'effects' | 'now'> 
     void recorder(reporting, { kind: 'trial-step', head: position.head, step, at: startedAt, ...(report?.output ? { output: report.output.slice(-4000) } : {}), ...(report?.tests ? { tests: report.tests } : {}) }).catch(() => {});
   };
   entry.done = mergeHeads(timedMergePorts({ ...cancellableTrials(mergeFlightTrials(reads, state, () => effects.persist(state), options.adopted, cycle.log), entry.trials!), machines: reads.machines ?? (() => state.hosts), record: recorder }, writer, () => effects.persist(state)), heads, onStep)
-    .then(results => { entry.settled = { results }; }, error => { entry.settled = { error }; });
+    .then(async results => {
+      for (const result of results) {
+        if ('outcome' in result && result.outcome.outcome === 'refused' && result.outcome.cause === 'conflict') {
+          if (await reworkConflictRefusal(cycle, reads, result.work, result.work.candidate?.sha.toLowerCase() ?? entry.head, result.outcome.reason)) {
+            (entry.reworked ??= new Set()).add(result.work.key);
+          }
+        }
+      }
+      entry.settled = { results };
+    }, error => { entry.settled = { error }; });
 }
 
 /** GY-3159: adopts detached trial runs left by a restart before open intents can be settled as refused. */
@@ -863,7 +893,7 @@ async function settleFlights(cycle: Cycle, reads: MergeWriterReads, live: Set<Fl
           ? `Merged ${itemKey} head ${head} as ${outcome.mergeSha} onto ${outcome.baseTip} with ${outcome.pushes} push(es); ${reads.baseBranch} observed at ${outcome.observedTip} and the item delivered`
           : `Reconciled ${itemKey} head ${head}: ${reads.baseBranch} already held ${outcome.mergeSha} (observed at ${outcome.observedTip}), so it was delivered without a second push`);
       } else {
-        keepRefusal(writer, { key: itemKey, id, head, reason: outcome.reason, cause: outcome.cause }, nowIso(cycle), outcome.outcome === 'refused');
+        keepRefusal(writer, { key: itemKey, id, head, reason: outcome.reason, cause: outcome.cause }, nowIso(cycle), outcome.outcome === 'refused' && !flight.reworked?.has(itemKey));
         action('failed', outcome.outcome === 'requeued' && outcome.cause === 'ahead-of-review'
           ? `Merge of ${itemKey} head ${head} settled ahead of review: ${outcome.reason}; the trial's result is kept and the head lands once the same head is approved`
           : outcome.outcome === 'requeued' ? `Merge of ${itemKey} head ${head} refused: ${outcome.reason} (${outcome.pushes} leased pushes rejected); the head stays queued`
@@ -967,6 +997,13 @@ export async function mergeWriterStep(cycle: Cycle) {
       try {
         const landed = await pushPassedTrial({ ...reads, record }, item);
         if (!landed) continue;
+        if ('refused' in landed) {
+          const { head, reason, cause } = landed.refused;
+          const handled = cause === 'conflict' && await reworkConflictRefusal(cycle, reads, item, head, reason);
+          keepRefusal(writer, { key: item.key, id: item.id, head, reason, cause }, at(), !handled);
+          changed = true; settledNow.add(item.key);
+          continue;
+        }
         if (landed.untrialled) writer.untrialledLandings = (writer.untrialledLandings ?? 0) + 1;
       } catch (error) { await persistUnconfirmed(error); }
       writer.lastMergeAt = at();

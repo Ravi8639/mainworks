@@ -35,6 +35,20 @@ const sampledSql = (percent: number) => `WITH sampled AS (
 
 const samplePercents = [1, 0.2] as const;
 
+/**
+ * Past this many rows the measurement samples blocks directly (GY-4918): on a large ledger the exact
+ * aggregate only ever ran into the 4.5 s bound first, so the read cost that bound on every pass.
+ * The count is the planner's (`reltuples`), which ANALYZE, autovacuum and the start-up vacuum keep
+ * current; a table Postgres has never counted reads as small and keeps the bounded exact read.
+ */
+export const sampledAboveRows = 100_000;
+
+const largeLedger = async (pool: pg.Pool) => {
+  const db = await pool.connect();
+  try { return Number((await db.query(`SELECT GREATEST(reltuples, 0)::bigint AS rows FROM pg_class WHERE oid = 'events'::regclass`)).rows[0].rows) > sampledAboveRows; }
+  finally { db.release(); }
+};
+
 let lastReport: LargestEventKindsReport | null = null;
 export const lastLargestEventKinds = () => lastReport;
 
@@ -77,8 +91,9 @@ async function runBoundedRead(pool: pg.Pool, sql: string, timeoutMs: number): Pr
 }
 
 /**
- * Measure the five largest event kinds by payload bytes within GY-4284's 4.5 s statement bound,
- * falling back to block-level TABLESAMPLE SYSTEM if the exact aggregate times out.
+ * Measure the five largest event kinds by payload bytes within GY-4284's 4.5 s statement bound:
+ * exactly on a small ledger, by block-level TABLESAMPLE SYSTEM directly on a large one (GY-4918),
+ * and by sampling whenever the exact aggregate times out.
  */
 export async function measureLargestEventKinds(
   pool: pg.Pool,
@@ -86,20 +101,16 @@ export async function measureLargestEventKinds(
 ): Promise<LargestEventKindsReport> {
   const timeoutMs = Math.max(1, Math.floor(options.statementTimeoutMs ?? compactionStatementTimeoutMs));
   const at = new Date(options.now ?? Date.now()).toISOString();
-  try {
-    const kinds = await runBoundedRead(pool, exactSql, timeoutMs);
-    lastReport = { at, sampled: false, kinds };
-    return lastReport;
-  } catch (error) {
-    if ((error as { code?: string }).code !== '57014') throw error;
-  }
-  for (let i = 0; i < samplePercents.length; i++) {
+  const attempts: [sql: string, sampled: boolean][] = await largeLedger(pool)
+    ? samplePercents.map(percent => [sampledSql(percent), true] as [string, boolean])
+    : [[exactSql, false] as [string, boolean], ...samplePercents.map(percent => [sampledSql(percent), true] as [string, boolean])];
+  for (let i = 0; i < attempts.length; i++) {
     try {
-      const kinds = await runBoundedRead(pool, sampledSql(samplePercents[i]), timeoutMs);
-      lastReport = { at, sampled: true, kinds };
+      const [sql, sampled] = attempts[i]!;
+      lastReport = { at, sampled, kinds: await runBoundedRead(pool, sql, timeoutMs) };
       return lastReport;
     } catch (error) {
-      if ((error as { code?: string }).code !== '57014' || i === samplePercents.length - 1) throw error;
+      if ((error as { code?: string }).code !== '57014' || i === attempts.length - 1) throw error;
     }
   }
   throw new Error('Unreachable');

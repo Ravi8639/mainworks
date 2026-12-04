@@ -374,3 +374,34 @@ test(`${own} — a probe that reaches no verdict is tried again later, a commit 
   assert.equal(found.outcome === 'culprit' && found.culprit.key, 'GY-4003', JSON.stringify(found));
   assert.ok(!added.probed.includes(added.shas[0]!) && !added.probed.includes(added.shas[1]!), 'the landings without the test are not tried');
 });
+
+test(`${own} — a head that edits a case main already has, and fails the edited step, is the head's failure: it is reworked, nothing is held and main is left alone`, { timeout: 600_000 }, async () => {
+  const yard = await world('base-revert-own-case', true);
+  // Main is green again before the head: the breaking merge was reverted by hand.
+  git(yard.pusher, 'revert', '--no-edit', '-m', '1', yard.second.sha); git(yard.pusher, 'push', '-q', 'origin', 'HEAD:main');
+  const green = git(yard.pusher, 'rev-parse', 'HEAD');
+  // The head edits main's home case to expect a message its change does not give.
+  const edited = { ...homeCase, steps: [{ ...homeCase.steps[0]!, expect: [{ path: 'message', equals: 'new' }] }] };
+  git(yard.pusher, 'checkout', '-q', '-b', 'graphyard/gy-3007-1', 'main');
+  writeFileSync(join(yard.pusher, 'e2e/cases/home.json'), JSON.stringify(edited));
+  writeFileSync(join(yard.pusher, 'src/alpha.ts'), 'export const alpha = 7;\n');
+  git(yard.pusher, 'add', '-A'); git(yard.pusher, 'commit', '-q', '-m', 'GY-3007: head');
+  const sha = git(yard.pusher, 'rev-parse', 'HEAD');
+  git(yard.pusher, 'push', '-q', 'origin', 'graphyard/gy-3007-1'); git(yard.pusher, 'checkout', '-q', 'main');
+  git(yard.coordinator, 'fetch', '-q', 'origin');
+  const head = { ...testStageItem('GY-3007', 1, start, { head: sha, baseTip: green, files: ['e2e/cases/home.json', 'src/alpha.ts'] }), title: 'Item 3007', type: 'chore' as const,
+    criteria: [{ id: 'AC-1', text: 'The home page says new', proofs: ['e2e:home'] }] };
+  const filed: { input: RelandInput; key: string }[] = [], trials: string[] = [];
+  const work: Work[] = [head, yard.first.item, yard.second.item, yard.third.item];
+  const { config, reads, ledgerOfKey } = readsOf(yard, work, filed, trials);
+  const state = emptyDaemonState(config);
+  const effects = loopEffects({ mergeWriter: reads });
+  for (let cycle = 0; cycle < 2; cycle++) { await mergeWriterStep({ state, effects, now: () => start, snapshot: { work, now: iso(start) }, performed: [] } as unknown as Cycle); await mergeWriterIdle(state); }
+  const refused = ledgerOfKey('GY-3007');
+  assert.equal(refused?.state, 'refused');
+  assert.equal(refused.refusal?.cause, 'trial-failed', refused.refusal?.reason);
+  assert.match(refused.refusal!.reason, /^trial failed: e2e case home: step 1 GET \/: message is "ok", expected "new"/);
+  assert.equal(tipOf(yard.origin), green, 'no revert was pushed for the head\'s own case');
+  assert.equal(filed.filter(entry => entry.key.startsWith('base-reland:')).length, 0);
+  assert.ok(!state.mergeWriter.baseRevert?.searching && !state.mergeWriter.baseRevert?.answered.length, JSON.stringify(state.mergeWriter.baseRevert));
+});

@@ -480,11 +480,11 @@ export async function runMergeTrial(input: MergeTrialInput): Promise<MergeTrialR
   const ownProofFiles = discovered ?? input.proofFiles;
   // The proof files the selection discovered are held like those the input named.
   const attributed = input.attribute === false ? first : await attributeFailures(first, tap, { ...rerunInput, selectFiles, proofFiles: ownProofFiles }, inner, retest);
-  // GY-4779: a bound e2e case that failed a step, with no test failing, runs on the base tip as well: failing there too is the base's failure, not the head's.
+  // GY-4779: a bound e2e case that failed a step, with no test failing, runs on the base tip as well, with base's own case files: failing there too is the base's failure, not the head's.
   const failedCases = attributed.build === 'pass' && !attributed.tests.failed.length ? attributed.e2e?.filter(entry => entry.failingStep) ?? [] : [];
   if (failedCases.length && !attributed.e2e?.some(entry => entry.missing)) {
     const tip = await resolveBaseTip(input, inner).catch(() => null);
-    const onBase = tip ? await retest(tip, [], failedCases.map(entry => entry.proof), 'cases', input.mergeSha, []).catch(() => null) : null;
+    const onBase = tip ? await retest(tip, [], failedCases.map(entry => entry.proof), 'cases').catch(() => null) : null;
     const still = onBase?.run.build === 'pass' && !onBase.run.tests.failed.length ? failedCases.filter(entry => onBase.run.e2e?.find(base => base.proof === entry.proof && base.failingStep)) : [];
     if (tip && still.length && still.length === failedCases.length) {
       const named = still.map(entry => `${entry.proof}: ${entry.failingStep}`);

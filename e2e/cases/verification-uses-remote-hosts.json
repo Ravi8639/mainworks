@@ -188,6 +188,12 @@
       "name": "Trial containers on build machines and Lead carry no --memory cap (keeping cpus and pids limits), a 2 GiB trial step passes on a host fixture, high memory pressure holds new trials with a one-line status notice, and older helpers stay ready and report still memory-capped (GY-4348)",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/trial-container-no-memory-cap.test.ts",
       "timeoutSeconds": 120
+    },
+    {
+      "kind": "command",
+      "name": "Stall a warm image send on a fake test machine: it ends after two minutes without a byte, its host is benched so a later trial places shards elsewhere until its next use sends again, a deploy restart completes beside it, and no ssh control master outlives the run (GY-4839)",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/stalled-image-send-is-bounded.test.ts tests/remote-shards-merged-paths.test.ts",
+      "timeoutSeconds": 120
     }
   ]
 }

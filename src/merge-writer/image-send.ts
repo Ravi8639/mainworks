@@ -2,11 +2,24 @@ import { createHash } from 'node:crypto';
 import type { ChildRun } from '../child-runner.js';
 import { withHostLock } from '../host-lock.js';
 import { shellQuote } from '../shell-quote.js';
+import { benchHost } from '../hosts.js';
 
-export const sendInTurn = <T>(target: string, work: () => T | Promise<T>, onWait?: (reason: string | null) => unknown) => {
+/** GY-4839: how long a send may move no byte before it is ended. */
+export const imageSendStallMs = 2 * 60_000;
+
+/** GY-4839: the send was ended because it moved no byte for `imageSendStallMs`. */
+export class ImageSendStalledError extends Error {
+  constructor() { super(`image send made no byte progress for ${imageSendStallMs / 60_000} min`); this.name = 'ImageSendStalledError'; }
+}
+
+/** Sends to one host take turns; a stalled one benches its host (`hostsFile`), so trials place shards elsewhere until its next use sends again. */
+export const sendInTurn = <T>(target: string, work: () => T | Promise<T>, onWait?: (reason: string | null) => unknown, hostsFile?: string) => {
   let waited = false;
-  return withHostLock(`mainworks-image-send-${createHash('sha256').update(target).digest('hex')}`, async () => { if (waited) await onWait?.(null); return work(); },
-    { holder: `a warm image send to ${target}`, onWait: holder => { waited = true; return onWait?.(`Sending the warm image to ${target} waits for ${holder} to finish`); } });
+  return withHostLock(`mainworks-image-send-${createHash('sha256').update(target).digest('hex')}`, async () => {
+    if (waited) await onWait?.(null);
+    try { return await work(); }
+    catch (error) { if (error instanceof ImageSendStalledError) await benchHost(target, error.message, { file: hostsFile }).catch(() => {}); throw error; }
+  }, { holder: `a warm image send to ${target}`, onWait: holder => { waited = true; return onWait?.(`Sending the warm image to ${target} waits for ${holder} to finish`); } });
 };
 
 // Count bytes only after stdout accepted them; backpressure must stop the progress clock too.
@@ -23,20 +36,20 @@ export async function sendImagePipe(run: ChildRun, pipe: (meteredSource: string)
   const abort = new AbortController();
   let stalled = false, pending = '';
   const expire = () => { stalled = true; abort.abort(); };
-  let timer = setTimeout(expire, 5 * 60_000);
+  let timer = setTimeout(expire, imageSendStallMs);
   try {
     const output = await run('sh', ['-c', pipe(`${source} | ${shellQuote(process.execPath)} -e ${shellQuote(imageMeter)}`)], {
       timeoutMs, group: true, signal: signal ? AbortSignal.any([signal, abort.signal]) : abort.signal,
       onStderr: chunk => {
         pending += chunk;
         const lines = pending.split('\n'); pending = lines.pop()!;
-        if (lines.includes(imageProgress)) { clearTimeout(timer); timer = setTimeout(expire, 5 * 60_000); }
+        if (lines.includes(imageProgress)) { clearTimeout(timer); timer = setTimeout(expire, imageSendStallMs); }
       },
     });
-    if (stalled) throw new Error('image send made no byte progress for 5 min');
+    if (stalled) throw new ImageSendStalledError();
     return output;
   } catch (error) {
-    if (stalled) throw new Error('image send made no byte progress for 5 min');
+    if (stalled) throw new ImageSendStalledError();
     throw error;
   } finally { clearTimeout(timer); }
 }

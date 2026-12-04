@@ -5,7 +5,7 @@ import { appOnboarding, type AppOnboarding } from './model/onboarding-work.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { imageLock, takeLock, withHostLock } from './host-lock.js';
+import { besideWarmImageSend, imageLock, takeLock, withHostLock } from './host-lock.js';
 import { withHeavyJob } from './master/verification-slots.js';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -364,6 +364,7 @@ async function deployPass(file: string, ports: DeployWatchPorts, log: (line: str
         await withHostLock(imageLock, async () => { await setWaiting(null); await runBounded(); }, {
           holder: `${ports.install ?? owner ?? 'another install'}'s image build`,
           onWait: holder => setWaiting(`Waits for ${holder} to finish`),
+          beside: besideWarmImageSend,
         }).finally(() => setWaiting(null));
       }
     };

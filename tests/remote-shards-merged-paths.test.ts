@@ -56,3 +56,34 @@ test('unit:remote-shards-merged-paths — an expired ControlMaster socket is reo
   } finally { await transport.close(); }
   assert.deepEqual(exits, [masters[1]], 'close exits only the live master');
 });
+
+// GY-4839: the reopen above raced a run's end on a silent host: a probe that found the socket gone
+// after `close` opened a fresh control master nobody closed, and it outlived its trial.
+test('unit:remote-shards-merged-paths — an expired ControlMaster found once a shard run has ended ends the session instead of reopening one', async () => {
+  const masters: string[] = [];
+  let endRun!: () => void, inFlight!: () => void;
+  const ending = new Promise<void>(resolve => { endRun = resolve; }), probingStarted = new Promise<void>(resolve => { inFlight = resolve; });
+  const run: ChildRun = async (command, args) => {
+    if (args.includes('-G')) return 'hostname box\nuser me\n';
+    const socket = args[args.indexOf('-S') + 1]!;
+    if (args.includes('-fNM')) { masters.push(socket); return ''; }
+    if (args.includes('-O')) return '';
+    return `${command} ${socket}`;
+  };
+  const transport = shardSshSession(run, '/tmp/gy-4512-known-hosts');
+  let probes = 0;
+  const probing = transport.session('me@box', async words => {
+    if (++probes === 1) {
+      inFlight(); await ending;
+      throw Object.assign(new Error('ssh exited 255'), { stderr: `Control socket connect(${words[words.indexOf('-S') + 1]}): No such file or directory` });
+    }
+    return 'probe answered';
+  });
+  await probingStarted;
+  const closed = transport.close();
+  endRun();
+  await assert.rejects(probing, /ssh control masters are closed: this shard run has ended/);
+  await closed;
+  assert.equal(masters.length, 1, 'the ended run opens no fresh master');
+  assert.equal(probes, 1, 'nothing runs over one');
+});

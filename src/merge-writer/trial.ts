@@ -909,7 +909,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
   const firstRemoteStepIndex = 9001;
-  let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname());
+  let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname()), shardTransport: ShardSshSession | undefined; // GY-4839: the tests step's shard transport, closed by the trial too when the step throws before its own end
   const stepLabelFor = (label: string, localOnly = false) => remoteTrial && !localOnly ? `${label} on ${remoteTrial.shortHost}` : label;
   const onRemoteLog = (line: string) => { log.push(line); input.onLog?.(line); };
   const readHostsFor = (transport: ShardSshSession, cores = cpu.cores(), hostsFile?: string) =>
@@ -1609,7 +1609,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const cores = cpu.cores(), wholeRemote = remoteTrial && !localOnly ? remoteTrial : null;
     const localReading = (name = hostname()): HostReading => ({ name, cores, busy: 0, steal: 0, celsius: null, limit: Infinity, away: false });
     const hosts = localOnly ? [] : wholeRemote ? [wholeRemote.host] : (input.remote?.hosts ?? await shardHosts());
-    const transport = wholeRemote ? wholeRemote.transport : hosts.length ? shardSshSession(run) : undefined;
+    const transport = shardTransport = wholeRemote ? wholeRemote.transport : hosts.length ? shardSshSession(run) : undefined;
     const readHosts = transport ? readHostsFor(transport, cores, input.remote?.hostsFile) : null;
     if (wholeRemote) wholeRemote.reading = (await readHosts!([wholeRemote.host]))[1] ?? wholeRemote.reading;
     const initialReadings = wholeRemote ? [localReading(), wholeRemote.reading] : hosts.length ? await readHosts!(hosts) : [];
@@ -1821,7 +1821,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const cpu = trialCpuMonitor(input.cpu, input.cores);
   let settled: { verdict: TrialRun } | { error: unknown };
   try { settled = { verdict: await trial() }; } catch (error) { settled = { error }; } finally {
-    cpu.close(); closeStep(); await closeRemoteTrial();
+    cpu.close(); closeStep(); await closeRemoteTrial(); await shardTransport?.close().catch(() => {});
     const activeFallback = localFallbackSlot as HeldSlot | null;
     if (activeFallback) { activeFallback.release(); localFallbackSlot = null; }
   }

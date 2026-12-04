@@ -11,7 +11,7 @@ import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { allowedCpus } from '../reserved-cpus.js';
 import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2 } from '../host-shim.js';
-import { benchHost, hostAddCommand, hostBench, hostKnownHostsFile, hostLoginTarget, probeHost, readHosts, refreshHostHelper, sshTarget, type HostReading as HostProbe, type HostShareProbe } from '../hosts.js';
+import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe, type HostShareProbe } from '../hosts.js';
 import { generateTrialVerdictNonce, harnessModules, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
 import { stateDirectory } from '../install/layout.js';
@@ -22,6 +22,7 @@ import { featureMapCaseId } from '../app-feature-check.js';
 import { machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
 import { isMissingSignersUpdateError } from '../model/loop-presence.js';
 import { sendImagePipe, sendInTurn } from './image-send.js';
+import { shardSshSession, type ShardSshSession } from './shard-ssh.js';
 
 export interface HostReading { name: string; cores: number; busy: number; steal: number; celsius: number | null; limit: number; sensor?: string; hotCelsiusOverride?: number; away: boolean; reason?: string; compose?: boolean; sandbox?: boolean; verbs?: readonly string[]; /** GY-4812: the digest the host's helper printed; a host on another one takes this release's before its first shard. */ shim?: string | null; share?: HostShareProbe | null }
 export interface RemoteCheckEnd { out: string; status: number; steps: { step: string; ms: number }[] }
@@ -167,59 +168,7 @@ export async function runShardsOnHosts<R>(input: { count: number; hosts: readonl
   return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...dropped] };
 }
 
-/** Multiplexed SSH session pool per host (up to 3 ControlMaster connections, 10 sessions each), cleaned up on `close`. */
-export function shardSshSession(run: ChildRun, knownHosts = hostKnownHostsFile()) {
-  let directory: Promise<string> | undefined, opened = 0;
-  const sessionsPerConnection = 10, connectionsPerHost = 3;
-  type Connection = { path: string; open: Promise<unknown>; sessions: number };
-  const hosts = new Map<string, { config: Promise<string>; connections: Connection[]; waiting: (() => void)[] }>();
-  const host = (target: string) => {
-    let entry = hosts.get(target);
-    if (!entry) hosts.set(target, entry = { connections: [], waiting: [], config: (async () => { // one ssh config per host: the user's settings plus BatchMode and ControlPersist
-      if (!existsSync(dirname(knownHosts))) await mkdir(dirname(knownHosts), { recursive: true }).catch(() => {});
-      const userConfig = join(homedir(), '.ssh', 'config'), resolved = String(await run('ssh', ['-G', '-F', existsSync(userConfig) ? userConfig : '/dev/null', ...sshTarget(target)], { timeoutMs: 5_000 }));
-      const settings = resolved.split('\n').filter(line => /^(hostname|user|port|identityfile|certificatefile|globalknownhostsfile|hostkeyalias) /i.test(line));
-      const path = join(await (directory ??= mkdtemp(join(tmpdir(), 'mainworks-shard-ssh-'))), `${randomUUID()}.conf`);
-      return writeFile(path, ['Host *', 'BatchMode yes', 'ConnectTimeout 10', 'IdentitiesOnly yes', 'ControlPersist 15m',
-        `UserKnownHostsFile ${knownHosts.includes(' ') ? `"${knownHosts}"` : knownHosts}`, 'StrictHostKeyChecking accept-new', ...settings, ''].join('\n'), { mode: 0o600 }).then(() => path);
-    })() });
-    return entry;
-  };
-  return {
-    async session<T>(target: string, use: (words: string[]) => T | Promise<T>): Promise<T> {
-      const entry = host(target), config = await entry.config, sockets = await directory!;
-      for (let attempt = 1; ; attempt++) {
-        let connection: Connection | undefined;
-        while (!(connection = entry.connections.find(open => open.sessions < sessionsPerConnection))) {
-          if (entry.connections.length < connectionsPerHost) {
-            const path = join(sockets, `${opened++}.sock`);
-            entry.connections.push({ path, sessions: 0, open: Promise.resolve().then(() => run('ssh', ['-F', config, '-S', path, '-fNM', ...sshTarget(target)], { timeoutMs: 30_000 })) });
-          } else await new Promise<void>(resolve => entry.waiting.push(resolve));
-        }
-        connection.sessions++;
-        try { await connection.open; return await use(['-F', config, '-S', connection.path, '-o', 'ProxyCommand=false', ...sshTarget(target)]); }
-        catch (error) {
-          // GY-4507: an expired ControlMaster (ControlPersist) leaves a dead socket: drop it so the next attempt opens a fresh one.
-          const detail = errorDetail(error), expired = attempt < 3 && /Control socket connect\([^)]*\): (?:No such file or directory|Connection refused)/.test(detail);
-          if (expired) { entry.connections = entry.connections.filter(open => open !== connection); continue; }
-          if (attempt >= 50 || !/Session open refused by peer/.test(detail)) throw error;
-        }
-        finally { connection.sessions--; entry.waiting.shift()?.(); }
-        await sleepMs(100);
-      }
-    },
-    async close() {
-      await Promise.all([...hosts.entries()].map(async ([target, entry]) => {
-        const config = await entry.config.catch(() => null);
-        if (config) await Promise.all(entry.connections.map(async connection => {
-          if (await connection.open.then(() => true, () => false)) await Promise.resolve().then(() => run('ssh', ['-F', config, '-S', connection.path, '-O', 'exit', ...sshTarget(target)], { timeoutMs: 5_000 })).catch(() => {});
-        }));
-      }));
-      if (directory) await rm(await directory, { recursive: true, force: true });
-    },
-  };
-}
-export type ShardSshSession = ReturnType<typeof shardSshSession>;
+export { shardSshSession, type ShardSshSession } from './shard-ssh.js';
 
 type LocalRun = (command: string, args: string[]) => Promise<string>;
 const remainingMs = (deadline: number) => Math.max(1_000, deadline - Date.now());
@@ -395,6 +344,8 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
 /** One trial's remote hosts: prepares each host once via `prepare-run`, runs shards/steps/checks, and cleans up on `close`. */
 export function remoteShardSession(input: { root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void }) {
   const repo = mirrorName(input.root), local = localRunner(input.run, input.deadline), transport = input.transport ?? shardSshSession(input.run);
+  // GY-4839: `end` fires when this run closes, so every remote step still open ends with it and none starts after it.
+  const end = new AbortController(), sendSignal = input.signal ? AbortSignal.any([input.signal, end.signal]) : end.signal;
   const hostsByName = new Map((input.hosts ?? []).map(host => [host.name, host])), verbsOf = (target: string) => hostsByName.get(target)?.verbs;
   const hotOverride = (target: string) => { const override = hostsByName.get(target)?.hotCelsiusOverride; return override !== undefined && supportsHeatLimit(verbsOf(target)) ? { hotCelsius: override } : {}; };
   const noteMissingImage = async (target: string, output: string, missing = missingImageFault(output)) => {
@@ -404,9 +355,9 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
   const shim = async (target: string, verb: string, source?: string) => {
     try {
       return await transport.session(target, async words => {
-        const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline) });
-        return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: remainingMs(input.deadline) })
-          : source.startsWith('docker save ') ? await sendInTurn(target, () => sendImagePipe(input.run, s => sshPipe(s, words, verb), source, remainingMs(input.deadline), input.signal), input.onWait) : await piped());
+        const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline), signal: end.signal });
+        return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: remainingMs(input.deadline), signal: end.signal })
+          : source.startsWith('docker save ') ? await sendInTurn(target, () => sendImagePipe(input.run, s => sshPipe(s, words, verb), source, remainingMs(input.deadline), sendSignal), input.onWait, input.hostsFile) : await piped());
       });
     } catch (error) {
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;
@@ -422,6 +373,7 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
     markers.push(path); await writeFile(path, ''); return tag;
   })).get(version)!;
   const prepare = async (target: string) => {
+    if (end.signal.aborted) throw new HostDroppedError(target, 'this shard run has ended');
     const bench = await hostBench(target, input.hostsFile);
     if (bench) throw new HostDroppedError(target, bench.reason);
     // GY-4812: a host on another release's helper takes this release's before its first shard, as it takes the image it lacks; one that cannot keeps its shard.
@@ -439,7 +391,7 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
     }
     throw new HostDroppedError(target, 'not ready after the commit and image were sent');
   };
-  const ready = new Map<string, Promise<string>>(), ensureReady = (target: string) => ready.get(target) ?? ready.set(target, prepare(target)).get(target)!;
+  const ready = new Map<string, Promise<string>>(), runs = new Map<string, string>(), ensureReady = (target: string) => ready.get(target) ?? ready.set(target, prepare(target).then(run => { runs.set(target, run); return run; })).get(target)!;
   const readHost = input.readHost ?? (async (name: string) => (await readRemoteHosts([name], input.run, transport, undefined, input.hostsFile))[0] ?? null);
   const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean): Promise<RemoteShardEnd> => {
     const run = await ensureReady(target), nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null;
@@ -498,8 +450,9 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
       catch (error) { if (error instanceof HostDroppedError) await noteMissingImage(target, out); throw error; }
     },
     async close() {
-      await Promise.all([...ready.entries()].map(async ([target, prepared]) => { const run = await prepared.catch(() => null); if (run) await shim(target, `clean ${run}`).catch(() => {}); }));
-      await transport.close();
+      // GY-4839: the run ends here: a host already prepared is cleaned, one whose prepare is still open has no run to clean, and the masters close whatever is still in flight.
+      await Promise.all([...runs.entries()].map(([target, run]) => shim(target, `clean ${run}`).catch(() => {})));
+      end.abort(); await transport.close();
       await Promise.all(markers.map(marker => rm(marker, { force: true })));
     },
   };
@@ -621,7 +574,8 @@ const catalogHarness = `\${GRAPHYARD_WARM_DIR:-${warmDirectory}}/harness`;
 export async function catalogHosts(input: { root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
   const targets = input.hosts ?? await shardHosts(), transport = shardSshSession(input.run), image = input.image ?? trialImage();
   const read = (named: readonly string[]) => readRemoteHosts(named, input.run, transport, input.read);
-  const readings = targets.length ? await rereadHotHosts(await read(targets), read, { delayMs: input.heatRereadMs, sleep: input.heatSleep, signal: input.signal }) : [];
+  // GY-4839: a probe that fails before any session owns the transport still closes the masters the earlier probes opened.
+  const readings = await (async () => targets.length ? rereadHotHosts(await read(targets), read, { delayMs: input.heatRereadMs, sleep: input.heatSleep, signal: input.signal }) : [])().catch(async error => { await transport.close(); throw error; });
   const session = remoteShardSession({ root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
   return {
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),

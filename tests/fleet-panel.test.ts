@@ -146,8 +146,8 @@ test('unit:fleet-one-row-per-account — a fleet of single-account plans renders
   assert.ok(fleet.plans!.every(plan => plan.accounts.length === 1), 'every plan holds a single account');
   const page = render(fleet);
   const table = page.slice(page.indexOf('aria-label="Accounts at a glance"'), page.indexOf('</table>', page.indexOf('aria-label="Accounts at a glance"')));
-  const body = table.slice(table.indexOf('</thead>'));
-  assert.equal(body.split('<tr').length - 1, names.length, 'one table row per account, nothing else');
+  const body = table.slice(table.indexOf('</thead>')).replace(/<tr[^>]*account-details-row[\s\S]*?<\/tr>/g, '');
+  assert.equal(body.split('<tr').length - 1, names.length, 'one table row per account and its closed Details, nothing else');
   assert.equal(body.split('data-account-row=').length - 1, names.length);
   assert.ok(!table.includes('plan-header'), 'no plan header row');
   // The usage windows sit in the account's own row: a compact bar and percent, the reset in its title.

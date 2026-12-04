@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fleetView, foldObservation, recordRunOutcome, type AgentRegistry, type FleetSession } from '../src/model/registry.js';
 import { registryDocFixture } from './helpers/registry-fixture.js';
-import { accountStatus, countdown, localTime, plainReason, roleLaunch, whenText } from '../web/agent-status.js';
+import { accountStatus, backAt, countdown, localTime, plainReason, roleLaunch, whenText } from '../web/agent-status.js';
 import { FleetOverview } from '../web/pages/fleet.js';
 
 /**
@@ -77,7 +77,7 @@ test('unit:agents-page-account-status-chips — the Agents page lists every regi
   // The reset time in the viewer's local time with a relative countdown, the exact instant kept as its datetime.
   assert.equal(countdown(resetsAt, now), 'in 2d 23h');
   assert.equal(localTime(resetsAt), new Date(resetsAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
-  assert.ok(row(page, 'spent').includes(`<time class="status-until" dateTime="${resetsAt}" title="${resetsAt}">${localTime(resetsAt)} <small>in 2d 23h</small></time>`), row(page, 'spent'));
+  assert.ok(row(page, 'spent').includes(`<time class="status-until" dateTime="${resetsAt}" title="${resetsAt}">${backAt(resetsAt)} <small>in 2d 23h</small></time>`), row(page, 'spent'));
   assert.ok(!row(page, 'idle').includes('<time '), 'an account with nothing to wait for names no time');
 
   // A spent account whose reset has passed is not spent any more; a launch failure ages out of the window.

@@ -207,13 +207,14 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     // Inverse action: clicking the toggle again collapses the details row.
     await opencodeToggle.click();
     await expect(opencodeToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(detailsRow).toHaveCount(0);
+    await expect(detailsRow).toBeHidden();
 
     // Spent row renders as Spent and shows its reset time once (in status-until, not duplicated in status-note).
     const spentRow = table.locator('[data-account-row="claude-spent"]');
     await expect(spentRow).toHaveAttribute('data-status', 'spent');
     await expect(spentRow.locator('.status-note')).toHaveText('weekly window spent');
     await expect(spentRow.locator('.status-until')).toBeVisible();
+    await expect(spentRow.locator('.status-until')).toContainText('back ');
 
     // Real action buttons: Edit opens Advanced and populates the role editor; no mislabelled Re-login button.
     await expect(table.locator('[data-relogin-account]')).toHaveCount(0);

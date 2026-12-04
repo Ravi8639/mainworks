@@ -65,7 +65,7 @@ test('e2e:agents-page-shows-login-home — Settings → Agents shows login home 
   assert.ok(banner.includes(LOGIN_HOME), 'banner names login home');
   assert.ok(banner.includes('factory-alpha') && banner.includes('factory-beta'), 'banner lists derived factories');
 
-  const tableHtml = html.slice(tableStart, html.indexOf('</table>', tableStart));
+  const tableHtml = html.slice(tableStart, html.indexOf('</table>', tableStart)).replace(/<tr[^>]*account-details-row[\s\S]*?<\/tr>/g, '');
   assert.equal(tableHtml.includes('factory-alpha'), false, 'factory list is not repeated inside the accounts table');
   assert.equal(tableHtml.includes(LOGIN_HOME), false, 'login home host is not repeated on every login-home account row');
 

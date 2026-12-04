@@ -5,7 +5,7 @@ import { formatAge } from '../../src/model/duration';
 import { COMMAND_NAME } from '../../src/model/product';
 import { sealForHost } from '../seal';
 import type { Dashboard } from './dashboard';
-import { accountStatus, chipTones, countdown, launchFailure, localTime, monthDay, plainReason, roleLabels, roleLaunch, unconfiguredRoles, type AccountStatus, type RoleLaunch } from '../agent-status';
+import { accountStatus, backAt, chipTones, countdown, launchFailure, monthDay, plainReason, roleLabels, roleLaunch, unconfiguredRoles, type AccountStatus, type RoleLaunch } from '../agent-status';
 import { MoreDetails, PageHeader, PageSection } from '../components/page-layout';
 
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString() : '—';
@@ -239,7 +239,7 @@ export function AccountsTable({ fleet, connects = [], now, onChangeRoles }: {
         <div className="status-cell">
           <StatusChip status={status}/>
           {why.text && <span className="status-note" title={why.raw || undefined}>{why.text}</span>}
-          {status.until && <time className="status-until" dateTime={status.until} title={status.until}>{localTime(status.until)} <small>{countdown(status.until, now)}</small></time>}
+          {status.until && <time className="status-until" dateTime={status.until} title={status.until}>{backAt(status.until)} <small>{countdown(status.until, now)}</small></time>}
         </div>
       </td>
       <td data-label="Quota">{shared ? <span className="muted" title={`shared with ${plan!.name}, shown above`}>plan</span> : <UsageBars plan={plan}/>}</td>
@@ -247,12 +247,11 @@ export function AccountsTable({ fleet, connects = [], now, onChangeRoles }: {
       <td data-label="Actions" className="account-actions">
         <div className="action-group">
           {onChangeRoles && <button type="button" className="action-btn" data-change-roles={account.name} onClick={() => onChangeRoles(account.name)}>Edit</button>}
-          <button type="button" className="action-btn details-toggle" data-account-details-toggle={account.name} aria-expanded={isExpanded} aria-controls={isExpanded ? `account-details-${account.name}` : undefined} onClick={() => toggleDetails(account.name)}>{isExpanded ? 'Hide' : 'Details'}</button>
+          <button type="button" className="action-btn details-toggle" data-account-details-toggle={account.name} aria-expanded={isExpanded} aria-controls={`account-details-${account.name}`} onClick={() => toggleDetails(account.name)}>{isExpanded ? 'Hide' : 'Details'}</button>
         </div>
       </td>
     </tr>;
-    if (!isExpanded || hidden) return [mainRow];
-    return [mainRow, <tr key={`${account.name}:details`} id={`account-details-${account.name}`} className="account-details-row" data-account-details={account.name}>
+    return [mainRow, <tr key={`${account.name}:details`} id={`account-details-${account.name}`} className="account-details-row" data-account-details={account.name} hidden={hidden || !isExpanded}>
       <td colSpan={6}><AccountCard account={account} connect={byName.get(account.name)} now={now}/></td>
     </tr>];
   };

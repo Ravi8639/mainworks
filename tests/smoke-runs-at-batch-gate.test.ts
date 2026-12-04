@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bootstrapGate, gateRecordPath, readGateRecord, servedVerified, writeGateRecord } from '../src/batch-gate.js';
+import { loadCase } from '../src/e2e/case.js';
 import { deployRecordPath, readDeployRecord } from '../src/deploy-watch.js';
 import { noRelease } from '../src/model/release.js';
 import { plainStage } from '../src/model/plain-stage.js';
@@ -197,3 +198,13 @@ test('integration:smoke-runs-at-batch-gate — with smoke left to the gate, a fa
     assert.deepEqual(await world.work().then(items => items.filter(item => item.stage === 'done').map(item => item.key)), [], 'nothing landed');
   } finally { await world.close(); }
 });
+
+test('integration:smoke-runs-at-batch-gate — the create-work-item case carries a step that runs this proof against the candidate', async () => {
+  // A feature adds or changes the e2e case its criteria name: the bound proof is a step of create-work-item, so the merge trial and the batch gate run it.
+  const { definition } = await loadCase(process.cwd(), 'e2e/cases/create-work-item.json');
+  const step = definition.steps.find(entry => entry.kind === 'command' && entry.run.includes('tests/smoke-runs-at-batch-gate.test.ts'));
+  assert.ok(step, `create-work-item has ${definition.steps.length} steps and none runs the bound proof`);
+  assert.equal(step.kind === 'command' && step.run, "test ! -e tests/smoke-runs-at-batch-gate.test.ts || node --import tsx tests/helpers/run-tests.ts tests/smoke-runs-at-batch-gate.test.ts");
+  assert.ok(step.kind === 'command' && (step.timeoutSeconds ?? 0) >= 300, 'the step has time for the real loop it runs');
+});
+

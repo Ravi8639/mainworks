@@ -19,8 +19,7 @@ import type { ItemPreview, PreviewSiteFile } from '../project-previews.js';
 import { mergeServeRevertKind, type MergeServeRevert } from './serve-revert-ledger.js';
 import { countByRunner, countProofCases, type RunnerCount } from '../proof-runner.js';
 
-import { baseFailureReason, boundedList, failureIsBase, parseBaseFailureReason } from './base-failure-hold.js';
-export { baseFailureReason, countProofCases, failureIsBase, parseBaseFailureReason };
+export { countProofCases };
 
 // ---- The queue (model/merge-queue.ts) ------------------------------------------------------------
 import { gate, keptTrialAheadOfReview, open, trialAheadOfReviewReason } from '../model/merge-queue.js';
@@ -71,8 +70,7 @@ export interface MergeTrialRun extends TrialRun {
   files: string[]; proofs: ProofCounts; leftover?: string;
   flaked?: { files: string[]; tests: string[] };
   assertions?: Record<string, string>;
-  /** GY-1834: the failing tests also fail on the base tip (the trial's own run there); GY-4779: `e2e` names the bound cases that failed a step there too. */
-  base?: { tip: string; files: string[]; tests: string[]; cases: string[]; crash?: string; assertion?: string; e2e?: { proof: string; case: string; failingStep: string }[] };
+  base?: { tip: string; files: string[]; tests: string[]; cases: string[]; crash?: string; assertion?: string };
   notReproduced?: { proofs: string[]; tip: string; files: string[] };
   passingOnBase?: string[];
   screenshots?: TrialCaseShot[];
@@ -197,6 +195,17 @@ export function requiredProofFailure(work: Pick<Work, 'criteria'>, run: Pick<Mer
   }
   return null;
 }
+/** Up to 20 of `entries` joined by `separator` within `budget` characters: whole entries only, the first cut to the budget when it alone exceeds it. */
+function boundedList(entries: readonly string[], separator: string, budget: number): string {
+  const kept: string[] = [];
+  let length = 0;
+  for (const entry of entries.slice(0, 20)) {
+    const next = length + (kept.length ? separator.length : 0) + entry.length;
+    if (next > budget) break;
+    kept.push(entry); length = next;
+  }
+  return kept.length || !entries.length ? kept.join(separator) : entries[0]!.slice(0, budget);
+}
 /** How much of the crashed-process line and the assertion text the reason carries: enough to read the cause, small enough that the files and tests keep their share of the 2,000 characters. */
 const crashDetailBound = 240;
 /** The line in a base run's output that names the process whose crash took the run's database down (GY-2954): systemd-coredump's `Process <pid> (postgres) of user 1000 dumped core` as the journal
@@ -250,6 +259,40 @@ export function assertionsByFile(tap: string, files: readonly string[]): Record<
   }
   return found;
 }
+/** The reason's segment introducing the base run's own report (GY-2954), which `parseBaseFailureReason` cuts the tests at. */
+const baseFailureDetailLead = ' — base run: ';
+const crashDetailLead = 'crashed process: ';
+const assertionDetailLead = 'first failing case: ';
+/** The reason stays within 2,000 characters by bounding its file and test lists, never by cutting the whole string: the base tip and the `too` that `parseBaseFailureReason` reads always survive. The
+ * base run's own report rides after the tests, each part labeled for what it is — the crashed process line only when the run's output names a crash, the first failing case's assertion only when the
+ * TAP names one (GY-2954) — and the lists make room for them. */
+export const baseFailureReason = (base: { tip: string; files: readonly string[]; tests: readonly string[]; crash?: string | null; assertion?: string | null }) => {
+  const detail = [base.crash ? `${crashDetailLead}${base.crash}` : null, base.assertion ? `${assertionDetailLead}${base.assertion}` : null].filter(Boolean).join('; ');
+  const budget = detail ? 550 : 900;
+  const files = boundedList(base.files, ', ', budget), tests = boundedList(base.tests, '; ', budget);
+  return `base failure: tests ${files} fail on the base tip ${base.tip} too${tests ? `: ${tests}` : ''}${detail ? `${baseFailureDetailLead}${detail}` : ''}`;
+};
+/** The base tip, failing files and test names a `baseFailureReason` names, with the labeled crash and assertion detail when it rides, or null for any other reason. */
+export function parseBaseFailureReason(reason: string): { tip: string; files: string[]; tests: string[]; crash?: string; assertion?: string } | null {
+  const match = /^base failure: tests (.+?) fail on the base tip ([0-9a-f]{40}) too(?:: (.*))?$/s.exec(reason);
+  if (!match) return null;
+  const all = match[3] ?? '', at = all.indexOf(baseFailureDetailLead);
+  const tests = at < 0 ? all : all.slice(0, at);
+  const detail = at < 0 ? '' : all.slice(at + baseFailureDetailLead.length);
+  const atAssertion = detail.indexOf(`; ${assertionDetailLead}`);
+  const crash = detail.startsWith(crashDetailLead)
+    ? atAssertion < 0 ? detail.slice(crashDetailLead.length) : detail.slice(crashDetailLead.length, atAssertion)
+    : undefined;
+  const assertion = atAssertion < 0
+    ? detail.startsWith(assertionDetailLead) ? detail.slice(assertionDetailLead.length) : undefined
+    : detail.slice(atAssertion + `; ${assertionDetailLead}`.length);
+  return { tip: match[2]!, files: match[1]!.split(', '), tests: tests ? tests.split('; ') : [], ...(crash ? { crash } : {}), ...(assertion ? { assertion } : {}) };
+}
+/** GY-1834: whether a trial's failure is the base's: build and merge passed, every failing test file failed again on its rerun and on the base tip, and every case that failed the rerun failed on the
+ * base tip too: a file whose rerun fails case A while the base fails only case B of it is the head's. A failing proof file never is: it is always the head's. */
+export const failureIsBase = (run: Pick<MergeTrialRun, 'build' | 'tests' | 'base'>) =>
+  run.build === 'pass' && run.tests.failed.length > 0 && !!run.base && run.tests.failed.every(file => run.base!.files.includes(file))
+  && run.base.cases.length > 0 && run.base.cases.every(test => run.base!.tests.includes(test));
 
 /** GY-3545, GY-3693: the open flaky-check item a batch gate check's failure belongs to, matched by faultKey or title. */
 export const openFlakyItem = (work: readonly Work[], check: string) =>
@@ -470,27 +513,15 @@ export async function runMergeTrial(input: MergeTrialInput): Promise<MergeTrialR
   // A rerun of failing test files (or a run on the base tip) re-runs no E2E case: the head's bound cases were judged by the first attempt, whose counts stand.
   const rerunInput = { ...input, e2eProofs: [] as const };
   // Only the run on the base tip reads counts: attribution reads failing files, so it spends no runner's time.
-  // `counting` is 'count' to count the proofs (the test checks still run, GY-2984) or 'cases' to run the e2e cases alone (GY-4779).
-  const retest = async (sha: string, failing: string[], e2eProofs: readonly string[] = [], counting?: 'count' | 'cases', e2eFrom?: string, candidateProofFiles?: readonly string[]) => {
+  const retest = async (sha: string, failing: string[], e2eProofs: readonly string[] = [], counting?: 'count', e2eFrom?: string, candidateProofFiles?: readonly string[]) => {
     // GY-4417: a failing browser check stops the trial before the test check, so its rerun keeps the head's changed files and selects that check's tests.
     const changedFiles = failing.some(file => file.startsWith('browser-tests/')) ? [...new Set([...input.changedFiles, ...failing])] : failing;
-    try { const rerun = await runTrial({ ...rerunInput, rerun: true, ...(counting ? { boundOnly: counting === 'cases' ? true : input.proofs.length ? 'tests' as const : true } : {}), files: failing, selectFiles, e2eProofs, ...(e2eFrom ? { e2eFrom, candidateProofFiles } : {}), mergeSha: sha, changedFiles, run, reporter, onAttempt: rerunAttempt, ...(counting ? { countProofs } : {}) }); return { run: rerun, tap, proofs: counted(), files: [...files] }; }
+    try { const rerun = await runTrial({ ...rerunInput, rerun: true, ...(counting ? { boundOnly: input.proofs.length ? 'tests' as const : true } : {}), files: failing, selectFiles, e2eProofs, ...(e2eFrom ? { e2eFrom, candidateProofFiles } : {}), mergeSha: sha, changedFiles, run, reporter, onAttempt: rerunAttempt, ...(counting ? { countProofs } : {}) }); return { run: rerun, tap, proofs: counted(), files: [...files] }; }
     catch (error) { return error instanceof TrialCleanupError && error.verdict ? { run: error.verdict, tap, proofs: counted() } : null; }
   };
   const ownProofFiles = discovered ?? input.proofFiles;
   // The proof files the selection discovered are held like those the input named.
   const attributed = input.attribute === false ? first : await attributeFailures(first, tap, { ...rerunInput, selectFiles, proofFiles: ownProofFiles }, inner, retest);
-  // GY-4779: a bound e2e case that failed a step, with no test failing, runs on the base tip as well, with base's own case files: failing there too is the base's failure, not the head's.
-  const failedCases = attributed.build === 'pass' && !attributed.tests.failed.length ? attributed.e2e?.filter(entry => entry.failingStep) ?? [] : [];
-  if (failedCases.length && !attributed.e2e?.some(entry => entry.missing)) {
-    const tip = await resolveBaseTip(input, inner).catch(() => null);
-    const onBase = tip ? await retest(tip, [], failedCases.map(entry => entry.proof), 'cases').catch(() => null) : null;
-    const still = onBase?.run.build === 'pass' && !onBase.run.tests.failed.length ? failedCases.filter(entry => onBase.run.e2e?.find(base => base.proof === entry.proof && base.failingStep)) : [];
-    if (tip && still.length && still.length === failedCases.length) {
-      const named = still.map(entry => `${entry.proof}: ${entry.failingStep}`);
-      return { ...attributed, base: { tip, files: still.map(entry => `e2e/cases/${entry.case}.json`), tests: named, cases: named, e2e: still.map(entry => ({ proof: entry.proof, case: entry.case, failingStep: entry.failingStep! })) } };
-    }
-  }
   if (!input.reproduce || !(input.proofs.length || input.e2eProofs?.length || input.checkProofs?.length) || attributed.build !== 'pass' || attributed.tests.failed.length || trialFailureReason({ run: attributed })) return attributed;
   // GY-3423: the refusal names the proof's files; a repository check selects no files, so they are discovered here.
   const named = ownProofFiles.length ? ownProofFiles : await proofFiles(undefined).catch(() => ownProofFiles);

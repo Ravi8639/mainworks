@@ -39,7 +39,7 @@ export type RevertFlight = z.infer<typeof revertFlightSchema>;
  * reverted landing, the revert commit and the tip it was made on.
  */
 const failingFiles = z.array(z.string().max(300)).max(20), failingTests = z.array(z.string().max(500)).max(50);
-const baseRevertFlightSchema = z.object({ failureTip: shaField, failingFiles, failingTests, e2e: z.array(z.string().max(200)).max(20).optional(),
+const baseRevertFlightSchema = z.object({ failureTip: shaField, failingFiles, failingTests,
   culprit: z.string().max(100), mergeSha: shaField, revertSha: shaField, baseTip: shaField }).strict();
 export type BaseRevertFlight = z.infer<typeof baseRevertFlightSchema>;
 /** Whether a revert in flight answers a base failure (GY-4779) rather than a failing serve (GY-2990). */
@@ -105,18 +105,18 @@ export const mergeWriterStateSchema = z.object({
   }).strict().optional(),
   /**
    * GY-4779: the base failures this writer answered, each by the tip its trial failed on. A landed
-   * revert lifts the hold for its failure and owes its re-land until filed; a `reason` with no revert
+   * revert lifts the hold for its failure and owes its culprit's rework until applied; a `reason` with no revert
    * is a failure no revert answers, which the hold keeps for the repair path and nothing tries twice.
    * `retry` is the last attempt that needs another try (a rejected push, a trial that reached no
    * verdict), waited for `baseFailureHoldMs` unless the tip moves. Absent until the step first runs.
    */
   baseRevert: z.object({
     /** The failure being bisected right now, beside the cycle; cleared when its attempt settles. */
-    searching: z.object({ tip: shaField, files: failingFiles, tests: failingTests, e2e: z.array(z.string().max(200)).max(20).optional() }).strict().nullable().default(null),
-    answered: z.array(z.object({ failureTip: shaField, failingFiles, failingTests, e2e: z.array(z.string().max(200)).max(20).optional(), at: instant,
+    searching: z.object({ tip: shaField, files: failingFiles, tests: failingTests }).strict().nullable().default(null),
+    answered: z.array(z.object({ failureTip: shaField, failingFiles, failingTests, at: instant,
       culprit: z.string().max(100).nullable(),
-      /** The landed revert and its owed re-land (null until filed). */
-      revert: z.object({ mergeSha: shaField, revertSha: shaField, reland: z.string().max(100).nullable() }).strict().nullable(),
+      /** The landed revert, and whether its culprit was sent back to rework yet. */
+      revert: z.object({ mergeSha: shaField, revertSha: shaField, reworked: z.boolean() }).strict().nullable(),
       /** Why no revert landed, when none did. */
       reason: z.string().max(2000).nullable() }).strict()).max(20).default([]),
     retry: z.object({ failureTip: shaField, baseTip: shaField, reason: z.string().max(2000), at: instant }).strict().nullable().default(null),

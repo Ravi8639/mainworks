@@ -164,8 +164,8 @@ export interface DaemonEffects {
   setRuntime?: (runtime: FleetRuntime, reason: string) => Promise<unknown>;
   /** The install's compose server (GY-2966), which the loop starts when the control plane stays unreachable; null when the install is not a compose install on this host. */
   composeServer?: () => ComposeServer | null | Promise<ComposeServer | null>;
-  /** Returns one head to a worker with the master's own operator-agent identity (`POST work/:id/rework`). */
-  rework?: (work: Work, reason: string, binding?: string) => Promise<unknown>;
+  /** Returns one head to a worker with the master's own operator-agent identity (`POST work/:id/rework`); `revertedBy` (GY-4779) reopens a delivered item whose merge that commit on main reverts. */
+  rework?: (work: Work, reason: string, binding?: string, revertedBy?: string) => Promise<unknown>;
   /**
    * GY-3335, GY-3576: submits one finished head a worker named in a blocker its own complete failed
    * on, as the item's next attempt (`POST work/:id/resubmit`), with no host verification run: the

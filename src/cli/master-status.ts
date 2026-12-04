@@ -229,8 +229,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // GY-4779: a base failure the merge writer's own revert answered or is answering is no stall: the hold lifts by itself.
   const searching = state?.mergeWriter.baseRevert?.searching, inFlightRevert = state?.mergeWriter.inFlight?.revert;
   const stalled = stalledDelivery(open, quietedBaseFailures(state?.mergeWriter));
-  const reverting = searching ? { tip: searching.tip, files: searching.files, e2e: searching.e2e }
-    : inFlightRevert && 'failureTip' in inFlightRevert ? { tip: inFlightRevert.failureTip, files: inFlightRevert.failingFiles, e2e: inFlightRevert.e2e } : null;
+  const reverting = searching ? { tip: searching.tip, files: searching.files }
+    : inFlightRevert && 'failureTip' in inFlightRevert ? { tip: inFlightRevert.failureTip, files: inFlightRevert.failingFiles } : null;
   const launched = await Promise.all(open.map(item => readAttemptLaunch(root, item.key)));
   // GY-3105: delivery speed from the event ledger for the last merged items, computed now.
   const merged: MergedItem[] = unreachable ? [] : await Promise.all(snapshot.work.filter(item => item.stage === 'done' && (item.delivery?.mergedAt ?? item.observation?.mergedAt))
@@ -441,7 +441,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now), screenError },
     delivery: stalled.length ? { state: 'stalled', reason: stalled.map(cause => cause.detail).join('\n'), nextAction: stalledDeliveryAction }
       // GY-4779: the merge writer is finding or landing the revert itself; nothing is left for the Lead.
-      : reverting ? { state: 'reverting', reason: `Main fails ${baseFailureName({ files: reverting.files, ...(reverting.e2e ? { e2e: reverting.e2e } : {}) })} on ${reverting.tip.slice(0, 12)}; the merge writer is reverting the merge that turned it red`,
+      : reverting ? { state: 'reverting', reason: `Main fails ${baseFailureName(reverting)} on ${reverting.tip.slice(0, 12)}; the merge writer is reverting the merge that turned it red`,
         nextAction: 'Wait: the revert lands on its own and the held items resume after it' }
       : { state: state?.mergeWriter.inFlight ? 'validating' : 'no shared base failure', reason: null, nextAction: null },
     deliverySpeed: deliverySpeed(merged, open, now),
@@ -468,7 +468,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       untrialledLandings: untrialledLandings ?? 0, trials: trials ?? [], stepMedians: stepMedians ?? {}, lastRefusal: refusals.at(-1) ?? null,
       // GY-2990: a revert that failed its own trial is held here, with the serve and reason that held it.
       serveRevert: serveRevert?.held ?? null,
-      // GY-4779: the last base failure this writer answered itself: the revert it landed and the re-land it filed, or why none landed.
+      // GY-4779: the last base failure this writer answered itself: the revert it landed and whether its item went back to rework, or why none landed.
       baseRevert: baseRevert?.answered.at(-1) ?? null }))(mergeWriterSummary(state?.mergeWriter, now)),
     trialTests,
     // GY-3412: test shards run on other hosts over the last 20 trials — the share run remotely, trial

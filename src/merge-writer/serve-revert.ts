@@ -122,8 +122,7 @@ export interface RelandInput { title: string; type: Work['type']; priority: numb
 
 /** The most criteria, the most proofs on one and the longest text the create route accepts (model/work.ts, model/policy.ts). */
 const relandCriteriaLimit = 50, criterionProofLimit = 20, criterionTextLimit = 2000;
-/** The re-land's criteria when there is no room for one more: the clause joins the first carried criterion its text and proofs fit (the one already proving it, if any). */
-export const withFailingCase = (carried: RelandInput['criteria'], failingCase: string, proof: string) => {
+const withFailingCase = (carried: RelandInput['criteria'], failingCase: string, proof: string) => {
   const clause = ` From this head, the served app also passes the required case "${failingCase}", fixed at its cause.`;
   const fits = (criterion: RelandInput['criteria'][number]) => criterion.text.length + clause.length <= criterionTextLimit;
   const host = carried.find(criterion => criterion.proofs.includes(proof) && fits(criterion)) ?? carried.find(criterion => criterion.proofs.length < criterionProofLimit && fits(criterion));
@@ -215,12 +214,10 @@ export const baseStillFails = 'the base tip fails the same checks, so the revert
 /**
  * What the revert is trialled as: a proofless pseudo-item under the culprit's key, with no bug
  * type — so the trial judges the revert on the repository's own checks (build plus the affected
- * and required tests), without the culprit's proofs, bound cases or bug-reproduction check. With
- * `proofs` (GY-4779: the e2e cases a base failure names) the trial runs those cases too, still as a
- * chore, so passing on the base is no refusal.
+ * and required tests), without the culprit's proofs, bound cases or bug-reproduction check.
  */
-const revertTrialItem = (culpritKey: string, proofs: readonly string[] = []): Pick<Work, 'key' | 'criteria'> & { type?: Work['type'] } =>
-  proofs.length ? { key: culpritKey, type: 'chore', criteria: [{ id: 'AC-1', text: 'The revert passes the failing cases', proofs: [...proofs] }] } : { key: culpritKey, criteria: [] };
+const revertTrialItem = (culpritKey: string): Pick<Work, 'key' | 'criteria'> & { type?: Work['type'] } =>
+  ({ key: culpritKey, criteria: [] });
 
 /** GY-3802: a revert's trial creates its run this soon after taking its heavy-job slot, or gives the slot back. */
 const revertStartMs = 60_000;
@@ -232,7 +229,7 @@ const revertStartMs = 60_000;
  * freed, and the retry says so. `onStep` hears every step, the wait for the slot included.
  */
 export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' | 'push'>,
-  input: { revertSha: string; files: readonly string[]; baseTip: string; culpritKey: string; mergeSha: string; proofs?: readonly string[]; onStep?: (step: string) => void; startMs?: number }): Promise<{ ok: true } | { held: string } | { retry: string }> {
+  input: { revertSha: string; files: readonly string[]; baseTip: string; culpritKey: string; mergeSha: string; onStep?: (step: string) => void; startMs?: number }): Promise<{ ok: true } | { held: string } | { retry: string }> {
   const stop = new AbortController(), startMs = input.startMs ?? revertStartMs;
   let timer: ReturnType<typeof setTimeout> | undefined, started = false, settled = false;
   const stuck = new Promise<{ retry: string }>(resolve => stop.signal.addEventListener('abort', () => resolve({
@@ -244,7 +241,7 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
     if (step === 'checkout') timer ??= setTimeout(() => stop.abort(), startMs);
     else { started = true; clearTimeout(timer); }
   };
-  const trial = ports.trial(input.revertSha, input.files, revertTrialItem(input.culpritKey, input.proofs), { onStep, signal: stop.signal });
+  const trial = ports.trial(input.revertSha, input.files, revertTrialItem(input.culpritKey), { onStep, signal: stop.signal });
   const run = await Promise.race([trial, stuck]).finally(() => { settled = true; clearTimeout(timer); });
   if ('retry' in run) { input.onStep?.(`gave its heavy-job slot back: its trial was still creating its checkout after ${Math.round(startMs / 1000)} s`); return run; }
   const verdict = revertTrialVerdict(run);

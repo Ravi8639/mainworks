@@ -120,7 +120,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     if (!response.ok) throw new RefusedResponse(`Mainworks refused ${path} (${response.status}): ${refusedBodyDetail(result)}`, response.status, result);
     return result;
   };
-  const rework: DaemonEffects['rework'] = (work, reason, binding) => asOperatorAgent(`work/${work.id}/rework`, { reason, previousWorkerStopped: true, ...(binding ? { binding } : {}) });
+  const rework: DaemonEffects['rework'] = (work, reason, binding, revertedBy) => asOperatorAgent(`work/${work.id}/rework`, { reason, previousWorkerStopped: true, ...(binding ? { binding } : {}), ...(revertedBy ? { revertedBy } : {}) });
   // GY-3335, GY-3576: the loop's own resubmission of a finished head. It posts the recorded head
   // at once, with no host verification run: the merge trial runs the tests and decides.
   const resubmit: DaemonEffects['resubmit'] = async (work, head) => {

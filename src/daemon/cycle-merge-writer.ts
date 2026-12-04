@@ -36,7 +36,7 @@ import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 import { baseFailureStands, standingBaseFailure } from '../merge-writer/base-failure-hold.js';
 import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
-import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, parseBaseFailureReason, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
+import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, parseBaseFailureReason, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialE2eProofsOf, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
 import { mainworksVerifiedRef, publishedVersion } from '../release.js';
 import { message, storeAction, type DaemonActionKind, type DaemonState } from './state.js';
 import { cpuPressureHeld, trialCapNow } from './cpu-pressure.js';
@@ -91,10 +91,10 @@ const keepRefusal = (writer: MergeWriterState, { key, id, head, reason, cause }:
   if (owesRework) oweRework(writer, { key, id, head, reason: reason.slice(0, 2000), cause, refusedAt: at });
 };
 
-/** What a trial reads of the item it carries, in this process or detached: its proofs, whether it reproduces, its approved selector, and the host it runs on. */
-const trialItemInputs = (item: Parameters<MergePorts['trial']>[2], trialHost: string | undefined) => {
+/** What a trial reads of the item it carries, in this process or detached: its proofs, whether it reproduces, its approved selector, and the host it runs on. `files` is what the merge changes, which decides whether the trial runs the shared smoke case itself (GY-4900). */
+const trialItemInputs = (item: Parameters<MergePorts['trial']>[2], trialHost: string | undefined, files: readonly string[]) => {
   const selectorApproved = 'observation' in item && (!!exactApproval(item as Work) || !!carriedApproval(item as Work));
-  return { proofs: criterionProofs(item), e2eProofs: e2eProofsOf(item), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(selectorApproved ? { selectorApproved: true as const } : {}), ...(trialHost ? { trialHost } : {}) };
+  return { proofs: criterionProofs(item), e2eProofs: trialE2eProofsOf(item, files), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(selectorApproved ? { selectorApproved: true as const } : {}), ...(trialHost ? { trialHost } : {}) };
 };
 
 /** GY-3290: every trial (merge, batch gate, diagnostic, revert; in process or detached) is one heavy job: it waits for a slot of the host budget every project shares, naming the holders as its step. */
@@ -161,7 +161,7 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
       return { mergeSha: merged.mergeSha, files: changes.map(([, path]) => path), addedOrModified: changes.filter(([status]) => status === 'A' || status === 'M').map(([, path]) => path), added: changes.filter(([status]) => status === 'A').map(([, path]) => path) };
     },
     // Proof files are discovered inside each retried attempt (GY-1832), so a git grep that fails or times out is timed and retried like the trial's other reads.
-    trial: async (mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => heavyTrial(item.key, onStep, signal, trialHost => (options.trial ?? runMergeTrial)({ root, base: options.base, caches: true, mergeSha, changedFiles: files, ...trialItemInputs(item, trialHost), proofFiles: [],
+    trial: async (mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => heavyTrial(item.key, onStep, signal, trialHost => (options.trial ?? runMergeTrial)({ root, base: options.base, caches: true, mergeSha, changedFiles: files, ...trialItemInputs(item, trialHost, files), proofFiles: [],
       discoverProofFiles: runOptions => proofTestFiles(run, root, mergeSha, criterionProofs(item), runOptions), ...(item.environments ? { e2eOrigins: item.environments } : {}), key: item.key, run, environment: options.environment, hidden, ...(baseTip ? { baseTip } : {}), ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}), ...(signal ? { signal } : {}), ...trialShareAllowance(share, timeoutMs) })),
     // GY-1902: an item citing a case bound to a declared static application is previewed from the coordinator checkout, its record written through the merge-record route.
     itemPreviews: { root, base: options.base, timeoutMs: trialTimeoutMinutes * 60_000, run, hostEnvironment: options.environment, now: options.now,
@@ -825,7 +825,7 @@ function mergeFlightTrials(reads: MergeWriterReads, state: DaemonState, persist:
       await reads.ensureTrialImage?.();
       signal?.throwIfAborted();
       const launched = launch({ key: item.key, head: heads?.[0]?.head ?? mergeSha, mergeSha, baseTip: baseTip?.toLowerCase() ?? null, changedFiles: [...files], cores: null,
-        ...trialItemInputs(item, trialHost), ...trialShareAllowance(share, timeoutMs, reads.cores), ...(share === 1 && reads.cores ? { cores: reads.cores } : {}) });
+        ...trialItemInputs(item, trialHost, files), ...trialShareAllowance(share, timeoutMs, reads.cores), ...(share === 1 && reads.cores ? { cores: reads.cores } : {}) });
       if (entry) { entry.host = host; entry.run = { directory: launched.directory, mergeSha }; await persist().catch(() => {}); }
       return awaitRun(state, launched, onStep, onTiming, signal, onLog);
     }).finally(() => { if (signal && onAbort) signal.removeEventListener('abort', onAbort); });

@@ -28,6 +28,12 @@ import { activeCliRoot } from '../install/cli-release.js';
 import { loopCodeRoot } from './checkout-state.js';
 import { noteControlPlane } from './compose-recovery.js';
 
+/** One standing line after a restart failed to change the loaded release. */
+export function pinnedCliLine(state: Pick<DaemonState, 'releaseRestart'> | null | undefined): string | null {
+  const attempt = state?.releaseRestart;
+  return attempt?.pinned ? `Loop updates paused: pinned cliPath ${attempt.cliPath} did not load expected commit ${attempt.expected}; the Lead must update the launch path.` : null;
+}
+
 /** The compact daemon view `master status` joins onto Mainworks truth. */
 export function daemonSummary(state: DaemonState, now: number, intervalMs: number, hostId?: string, masterAgent?: { agent_status?: string }) {
   const lastCycleAt = state.lastCycleAt ? Date.parse(state.lastCycleAt) : Number.NaN;
@@ -42,6 +48,7 @@ export function daemonSummary(state: DaemonState, now: number, intervalMs: numbe
     metrics: state.metrics.at(-1) ?? null,
     mergeWriter: mergeWriterSummary(state.mergeWriter, now),
     release: state.release,
+    pinnedCli: pinnedCliLine(state),
     launchBackoff: state.launchBackoff,
     canaries: state.canaries,
     config: state.config,
@@ -203,6 +210,10 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
     const effects = boundedPersist(namedEffects(markedEffects(raw, () => progress())));
     acquireDaemonLock(state, options.identity, now(), interval());
     state.release = carryUndeclared(state.release, raw.loadedRelease ?? null);
+    if (state.releaseRestart) {
+      if (state.releaseRestart.loaded === state.release?.commit) state.releaseRestart.pinned = true;
+      else state.releaseRestart = null;
+    }
     await effects.persist(state);
     await supervisorNotify('ready');
     progress = () => {
@@ -303,7 +314,15 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
         // being discarded as the restart's own refusal.
         // GY-3454: a deploy that moves master.json's cliPath to the serving release is adopted at
         // once — the loop's own cliPath still names the release it loaded, so only the moved one can.
-        const found = options.root && !stopping ? restartCause(movedCli ? { ...config, cliPath: movedCli } : config, options.root, state.release?.commit ?? null) : null;
+        let found = options.root && !stopping ? restartCause(movedCli ? { ...config, cliPath: movedCli } : config, options.root, state.release?.commit ?? null) : null;
+        const expected = options.root ? readDeployRecord(deployRecordPath(options.root))?.tip : null;
+        const cliPath = movedCli ?? config.cliPath;
+        const attempt = state.releaseRestart;
+        if (attempt && (attempt.expected !== expected || attempt.cliPath !== cliPath || attempt.loaded !== state.release?.commit)) {
+          state.releaseRestart = null;
+          await effects.persist(state);
+        }
+        if (found !== restartRequestedCause && state.releaseRestart) found = null;
         const windowMs = (config.run.handoverMinutes ?? defaultHandoverMinutes) * 60_000;
         const immediate = found === restartRequestedCause || !!movedCli;
         const cause = found && (immediate || now() - startedAt >= windowMs) ? found : null;
@@ -316,8 +335,18 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
         if (cause && (!trialsInFlight || immediate || now() - (restartWaitedFrom ??= now()) >= releaseAdoptionBoundMs)) {
           const running = state.mergeWriter.inFlights?.map(entry => entry.key) ?? [];
           log(`[mainworks-master] restarting through the supervisor unit${running.length ? `; the merge trial(s) of ${running.join(', ')} run on, detached, and the next loop adopts them` : ''}: ${cause}`);
-          try { rmSync(loopRestartRequestPath(config), { force: true }); await (options.restartLoop ?? restartThroughUnit)(); }
-          catch (error) { restartWaitedFrom = null; log(`[mainworks-master] the restart could not be asked: ${message(error)}`); }
+          try {
+            if (cause !== restartRequestedCause && expected && state.release?.commit) {
+              state.releaseRestart = { loaded: state.release.commit, expected, cliPath, pinned: false };
+              await effects.persist(state);
+            }
+            rmSync(loopRestartRequestPath(config), { force: true });
+            await (options.restartLoop ?? restartThroughUnit)();
+          }
+          catch (error) {
+            state.releaseRestart = null;
+            await effects.persist(state);
+            restartWaitedFrom = null; log(`[mainworks-master] the restart could not be asked: ${message(error)}`); }
         }
         if (options.once || stopping) break;
         try { await sleep(wait); } catch { /* woken to stop */ }

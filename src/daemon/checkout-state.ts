@@ -11,7 +11,7 @@ import { underTestRunner } from '../runtime-environment.js';
  * Under the test runner that is the suite's checkout, and GY-2018 keeps it out of every code-root
  * reading, wherever the suite stands.
  */
-function runningCheckoutRoot(): string {
+export function runningCheckoutRoot(): string {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   try { return realpathSync(root); } catch { return resolve(root); }
 }

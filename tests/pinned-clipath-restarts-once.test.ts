@@ -1,0 +1,74 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { HomeStatus } from '../web/components/home.js';
+import { daemonEffects } from '../src/daemon/effects-production.js';
+import { daemonSummary, pinnedCliLine, runDaemon } from '../src/daemon/run.js';
+import { loopRestartRequestPath, readDaemonState, writeDaemonState } from '../src/daemon/state.js';
+import { readRelease } from '../src/protocol-version.js';
+import { loopFixture } from './helpers/loop-fixture.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { useTestStore } from './helpers/test-store.js';
+import { encodeLoopCheckoutTrust, loopPinnedCliHeader, loopPresenceHeader } from '../src/model/loop-presence.js';
+
+let baseUrl = '';
+useTestStore('pinned-clipath', { repository: 'owner/project', credentials: [
+  { id: 'coordinator', role: 'coordinator', token: 'coordinator-token' },
+] }, ctx => { baseUrl = ctx.url; });
+const api = async (path: string, headers: Record<string, string> = {}) => {
+  const response = await fetch(`${baseUrl}/api/${path}`, { headers: { Authorization: 'Bearer coordinator-token', ...headers } });
+  assert.equal(response.status, 200);
+  return response.json();
+};
+
+test('integration:pinned-clipath-restarts-once — actual loaded code wins over cliPath; an unchanged mismatch survives two starts without another restart and appears once on Home', async () => {
+  const root = await temporaryDirectory('pinned-cli');
+  await gitRepo({ root });
+  const credentials = await temporaryDirectory('pinned-cli-credentials');
+  const old = await gitRepo({ root: join(root, 'old'), files: { 'bin/graphyard.mjs': '// old' } });
+  const served = await gitRepo({ root: join(root, 'served'), files: { 'bin/graphyard.mjs': '// served' } });
+  await mkdir(join(old.root, '.graphyard'));
+  await symlink(served.root, join(old.root, '.graphyard/cli-current'));
+  await mkdir(join(root, '.graphyard'));
+  await writeFile(join(root, '.graphyard/deploy.json'), JSON.stringify({ tip: served.head, failed: null, reason: null, at: new Date().toISOString() }));
+  const { config, effects } = loopFixture({ config: { url: baseUrl, cliPath: join(old.root, 'bin/graphyard.mjs'), credentialFile: join(credentials, 'coordinator.token'), run: { handoverMinutes: 0 } } });
+  const production = daemonEffects(root, config, { snapshot: async () => ({ work: [], now: new Date().toISOString() }), mutate: async () => ({}) });
+  assert.equal(production.loadedRelease?.commit, readRelease(process.cwd()).commit, 'loaded identity comes from running code, not the pinned config');
+  let restarts = 0;
+  const start = async (commit: string, fail = false) => {
+    const state = await readDaemonState(root, config);
+    await runDaemon(config, state, { ...effects, loadedRelease: { commit, dirty: false }, persist: value => writeDaemonState(config, value),
+      snapshot: () => api('work-snapshot?view=coordination', {
+        [loopPresenceHeader]: '20', [loopPinnedCliHeader]: pinnedCliLine(state) ? encodeLoopCheckoutTrust(pinnedCliLine(state)!) : 'off',
+      }) },
+      { once: true, intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, process: new EventEmitter() as unknown as NodeJS.Process,
+        root, log: () => {}, deployUnit: () => null, restartLoop: async () => { restarts++; if (fail) throw new Error('supervisor unavailable'); } });
+    return daemonSummary(await readDaemonState(root, config), Date.now(), 20_000) as ReturnType<typeof daemonSummary> & { pinnedCli?: string | null };
+  };
+  await start(served.head);
+  assert.equal(restarts, 0, 'an old configured cliPath alone does not restart current code');
+  await start(old.head, true);
+  await start(old.head);
+  assert.equal(restarts, 2, 'a failed restart request can retry');
+  const status = await start(old.head);
+  assert.equal(restarts, 2, 'the next start does not request the same restart again');
+  assert.ok(status.pinnedCli?.includes(config.cliPath));
+  assert.ok(status.pinnedCli?.includes(served.head));
+  const html = renderToStaticMarkup(React.createElement(HomeStatus, { work: [], status: await api('status'), now: Date.now(), setView: () => {}, setSelected: () => {} }));
+  assert.equal(html.split('data-pinned-cli').length - 1, 1, 'Home renders one line');
+  assert.ok(html.includes(config.cliPath));
+  assert.ok(html.includes(served.head));
+  assert.equal((await start(served.head)).pinnedCli, null, 'adopting the release clears the warning and retry record');
+  assert.equal((await api('status')).setup.pinnedCli, null, 'the live report clears on recovery');
+  await start(old.head);
+  assert.equal(restarts, 3, 'a later regression may try once again');
+  await start(old.head);
+  await writeFile(loopRestartRequestPath(config), 'requested');
+  await start(old.head);
+  assert.equal(restarts, 4, 'an explicit restart remains available while automatic restarts are suppressed');
+});

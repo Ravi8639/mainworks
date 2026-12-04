@@ -50,7 +50,7 @@ import { worktreeRoot } from '../install/worktree-root.js';
 import { ensureTrialImage } from '../install/trial-image.js';
 import { controlPlaneRecordPath, deployOnce, readControlPlaneRecord, updateNowPath } from '../deploy-watch.js';
 import { watchPorts } from '../cli/upgrade.js';
-import { loopCodeRoot } from './checkout-state.js';
+import { loopCodeRoot, runningCheckoutRoot } from './checkout-state.js';
 import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
@@ -406,7 +406,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     resubmit,
     get release() { return current().operatorAgent ? release : undefined; },
     // The release this process loaded: the checkout its code comes from, read once at startup.
-    loadedRelease: readRelease(loopCodeRoot(current().cliPath, root)),
+    loadedRelease: readRelease(runningCheckoutRoot()),
     notify: async state => { await run('systemd-notify', state === 'ready' ? ['--ready'] : ['WATCHDOG=1']); },
     // GY-3233: control-plane faults go to the upstream install while the live configuration names one.
     get fileUpstream() { const upstream = current().upstream; return upstream ? upstreamFiler(upstream, fetcher) : undefined; },

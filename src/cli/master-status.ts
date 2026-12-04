@@ -7,7 +7,7 @@ import { observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreenOrError } from '../master/prompt-delivery.js';
 import type { Work } from '../model/work.js';
 import { type ChildRun, defaultChildRun } from '../child-runner.js';
-import { daemonSummary } from '../daemon/run.js';
+import { daemonSummary, pinnedCliLine } from '../daemon/run.js';
 import { cycleFailureIncident } from '../daemon/liveness.js';
 import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
 import { emptyMasterSession, masterSummary, readDaemonState } from '../daemon/state.js';
@@ -353,6 +353,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const plannerDrafts = plannerDraftAttention(open);
   return {
     // GY-3778: the empty-board alarm, when standing.
+    pinnedCli: pinnedCliLine(state),
     stallAlarm: state?.actions[stallAlarmKey]?.detail ?? null,
     // GY-4000: open items that have stopped moving, oldest first, at most five plus rest count; omitted when none.
     ...(notMoving.length ? { notMoving } : {}),

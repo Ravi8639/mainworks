@@ -1,0 +1,1 @@
+{ "kind": "command", "name": "a pinned cliPath cannot restart the loop repeatedly (GY-4830)", "run": "node --import tsx tests/helpers/run-tests.ts tests/pinned-clipath-restarts-once.test.ts", "timeoutSeconds": 120 }

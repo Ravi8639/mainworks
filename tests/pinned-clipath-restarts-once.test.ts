@@ -8,14 +8,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { HomeStatus } from '../web/components/home.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
-import { daemonSummary, pinnedCliLine, runDaemon } from '../src/daemon/run.js';
+import { daemonSummary, runDaemon } from '../src/daemon/run.js';
 import { loopRestartRequestPath, readDaemonState, writeDaemonState } from '../src/daemon/state.js';
 import { readRelease } from '../src/protocol-version.js';
 import { loopFixture } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { useTestStore } from './helpers/test-store.js';
-import { encodeLoopCheckoutTrust, loopPinnedCliHeader, loopPresenceHeader } from '../src/model/loop-presence.js';
+import { encodeLoopCheckoutTrust, loopPresenceHeader } from '../src/model/loop-presence.js';
 
 let baseUrl = '';
 useTestStore('pinned-clipath', { repository: 'owner/project', credentials: [
@@ -46,9 +46,12 @@ test('integration:pinned-clipath-restarts-once — actual loaded code wins over 
     const host = new EventEmitter() as unknown as NodeJS.Process;
     let cycles = 0;
     const result = await runDaemon(config, state, { ...effects, loadedRelease: { commit, dirty: false }, persist: value => writeDaemonState(config, value),
-      snapshot: () => api('work-snapshot?view=coordination', {
-        [loopPresenceHeader]: '20', [loopPinnedCliHeader]: pinnedCliLine(state) ? encodeLoopCheckoutTrust(pinnedCliLine(state)!) : 'off',
-      }) },
+      snapshot: () => {
+        const line = daemonSummary(state, Date.now(), 20_000).pinnedCli;
+        return api('work-snapshot?view=coordination', {
+          [loopPresenceHeader]: '20', 'X-Graphyard-Loop-Pinned-Cli': line ? encodeLoopCheckoutTrust(line) : 'off',
+        });
+      } },
       { once: fail, intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, process: host, signals: ['SIGUSR2'],
         delay: async () => { if (++cycles === 5) host.emit('SIGUSR2'); },
         root, log: () => {}, deployUnit: () => null, restartLoop: async () => { restarts++; if (fail) throw new Error('supervisor unavailable'); } });

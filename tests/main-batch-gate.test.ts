@@ -330,7 +330,7 @@ function gatePorts(landings: ServeLanding[], fails: (commit: string, check: stri
 const sha = (n: number) => `${n}`.repeat(40).slice(0, 40);
 const landing = (n: number): ServeLanding => ({ sha: sha(n), before: sha(n - 1), subject: `Merge GY-${n}`, item: item(`GY-${n}`, [`e2e:case-${n}`]) });
 
-test('integration:main-batch-gate-failures — smoke, bound and core cases must pass outright; only an affected test failing on the verified commit too is a filed known red; a re-run pass is a filed flake; a confirmed failure reverts the smallest failing prefix\'s last item and recuts; a failing recut or a second timeout holds and wakes the master', async () => {
+test('integration:main-batch-gate-failures — bound and core cases must pass outright; an affected test failing on the verified commit too is a filed known red, and so is a smoke step failing there (GY-4900); a re-run pass is a filed flake; a confirmed failure reverts the smallest failing prefix\'s last item and recuts; a failing recut or a second timeout holds and wakes the master', async () => {
   const verified = sha(1), batch = [landing(2), landing(3), landing(4)], tip = sha(4);
   const fresh = () => bootstrapGate(repository, verified);
 
@@ -345,12 +345,18 @@ test('integration:main-batch-gate-failures — smoke, bound and core cases must 
     assert.ok(runs.some(entry => entry.commit === verified), 'the test ran on the last verified commit');
     assert.equal(record.results[tip]?.['test:tests/a.test.ts'] ?? record.results[verified]?.['test:tests/a.test.ts'], undefined, 'the cache keeps only the newly verified commit');
   }
-  // Smoke failing on both commits is no known red: it blocks.
+  // GY-4900: a smoke step failing on both commits is a known red — filed for an owner, nothing reverted — and a smoke the batch broke is judged against the verified commit, passes there and blames its culprit.
   {
-    const { ports, reverted, runs } = gatePorts(batch, (_, check) => check === 'e2e:smoke');
+    const { ports, filed, reverted, runs } = gatePorts(batch, (_, check) => check === 'e2e:smoke');
     const outcome = await runGate(ports, fresh());
-    assert.equal(outcome.outcome, 'reverted');
-    assert.ok(!runs.some(entry => entry.commit === verified), 'a smoke failure is never compared with the verified commit');
+    assert.equal(outcome.outcome, 'verified');
+    assert.deepEqual(filed, ['known-red:e2e:smoke']);
+    assert.ok(runs.some(entry => entry.commit === verified && entry.checks.join() === 'e2e:smoke'), 'a smoke failure is judged against the verified commit');
+    assert.deepEqual(reverted, [], 'a smoke step already failing on the verified commit reverts nothing');
+  }
+  {
+    const { ports, reverted } = gatePorts(batch, (commit, check) => check === 'e2e:smoke' && commit !== verified);
+    assert.equal((await runGate(ports, fresh())).outcome, 'reverted');
     assert.deepEqual(reverted, ['GY-2'], 'it fails from the first prefix on, so the first item is the culprit');
   }
   // Only the whole batch failing names its last item.
@@ -847,7 +853,7 @@ test('unit:batch-gate-filing-idempotent — a known red or diagnostic failure wh
   }
 });
 
-test('unit:gate-catalog-known-red — before any culprit search, a confirmed catalog-only e2e case (not smoke, not gate.core, not bound by a batch item) is re-run on the last verified commit: red there too is a filed known red and nothing is reverted, while smoke, gate.core and bound cases stay strict and blame their culprit (GY-3147)', async () => {
+test('unit:gate-catalog-known-red — before any culprit search, a confirmed catalog-only e2e case (not smoke, not gate.core, not bound by a batch item) is re-run on the last verified commit: red there too is a filed known red and nothing is reverted, while gate.core and bound cases stay strict and blame their culprit, and smoke is judged by its failing step against the verified commit (GY-3147, GY-4900)', async () => {
   const verified = sha(1), batch = [landing(2), landing(3)];
   const catalog = ['create-work-item', 'smoke', 'case-2', 'case-3', 'other'];
   // The measured catalog fits half the limit, so the gate runs the whole catalog — 'other' is catalog-only.
@@ -876,13 +882,21 @@ test('unit:gate-catalog-known-red — before any culprit search, a confirmed cat
     assert.deepEqual(world.reverted, ['GY-2']);
     assert.deepEqual(world.filed, []);
   }
-  // Smoke, gate.core and the batch's bound cases stay strict: red on every commit, each still blames its culprit and is never compared with the verified commit.
-  for (const check of ['e2e:smoke', 'e2e:create-work-item', 'e2e:case-3']) {
+  // gate.core and the batch's bound cases stay strict: red on every commit, each still blames its culprit and is never compared with the verified commit.
+  for (const check of ['e2e:create-work-item', 'e2e:case-3']) {
     const world = wholeWorld((_, failing) => failing === check);
     assert.equal((await runGate(world.ports, measured())).outcome, 'reverted', `${check} must pass outright even when the whole catalog runs`);
     assert.ok(!world.runs.some(entry => entry.commit === verified), `${check} is never probed on the verified commit`);
     assert.deepEqual(world.filed, []);
     assert.deepEqual(world.reverted, ['GY-2'], `${check} still blames its culprit`);
+  }
+  // GY-4900: smoke is judged against the verified commit. Red on every commit, it is a filed known red and reverts nothing; red on the batch alone, it blames its culprit.
+  for (const [redOnVerified, outcome] of [[true, 'verified'], [false, 'reverted']] as const) {
+    const world = wholeWorld((commit, failing) => failing === 'e2e:smoke' && (redOnVerified || commit !== verified));
+    assert.equal((await runGate(world.ports, measured())).outcome, outcome, `smoke red on every commit is ${outcome}`);
+    assert.ok(world.runs.some(entry => entry.commit === verified && entry.checks.join() === 'e2e:smoke'), 'smoke is probed on the verified commit before any culprit search');
+    assert.deepEqual(world.filed, outcome === 'verified' ? ['known-red:e2e:smoke'] : [], 'a step red on the verified commit is filed once; a smoke the batch broke files nothing');
+    assert.deepEqual(world.reverted, outcome === 'reverted' ? ['GY-2'] : [], 'a smoke the batch broke blames its culprit; a step already red reverts nothing');
   }
 });
 

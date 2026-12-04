@@ -64,15 +64,19 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
   const upgrade = http.listeners('upgrade') as ((req: IncomingMessage, socket: Duplex, head: Buffer) => void)[];
   http.removeAllListeners('upgrade');
   const sockets = new Set<Duplex>();
+  const timeline: string[] = [];
+  let droppedAt = 0;
+  const note = (event: string) => { if (droppedAt) timeline.push(`${Date.now() - droppedAt} ms: ${event}`); };
   let holdNext = false, held: Duplex | null = null, dropped = false, retryHelloDelayed = false;
   http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (req.url?.startsWith('/api/terminal?')) {
+      note(holdNext ? 'held upgrade' : 'retry upgrade');
       if (holdNext) { holdNext = false; held = socket; return; }
       sockets.add(socket); socket.on('close', () => sockets.delete(socket));
     }
     for (const listener of upgrade) listener(req, socket, head);
   });
-  const dropTerminalsOnce = () => { dropped = true; holdNext = true; for (const socket of sockets) socket.destroy(); };
+  const dropTerminalsOnce = () => { droppedAt = Date.now(); dropped = true; holdNext = true; for (const socket of sockets) socket.destroy(); };
   const { url, close } = await listen(http);
   const readSession: SessionReader = async () => {
     const state = JSON.parse(await readFile(stateFile, 'utf8'));
@@ -83,7 +87,9 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     beforeHello: async () => {
       if (!dropped || retryHelloDelayed) return;
       retryHelloDelayed = true;
+      note('retry hello delay starts');
       await new Promise(done => setTimeout(done, 2_400));
+      note('retry hello delay ends');
     },
   });
   const bridgeStopping = new AbortController();
@@ -94,6 +100,11 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     const context = await browser.newContext({ viewport: { width: 1050, height: 720 } });
     await serveXterm(context);
     const page = await context.newPage();
+    page.on('websocket', socket => {
+      socket.on('framereceived', () => note('browser received frame'));
+      socket.on('close', () => note('browser socket closed'));
+      socket.on('socketerror', error => note(`browser socket error: ${error}`));
+    });
     const { code } = await apiOk(url, 'test-human-operator', 'sign-in-links', { method: 'POST' }) as { code: string };
     await page.goto(`${url}/#sign-in=${code}&master`);
     await page.getByRole('heading', { name: 'Lead', exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
@@ -107,9 +118,9 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     dropTerminalsOnce();
     await page.locator('.live-terminal[data-terminal="reconnecting"]').waitFor({ timeout: 5_000 });
     const back = await page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 5_000 }).then(() => true, () => false);
-    assert.ok(held, 'the seam must hold the first reconnect after the drop');
-    assert.equal(retryHelloDelayed, true, 'the retry hello delay seam must run');
-    assert.equal(back, true, `after drop-terminals the terminal must return to control; it stayed ${await page.locator('.live-terminal').getAttribute('data-terminal')}`);
+    assert.ok(held, `the seam must hold the first reconnect after the drop; ${timeline.join('; ')}`);
+    assert.equal(retryHelloDelayed, true, `the retry hello delay seam must run; ${timeline.join('; ')}`);
+    assert.equal(back, true, `after drop-terminals the terminal must return to control; it stayed ${await page.locator('.live-terminal').getAttribute('data-terminal')}; ${timeline.join('; ')}`);
 
     // The terminal works again: the pane returns and typed keys reach it.
     current.master.pane = 'w1:returned'; current.master.agentName = 'master';

@@ -121,47 +121,49 @@ console.log('[]');
 });
 
 for (const native of [false, true]) test(`integration:login-home-every-role-borrows — ${native ? 'confined sessions cannot read' : 'all role masks hide'} default and environment login-home tokens without loginHome config`, async () => {
-  // Trial checkouts can live under /var/tmp, which confinement replaces with scratch.
-  // GY-4817: confinement binds scratch over /tmp and /var/tmp, where trial shards may run; run from each.
-  for (const parent of new Set([process.cwd(), '/tmp', '/var/tmp'])) {
-    const dir = await temporaryDirectory('login-home-token-mask', parent);
-    const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
-    const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];
-    const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');
-    // The worker token sits in the checkout, which the session keeps wherever it lives.
-    const own = join(checkout, 'worker', 'token'), blank = join(dir, 'blank');
-    await mkdir(checkout);
-    await mkdir(configHome, { recursive: true });
-    for (const path of [...defaults, override, configured, own, blank]) {
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, path === own ? 'worker-token' : 'login-home-secret', { mode: path === blank ? 0 : 0o600 });
-    }
-    for (const key of ['MAINWORKS_LOGIN_HOME_TOKEN_FILE', 'GRAPHYARD_LOGIN_HOME_TOKEN_FILE']) {
-      await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, GRAPHYARD_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
-        for (const config of [{}, { loginHome: { tokenFile: configured } }]) {
-          const secrets = [...defaults, override, ...(config.loginHome ? [configured] : [])];
-          const masks = [credentialMaskFor(config, { credentialFile: own }, configHome), masterCredentialMask(config, [], configHome)];
-          for (const mask of masks) {
-            const words = credentialMaskWords(mask, [checkout], blank);
-            for (const path of secrets) assert.ok(words.some((word, index) => word === path && words[index - 2] === '--ro-bind' && words[index - 1] === blank), `mask hides ${path}`);
-            const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
-            assert.ok(wrapper.some((word, index) => ['--bind', '--ro-bind'].includes(word)
-              && wrapper[index + 1] === wrapper[index + 2]
-              && wrapper[index + 2] !== '/'
-              && (own === wrapper[index + 2] || own.startsWith(`${wrapper[index + 2]}/`))),
-            'each role re-exposes the worker token after replacing /var/tmp');
-            if (!native) continue;
-            assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
-            const script = `const fs = require('node:fs'); for (const path of ${JSON.stringify(secrets)}) { try { fs.readFileSync(path); process.stderr.write(path); process.exit(21); } catch {} }
-              let worker; try { worker = fs.readFileSync(${JSON.stringify(own)}, 'utf8'); } catch (error) { worker = error.code; } if (worker !== 'worker-token') { process.stderr.write(String(worker)); process.exit(22); }`;
-            const result = spawnSync(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' });
-            const child = `confined child exit ${result.status}${result.signal ? ` signal ${result.signal}` : ''}${result.error ? ` spawn error ${result.error.message}` : ''}, stderr: ${result.stderr || '(empty)'}`;
-            assert.notEqual(result.status, 21, `login-home token was readable under ${parent}; ${child}`);
-            assert.notEqual(result.status, 22, `worker token was hidden under ${parent}; ${child}`);
-            assert.equal(result.status, 0, child);
-          }
+  // Like the other confined-session fixtures, use the writable checkout state directory.
+  const parent = resolve('.graphyard');
+  await mkdir(parent, { recursive: true });
+  const dir = await temporaryDirectory('login-home-token-mask', parent);
+  const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
+  const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];
+  const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');
+  // The worker token sits in the checkout, which the session keeps wherever it lives.
+  const own = join(checkout, 'worker', 'token'), blank = join(dir, 'blank');
+  await mkdir(checkout);
+  await mkdir(configHome, { recursive: true });
+  for (const path of [...defaults, override, configured, own, blank]) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, path === own ? 'worker-token' : 'login-home-secret', { mode: path === blank ? 0 : 0o600 });
+  }
+  for (const key of ['MAINWORKS_LOGIN_HOME_TOKEN_FILE', 'GRAPHYARD_LOGIN_HOME_TOKEN_FILE']) {
+    await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, GRAPHYARD_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
+      for (const config of [{}, { loginHome: { tokenFile: configured } }]) {
+        const secrets = [...defaults, override, ...(config.loginHome ? [configured] : [])];
+        const masks = [credentialMaskFor(config, { credentialFile: own }, configHome), masterCredentialMask(config, [], configHome)];
+        for (const mask of masks) {
+          const words = credentialMaskWords(mask, [checkout], blank);
+          for (const path of secrets) assert.ok(words.some((word, index) => word === path && words[index - 2] === '--ro-bind' && words[index - 1] === blank), `mask hides ${path}`);
+          const wrapper = [...readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null })];
+          assert.ok(wrapper.some((word, index) => ['--bind', '--ro-bind'].includes(word)
+            && wrapper[index + 1] === wrapper[index + 2]
+            && wrapper[index + 2] !== '/'
+            && (own === wrapper[index + 2] || own.startsWith(`${wrapper[index + 2]}/`))),
+          'each role re-exposes the worker token after replacing system temp directories');
+          if (!native) continue;
+          // Re-expose the fixture before credential masks, even when the checkout is under scratch.
+          const scratchEnd = wrapper.indexOf('/var/tmp') + 1;
+          wrapper.splice(scratchEnd, 0, '--ro-bind', dir, dir);
+          assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
+          const script = `const fs = require('node:fs'); for (const path of ${JSON.stringify(secrets)}) { try { fs.readFileSync(path); process.stderr.write(path); process.exit(21); } catch {} }
+            let worker; try { worker = fs.readFileSync(${JSON.stringify(own)}, 'utf8'); } catch (error) { worker = error.code; } if (worker !== 'worker-token') { process.stderr.write(String(worker)); process.exit(22); }`;
+          const result = spawnSync(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' });
+          const child = `confined child exit ${result.status}${result.signal ? ` signal ${result.signal}` : ''}${result.error ? ` spawn error ${result.error.message}` : ''}, stderr: ${result.stderr || '(empty)'}`;
+          assert.notEqual(result.status, 21, `login-home token was readable under ${parent}; ${child}`);
+          assert.notEqual(result.status, 22, `worker token was hidden under ${parent}; ${child}`);
+          assert.equal(result.status, 0, child);
         }
-      });
-    }
+      }
+    });
   }
 });

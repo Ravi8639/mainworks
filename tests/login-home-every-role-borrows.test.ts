@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { useTestStore } from './helpers/test-store.js';
@@ -122,8 +121,8 @@ console.log('[]');
 });
 
 for (const native of [false, true]) test(`integration:login-home-every-role-borrows — ${native ? 'confined sessions cannot read' : 'all role masks hide'} default and environment login-home tokens without loginHome config`, async () => {
-  // GY-4817: confinement binds scratch over /tmp and /var/tmp, where trial shards may run; run from both.
-  for (const parent of new Set([process.cwd(), tmpdir()])) {
+  // GY-4817: confinement binds scratch over /tmp and /var/tmp, where trial shards may run; run from each.
+  for (const parent of new Set([process.cwd(), '/tmp', '/var/tmp'])) {
     const dir = await temporaryDirectory('login-home-token-mask', parent);
     const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
     const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];

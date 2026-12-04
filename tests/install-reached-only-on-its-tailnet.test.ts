@@ -34,9 +34,11 @@ const overSocket = (socketPath: string, path: string, headers: Record<string, st
 
 test('e2e:install-reached-only-on-its-tailnet — no public link, invite or teammate route, command or control remains; up serves tailnet-only; the owner and agent principals sign in as before', async () => {
   const install = await servedInstall('reached_on_tailnet', { principals: [{ id: 'viewer', role: 'reader', sessionKind: 'human', token: reader }] });
-  const directory = await temporaryDirectory('reached-on-tailnet');
-  const socket = await install.http.serveSocket(join(directory, 'serve.sock'));
+  // Only the Unix socket lives here: its 107-byte name limit cannot include a private trial's long TMPDIR.
+  const directory = await temporaryDirectory('tailnet-socket', '/tmp');
+  let socket: Awaited<ReturnType<typeof install.http.serveSocket>> | undefined;
   try {
+    socket = await install.http.serveSocket(join(directory, 'serve.sock'));
     const as = (token: string, path: string, body?: unknown) => api(install.base, token, path, { body });
 
     // AC-1, AC-2: the public link, invite and teammate routes are gone, for the owner too.
@@ -91,5 +93,8 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     assert.equal((await as(reader, 'typed-input')).status, 403, 'a reader never sees the Lead\'s pane');
     const filed = await as(reader, 'work', { type: 'chore', priority: 3, title: 'Filed by a reader', why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'x', proofs: ['e2e:smoke'] }] });
     assert.equal(filed.status, 403, `a reader files no work: ${JSON.stringify(filed.body)}`);
-  } finally { socket.close(); await install.close(); }
+  } finally {
+    if (socket) await new Promise<void>(done => { socket!.close(() => done()); socket!.closeAllConnections(); });
+    await install.close();
+  }
 });

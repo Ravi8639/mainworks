@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { useTestStore } from './helpers/test-store.js';
@@ -121,40 +122,41 @@ console.log('[]');
 });
 
 for (const native of [false, true]) test(`integration:login-home-every-role-borrows — ${native ? 'confined sessions cannot read' : 'all role masks hide'} default and environment login-home tokens without loginHome config`, async () => {
-  const dir = await temporaryDirectory('login-home-token-mask', process.cwd());
-  const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
-  const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];
-  const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');
-  const own = join(home, 'worker', 'token'), blank = join(dir, 'blank');
-  await mkdir(checkout);
-  await mkdir(configHome, { recursive: true });
-  for (const path of [...defaults, override, configured, own, blank]) {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, path === own ? 'worker-token' : 'login-home-secret', { mode: path === blank ? 0 : 0o600 });
-  }
-  for (const key of ['MAINWORKS_LOGIN_HOME_TOKEN_FILE', 'GRAPHYARD_LOGIN_HOME_TOKEN_FILE']) {
-    await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, GRAPHYARD_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
-      for (const config of [{}, { loginHome: { tokenFile: configured } }]) {
-        const secrets = [...defaults, override, ...(config.loginHome ? [configured] : [])];
-        const masks = [credentialMaskFor(config, { credentialFile: own }, configHome), masterCredentialMask(config, [], configHome)];
-        for (const mask of masks) {
-          const words = credentialMaskWords(mask, [checkout], blank);
-          for (const path of secrets) assert.ok(words.some((word, index) => word === path && words[index - 2] === '--ro-bind' && words[index - 1] === blank), `mask hides ${path}`);
-          if (!native) continue;
-          assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
-          const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
-          // A masked token is bound from an empty blank; where the open succeeds it yields no token (GY-4817).
-          const script = `const fs = require('node:fs'); const read = path => { try { return fs.readFileSync(path, 'utf8'); } catch (error) { return { error: error.code }; } };
-            process.stdout.write(JSON.stringify({ secrets: Object.fromEntries(${JSON.stringify(secrets)}.map(path => [path, read(path)])), worker: read(${JSON.stringify(own)}) }));`;
-          const result = spawnSync(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' });
-          const child = `confined child exit ${result.status}${result.signal ? ` signal ${result.signal}` : ''}${result.error ? ` spawn error ${result.error.message}` : ''}, stderr: ${result.stderr || '(empty)'}`;
-          const report = (() => { try { return JSON.parse(result.stdout) as { secrets: Record<string, unknown>; worker: unknown }; } catch { return null; } })();
-          const readable = report ? Object.keys(report.secrets).filter(path => report.secrets[path] === 'login-home-secret') : null;
-          assert.deepEqual(readable, [], `login-home token was readable (${report ? JSON.stringify(report.secrets) : 'no report'}); ${child}`);
-          assert.equal(report?.worker, 'worker-token', `worker token was hidden (${JSON.stringify(report?.worker)}); ${child}`);
-          assert.equal(result.status, 0, child);
+  // GY-4817: confinement binds scratch over /tmp and /var/tmp, where trial shards may run; run from both.
+  for (const parent of new Set([process.cwd(), tmpdir()])) {
+    const dir = await temporaryDirectory('login-home-token-mask', parent);
+    const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
+    const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];
+    const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');
+    // The worker token sits in the checkout, which the session keeps wherever it lives.
+    const own = join(checkout, 'worker', 'token'), blank = join(dir, 'blank');
+    await mkdir(checkout);
+    await mkdir(configHome, { recursive: true });
+    for (const path of [...defaults, override, configured, own, blank]) {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, path === own ? 'worker-token' : 'login-home-secret', { mode: path === blank ? 0 : 0o600 });
+    }
+    for (const key of ['MAINWORKS_LOGIN_HOME_TOKEN_FILE', 'GRAPHYARD_LOGIN_HOME_TOKEN_FILE']) {
+      await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, GRAPHYARD_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
+        for (const config of [{}, { loginHome: { tokenFile: configured } }]) {
+          const secrets = [...defaults, override, ...(config.loginHome ? [configured] : [])];
+          const masks = [credentialMaskFor(config, { credentialFile: own }, configHome), masterCredentialMask(config, [], configHome)];
+          for (const mask of masks) {
+            const words = credentialMaskWords(mask, [checkout], blank);
+            for (const path of secrets) assert.ok(words.some((word, index) => word === path && words[index - 2] === '--ro-bind' && words[index - 1] === blank), `mask hides ${path}`);
+            if (!native) continue;
+            assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
+            const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
+            const script = `const fs = require('node:fs'); for (const path of ${JSON.stringify(secrets)}) { try { fs.readFileSync(path); process.stderr.write(path); process.exit(21); } catch {} }
+              let worker; try { worker = fs.readFileSync(${JSON.stringify(own)}, 'utf8'); } catch (error) { worker = error.code; } if (worker !== 'worker-token') { process.stderr.write(String(worker)); process.exit(22); }`;
+            const result = spawnSync(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' });
+            const child = `confined child exit ${result.status}${result.signal ? ` signal ${result.signal}` : ''}${result.error ? ` spawn error ${result.error.message}` : ''}, stderr: ${result.stderr || '(empty)'}`;
+            assert.notEqual(result.status, 21, `login-home token was readable under ${parent}; ${child}`);
+            assert.notEqual(result.status, 22, `worker token was hidden under ${parent}; ${child}`);
+            assert.equal(result.status, 0, child);
+          }
         }
-      }
-    });
+      });
+    }
   }
 });

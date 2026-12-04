@@ -24,7 +24,7 @@ let planeUrl = '';
 useTestStore('login-home-roles', { credentials: [{ ...operator, token: tokens.get('operator')! }, { ...coordinator, token: tokens.get('master')! }] }, ctx => { planeUrl = ctx.url; });
 
 test('integration:login-home-every-role-borrows — caretaker and planner on host B borrow host A login in memory', async () => {
-  const dir = await temporaryDirectory('login-home-roles', process.cwd());
+  const dir = await temporaryDirectory('login-home-roles');
   const hostAHome = join(dir, 'host-a-claude'), hostBRoot = join(dir, 'host-b'), worktree = join(dir, 'worktree');
   let closeLoginHome: (() => Promise<void>) | undefined;
   try {
@@ -121,10 +121,9 @@ console.log('[]');
 });
 
 for (const native of [false, true]) test(`integration:login-home-every-role-borrows — ${native ? 'confined sessions cannot read' : 'all role masks hide'} default and environment login-home tokens without loginHome config`, async () => {
-  // Like the other confined-session fixtures, use the writable checkout state directory.
-  const parent = resolve('.graphyard');
-  await mkdir(parent, { recursive: true });
-  const dir = await temporaryDirectory('login-home-token-mask', parent);
+  // Follow the runner's writable TMPDIR; the native probe binds this fixture before masking it.
+  const dir = await temporaryDirectory('login-home-token-mask');
+  const parent = dirname(dir);
   const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
   const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];
   const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');

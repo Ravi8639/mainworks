@@ -77,15 +77,15 @@ socket.on('error', error => done(error.code)); socket.on('timeout', () => done('
     assert.match(words, new RegExp(`--host unix:///run/user/${process.getuid!()}/docker\\.sock`), 'the user\'s rootless Docker');
     const mounts = create!.filter((_, index) => create![index - 1] === '--mount');
     assert.equal(mounts.length, 2, words);
-    const runDirectory = /src=([^,]+)/.exec(mounts[0]!)![1]!;
-    assert.ok(mounts[1]!.startsWith(`type=bind,src=${runDirectory}/var-tmp-`), 'scratch comes only from this run');
-    assert.ok(mounts[1]!.endsWith(',dst=/var/tmp'), 'the only extra mount is writable private scratch');
+    const runDirectory = /src=([^,]+)/.exec(mounts[1]!)![1]!;
+    assert.ok(mounts[0]!.startsWith(`type=bind,src=${runDirectory}/var-tmp-`), 'scratch comes only from this run');
+    assert.ok(mounts[0]!.endsWith(',dst=/var/tmp'), 'the only extra mount is writable private scratch');
     for (const path of [runDirectory, join(runDirectory, 'repo'), join(runDirectory, 'repo', 'tests')]) {
       assert.equal((await stat(path)).mode & 0o2070, 0o2070, `mapped group can write and traverse ${path}`);
     }
     assert.equal((await stat(join(runDirectory, 'repo', 'tests', 'a.test.ts'))).mode & 0o060, 0o060);
     assert.equal((await stat(hosts.home('box'))).mode, homeMode, 'host home permissions stay unchanged');
-    assert.match(mounts[0]!, new RegExp(`^type=bind,src=${hosts.home('box')}/\\.graphyard/runs/trial-\\w+,dst=`), 'only the run directory is mounted');
+    assert.match(mounts[1]!, new RegExp(`^type=bind,src=${hosts.home('box')}/\\.graphyard/runs/trial-\\w+,dst=`), 'only the run directory is mounted');
   } finally { await session.close(); await close(); }
 });
 

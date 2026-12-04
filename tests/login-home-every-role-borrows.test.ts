@@ -123,7 +123,9 @@ console.log('[]');
 for (const native of [false, true]) test(`integration:login-home-every-role-borrows — ${native ? 'confined sessions cannot read' : 'all role masks hide'} default and environment login-home tokens without loginHome config`, async () => {
   // Trial checkouts can live under /var/tmp, which confinement replaces with scratch.
   // GY-4817: confinement binds scratch over /tmp and /var/tmp, where trial shards may run; run from each.
-  for (const parent of new Set([process.cwd(), '/tmp', '/var/tmp'])) {
+  // Older E2E helpers mount only this private subtree, while /var/tmp itself stays read-only.
+  const varTmp = process.cwd().startsWith('/var/tmp/') ? process.cwd() : '/var/tmp';
+  for (const parent of new Set([process.cwd(), '/tmp', varTmp])) {
     const dir = await temporaryDirectory('login-home-token-mask', parent);
     const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
     const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];

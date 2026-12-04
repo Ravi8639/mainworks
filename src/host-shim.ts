@@ -544,7 +544,7 @@ else:
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
         with tempfile.TemporaryDirectory(prefix='var-tmp-', dir=run) as scratch: # Private durable scratch, as in local trials.
             os.chmod(scratch, 0o1777)
-            spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
+            spec = {'image': run_image, 'mounts': [[scratch, '/var/tmp', False], [run, run, False], *extra_mounts], 'network': network,
                     'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
                     'limits': {'cpus': max(1, min(cpus, cores)), 'pids': 4096},
                     'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}

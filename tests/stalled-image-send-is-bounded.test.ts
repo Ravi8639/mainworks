@@ -4,7 +4,7 @@
 // left holding the image lock; and every ssh control master a shard run opens closes when the run ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -208,11 +208,17 @@ test(`${proof} — a deploy restart completes while a warm image send is stalled
 });
 
 // The smoke case runs whole on a remote host, including its /var/tmp login isolation checks.
-test(`${proof} — the read-only remote trial runs the login-home isolation workload`, { timeout: 180_000 }, async () => {
+for (const olderHelper of [false, true]) test(`${proof} — the read-only remote ${olderHelper ? 'E2E trial on an older helper' : 'trial'} runs the login-home isolation workload`, { timeout: 180_000 }, async () => {
   const image = 'mainworks-trial:login-scratch';
   const hosts = await shardHosts('stalled-send-login-scratch', ['box'], { [image]: `sha256:${'4839'.repeat(16)}` });
   await mkdir(hosts.state('box'), { recursive: true });
   await writeFile(join(hosts.state('box'), 'read-only-root'), '');
+  if (olderHelper) {
+    const script = await readFile(hosts.shim, 'utf8');
+    const mount = "[scratch, '/var/tmp', False], ";
+    assert.ok(script.includes(mount));
+    await writeFile(hosts.shim, script.replace(mount, '')); // The installed release only mounts MAINWORKS_E2E_ROOT under /var/tmp.
+  }
   const file = 'tests/login-home-every-role-borrows.test.ts';
   const source = process.cwd();
   const repo = await shardRepository('login-scratch-repo', [], {
@@ -221,14 +227,14 @@ test(`${proof} — the read-only remote trial runs the login-home isolation work
   });
   // Copy sources: the outer smoke checkout can itself be under /var/tmp, which this inner trial masks.
   for (const path of ['src', 'bin', 'tests/helpers']) await cp(join(source, path), join(repo.root, path), { recursive: true });
-  symlinkSync(realpathSync(join(source, 'node_modules')), join(repo.root, 'node_modules'));
-  git(repo.root, 'add', '-A'); git(repo.root, 'add', '-f', 'node_modules'); git(repo.root, 'commit', '-qm', 'copy sources and link dependencies');
-  await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}` }, async () => {
+  git(repo.root, 'add', '-A'); git(repo.root, 'commit', '-qm', 'copy workload sources');
+  await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_STANDIN_NODE_MODULES: realpathSync(join(source, 'node_modules')) }, async () => {
     const session = remoteShardSession({ root: repo.root, sha: git(repo.root, 'rev-parse', 'HEAD'), image, run: defaultChildRun, deadline: Date.now() + 150_000 });
     try {
+      await session.ready('gy-compute@box'); // Build and send the cold warm image before executing the workload.
       const ended = await session.run('gy-compute@box', 0, [file], (_list, records) => ['sh', '-c',
-        '"$0" --import "$1" --test --test-reporter=spec "$2"; code=$?; echo ran > "$3"; exit $code',
-        process.execPath, import.meta.resolve('tsx'), file, records], 2);
+        `file="$PWD/$2"; ${olderHelper ? 'cd "$MAINWORKS_E2E_ROOT"; unset MAINWORKS_E2E_ROOT; ' : ''}"$0" --import "$1" --test --test-reporter=spec "$file"; code=$?; echo ran > "$3"; exit $code`,
+        process.execPath, import.meta.resolve('tsx'), file, records], 2, olderHelper ? 'run-e2e' : 'run-shard');
       assert.equal(ended.ok, true, ended.out);
       assert.match(ended.out, /✔ integration:login-home-every-role-borrows/);
     } finally { await session.close(); }
@@ -247,6 +253,7 @@ test(`${proof} — each remote launch mounts private durable scratch and removes
         assert.equal(ended.ok, code === 0, ended.out);
       }
       const creates = await dockerCreates(hosts.state('box'));
+      for (const words of creates) assert.ok(words[words.indexOf('--mount') + 1]!.endsWith(',dst=/var/tmp'), 'mount private scratch before a run that may itself be under /var/tmp');
       const scratches = creates.map(words => words.find(word => word.includes(',dst=/var/tmp')));
       assert.equal(scratches.length, 2);
       for (const mount of scratches) {

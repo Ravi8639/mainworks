@@ -353,8 +353,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const plannerDrafts = plannerDraftAttention(open);
   return {
     // GY-3778: the empty-board alarm, when standing.
-    pinnedCli: pinnedCliLine(state),
     stallAlarm: state?.actions[stallAlarmKey]?.detail ?? null,
+    pinnedCli: pinnedCliLine(state),
     // GY-4000: open items that have stopped moving, oldest first, at most five plus rest count; omitted when none.
     ...(notMoving.length ? { notMoving } : {}),
     // GY-4046: items deliberately held by the Lead with a reason, shown separately from notMoving.

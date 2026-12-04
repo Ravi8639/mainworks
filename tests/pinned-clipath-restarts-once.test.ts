@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { HomeStatus } from '../web/components/home.js';
+import { masterStatusReport } from '../src/cli/master-status.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import { daemonSummary, pinnedCliLine, runDaemon } from '../src/daemon/run.js';
 import { loopRestartRequestPath, readDaemonState, writeDaemonState } from '../src/daemon/state.js';
@@ -42,23 +43,29 @@ test('integration:pinned-clipath-restarts-once — actual loaded code wins over 
   let restarts = 0;
   const start = async (commit: string, fail = false) => {
     const state = await readDaemonState(root, config);
+    const host = new EventEmitter() as unknown as NodeJS.Process;
+    let cycles = 0;
     await runDaemon(config, state, { ...effects, loadedRelease: { commit, dirty: false }, persist: value => writeDaemonState(config, value),
       snapshot: () => api('work-snapshot?view=coordination', {
         [loopPresenceHeader]: '20', [loopPinnedCliHeader]: pinnedCliLine(state) ? encodeLoopCheckoutTrust(pinnedCliLine(state)!) : 'off',
       }) },
-      { once: true, intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, process: new EventEmitter() as unknown as NodeJS.Process,
+      { once: fail, intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, process: host, signals: ['SIGUSR2'],
+        delay: async () => { if (++cycles === 5) host.emit('SIGUSR2'); },
         root, log: () => {}, deployUnit: () => null, restartLoop: async () => { restarts++; if (fail) throw new Error('supervisor unavailable'); } });
     return daemonSummary(await readDaemonState(root, config), Date.now(), 20_000) as ReturnType<typeof daemonSummary> & { pinnedCli?: string | null };
   };
   await start(served.head);
   assert.equal(restarts, 0, 'an old configured cliPath alone does not restart current code');
   await start(old.head, true);
+  const beforeTwoStarts = restarts;
   await start(old.head);
   assert.equal(restarts, 2, 'a failed restart request can retry');
   const status = await start(old.head);
   assert.equal(restarts, 2, 'the next start does not request the same restart again');
+  assert.equal(restarts - beforeTwoStarts, 1, 'two starts and ten full cycles request at most one restart');
   assert.ok(status.pinnedCli?.includes(config.cliPath));
   assert.ok(status.pinnedCli?.includes(served.head));
+  assert.equal((await masterStatusReport(root, config, api, async () => '')).pinnedCli, status.pinnedCli, 'master status carries the same line');
   const html = renderToStaticMarkup(React.createElement(HomeStatus, { work: [], status: await api('status'), now: Date.now(), setView: () => {}, setSelected: () => {} }));
   assert.equal(html.split('data-pinned-cli').length - 1, 1, 'Home renders one line');
   assert.ok(html.includes(config.cliPath));

@@ -211,7 +211,9 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
     acquireDaemonLock(state, options.identity, now(), interval());
     state.release = carryUndeclared(state.release, raw.loadedRelease ?? null);
     if (state.releaseRestart) {
-      if (state.releaseRestart.loaded === state.release?.commit) state.releaseRestart.pinned = true;
+      if (state.releaseRestart.loaded === state.release?.commit
+        && state.releaseRestart.cliPath === config.cliPath
+        && options.root && state.releaseRestart.expected === readDeployRecord(deployRecordPath(options.root))?.tip) state.releaseRestart.pinned = true;
       else state.releaseRestart = null;
     }
     await effects.persist(state);
@@ -346,7 +348,9 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
           catch (error) {
             state.releaseRestart = null;
             await effects.persist(state);
-            restartWaitedFrom = null; log(`[mainworks-master] the restart could not be asked: ${message(error)}`); }
+            restartWaitedFrom = null;
+            log(`[mainworks-master] the restart could not be asked: ${message(error)}`);
+          }
         }
         if (options.once || stopping) break;
         try { await sleep(wait); } catch { /* woken to stop */ }

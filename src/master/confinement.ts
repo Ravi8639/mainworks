@@ -404,20 +404,35 @@ export const confinementRefusalText = (kind: string, coordinatorRoot: string, pr
 export const masterConfinementVariable = 'GRAPHYARD_CONFINEMENT';
 export const insideMasterConfinement = (env: NodeJS.ProcessEnv = process.env) => setting(masterConfinementVariable, env) === 'master';
 
-/** Whether bubblewrap can build the mount namespace here; probed once per executable and cached. */
+export const mountNamespaceNegativeTtlMs = 5 * 60_000;
+const mountNamespaceProbes = new Map<string, Promise<boolean>>();
+const mountNamespaceAnswers = new Map<string, { ok: boolean; expiresAt: number }>();
+
+export const mountNamespaceProbeResult = (bwrap = 'bwrap'): boolean | undefined => {
+  const entry = mountNamespaceAnswers.get(bwrap);
+  if (!entry) return undefined;
+  if (!entry.ok && Date.now() >= entry.expiresAt) return undefined;
+  return entry.ok;
+};
+
+/** Whether bubblewrap can build the mount namespace here; positive results cache for the process, negative ones expire after 5 minutes. */
 export async function sessionMountNamespaceWorks(bwrap = 'bwrap'): Promise<boolean> {
   // GY-3237: inside master confinement Landlock forbids nesting bwrap; sessions launch outside it via Herdr.
   if (insideMasterConfinement()) return true;
-  if (!mountNamespaceProbes.has(bwrap)) {
-    const probe = defaultChildRun(bwrap, ['--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--', 'true'], { timeoutMs: 20_000 })
-      .then(() => { mountNamespaceAnswers.set(bwrap, true); return true; }, () => { mountNamespaceAnswers.set(bwrap, false); return false; });
+  const cached = mountNamespaceProbeResult(bwrap);
+  if (cached !== undefined) return cached;
+  let probe = mountNamespaceProbes.get(bwrap);
+  if (!probe) {
+    probe = defaultChildRun(bwrap, ['--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--', 'true'], { timeoutMs: 20_000 })
+      .then(
+        () => { mountNamespaceAnswers.set(bwrap, { ok: true, expiresAt: Infinity }); return true; },
+        () => { mountNamespaceAnswers.set(bwrap, { ok: false, expiresAt: Date.now() + mountNamespaceNegativeTtlMs }); return false; },
+      )
+      .finally(() => { mountNamespaceProbes.delete(bwrap); });
     mountNamespaceProbes.set(bwrap, probe);
   }
-  return mountNamespaceProbes.get(bwrap)!;
+  return probe;
 }
-const mountNamespaceProbes = new Map<string, Promise<boolean>>();
-const mountNamespaceAnswers = new Map<string, boolean>();
-export const mountNamespaceProbeResult = (bwrap = 'bwrap'): boolean | undefined => mountNamespaceAnswers.get(bwrap);
 
 /** Why a launch of `kind` cannot keep the coordinator checkout unwritable at the OS level, or null. */
 export async function coordinatorConfinementRefusal(input: ConfinementInput): Promise<string | null> {

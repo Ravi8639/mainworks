@@ -165,7 +165,10 @@ export const statusRoutes = defineRoutes('status', [
         // The first-run facts the Setup page and `mainworks up` read beside the App and the fleet (GY-1419):
         // whether a master loop is live, and who reviews and merges as the live loop names it (GY-1501):
         // `supervised` drops the reviewer App and reviewing account from the Setup checklist.
-        setup: { loop: !!loop?.live, supervision: loopRegistry(engine).live(observedAt)?.supervision ?? null,
+        setup: { loop: !!loop?.live,
+          // GY-4822: when the loop last named a master pane, so the Lead page says when the Lead last was attached once none reaches it.
+          leadAttachedAt: loopPanesRegistry(engine).attachedAt,
+          supervision: loopRegistry(engine).live(observedAt)?.supervision ?? null,
           // GY-3101: and whether the loop alerts the operator directly when queued work can neither start nor merge (null while the live loop names nothing, an older loop).
           alerts: loopRegistry(engine).live(observedAt)?.alerts ?? null,
           // GY-3225: and the standing checkout-trust refusal the live loop raised (an untrusted checkout carrying repository Claude configuration), for the Setup checklist's one item.

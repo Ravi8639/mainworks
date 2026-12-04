@@ -227,7 +227,9 @@ export function loopPanes(header: string | string[] | undefined): PaneServer | n
 /** The pane server the loop last named, kept per engine like the loop's presence; a read naming none keeps the last. */
 export class LoopPanesRegistry {
   latest: PaneServer | null = null;
-  observe(panes: PaneServer | null) { if (panes) this.latest = panes; }
+  /** GY-4822: when the loop last named a master pane — the Lead's last attached instant as this control plane has seen it; null until it once did. */
+  attachedAt: string | null = null;
+  observe(panes: PaneServer | null, now = new Date()) { if (!panes) return; this.latest = panes; if (panes.master) this.attachedAt = now.toISOString(); }
 }
 const loopPanesRegistries = new WeakMap<object, LoopPanesRegistry>();
 export function loopPanesRegistry(owner: object): LoopPanesRegistry {

@@ -3,10 +3,12 @@ import type { Dashboard } from './dashboard';
 import { isClosed, type Work } from '../../src/model';
 import { blockerSince } from '../../src/model/work';
 import { itemHumanOnlyRows, parkedOnHuman, humanOnlyRefusal, openHumanOnly, recommendedFirst, type HumanRequestRow } from '../../src/model/human-request';
-import { formatAge } from '../../src/model/duration';
+import { formatAge, durationMinutes, formatDuration } from '../../src/model/duration';
 import { humanAsk } from '../../src/model/human-ask';
+import { idempotencyKey } from '../idempotency-key';
 import LiveTerminal, { type TerminalHandle } from '../components/live-terminal';
 import { MoreDetails, PageHeader } from '../components/page-layout';
+import { queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
 import { goalOrder, heldLine, leadFeed, ledgerKinds, notMovingLine, type FeedDecision, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
 
 type Message = { id: number; from: string; to?: string; source?: string; thread: string; text: string; at: string; replies: { id: number; by: string; text: string; at: string }[] };
@@ -45,8 +47,11 @@ export function masterOwes(work: Work[], now: number) {
     .sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
 }
 
+/** The Lead's live session as its terminal last reported it: null until the plane answers. */
+type Pane = { session: { state: string; since?: string | null; pane?: string | null } | null; mode: string; reason: string };
+
 /** The status line's one reading of the Lead's session: what it is doing, and for how long. */
-export function leadStatus(pane: { session: { state: string; since?: string | null } | null; mode: string; reason: string }, now: number): { words: string; age: string | null; state: string } {
+export function leadStatus(pane: Pane, now: number): { words: string; age: string | null; state: string } {
   const { session } = pane;
   if (pane.mode === 'refused') return { words: pane.reason || 'Not available: sign in, and check the session still has a pane.', age: null, state: 'refused' };
   const state = session?.state ?? null;
@@ -62,6 +67,26 @@ function leadWords(session: { state: string; since?: string | null } | null, now
   return { words: `Lead's session: ${state}`, age: ageSince(session?.since ?? null, now) };
 }
 const ageSince = (since: string | null | undefined, now: number) => since && Number.isFinite(Date.parse(since)) ? formatAge(since, now) : null;
+
+/** GY-4822: how long the page waits for a Lead session before it says the Lead is not attached. */
+export const leadUnattachedAfterMs = 15_000;
+/**
+ * GY-4822: no Lead session reaches the page — no answer at all, or a pane that is gone. A refusal keeps
+ * its cause, and so does a reading that names its own (a limited account).
+ */
+export function leadMissing(pane: Pane): boolean {
+  if (pane.mode === 'refused' || pane.session?.pane) return false;
+  const state = pane.session?.state;
+  return state === undefined || state === 'connecting' || state === 'reconnecting' || state === 'absent';
+}
+/**
+ * GY-4822: the status line once no Lead session has reached the page for 15 s: the Lead is not attached
+ * here, and when it last was, as the loop last named a pane. Never seen attached names no time.
+ */
+export function unattachedStatus(lastAttached: string | null | undefined, now: number): { words: string; age: string | null; state: 'unattached' } {
+  const minutes = lastAttached ? durationMinutes(lastAttached, now) : null;
+  return { words: 'Lead is not attached here', age: minutes === null ? null : minutes < 1 ? 'last attached just now' : `last attached ${formatDuration(minutes)} ago`, state: 'unattached' };
+}
 
 /** The Waiting on you line: each open request named by what it is, in the owner's words. */
 export function waitingLine(requests: readonly HumanRequestRow[]): string {
@@ -90,7 +115,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [tab, setTab] = useState<MasterTab>(() => masterTabFromHash(typeof location === 'undefined' ? '' : location.hash));
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
-  const [pane, setPane] = useState<{ session: { state: string; since?: string | null } | null; mode: string; reason: string }>({ session: null, mode: 'connecting', reason: '' });
+  const [pane, setPane] = useState<Pane>({ session: null, mode: 'connecting', reason: '' });
+  // GY-4822: what was sent while no Lead session was attached, kept in this browser across reloads.
+  const [queue, setQueue] = useState<QueuedMessage[]>(() => readQueue());
   const tabRefs = useRef<Partial<Record<MasterTab, HTMLButtonElement | null>>>({});
   const terminal = useRef<TerminalHandle | null>(null);
   const feed = useRef<HTMLOListElement>(null);
@@ -101,8 +128,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
   }, []);
+  const refreshTyped = () => { void api('typed-input').then(body => setTyped(body.typed ?? []), () => {}); };
   const load = () => {
-    void api('typed-input').then(body => setTyped(body.typed ?? []), () => {});
+    refreshTyped();
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
     void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => setLedger(Array.isArray(body) ? body : []), () => {});
     void api('agent-registry/history?limit=60').then(body => setRegistry(Array.isArray(body) ? body : []), () => setRegistry([]));
@@ -196,15 +224,37 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   // GY-4345: a machine whose helper cannot self-update is named in attention, with the Lead's host lines; its Needs-you row is the owner's.
   const requests = itemHumanOnlyRows([...(status?.humanOnly ?? openHumanOnly(work.map(item => ({ work: item })), now))].sort((a, b) => b.waitedMs - a.waitedMs));
   const incidents = Array.isArray(status?.production?.incidents) ? status.production.incidents : [];
-  const entries = leadFeed({ typed, requests, ledger, registry, incidents: incidents as never, work });
+  // GY-4822: after 15 s without a Lead session, connecting gives way to the truth.
+  const missing = leadMissing(pane);
+  const [unattachedLong, setUnattachedLong] = useState(false);
+  useEffect(() => {
+    setUnattachedLong(false);
+    if (!missing) return;
+    const timer = setTimeout(() => setUnattachedLong(true), leadUnattachedAfterMs);
+    return () => clearTimeout(timer);
+  }, [missing]);
+  // The signed-in person's own queued lines; another account on this browser never sends them.
+  const mine = queue.filter(entry => entry.who === actor?.id);
+  const canType = pane.mode === 'control' && !!pane.session?.pane;
+  // The Lead attached: every line that waited goes into its pane at once, oldest first.
+  useEffect(() => {
+    if (!canType) return;
+    const sent = mine.filter(entry => !entry.delivered && terminal.current?.typeLine(entry.text));
+    if (!sent.length) return;
+    setQueue(current => writeQueue(current.map(entry => sent.includes(entry) ? { ...entry, delivered: { baseline: typed.filter(line => line.who === entry.who && line.text === entry.text).length } } : entry)));
+    setTimeout(refreshTyped, 900);
+  }, [canType, queue, typed, actor?.id]);
+  const entries = leadFeed({ typed: [...shownHistory(typed, mine), ...queuedLines(mine)], requests, ledger, registry, incidents: incidents as never, work });
   useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [entries.length, activeTab]);
   useEffect(() => { if (activeTab === 'live') terminal.current?.focus(); }, [activeTab]);
   const prefill = (text: string) => { setDraft(text); box.current?.focus(); };
   const send = () => {
     const line = draft.trim();
     if (!line) return;
-    if (terminal.current?.typeLine(line)) { setDraft(''); setBoxNote(''); setTimeout(() => { void api('typed-input').then(body => setTyped(body.typed ?? []), () => {}); }, 900); }
-    else setBoxNote(pane.mode === 'control' ? 'Not sent: the Lead pane is reconnecting; try again in a moment.' : 'Not sent: ' + (pane.reason || 'this session cannot type into the Lead.'));
+    setDraft('');
+    // With no Lead session to type into, the line waits as queued: never lost, and never reading as sent.
+    if (terminal.current?.typeLine(line)) { setBoxNote(''); setTimeout(refreshTyped, 900); }
+    else setQueue(current => writeQueue([...current, { id: idempotencyKey(), who: actor?.id, text: line, at: new Date().toISOString() }]));
   };
   const undo = async (entry: FeedDecision) => {
     if (!entry.undo || busy) return;
@@ -212,7 +262,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     else await api('agent-registry/roles', entry.undo.body).then(() => setBoxNote(''), (error: unknown) => setBoxNote(`Not undone: ${error instanceof Error ? error.message : error}`));
     void load();
   };
-  const line = leadStatus(pane, now);
+  const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : leadStatus(pane, now);
   return <>
     <PageHeader title="Lead" fact="Steer the Lead and act on its cards."/>
     {stall && <p className="stall-alarm" role="alert">{stall}</p>}
@@ -263,7 +313,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           <div className="lead-feed-col">
             <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
               {entries.map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>
-                {entry.kind === 'message' && <div className="lead-message"><span className="lead-name">{entry.who}</span><p>{entry.text}</p></div>}
+                {entry.kind === 'message' && <div className="lead-message"><span className="lead-name">{entry.who}{entry.mark && <span className="lead-mark" data-lead-mark={entry.mark}>{entry.mark}</span>}</span><p>{entry.text}</p></div>}
                 {entry.kind === 'approval' && <article className="lead-card approval">
                   <div className="lead-kind">Needs your approval · {decisionNoun(entry.row)}</div>
                   <h3>{humanAsk(entry.row.request)}</h3>
@@ -316,10 +366,12 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
               <input type="file" accept="image/png,image/jpeg" hidden ref={fileInput} onChange={event => { const file = event.target.files?.[0]; if (file) attach([file]); event.target.value = ''; }}/>
               <label htmlFor="lead-message" className="sr-only">Message the Lead</label>
               <input id="lead-message" ref={box} value={draft} onChange={event => setDraft(event.target.value)} onPaste={pasteImage} placeholder="Tell the Lead what to do, or paste a screenshot"/>
-              <button type="submit" disabled={!draft.trim() || pane.mode !== 'control'}>Send</button>
+              <button type="submit" disabled={!draft.trim()}>Send</button>
             </form> : <p className="lead-box lead-box-note muted">{watchNote}</p>}
             {maySteer && boxNote && <p className="lead-box-note muted" role="alert">{boxNote}</p>}
-            {maySteer && pane.mode !== 'control' && !boxNote && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>}
+            {maySteer && !boxNote && (missing && unattachedLong
+              ? <p className="lead-box-note muted">Messages you send are queued in this browser and go to the Lead when it attaches.</p>
+              : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
           </div>
           <aside className="lead-rail" aria-label="Lead context">
             <div>

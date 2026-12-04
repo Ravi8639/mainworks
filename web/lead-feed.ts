@@ -20,8 +20,8 @@ export const heldLine = (i: Pick<HeldRow, 'key' | 'title'>) =>
  * renders what is, never a summary a model wrote. Newest is last, as a chat reads.
  */
 
-/** One line a person typed into the Lead's pane, as `GET /api/typed-input` serves it. */
-export interface TypedLine { who: string; at: string; text: string }
+/** One line a person typed into the Lead's pane, as `GET /api/typed-input` serves it; a line still waiting for the Lead, or one that waited, carries its mark (GY-4822). */
+export interface TypedLine { who: string; at: string; text: string; mark?: 'Queued' | 'Delivered' }
 /** One ledger row the decisions and filings are read from (`GET /api/events`, `payload=details`). */
 export interface LedgerRow { seq: string; work_id: string | null; actor: string; kind: string; created_at: string; details?: Record<string, unknown> | null }
 /** One agent-registry change row (`GET /api/agent-registry/history`). */
@@ -29,7 +29,7 @@ export interface RegistryRow { seq: string; at: string; actor: string; kind: str
 /** An open deployment incident as the production watch reports it (src/production-watch.ts). */
 export interface FeedIncident { id: string; workId: string; key: string; status: 'failed' | 'missing'; reason: string; since: string }
 
-interface FeedMessage { kind: 'message'; at: number; who: string; text: string }
+interface FeedMessage { kind: 'message'; at: number; who: string; text: string; mark?: 'Queued' | 'Delivered' }
 interface FeedApproval { kind: 'approval'; at: number; row: HumanRequestRow }
 /** What a decision's Undo runs: a work command the signed-in person may post, or a registry write. */
 type Undo =
@@ -138,7 +138,7 @@ export function repairFrom(row: LedgerRow): FeedRepair | null {
  */
 export function leadFeed(input: { typed: readonly TypedLine[]; requests: readonly HumanRequestRow[]; ledger: readonly LedgerRow[]; registry?: readonly RegistryRow[]; incidents?: readonly FeedIncident[]; work: readonly Work[] }): LeadEntry[] {
   const entries: LeadEntry[] = [];
-  for (const line of input.typed) { const at = iso(line.at); if (at !== null && line.text.trim()) entries.push({ kind: 'message', at, who: line.who, text: line.text }); }
+  for (const line of input.typed) { const at = iso(line.at); if (at !== null && line.text.trim()) entries.push({ kind: 'message', at, who: line.who, text: line.text, ...(line.mark ? { mark: line.mark } : {}) }); }
   for (const row of input.ledger) {
     const decision = decisionFrom(row, input.work);
     if (decision) { entries.push(decision); continue; }

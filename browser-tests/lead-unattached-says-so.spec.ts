@@ -64,7 +64,7 @@ test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead p
     await expect(status).toContainText(/last attached (just now|\d+m)/);
     await expect(status).not.toContainText('connecting');
     await expect(page.locator('.lead-box-note').filter({ hasText: 'queued' })).toBeVisible(settled);
-    await expect(page.locator('.lead-box-note').filter({ hasText: 'queued' })).toContainText('when the Lead attaches');
+    await expect(page.locator('.lead-box-note').filter({ hasText: 'queued' })).toContainText('when it attaches');
 
     // The message sent meanwhile is queued: marked so, typed into no pane.
     await page.locator('#lead-message').fill(line);

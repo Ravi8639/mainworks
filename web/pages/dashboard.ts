@@ -1,3 +1,4 @@
+import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import type { RefObject } from 'react';
 import type { Work } from '../../src/model';
 import type { Board } from '../groups';
@@ -10,7 +11,7 @@ import type { Features } from '../features';
  * web/main.tsx owns the state; pages under web/pages/ render one view of it each.
  */
 export interface Dashboard {
-  token: string; work: Work[]; status: any;
+  token: string; work: Work[]; status: any; counts?: DashboardCounts;
   /**
    * The board as `GET /api/board` last served it (GY-200): the Work page's groups, each item's next
    * actor and command. Null or absent until the first read answers; the page derives no groups of its own.

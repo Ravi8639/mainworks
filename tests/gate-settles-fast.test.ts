@@ -135,7 +135,8 @@ test('e2e:gate-settles-fast — a gate with three failing checks, two with open 
   assert.equal(outcome.outcome, 'reverted', JSON.stringify(outcome));
   assert.equal(outcome.outcome === 'reverted' && outcome.culprit, 'GY-6');
   assert.match(run('log', '-1', '--format=%s', 'origin/main'), /^Revert "Merge GY-6/);
-  assert.ok(!trials.some(trial => trial.commit === verified), 'no check needed the verified commit');
+  // GY-4900: smoke, the failing check no flaky item excuses, is judged against the verified commit; the two flaky cases are neither rerun nor probed.
+  assert.deepEqual(trials.filter(trial => trial.commit === verified).map(trial => trial.proofs), [['e2e:smoke']], 'only smoke is judged against the verified commit');
   const gateTrials = trials.filter(trial => trial.commit !== run('rev-parse', 'origin/main'));
   assert.ok(gateTrials.filter(trial => trial.commit !== tip).length <= 4, `at most four prefix runs over eight landings: ${gateTrials.length}`);
   // The recut keeps the flaky cases exempt and verifies the batch without GY-6.

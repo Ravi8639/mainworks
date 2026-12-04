@@ -20,7 +20,8 @@ import { dispatchEffectsFixture } from './helpers/dispatch-fixture.js';
 
 // GY-2989: the product review before merge. A feature head with passing proofs does not merge until
 // its product review approves; changes requested reworks with the findings; a reject is owed to the
-// master and never merges; a bug merges without one. The loop tests drive runDispatchTick with a
+// master and never merges; a bug that changes no web/ file merges without one (GY-4790: one that
+// changes web/ owes one, tests/product-review-any-web-change.test.ts). The loop tests drive runDispatchTick with a
 // stubbed product reviewer — a launch that records the session it would start — and settle each
 // verdict the way the control plane records a launched session's post: on `work.productReview`.
 
@@ -48,15 +49,19 @@ const review = (verdict: ProductReview['verdict'], head = H, findings = 'The wor
 
 const reviewGate = (work: Work) => evaluate(work, [work], new Date()).gates.find(gate => gate.name === 'review')!;
 
-test('unit:product-review-gates-features — who owes one: a feature carrying an e2e: proof does, bugs and chores do not, and the old opt-out sentence excuses nothing', () => {
+test('unit:product-review-gates-features — who owes one: a feature carrying an e2e: proof does, bugs and chores that change no web/ file do not, and the old opt-out sentence excuses nothing', () => {
   assert.equal(needsProductReview(feature('GY-1')), true);
+  // GY-4790: a bug or a chore owes a product review when its head changes web/ (tests/product-review-any-web-change.test.ts); here they change only src/.
   const bug = { ...feature('GY-2'), type: 'bug' } as Work;
+  bug.observation!.files = ['src/feature.ts'];
   assert.equal(needsProductReview(bug), false);
   const chore = { ...feature('GY-3'), type: 'chore' } as Work;
+  chore.observation!.files = ['src/feature.ts'];
   assert.equal(needsProductReview(chore), false);
   const opted = { ...feature('GY-4'), description: 'No user-facing change: the scheduler internals moved.' } as Work;
   assert.equal(needsProductReview(opted), true, 'a feature owes its review whatever its description says (GY-3037)');
   const unitOnly = { ...feature('GY-5'), criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }] } as Work;
+  unitOnly.observation!.files = ['src/feature.ts'];
   assert.equal(needsProductReview(unitOnly), false, 'an item written before the e2e rule still owes no review until it carries the proof');
   // The review is launched and posted through the control plane, so a GitHub-observed head owes none here.
   const github = feature('GY-6');
@@ -74,11 +79,12 @@ test('unit:product-review-gates-features — a feature head with passing proofs 
   // An approval of the exact head passes the gate — a normal-risk delta, so every other gate reason is absent too.
   const done = { ...feature('GY-12'), productReview: review('approved') } as Work;
   assert.equal(reviewGate(done).passed, true);
-  // With the merge writer's trial and push recorded and its proof passed, a bug merges with no product review at all.
+  // With the merge writer's trial and push recorded and its proof passed, a bug that changes no web/ file merges with no product review at all.
   const bug = { ...feature('GY-13'), type: 'bug', mergeLedger: { head: H, baseTip: B, state: 'reconciled', pushedAt: at, trial: { head: H, proofs: { 'e2e:feature-works': { executed: 1, failed: 0 } } } },
     evidence: [{ id: 'e1', proof: 'e2e:feature-works', sha: H, baseSha: B, policyRevision: 1, producer: 'merge-trial', trusted: true, result: 'pass', executed: 1, skipped: 0, at }] } as unknown as Work;
+  bug.observation!.files = ['src/feature.ts'];
   const judged = evaluate(bug, [bug], new Date());
-  assert.deepEqual(judged.gates.filter(gate => !gate.passed).map(gate => gate.name), [], 'a bug item merges without a product review');
+  assert.deepEqual(judged.gates.filter(gate => !gate.passed).map(gate => gate.name), [], 'a bug item that changes no web/ file merges without a product review');
   assert.equal(judged.stage, 'merge');
 });
 
@@ -255,8 +261,9 @@ test('unit:product-review-gates-features — the loop drives each verdict from a
   assert.equal(refused.rework, null, 'a reject is not reworked');
 
   const bug = { ...feature('GY-34'), type: 'bug' } as Work;
+  bug.observation!.files = ['src/feature.ts'];
   const fixed = await drive(bug, null);
-  assert.deepEqual(fixed.launches, [], 'a bug launches no product reviewer');
+  assert.deepEqual(fixed.launches, [], 'a bug that changes no web/ file launches no product reviewer');
   assert.equal(reviewGate(bug).passed, true, 'and merges without one');
 });
 

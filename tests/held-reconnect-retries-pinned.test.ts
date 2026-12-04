@@ -33,15 +33,17 @@ const initialMaster = () => ({
   gap: '',
 });
 
-// GY-4598: after drop-terminals, when the first reconnect upgrade is held unanswered, LiveTerminal
-// spent 250 ms (initial backoff) + 2000 ms (unanswered deadline) + 500 ms (post-stale backoff in
-// onclose) = 2750 ms in client timers alone — and waited for attempt.onclose before scheduling the
-// retry. On a busy trial host, modest server/browser latency pushed that past the 5 s expectation,
-// leaving .live-terminal in 'reconnecting'. This seam holds the first reconnect upgrade unanswered
-// and injects a fixed 2400 ms hello delay on the retry (no host load, no repeated runs): the base
-// tip exceeds 5 s (2750 + 2400 > 5000 ms) and stays 'reconnecting'; the fix retries immediately at
-// 1000 ms (250 + 1000 + 2400 < 5000 ms) and reaches 'control'.
-test('integration:held-reconnect-retries-pinned — a held first reconnect retries fast enough to reach control within 5 s under injected retry latency', async () => {
+// GY-4598 / GY-4680: after drop-terminals, when the first reconnect upgrade is held unanswered,
+// LiveTerminal used to spend 250 ms (initial backoff) + 2000 ms (unanswered deadline) + 500 ms
+// (post-stale backoff in onclose) = 2750 ms in client timers alone — and waited for attempt.onclose
+// before scheduling the retry. On a busy trial host, modest server/browser latency pushed that past
+// the 5 s expectation, leaving .live-terminal in 'reconnecting'. This seam holds the first reconnect
+// upgrade unanswered, drives LiveTerminal's retry timers through Playwright's fake clock, and gates
+// the retry's hello behind 2400 ms of simulated time (no host load, no repeated runs, no wall-time
+// pass/fail bound): the pre-GY-4598 timing exceeds 5 s of simulated time (2750 + 2400 > 5000 ms)
+// and stays 'reconnecting'; the fix retries immediately at 1000 ms (250 + 1000 + 2400 = 3650 ms <
+// 5000 ms) and reaches 'control'.
+test('integration:held-reconnect-retries-pinned — a held first reconnect retries fast enough to reach control before 5 s of simulated time under injected retry latency', async () => {
   await ensureDashboardBuilt(process.cwd());
   setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
@@ -65,9 +67,15 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
   http.removeAllListeners('upgrade');
   const sockets = new Set<Duplex>();
   let holdNext = false, held: Duplex | null = null, dropped = false, retryHelloDelayed = false;
+  let markHeld!: () => void;
+  const firstReconnectHeld = new Promise<void>(resolve => { markHeld = resolve; });
+  let markRetryHelloStarted!: () => void;
+  const retryHelloStarted = new Promise<void>(resolve => { markRetryHelloStarted = resolve; });
+  let releaseRetryHello!: () => void;
+  const retryHelloGate = new Promise<void>(resolve => { releaseRetryHello = resolve; });
   http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (req.url?.startsWith('/api/terminal?')) {
-      if (holdNext) { holdNext = false; held = socket; return; }
+      if (holdNext) { holdNext = false; held = socket; markHeld(); return; }
       sockets.add(socket); socket.on('close', () => sockets.delete(socket));
     }
     for (const listener of upgrade) listener(req, socket, head);
@@ -83,7 +91,8 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     beforeHello: async () => {
       if (!dropped || retryHelloDelayed) return;
       retryHelloDelayed = true;
-      await new Promise(done => setTimeout(done, 2_400));
+      markRetryHelloStarted();
+      await retryHelloGate;
     },
   });
   const bridgeStopping = new AbortController();
@@ -94,27 +103,77 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     const context = await browser.newContext({ viewport: { width: 1050, height: 720 } });
     await serveXterm(context);
     const page = await context.newPage();
+    await page.clock.install();
+    await page.addInitScript(() => {
+      const NativeWebSocket = window.WebSocket;
+      const opened: WebSocket[] = (window as any).__terminalSockets = [];
+      window.WebSocket = class extends NativeWebSocket {
+        constructor(wsUrl: string | URL, protocols?: string | string[]) {
+          super(wsUrl, protocols);
+          if (String(wsUrl).includes('/api/terminal')) opened.push(this);
+        }
+      } as typeof WebSocket;
+    });
     const { code } = await apiOk(url, 'test-human-operator', 'sign-in-links', { method: 'POST' }) as { code: string };
     await page.goto(`${url}/#sign-in=${code}&master`);
     await page.getByRole('heading', { name: 'Lead', exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
     await page.evaluate(() => { location.hash = '#master/live'; });
     await page.locator('.xterm-rows').filter({ hasText: 'screen of w1:master' }).waitFor({ timeout: 15_000 });
-    await page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 5_000 });
+    await page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 15_000 });
 
     current.master.pane = null; current.master.agentName = '';
     await saveMasterState(stateFile, current);
-    await page.getByRole('status').filter({ hasText: 'Lead is restarting…' }).waitFor({ timeout: 5_000 });
+    await page.getByRole('status').filter({ hasText: 'Lead is restarting…' }).waitFor({ timeout: 15_000 });
+
+    const socketsBeforeDrop = await page.evaluate(() => (window as any).__terminalSockets.length as number);
+    const dropAt = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(dropAt);
     dropTerminalsOnce();
-    await page.locator('.live-terminal[data-terminal="reconnecting"]').waitFor({ timeout: 5_000 });
-    const back = await page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 5_000 }).then(() => true, () => false);
+    await page.locator('.live-terminal[data-terminal="reconnecting"]').waitFor({ timeout: 15_000 });
+
+    const retryLatencyMs = 2_400;
+    const budgetMs = 5_000;
+    const stepMs = 50;
+    let simulatedMs = 0;
+    let retryHelloAt: number | null = null;
+    let observedSockets = socketsBeforeDrop;
+    let back = false;
+    while (simulatedMs + stepMs < budgetMs) {
+      await page.clock.runFor(stepMs);
+      simulatedMs += stepMs;
+      const currentSockets = await page.evaluate(() => (window as any).__terminalSockets.length as number);
+      if (currentSockets > observedSockets) {
+        observedSockets = currentSockets;
+        if (observedSockets === socketsBeforeDrop + 1) {
+          await firstReconnectHeld;
+        } else if (observedSockets === socketsBeforeDrop + 2) {
+          await retryHelloStarted;
+          await page.waitForFunction(
+            expected => (window as any).__terminalSockets.length >= expected && (window as any).__terminalSockets[expected - 1]?.readyState === WebSocket.OPEN,
+            observedSockets,
+            { timeout: 15_000 },
+          );
+          retryHelloAt = simulatedMs;
+        }
+      }
+      if (retryHelloAt !== null && simulatedMs - retryHelloAt >= retryLatencyMs) {
+        releaseRetryHello();
+        await page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 15_000 });
+        back = true;
+        break;
+      }
+    }
+    await page.clock.resume();
+
     assert.ok(held, 'the seam must hold the first reconnect after the drop');
     assert.equal(retryHelloDelayed, true, 'the retry hello delay seam must run');
-    assert.equal(back, true, `after drop-terminals the terminal must return to control; it stayed ${await page.locator('.live-terminal').getAttribute('data-terminal')}`);
+    assert.equal(back, true, `after drop-terminals the terminal must return to control before ${budgetMs} ms of simulated time; it stayed ${await page.locator('.live-terminal').getAttribute('data-terminal')} at ${simulatedMs} ms`);
+    assert.ok(simulatedMs < budgetMs, `expected simulated recovery under ${budgetMs} ms, got ${simulatedMs} ms`);
 
     // The terminal works again: the pane returns and typed keys reach it.
     current.master.pane = 'w1:returned'; current.master.agentName = 'master';
     await saveMasterState(stateFile, current);
-    await page.locator('.xterm-rows').filter({ hasText: 'screen of w1:returned' }).waitFor({ timeout: 5_000 });
+    await page.locator('.xterm-rows').filter({ hasText: 'screen of w1:returned' }).waitFor({ timeout: 15_000 });
     await page.locator('.terminal-host').click();
     await page.keyboard.type('retried');
     const typed = async () => (await readFile(logFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))
@@ -123,6 +182,7 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     assert.equal(await typed(), 'retried');
     await context.close();
   } finally {
+    releaseRetryHello();
     await browser.close();
     bridgeStopping.abort();
     await streams.endAll();

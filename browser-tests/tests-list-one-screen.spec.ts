@@ -49,7 +49,8 @@ async function seed(url: string, root: string) {
   gate.lastOutcome = { tip: 'b'.repeat(40), outcome: 'verified', reason: null, finishedAt: new Date().toISOString(), cases: Object.fromEntries(ran.map(entry => [entry.id, 'pass'])) };
   gate.diagnosticsAt = new Date().toISOString(); gate.diagnosticFailures = {};
   await writeGateRecord(gateRecordPath(root), gate);
-  // The two cases defined since that nightly ran have run nowhere yet.
+  // The two cases defined since that nightly ran have run nowhere yet: defined strictly after its time.
+  while (Date.now() <= Date.parse(gate.diagnosticsAt)) await new Promise(resolve => setTimeout(resolve, 1));
   await written(cases.filter(entry => neverRun.includes(entry.id)).map(entry => () => post('/api/scenarios', definition(entry), `one-screen:define:${entry.id}`)));
 }
 

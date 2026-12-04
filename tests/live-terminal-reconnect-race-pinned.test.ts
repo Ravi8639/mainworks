@@ -39,3 +39,10 @@ test('integration:live-terminal-reconnect-race-pinned — a retried first upgrad
   assert.deepEqual(result.beforeDrop, ['control'], 'a first connection that needed a retry is not a reconnect');
   assert.deepEqual(result.states, ['control', 'reconnecting', 'control'], 'one drop-terminals counts exactly one reconnect');
 });
+
+test('integration:live-terminal-reconnect-race-pinned — an established drop starts recovery without a second scheduled backoff task', async () => {
+  const result = await page.evaluate(() => (window as any).proof.establishedDrop());
+  assert.equal(result.openedBeforeBackoff, 2, 'replace the established socket immediately; a busy browser must not add backoff scheduling latency to recovery');
+  assert.deepEqual(result.states, ['control', 'reconnecting']);
+  assert.equal(result.closedOnUnmount, true);
+});

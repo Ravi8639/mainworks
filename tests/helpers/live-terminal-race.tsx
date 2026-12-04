@@ -119,3 +119,20 @@ export async function firstUpgradeUnanswered() {
   observer.disconnect();
   return result;
 }
+
+/** A dropped established session starts its replacement in the close event, before a busy
+ * browser can delay another backoff task. Unanswered attempts still use their bounded retry. */
+export async function establishedDrop() {
+  const { root, observer, states, sockets, drained } = await mount();
+  const socket = sockets[0]!;
+  socket.open();
+  flushSync(() => socket.message({ type: 'hello', mode: 'control', session: { pane: 'w1:master', state: 'idle' } }));
+  await drained();
+  flushSync(() => socket.close());
+  await Promise.resolve();
+  const openedBeforeBackoff = sockets.length;
+  const afterDrop = [...states];
+  flushSync(() => root.unmount());
+  observer.disconnect();
+  return { openedBeforeBackoff, states: afterDrop, closedOnUnmount: sockets.every(socket => socket.readyState === 3) };
+}

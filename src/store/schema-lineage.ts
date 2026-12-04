@@ -101,8 +101,10 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:258fbf0d439819ba3a937e09097fec08c61fac0b51a0c475eeded637f129b758',
   // GY-4551: the teammate and invite tables left the registry with sharing; existing databases keep them, unread.
   'sha256:0f81409c920c8457f1806d0f64d5cf57fad5e91510b655b288b4869afd0f4878',
+  // GY-4781: indexed persisted reviewer token lookup.
+  'sha256:cc768776d72bf9c28b6dc9c298bea80b85c0959e56a5c92f2ab139d6390619ba',
   // GY-4732: PNG screenshots captured for completed E2E test runs (test_run_screenshots).
-  'sha256:fe4ba116211fa76617d5ea9b57fcec3e769ed33d897caa6c637ad515f10bcaea',
+  'sha256:ef54eb06b959d00dab832bd59052acf0717cc84e06e15933fd39375ba5d7cf4f',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

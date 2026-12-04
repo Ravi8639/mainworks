@@ -1,3 +1,4 @@
+import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
@@ -19,12 +20,12 @@ const shortSha = (sha: string) => <span className="mono" title={sha}>{sha.slice(
  * open ones plus the master's pane), the checks running (merge trials and a batch gate on main, as
  * /api/status counts them) and today's merges. Each number rides a data attribute for readers and tests.
  */
-function ActivityStrip({ work, observedAt, status, onWork }: { work: Work[]; observedAt: number; status?: Dashboard['status']; onWork: boolean }) {
+function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: DashboardCounts; work: Work[]; observedAt: number; status?: Dashboard['status']; onWork: boolean }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const agents = workersView(work, new Date(now)).running.filter(row => !row.stale && row.roleKind !== 'master').length + (status?.setup?.panes?.master ? 1 : 0);
   const checks = typeof status?.checksRunning === 'number' ? status.checksRunning : 0;
   const today = new Date(now).setHours(0, 0, 0, 0);
-  const merged = work.filter(item => item.stage === 'done' && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt) && mergedAt(item) >= today).length;
+  const merged = counts?.mergedToday ?? work.filter(item => item.stage === 'done' && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt) && mergedAt(item) >= today).length;
   const plural = (n: number, word: string) => <><span className="mono">{n}</span> {word}{n === 1 ? '' : 's'}</>;
   return <p className="activity-strip" aria-label="Activity" data-on-shift={agents} data-in-trial={checks} data-shipped-tonight={merged}>
     <span className="beacon" aria-hidden="true"/>{plural(agents, 'agent')} working
@@ -39,11 +40,13 @@ function ActivityStrip({ work, observedAt, status, onWork }: { work: Work[]; obs
  * not carry yet — the Work page card's one count, so the two never disagree. With no live commit
  * known the release line already says so, and the strip stays out of the way.
  */
-function ShippedStrip({ work, observedAt, live }: { work: Work[]; observedAt: number; live?: { commit?: unknown; waiting?: unknown } | null }) {
+function ShippedStrip({ work, counts, observedAt, live }: { counts?: DashboardCounts; work: Work[]; observedAt: number; live?: { commit?: unknown; waiting?: unknown; weeklyWaiting?: number } | null }) {
   if (typeof live?.commit !== 'string') return null;
   const { shipped, waiting } = shippedCounts(work, live, Number.isNaN(observedAt) ? Date.now() : observedAt);
-  return <p className="shipped-strip" aria-label="Shipped" data-shipped={shipped.length} data-waiting={waiting.length}>
-    <span className="mono">{shipped.length}</span> shipped this week · <span className="mono">{waiting.length}</span> going live
+  const waitingCount = counts ? live.weeklyWaiting ?? waiting.length : waiting.length;
+  const shippedCount = counts ? counts.mergedWeek - waitingCount : shipped.length;
+  return <p className="shipped-strip" aria-label="Shipped" data-shipped={shippedCount} data-waiting={waitingCount}>
+    <span className="mono">{shippedCount}</span> shipped this week · <span className="mono">{waitingCount}</span> going live
   </p>;
 }
 
@@ -323,8 +326,8 @@ export default function TopBar(dashboard: Dashboard & { onPalette?: () => void }
     <div className="top-bar-row">
       {status?.repository && <p className="project-name" data-title><img className="project-emblem" src="/favicon.svg" alt=""/>{status.repository}</p>}
       <div className="top-bar-live">
-        {(view !== 'home' || selected) && <ActivityStrip work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/>}
-        <ShippedStrip work={work} observedAt={observedAt} live={status?.live}/>
+        {(view !== 'home' || selected) && <ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/>}
+        <ShippedStrip counts={dashboard.counts} work={work} observedAt={observedAt} live={status?.live}/>
         <OpenApp status={status}/>
         {actor && <span className="signed-in" title="Signed in as">{[actor.displayName, roleName(actor.role)].filter(Boolean).join(' · ')}</span>}
         <button type="button" className="text-button theme-button" aria-label={`Switch theme to ${theme === 'night' ? 'Daylight' : 'Night Yard'}`} title="Night Yard is the default look; Daylight is the light one" onClick={() => setTheme(theme === 'night' ? 'daylight' : 'night')}>{theme === 'night' ? '☀' : '☾'}</button>

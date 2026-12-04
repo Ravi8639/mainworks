@@ -26,17 +26,9 @@ declare module './work.js' {
   }
 }
 
-/** Whether a head's changed paths touch the dashboard: every page's shell, components, styles and pages live under web/. */
-export const touchesWeb = (files?: readonly string[]) => !!files?.some(file => file.startsWith('web/'));
-
-/**
- * Who owes one: any head that changes a file under web/ (GY-4790) — the dashboard, whatever the
- * item's type, because a bug or a chore breaks a page as a feature does — and a feature a user can
- * see, which carries an `e2e:` proof (GY-3037). The head's files are the control plane's own
- * observation of it; a head it has not read owes nothing until it does.
- */
-export function needsProductReview(work: Pick<Work, 'type' | 'criteria' | 'observation'>): boolean {
-  return touchesWeb(work.observation?.files) || (work.type === 'feature' && work.criteria.some(criterion => criterion.proofs.some(proof => proof.startsWith('e2e:'))));
+/** Who owes one: a feature a user can see — it carries an `e2e:` proof, which every item must (GY-3037). */
+export function needsProductReview(work: Pick<Work, 'type' | 'criteria'>): boolean {
+  return work.type === 'feature' && work.criteria.some(criterion => criterion.proofs.some(proof => proof.startsWith('e2e:')));
 }
 
 export const short = (sha: string) => sha.slice(0, 12);

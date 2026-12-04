@@ -36,20 +36,26 @@ const accept = (req: IncomingMessage, socket: Duplex, protocol: string) => socke
  * continuation frames are reassembled into the single message they are; a control frame, never
  * fragmented itself, is delivered at once even between a message's fragments. */
 const readFrames = (socket: Duplex, on: (opcode: number, payload: Buffer) => void) => {
-  let pending = Buffer.alloc(0), fragmented: { opcode: number; payload: Buffer } | null = null;
-  const tooLarge = () => { pending = Buffer.alloc(0); fragmented = null; socket.destroy(); };
+  // Chunks are joined only once the bytes awaited have all arrived (GY-4733): joining on every chunk
+  // recopied a 12 MB frame some 200 times, seconds of a loaded host's CPU per large paste.
+  let parts: Buffer[] = [], buffered = 0, awaited = 2, fragmented: { opcode: number; payload: Buffer } | null = null;
+  const tooLarge = () => { parts = []; buffered = 0; fragmented = null; socket.destroy(); };
   socket.on('data', (chunk: Buffer) => {
     if (socket.destroyed) return;
-    pending = Buffer.concat([pending, chunk]);
+    parts.push(chunk); buffered += chunk.length;
+    if (buffered < awaited) return;
+    let pending = parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+    const wait = (bytes: number) => { parts = [pending]; buffered = pending.length; awaited = bytes; };
     for (;;) {
-      if (pending.length < 2) return;
+      if (pending.length < 2) return wait(2);
       const fin = (pending[0]! & 128) !== 0, opcode = pending[0]! & 15; let length = pending[1]! & 127, offset = 2;
-      if (length === 126) { if (pending.length < 4) return; length = pending.readUInt16BE(2); offset = 4; }
-      else if (length === 127) { if (pending.length < 10) return; length = Number(pending.readBigUInt64BE(2)); offset = 10; }
+      if (length === 126) { if (pending.length < 4) return wait(4); length = pending.readUInt16BE(2); offset = 4; }
+      else if (length === 127) { if (pending.length < 10) return wait(10); length = Number(pending.readBigUInt64BE(2)); offset = 10; }
       // A frame, or a fragmented message's total, over the limit closes the socket before it is buffered.
       if (length + (fragmented?.payload.length ?? 0) > maxTerminalMessageBytes) return tooLarge();
-      if (pending.length < offset + 4 + length) return;
-      const mask = pending.subarray(offset, offset + 4), payload = Buffer.from(pending.subarray(offset + 4, offset + 4 + length).map((byte, index) => byte ^ mask[index % 4]!));
+      if (pending.length < offset + 4 + length) return wait(offset + 4 + length);
+      const payload = Buffer.allocUnsafe(length);
+      for (let index = 0; index < length; index++) payload[index] = pending[offset + 4 + index]! ^ pending[offset + (index & 3)]!;
       pending = pending.subarray(offset + 4 + length);
       if (opcode >= 8) { on(opcode, payload); continue; }
       let message = fragmented;

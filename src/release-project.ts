@@ -21,12 +21,13 @@ export function projectCaseSuite(root: string, token: string, options: { fetcher
   /** The served application's declared `versionPath`: where the run reads the commit it serves, before /healthz. */
   versionPath?: string;
   /** The deadline the run's waits share (e2eSuite `waitUntil`); a release run's by default. */
-  waitUntil?: number } = {}) {
+  waitUntil?: number;
+  onProgress?: (line: string) => void } = {}) {
   return {
     name: 'e2e',
     run: async (url: string, candidate: { id: string; pendingOutcomes?: readonly string[] } | null) => {
       const suite = e2eSuite(options.cases ? [...options.cases] : await loadCases(root), token, { fetcher: options.fetcher, launcher: options.launcher, stepTimeoutMs: options.stepTimeoutMs, root, report: options.report, signal: options.signal,
-        select: options.select ?? (entry => entry.definition.required || entry.definition.target === 'uat'), runAll: true, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, contract: options.contract, processRunner: options.processRunner, versionPath: options.versionPath, waitUntil: options.waitUntil });
+        select: options.select ?? (entry => entry.definition.required || entry.definition.target === 'uat'), runAll: true, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, contract: options.contract, processRunner: options.processRunner, versionPath: options.versionPath, waitUntil: options.waitUntil, onProgress: options.onProgress });
       return suite.run(url, candidate);
     },
   };

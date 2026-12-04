@@ -17,6 +17,7 @@ export const hostCommands = defineCommands([{
     '  host join --url URL [--token-file FILE]',
     '                                Discover build machines from a trusted Lead machine and add this machine\'s key',
     '                                with no sudo',
+    '  host add YOU@HOST --prepare   Reapply the one-time privileged preparation, including the CPU slice weight',
     '  host prepare                  Print the one-time sudo script, for a host with no SSH login',
     '  host sessions USER@HOST N     Let the host run N agent sessions at once (0: test shards only).',
     '                                Builders start there first; each login is handed over per session',
@@ -49,7 +50,7 @@ export const hostCommands = defineCommands([{
     if (context.id === 'prepare') {
       process.stdout.write(hostPrepareScript(await localPublicKey()));
     } else if (context.id === 'add' && target) {
-      const result = await addHost(target, { factory: await currentFactory() });
+      const result = await addHost(target, { factory: await currentFactory(), prepare: context.args.includes('--prepare') });
       console.log('matched' in result && result.matched ? `${target} is the machine already added as ${result.matched}: kept that one entry.`
         : result.added ? `Added ${result.target}: ${result.probe?.cores ?? '?'} cores, rootless Docker answers through the shim. Workers lists it from the loop's next cycle, and merge trials send it test shards.`
         : 'prepared' in result ? (result.prepared ? `${result.target} is already prepared and added: nothing to do.` : `Updated ${result.target}'s helper to this release.`)

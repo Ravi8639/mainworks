@@ -182,6 +182,11 @@ echo "ssh-keygen $*" >> "$D/log"
   systemctl: `#!/bin/sh
 D='${dir}'
 echo "systemctl $*" >> "$D/log"
+[ ! -f "$D/systemctl-refuse" ] || { cat "$D/systemctl-refuse" >&2; exit 1; }
+if [ "$1" = set-property ] && [ "$4" = CPUWeight=20 ]; then
+  mkdir -p "$D/sys/fs/cgroup/user.slice/$3"
+  echo 20 > "$D/sys/fs/cgroup/user.slice/$3/cpu.weight"
+fi
 case "$*" in *is-enabled*) cat "$D/unit-enabled" 2>/dev/null || echo enabled ;; *is-active*) cat "$D/unit-active" 2>/dev/null || echo active ;; esac
 `,
   ufw: `#!/bin/sh
@@ -306,7 +311,7 @@ async function setupHostRoot(host: FakeHost, dir: string) {
 /** The one rewrite of a prepare script: the test is not root, so the shim's /usr/local/bin and the files it writes under /etc/ssh and /etc/systemd/system land inside the fixture. */
 const fixturePaths = (script: string, dir: string, host: FakeHost) => {
   const rewritten = script.replaceAll('/usr/local/bin/graphyard-host-shim', join(dir, 'usr-local-bin', 'graphyard-host-shim'))
-    .replaceAll('/etc/ssh/', `${dir}/etc/ssh/`).replaceAll('/etc/systemd/system/', `${dir}/etc/systemd/system/`);
+    .replaceAll('/sys/fs/cgroup/', `${dir}/sys/fs/cgroup/`).replaceAll('/etc/ssh/', `${dir}/etc/ssh/`).replaceAll('/etc/systemd/system/', `${dir}/etc/systemd/system/`);
   return host.hwmon === false ? rewritten.replaceAll('/sys/class/hwmon', join(dir, 'hwmon')) : rewritten;
 };
 
@@ -454,7 +459,7 @@ PATH="$home/bin:/usr/bin:/bin"
 # GY-3834: the owner's login on an unprepared host: its sudo and privileged tools are the stand-ins, its paths the fixture's.
 if [ "$user" = ${ownerLogin} ] && [ -d "$dir/standins" ]; then
   PATH="$dir/standins:$PATH"
-  last=$(printf '%s' "$last" | sed "s#/usr/local/bin/graphyard-host-shim#$dir/usr-local-bin/graphyard-host-shim#g; s#/etc/ssh/#$dir/etc/ssh/#g; s#/etc/systemd/system/#$dir/etc/systemd/system/#g")
+  last=$(printf '%s' "$last" | sed "s#/usr/local/bin/graphyard-host-shim#$dir/usr-local-bin/graphyard-host-shim#g; s#/sys/fs/cgroup/#$dir/sys/fs/cgroup/#g; s#/etc/ssh/#$dir/etc/ssh/#g; s#/etc/systemd/system/#$dir/etc/systemd/system/#g")
   [ -f "$dir/no-hwmon" ] && last=$(printf '%s' "$last" | sed "s#/sys/class/hwmon#$dir/hwmon#g")
 fi
 exec sh -c "$last"

@@ -188,6 +188,12 @@
       "name": "Trial containers on build machines and Lead carry no --memory cap (keeping cpus and pids limits), a 2 GiB trial step passes on a host fixture, high memory pressure holds new trials with a one-line status notice, and older helpers stay ready and report still memory-capped (GY-4348)",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/trial-container-no-memory-cap.test.ts",
       "timeoutSeconds": 120
+    },
+    {
+      "kind": "command",
+      "name": "Preparing a build machine persists its user slice's CPUWeight=20, probes and repairs it, and a cgroup-v2 host keeps the factory responsive under build-user CPU saturation (GY-4816)",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/build-machine-slice-yields-cpu.test.ts",
+      "timeoutSeconds": 480
     }
   ]
 }

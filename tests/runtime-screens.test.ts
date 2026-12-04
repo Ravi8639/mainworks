@@ -157,7 +157,10 @@ test('unit:start-failure-fallback-visible — a launch whose preferred account\'
   const { root, master, profile } = await installed();
   await clearAccountStartFailures(master, 'opencode-a');
   let claims = 0;
-  const prepare = async () => ({ epoch: ++claims, path: join(root, `assigned-${claims}`), base: 'c'.repeat(40) });
+  const prepare = async () => {
+    const assigned = await gitRepo({ label: 'runtime-screens-assigned', files: { 'README.md': 'assigned worktree' } });
+    return { epoch: ++claims, path: assigned.root, base: assigned.head };
+  };
   const release = async () => {};
   const dispatch = async (healthy: Set<string>) => {
     const pane = fallbackRuns(healthy);
@@ -211,12 +214,15 @@ test('unit:start-failure-fallback-visible — a worker role the agent registry d
     models: [{ name: 'glm', id: 'zai-coding-plan/glm-5' }, { name: 'opus', id: 'claude-opus-5' }],
     accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host, home: null } }, { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host, home: null } }],
     roles: [{ name: 'worker', accounts: ['opencode-a', 'claude-b'], concurrency: 4 }], reason: 'fixture' });
+  let firstAccount: Awaited<ReturnType<FleetClient['select']>>['account'];
   const chosen: string[] = [], ended: [string, string][] = [];
   const client: FleetClient = {
     ...mem.client,
     select: async request => {
-      // A registry that predates the request's `exclude` (GY-1746) chooses the failed account again: the launcher's own guard still ends the dispatch.
+      // Simulate a stale registry ignoring both exclusions and the new login hold: the launcher still refuses the repeated account.
       const result = await mem.client.select({ ...request, exclude: [] });
+      firstAccount ??= result.account;
+      if (result.account && firstAccount) result.account = firstAccount;
       if (result.account) chosen.push(result.account.name);
       return result;
     },
@@ -224,7 +230,10 @@ test('unit:start-failure-fallback-visible — a worker role the agent registry d
   };
   const managed: WorkerProfile = { ...profile, name: 'registry-worker', accounts: undefined }, probe: FleetProbe = { registry: client };
   let claims = 0;
-  const prepare = async () => ({ epoch: ++claims, path: join(root, `assigned-${claims}`), base: 'c'.repeat(40) });
+  const prepare = async () => {
+    const assigned = await gitRepo({ label: 'runtime-screens-assigned', files: { 'README.md': 'assigned worktree' } });
+    return { epoch: ++claims, path: assigned.root, base: assigned.head };
+  };
   const pane = fallbackRuns(new Set(['claude']));
   await assert.rejects(dispatchWork(root, item, managed, { allWork: [item], prepare, release: async () => {}, headless: pane.exec, probe }),
     (error: unknown) => error instanceof Error && error.message.startsWith('opencode-a failed to start: the opencode worker exited at once')

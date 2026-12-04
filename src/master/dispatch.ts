@@ -332,7 +332,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         return containedStep ? attachContainedStep(error, { ...containedStep, step: 'worker', error: error.message }) : error;
       };
       const notice = await check();
-      if (notice) throw exit(`stopped at once on its provider's limit notice: ${notice.reason}`, true);
+      if (notice) throw exit(detectLoggedOut(notice.reason) ? `exited at once: ${notice.reason}` : `stopped at once on its provider's limit notice: ${notice.reason}`, true);
       if (!ok) {
         const loggedOut = detectLoggedOut(output);
         throw exit(loggedOut ? `exited at once: ${loggedOut}` : `exited at once${output.trim() ? `: ${output.trim().slice(-300)}` : ' without output'}`, Boolean(loggedOut));

@@ -253,7 +253,7 @@ export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded
       {rest.length > 0 && <tbody className="matrix-rest"><Fold name={restKey} label={`${rest.length} more not run yet`} open={open(restKey)} toggle={toggle} width={columns.length + 1}/>{open(restKey) && rest.map(row)}</tbody>}
       {groups.map(category => <tbody key={category} data-category={category}><Fold name={category} label={category} counts={groupCounts(rows.filter(entry => categoryOf(entry) === category), columns)} open={open(category)} toggle={toggle} width={columns.length + 1}/>
         {open(category) && passing.filter(entry => categoryOf(entry) === category).map(row)}</tbody>)}
-    </table> : <p className="muted">No test case matches this filter.</p>}
+    </table> : <p className="muted">No test case matches {search ? 'this search' : 'this filter'}.</p>}
     {grouped && <CoverageGrid cases={kept} categories={categories} columns={ran} filter={filter} setFilter={setFilter}/>}
     <details className="matrix-help"><summary>How this works</summary><p>Trial is the merge trial, which runs an item's bound cases against its candidate merged onto main before it lands. Main is the batch gate, which runs the merged batch's cases on main's tip before anything serves it, and Served is a <code>mainworks e2e run</code> against the release this install serves. Nightly is the daily full run of every case on the last verified commit, which never blocks a merge.</p></details>
   </>;

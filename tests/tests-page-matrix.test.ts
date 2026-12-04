@@ -172,7 +172,7 @@ test('e2e:tests-page-matrix — the matrix shows each case\'s result per place, 
   assert.doesNotMatch(searched, /matrix-attention/);
   assert.deepEqual(rows(view({ query: 'CASE B' })), ['case-b']);
   assert.deepEqual(rows(view({ query: 'case-' })), ['case-a', 'case-b'], 'failing first');
-  assert.match(view({ query: 'no case is called this' }), /No test case matches this filter\./);
+  assert.match(view({ query: 'no case is called this' }), /No test case matches this search\./);
   assert.equal(summary(view({ query: 'case-b' })), '2 cases · 1 required · 1 passing · 1 failing · 0 not run', 'a search narrows the list, not the headline');
   // GY-4829: with many cases never run, the first ten are listed and the rest wait behind one line that unfolds them.
   const never = Array.from({ length: 12 }, (_, n) => ({ ...data.cases.find((entry: any) => entry.id === 'case-a'), id: `never-${n}`, title: null, matrix: {} }));

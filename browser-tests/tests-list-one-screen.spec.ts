@@ -132,9 +132,9 @@ test('e2e:tests-list-one-screen — at 1280x800, 600 cases in 6 groups read as s
     await expect(row(page, failing)).toHaveCount(0);
     await expect(line(page, 'board')).toHaveCount(0);
     await expect(line(page, 'api')).toContainText('1 passing');
-    // A name nothing has leaves the empty state.
+    // A name nothing has leaves the empty state, naming the search.
     await search.fill('no-case-has-this-name');
-    await expect(main.getByText('No test case matches this filter.')).toBeVisible();
+    await expect(main.getByText('No test case matches this search.')).toBeVisible();
     await expect(lines(page)).toHaveCount(0);
     // Clearing it brings the failing case and the six lines back.
     await search.fill('');

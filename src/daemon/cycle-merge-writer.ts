@@ -254,7 +254,8 @@ const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]) => {
 
 export type RevertSettled = { ok: true } | { ok: false; reason: string; retry?: boolean };
 interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; done?: Promise<void>; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle>; reworked?: Set<string> }
-interface RunningTrial { heads: { key: string; head: string }[]; controller: AbortController }
+/** `retry`: a trial run the cycle may abort on a stall and run again (GY-4780); `stalledAt`: the step its first run stalled at. */
+interface RunningTrial { heads: { key: string; head: string }[]; controller: AbortController; retry?: boolean; stalledAt?: string }
 const flights = new WeakMap<DaemonState, Set<Flight>>();
 const flightsOf = (state: DaemonState) => { let live = flights.get(state); if (!live) flights.set(state, live = new Set()); return live; };
 const flying = (state: DaemonState) => (flights.get(state)?.size ?? 0) > 0;
@@ -288,19 +289,59 @@ function nameFlight(state: DaemonState) {
 
 /** GY-3099: registers each trial with its carried heads so the cycle can abort stale trials immediately. */
 function cancellableTrials(ports: MergeWriterReads, trials: Set<RunningTrial>): MergeWriterReads {
-  const wrap = <T>(heads: { key: string; head: string }[] | undefined, call: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-    const running: RunningTrial = { heads: heads ?? [], controller: new AbortController() }, signal = running.controller.signal;
+  const wrap = <T>(heads: { key: string; head: string }[] | undefined, call: (signal: AbortSignal) => Promise<T>, retry = false): Promise<T> => {
+    const running: RunningTrial = { heads: heads ?? [], controller: new AbortController(), retry };
     trials.add(running);
-    const cancelled = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-    const run = Promise.resolve(call(signal));
-    run.catch(() => {});
-    return Promise.race([run, cancelled]).finally(() => trials.delete(running));
+    const attempt = (): Promise<T> => {
+      const signal = running.controller.signal;
+      const cancelled = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      const run = Promise.resolve(call(signal));
+      run.catch(() => {});
+      // GY-4780: a stall abort is a host fault, not the head's: the same trial runs again at once.
+      return Promise.race([run, cancelled]).catch(error => {
+        if (!(error instanceof TrialStalledError)) throw error;
+        running.controller = new AbortController();
+        running.stalledAt = error.step;
+        return attempt();
+      });
+    };
+    return attempt().finally(() => trials.delete(running));
   };
   return {
     ...ports,
     ...(ports.withTrialSlot ? { withTrialSlot: (key, job, onStep, heads) => wrap(heads, signal => ports.withTrialSlot!(key, job, onStep, heads, signal)) } : {}),
-    trial: (mergeSha, files, item, baseTip, onStep, onTiming, heads, share) => wrap(heads, signal => ports.trial(mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal)),
+    trial: (mergeSha, files, item, baseTip, onStep, onTiming, heads, share) => wrap(heads, signal => ports.trial(mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal), true),
   };
+}
+
+/** GY-4780: the abort of a trial whose step made no progress within the stall bound. */
+class TrialStalledError extends Error {
+  constructor(readonly step: string) { super(`${trialHostFaultPrefix}: the trial's ${step} step made no progress in ${mergeStallMs / 60_000} minutes`); this.name = 'TrialStalledError'; }
+}
+const trialStallKey = (key: string, head: string) => `trial-stall:${key}:${head}`;
+/** The step `running` has sat at past the stall bound, or null; waiting for a heavy-job slot is queueing, not a stall. */
+function stalledStep(writer: MergeWriterState, running: RunningTrial, now: number): string | null {
+  const position = writer.inFlights?.find(entry => running.heads.some(head => head.key === entry.key && head.head === entry.head));
+  if (!position || position.step.startsWith('waiting for a host heavy-job slot')) return null;
+  return now - Date.parse(position.stepStartedAt) >= mergeStallMs ? position.step : null;
+}
+/** GY-4780: aborts a stalled trial so it runs again at once, recording the step; a stall of its re-trial goes to the Lead instead. */
+function judgeStall(cycle: Cycle, running: RunningTrial): boolean {
+  const writer = cycle.state.mergeWriter, step = running.retry && !running.controller.signal.aborted ? stalledStep(writer, running, cycle.now()) : null;
+  const first = running.heads[0];
+  if (!step || !first) return false;
+  const key = trialStallKey(first.key, first.head), keys = running.heads.map(head => head.key).join(', ');
+  if (running.stalledAt) {
+    if (cycle.state.actions[key]?.kind === 'attention') return false;
+    recordAction(cycle, key, first.key, 'failed', `${keys}: the merge trial stalled twice at ${step}, already re-trialled once; find what the step waits on, then hold and release ${first.key}.`, 2, 'attention');
+    return true;
+  }
+  recordAction(cycle, key, first.key, 'done', `${keys}: the merge trial made no progress at ${step} for ${mergeStallMs / 60_000} minutes; aborted as a host fault and re-trialled, no rework`, 1);
+  const at = nowIso(cycle);
+  writer.inFlights = writer.inFlights?.map(entry => running.heads.some(head => head.key === entry.key) ? { ...entry, step: 're-trial after a stall', stepStartedAt: at } : entry);
+  nameFlight(cycle.state);
+  running.controller.abort(new TrialStalledError(step));
+  return true;
 }
 
 function carriedHeadStale(work: readonly Work[], key: string, head: string): string | null {
@@ -805,7 +846,8 @@ function mergeFlightTrials(reads: MergeWriterReads, state: DaemonState, persist:
   const launch = reads.launchTrialRun, onLog = log ? (line: string) => log(`[mainworks-master] ${line}`) : undefined;
   return { ...reads, adoptedTrial: key => adopted?.has(key) ?? false, trial: (mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => {
     const handle = adopted?.get(item.key);
-    const onAbort = handle && signal ? () => handle.cancel(cancelReason(signal.reason)) : undefined;
+    // GY-4780: a cancelled run is never adopted again; a stall's re-trial launches a fresh one.
+    const onAbort = handle && signal ? () => { handle.cancel(cancelReason(signal.reason)); adopted?.delete(item.key); } : undefined;
     if (handle && signal && onAbort) {
       if (signal.aborted) { onAbort(); return Promise.reject(signal.reason); }
       signal.addEventListener('abort', onAbort, { once: true });
@@ -962,6 +1004,7 @@ async function settleFlights(cycle: Cycle, reads: MergeWriterReads, live: Set<Fl
       }
       const { outcome } = result;
       settledNow.add(itemKey);
+      delete state.actions[trialStallKey(itemKey, head)];
       if (state.actions[trialImageKey]?.state === 'failed') delete state.actions[trialImageKey];
       if (outcome.outcome === 'merged' || outcome.outcome === 'reconciled') {
         writer.lastMergeAt = nowIso(cycle);
@@ -1036,6 +1079,7 @@ export async function mergeWriterStep(cycle: Cycle) {
     for (const running of flight.trials ?? []) {
       const stale = running.heads.map(({ key, head }) => carriedHeadStale(snapshot.work, key, head)).find(Boolean);
       if (stale && !running.controller.signal.aborted) running.controller.abort(new TrialCancelledError(stale));
+      else if (judgeStall(cycle, running)) changed = true;
     }
   }
   const replaced = await replaceStalledHostTrials(cycle, live);

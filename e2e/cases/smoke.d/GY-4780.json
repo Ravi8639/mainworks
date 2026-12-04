@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "a merge trial stalled past the stall bound is aborted as a host fault and re-trialled at once with no rework; a second stall of the same candidate is reported to the Lead (GY-4780)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/stalled-trial-retried.test.ts",
+  "timeoutSeconds": 60
+}

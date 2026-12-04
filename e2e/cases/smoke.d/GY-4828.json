@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "a planner draft's goal is the plain title of the brief entry it serves, and one startup migration renames stored Bet N goals the same way, so Work shows one group per goal (GY-4828)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/goal-names-plain.test.ts",
+  "timeoutSeconds": 120
+}

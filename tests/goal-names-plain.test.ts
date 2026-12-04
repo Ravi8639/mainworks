@@ -83,7 +83,7 @@ test(`${proof} — the startup migration and the planner each turn Bet N and Bet
       ]),
       createWork: async payload => apiOk(world.url, operatorAgentToken, 'work', { body: payload }),
     });
-    assert.ok('filed' in outcome, outcome.skipped ?? outcome.interrupted);
+    assert.ok('filed' in outcome, `the planner filed its drafts: ${JSON.stringify(outcome)}`);
     assert.equal(outcome.filed.length, 5, outcome.result);
     const filed = (await world.work()).filter(item => outcome.filed.includes(item.key));
     assert.deepEqual(Object.fromEntries(filed.map(item => [item.title, item.goal])), {

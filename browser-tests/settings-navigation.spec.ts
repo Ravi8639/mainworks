@@ -29,10 +29,10 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await open(page, 'admin');
     await heading(page, 'Work');
 
-    // Settings holds Agents, Workers, Costs, Setup, Delivery, Help, and Operator automation behind Advanced.
+    // Settings holds Agents, Workers, Costs, Slack, Release, Setup, Delivery, Help, and Operator automation behind Advanced.
     await entry(page, 'Settings');
     await heading(page, 'Agents');
-    await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Setup', 'Delivery', 'Help']);
+    await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help']);
     await expect(tabs(page).getByText('Advanced', { exact: true })).toBeVisible();
     await expect(tabs(page).getByRole('button', { name: 'Operator automation', includeHidden: true })).toBeHidden();
     await tabs(page).getByRole('button', { name: 'Setup', exact: true }).click();
@@ -58,10 +58,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await page.keyboard.press('Enter');
     await heading(page, 'Agents');
     await tabs(page).getByRole('button', { name: 'Agents', exact: true }).focus();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    // Workers, Costs, Slack, Release, then Setup.
+    for (let tab = 0; tab < 5; tab++) await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await heading(page, 'Set up Mainworks');
     await page.keyboard.press('Tab');

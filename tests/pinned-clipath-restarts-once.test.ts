@@ -45,14 +45,16 @@ test('integration:pinned-clipath-restarts-once — actual loaded code wins over 
     const state = await readDaemonState(root, config);
     const host = new EventEmitter() as unknown as NodeJS.Process;
     let cycles = 0;
-    await runDaemon(config, state, { ...effects, loadedRelease: { commit, dirty: false }, persist: value => writeDaemonState(config, value),
+    const result = await runDaemon(config, state, { ...effects, loadedRelease: { commit, dirty: false }, persist: value => writeDaemonState(config, value),
       snapshot: () => api('work-snapshot?view=coordination', {
         [loopPresenceHeader]: '20', [loopPinnedCliHeader]: pinnedCliLine(state) ? encodeLoopCheckoutTrust(pinnedCliLine(state)!) : 'off',
       }) },
       { once: fail, intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, process: host, signals: ['SIGUSR2'],
         delay: async () => { if (++cycles === 5) host.emit('SIGUSR2'); },
         root, log: () => {}, deployUnit: () => null, restartLoop: async () => { restarts++; if (fail) throw new Error('supervisor unavailable'); } });
-    return daemonSummary(await readDaemonState(root, config), Date.now(), 20_000) as ReturnType<typeof daemonSummary> & { pinnedCli?: string | null };
+    assert.equal(result.failed.length, 0, 'every loop cycle completes');
+    assert.equal(result.cycles.length, fail ? 1 : 5);
+    return daemonSummary(await readDaemonState(root, config), Date.now(), 20_000);
   };
   await start(served.head);
   assert.equal(restarts, 0, 'an old configured cliPath alone does not restart current code');
@@ -78,4 +80,8 @@ test('integration:pinned-clipath-restarts-once — actual loaded code wins over 
   await writeFile(loopRestartRequestPath(config), 'requested');
   await start(old.head);
   assert.equal(restarts, 4, 'an explicit restart remains available while automatic restarts are suppressed');
+  await writeFile(loopRestartRequestPath(config), 'requested');
+  await start(old.head, true);
+  await start(old.head);
+  assert.equal(restarts, 5, 'a refused explicit restart does not re-enable the unchanged automatic restart');
 });

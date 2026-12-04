@@ -337,6 +337,7 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
         if (cause && (!trialsInFlight || immediate || now() - (restartWaitedFrom ??= now()) >= releaseAdoptionBoundMs)) {
           const running = state.mergeWriter.inFlights?.map(entry => entry.key) ?? [];
           log(`[mainworks-master] restarting through the supervisor unit${running.length ? `; the merge trial(s) of ${running.join(', ')} run on, detached, and the next loop adopts them` : ''}: ${cause}`);
+          const previousRestart = state.releaseRestart;
           try {
             if (cause !== restartRequestedCause && expected && state.release?.commit) {
               state.releaseRestart = { loaded: state.release.commit, expected, cliPath, pinned: false };
@@ -346,7 +347,7 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
             await (options.restartLoop ?? restartThroughUnit)();
           }
           catch (error) {
-            state.releaseRestart = null;
+            state.releaseRestart = previousRestart;
             await effects.persist(state);
             restartWaitedFrom = null;
             log(`[mainworks-master] the restart could not be asked: ${message(error)}`);

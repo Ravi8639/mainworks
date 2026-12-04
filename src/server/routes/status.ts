@@ -178,8 +178,8 @@ export const statusRoutes = defineRoutes('status', [
           fetchRefusal: loopRegistry(engine).live(observedAt)?.fetchRefusal ?? null,
           // GY-3432: and the stall alarm the live loop raised, for the Master page.
           stallAlarm: loopRegistry(engine).live(observedAt)?.stallAlarm ?? null,
-          // GY-4489: consecutive failed cycles incident (after 3+ failures), for Home and status.
           pinnedCli: loopRegistry(engine).live(observedAt)?.pinnedCli ?? null,
+          // GY-4489: consecutive failed cycles incident (after 3+ failures), for Home and status.
           cycleFailure: loopRegistry(engine).live(observedAt)?.cycleFailure ?? null,
           // and the pane server its agents run in as that loop last named it (GY-1511).
           panes: loopRegistry(engine).live(observedAt) ? loopPanesRegistry(engine).latest : null,

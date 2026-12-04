@@ -83,6 +83,12 @@ test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead p
     const shot = join(shots, 'lead-unattached-1280x800.png');
     await page.screenshot({ path: shot });
     await testInfo.attach('lead-unattached-1280x800', { path: shot, contentType: 'image/png' });
+    // The same state at 390 px fits with no horizontal scroll (kept beside the shot, as a JPEG so the 1280x800 one stays the case's).
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(status).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no horizontal scroll at 390 px').toBe(0);
+    await testInfo.attach('lead-unattached-390x844', { body: await page.screenshot({ type: 'jpeg', quality: 70 }), contentType: 'image/jpeg' });
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // A reload loses nothing: the message is still queued, once. (A sign-in link leaves no address, so the page is opened again.)
     await page.reload();

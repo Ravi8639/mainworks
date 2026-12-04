@@ -122,6 +122,12 @@ test('unit:lead-unattached — a message sent with no Lead session is queued wit
   const again = { id: 'q2', who: 'operator', text: queued.text, at: iso(start + 2 * minute), delivered: { baseline: 1 } };
   const twice = [{ who: 'operator', at: iso(start + 3 * minute), text: queued.text }, ...typed];
   assert.deepEqual(shownHistory(twice, [delivered, again]), history);
+  // Both typed in one flush take their own place: the same words twice become two lines, each hidden by its own entry.
+  const { deliveredEntries } = await import('../web/lead-queue');
+  const pair = deliveredEntries([queued, { ...queued, id: 'q2', at: iso(start + minute) }], history);
+  assert.deepEqual(pair.map(entry => entry.delivered), [{ baseline: 0 }, { baseline: 1 }]);
+  assert.deepEqual(shownHistory(twice, pair).filter(line => line.text === queued.text), [], 'neither typed line shows twice');
+  assert.deepEqual(deliveredEntries([queued], twice).map(entry => entry.delivered), [{ baseline: 2 }], 'lines already recorded count first');
   // Another person's same words are their own line.
   assert.deepEqual(shownHistory([{ who: 'steerer', at: iso(start), text: queued.text }], [delivered]), [{ who: 'steerer', at: iso(start), text: queued.text }]);
   // A delivered entry a day old steps aside for its history line; an unsent one never ages out.

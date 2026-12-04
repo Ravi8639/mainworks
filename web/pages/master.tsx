@@ -8,7 +8,7 @@ import { humanAsk } from '../../src/model/human-ask';
 import { idempotencyKey } from '../idempotency-key';
 import LiveTerminal, { type TerminalHandle } from '../components/live-terminal';
 import { MoreDetails, PageHeader } from '../components/page-layout';
-import { queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
+import { deliveredEntries, queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
 import { goalOrder, heldLine, leadFeed, ledgerKinds, notMovingLine, type FeedDecision, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
 
 type Message = { id: number; from: string; to?: string; source?: string; thread: string; text: string; at: string; replies: { id: number; by: string; text: string; at: string }[] };
@@ -239,9 +239,10 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   // The Lead attached: every line that waited goes into its pane at once, oldest first.
   useEffect(() => {
     if (!canType) return;
-    const sent = mine.filter(entry => !entry.delivered && terminal.current?.typeLine(entry.text));
-    if (!sent.length) return;
-    setQueue(current => writeQueue(current.map(entry => sent.includes(entry) ? { ...entry, delivered: { baseline: typed.filter(line => line.who === entry.who && line.text === entry.text).length } } : entry)));
+    const typedNow = mine.filter(entry => !entry.delivered && terminal.current?.typeLine(entry.text));
+    if (!typedNow.length) return;
+    const delivered = deliveredEntries(typedNow, typed);
+    setQueue(current => writeQueue(current.map(entry => delivered.find(done => done.id === entry.id) ?? entry)));
     setTimeout(refreshTyped, 900);
   }, [canType, queue, typed, actor?.id]);
   const entries = leadFeed({ typed: [...shownHistory(typed, mine), ...queuedLines(mine)], requests, ledger, registry, incidents: incidents as never, work });

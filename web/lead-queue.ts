@@ -45,6 +45,21 @@ export function shownHistory(typed: readonly TypedLine[], queue: readonly Queued
   return typed.filter(line => !hidden.has(line));
 }
 
+/**
+ * The entries just typed into the Lead's pane, oldest first, each with the place its history line will
+ * take: the lines with its who and text already recorded, plus the ones typed before it in this flush
+ * (the same words twice are two lines, each hidden by its own entry).
+ */
+export function deliveredEntries(typedNow: readonly QueuedMessage[], typed: readonly TypedLine[]): QueuedMessage[] {
+  const counts = new Map<string, number>();
+  return typedNow.map(entry => {
+    const key = JSON.stringify([entry.who, entry.text]);
+    const baseline = counts.get(key) ?? typed.filter(line => line.who === entry.who && line.text === entry.text).length;
+    counts.set(key, baseline + 1);
+    return { ...entry, delivered: { baseline } };
+  });
+}
+
 /** The queue's own lines, each marked Queued until it is typed into the Lead's pane, then Delivered. */
 export const queuedLines = (queue: readonly QueuedMessage[]): (TypedLine & { mark: 'Queued' | 'Delivered' })[] =>
   queue.map(entry => ({ who: entry.who, at: entry.at, text: entry.text, mark: entry.delivered ? 'Delivered' : 'Queued' }));

@@ -2,6 +2,7 @@ import { featureMapCaseId, featureMapCase, readAppOnboarding } from '../app-feat
 // Concern: GY-2965 — the merge trial serves the head and runs its bound E2E cases (AC-2).
 import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
+import { availableParallelism, loadavg } from 'node:os';
 import { declaredEnvironments, localEnvironment, type AppEnvironment } from '../app-environments.js';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -198,6 +199,7 @@ export async function runTrialE2eCases(input: {
 /** `proofs` run against `target` served from the head; every case comes back, failed naming why when it could not run. */
 export async function runTrialE2eGroup(target: ServedApplication, proofs: readonly string[], input: Parameters<typeof runTrialE2eCases>[0], origin?: string): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
+  const loadBefore = loadavg()[0] ?? 0;
   let served: Served | null = null;
   // The cases' bearer token, handed to a serve command as GRAPHYARD_E2E_TOKEN so the head it serves can accept it.
   const token = `trial-${randomUUID()}`;
@@ -273,6 +275,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
     for (const proof of proofs) if (!named.has(proof)) cases.push({ proof, case: proof.slice(4), executed: 0, failed: 1, ...serve });
     return cases;
   } finally {
+    input.log(`[cpu] e2e (${proofs.map(proof => proof.slice(4)).join(', ')}): load ${Math.max(loadBefore, loadavg()[0] ?? 0).toFixed(1)} / ${availableParallelism()} cores`);
     await served?.close().catch(error => input.log(`the served head was not stopped cleanly: ${error instanceof Error ? error.message : String(error)}`));
   }
 }

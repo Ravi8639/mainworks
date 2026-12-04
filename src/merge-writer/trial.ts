@@ -1142,7 +1142,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     for (;;) {
       if (input.signal?.aborted) throw input.signal.reason;
       try {
-        const ended = await active.session.step(active.host, active.stepIndex++, fullArgv, Math.max(1, Math.floor(active.reading.cores)), options);
+        const ended = await active.session.step(active.host, active.stepIndex++, fullArgv, Math.max(options?.network ? 4 : 1, Math.floor(active.reading.cores)), options);
         log.push(`$ [${active.shortHost}] ${argv.join(' ')}\n${ended.out}`);
         if (ended.verdictError) throw runnerFailure(stepPhase, { ok: false, out: ended.out, status: ended.status, signal: null, cause: ended.verdictError });
         if (now() >= deadline) throw timeoutError(stepPhase);
@@ -1471,7 +1471,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       });
       const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
       const failures = ran.filter(entry => entry.failed);
-      cpu.finish(stepLabel, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
+      if (!ran.length || ran.some(entry => !entry.host)) cpu.finish(stepLabel, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
       const host = ran.find(entry => entry.hostFailure);
       if (host && !ran.some(entry => entry.executed && entry.failed)) throw runnerFailure('tests', { ok: false, out: '', status: null, signal: null, cause: `e2e case ${host.case}: ${host.failingStep}` });
       e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, 2000) } : entry));
@@ -1628,8 +1628,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const loadFiles = pool.files.filter(isLoadTestFile).sort((a, b) => (durations[b] ?? 0) - (durations[a] ?? 0) || a.localeCompare(b));
       const browserFiles = pool.files.filter(file => !isLoadTestFile(file) && browserSet.has(file)).sort((a, b) => (durations[b] ?? 0) - (durations[a] ?? 0) || a.localeCompare(b));
       const regularFiles = pool.files.filter(file => !isLoadTestFile(file) && !browserSet.has(file));
-      for (const file of loadFiles) { shards.push([file]); pinned.push(pool.local); load.push(true); browser.push(false); }
       for (const file of browserFiles) { shards.push([file]); pinned.push(pool.local); load.push(false); browser.push(true); }
+      for (const file of loadFiles) { shards.push([file]); pinned.push(pool.local); load.push(true); browser.push(false); }
       for (const group of input.groupSize === undefined ? shardTestFiles(regularFiles, pool.lanes, durations) : groupTestFiles(regularFiles, input.groupSize)) { shards.push(group); pinned.push(pool.local); load.push(false); browser.push(false); }
     }
     const slots = await import('../master/verification-slots.js'), slotsDirectory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
@@ -1652,7 +1652,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
           if (remote) {
             const held = !wholeRemote && slotsDirectory ? await slots.takeHostSlot(slotsDirectory, remote, `${slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12))} shard ${index + 1}`, setting(slots.projectVariable)) : null;
             if (!wholeRemote && slotsDirectory && !held) throw new HostBusyError(remote);
-            const cpus = Math.max(breadth, Math.floor(readings[hosts.indexOf(remote) + 1]?.cores ?? 0));
+            const cpus = Math.max(browser[index] ? 4 : breadth, Math.floor(readings[hosts.indexOf(remote) + 1]?.cores ?? 0));
             const ended = await session!.run(remote, index, group, (list, records) => [check.argv[0]!, ...argv(list, records)], cpus).finally(() => held?.release());
             entries.push(`$ [${remote}] ${check.argv.join(' ')} (shard ${index + 1})\n${ended.out}`);
             tests = remoteEnded(ended); recordText = ended.records; verdictError = ended.verdictError;

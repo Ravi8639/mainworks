@@ -1,0 +1,16 @@
+{
+  "id": "trial-e2e-cpu-share",
+  "title": "Merge trial e2e and browser steps reserve dedicated CPUs and record observed load and cores",
+  "description": "Verifies that graphyard-host-shim reserves at least 4 dedicated cores for run-e2e disjoint from run-shard with higher CPU weight, that browser test shards do not overlap regular test shards and each gets at least 4 cores, and that each trial records the load and core count its e2e step saw on both pass and failure.",
+  "tags": ["remote-shards", "merge-writer"],
+  "target": "any",
+  "required": false,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "trial e2e CPU share, browser shard isolation, and recorded e2e load and cores",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/trial-e2e-cpu-share.test.ts",
+      "timeoutSeconds": 180
+    }
+  ]
+}

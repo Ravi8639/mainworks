@@ -139,7 +139,7 @@ export async function runShardsOnHosts<R>(input: { count: number; hosts: readonl
   const usable = (host: PlacedHost<R>) => host === local || !dropped.has(host.name) && !busy.has(host.name) && readyHost(host.reading);
   const left = (host: PlacedHost<R>) => realFreeCores(host.reading) - slots.get(host.name)!.run * input.breadth;
   const pick = (index: number) => {
-    const isLoad = Boolean(input.load?.[index]), isBrowser = !isLoad && Boolean(input.browser?.[index]), open = input.hosts.filter(host => { const slot = slots.get(host.name)!; return usable(host) && (!input.pinned?.[index] || host === local) && slot.run < host.room && (!isLoad || !slot.load && !slot.browser) && (!isBrowser || !slot.load && slot.browser < browserCap); }), others = open.filter(host => host !== local);
+    const isLoad = Boolean(input.load?.[index]), isBrowser = !isLoad && Boolean(input.browser?.[index]), open = input.hosts.filter(host => { const slot = slots.get(host.name)!; return usable(host) && (!input.pinned?.[index] || host === local) && slot.run < host.room && (isBrowser ? !slot.load && slot.run === slot.browser && slot.browser < Math.min(browserCap, Math.max(1, Math.floor(host.reading.cores / 4))) : !slot.browser && (!isLoad || !slot.load)); }), others = open.filter(host => host !== local);
     return (others.length ? others : open).reduce<PlacedHost<R> | undefined>((best, host) => !best || left(host) > left(best) ? host : best, undefined);
   };
   const start = (host: PlacedHost<R>, index: number) => {
@@ -627,7 +627,8 @@ export async function catalogHosts(input: { root: string; commit: string; baseTi
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
     run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {
       const files = cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), reading = readings.find(entry => entry.name === host);
-      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, String(remainingMs(input.deadline)), ...(input.screenshots ? ['screenshots'] : [])], Math.max(1, Math.floor(reading?.cores ?? 1)), 'run-e2e');
+      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, String(remainingMs(input.deadline)), ...(input.screenshots ? ['screenshots'] : [])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e');
+      for (const line of ended.out.split('\n')) if (line.trim().startsWith('[cpu] ')) input.onLog?.(line.trim().replace(/^\[cpu\] /, `[cpu] [${host}] `));
       return ended.verdictError ? cases.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, failingStep: ended.verdictError! })) : ended.records.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as TrialE2eCase);
     },
     close: () => session.close(),

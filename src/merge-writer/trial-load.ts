@@ -58,6 +58,8 @@ export const gateTrialKey = 'batch-gate';
 export const trialStartOwner = (root: string, commit: string) => `${root} ${commit}`;
 /** GY-4490: default trial containers' CPU weight (well below Docker's default 1024), so the control plane and database always get CPU first. */
 export const trialCpuShares = 128;
+/** GY-4929: e2e and browser trial containers' CPU weight (4x regular test shards, still below Docker's default 1024 for server/database). */
+export const e2eCpuShares = 512;
 /** GY-3444: the gate's containers' CPU weight (Docker's default is 1024), so under load its checks run ahead of merge trials and worker verification. */
 export const gateCpuShares = 4096;
 /** Who starts first once a start can go: the lower number. GY-3444: the batch gate's checks first, so a loaded host never starves the deploy path. */

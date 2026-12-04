@@ -8,13 +8,15 @@ import { api, apiOk } from './helpers/api.js';
 import { pipelineWorld, coordinatorToken } from './helpers/pipeline-world.js';
 import { explainAnalyzeBuffers } from './helpers/query-plan.js';
 import { withDatabase } from './helpers/postgres.js';
+import { bulkSeedWork } from './helpers/bulk-work.js';
+import type { Work } from '../src/model.js';
 import { Engine } from '../src/engine.js';
 import { assembleServices, authenticate, humanSignIn, mintWorkerIdentity, mintReporterIdentity, mintCaretakerIdentity, signInSessionTtlMs } from '../src/server/auth.js';
 
 const owner = { id: 'owner', role: 'admin', sessionKind: 'human' } as const;
 
 test('integration:authenticate-one-query — issued, rotated, revoked and unknown bearers take at most one database query', async t => {
-  const store = await withDatabase('authenticate-one-query');
+  const store = await withDatabase('authenticate-one-query', { migrated: true });
   try {
     await store.init();
     const engine = new Engine(store, 120, 'owner/project');
@@ -103,11 +105,13 @@ test('integration:authenticate-one-query — review bearers use the indexed HTTP
     await apiOk(world.url, next, `work/${item.id}/review-verdict`, { body: { token: next, sha: item.candidate!.sha, event: 'APPROVE', body: 'AC-1 met. AC-2 met.' } });
     await check(next, 401); await check(product, 200);
     const expired = token(); await launch(expired, { expiresAt: new Date(Date.now() - 1000).toISOString() }); await check(expired, 401);
-    // Real creates supply a fleet the fallback must not read to reject an unrelated token.
-    for (let i = 0; i < 1000; i++) await world.engine.execute(owner, 'create', null, {
-      type: 'chore', title: `Authentication load ${i}`, description: randomBytes(4096).toString('hex'),
+    // One real create supplies the document; a bulk write of the same rows seeds the fleet the fallback must not read to reject an unrelated token.
+    const template = await world.engine.execute(owner, 'create', null, {
+      type: 'chore', title: 'Authentication load template', description: 'Fixture work',
       criteria: [{ id: 'AC-1', text: 'Fixture work', proofs: ['unit:declared', 'e2e:fixture'] }],
-    }, randomUUID());
+    }, randomUUID()) as Work;
+    assert.equal(await bulkSeedWork(world.store.pool, template, 1000, i => ({ title: `Authentication load ${i}`, description: randomBytes(4096).toString('hex') })), 1000);
+    assert.equal(Number((await world.store.pool.query(`SELECT count(*) FROM work_index i JOIN events e ON e.work_id = i.id AND e.kind = 'create' WHERE i.key LIKE 'GY-%' AND i.stage = 'backlog'`)).rows[0].count), 1001);
     await world.store.pool.query('ANALYZE work_items');
     await check(token(), 401);
     assert.ok(launchSql);
@@ -119,7 +123,7 @@ test('integration:authenticate-one-query — review bearers use the indexed HTTP
     const oldSql = launchSql.replace(/\(jsonb_path_query_array\(document, '\$\.reviewLaunches\.\*\.tokenHash'\) \|\| jsonb_path_query_array\(document, '\$\.reviewLaunch\.tokenHash'\)\) @> to_jsonb\(ARRAY\[\$1::text\]\)\s+AND /, '');
     assert.notEqual(oldSql, launchSql);
     const ms = async (sql: string) => { const start = performance.now(); await world.store.pool.query(sql, [hash('unknown')]); return performance.now() - start; };
-    t.diagnostic(`1000 real-created items: old review-token scan ${(await ms(oldSql)).toFixed(2)} ms; indexed lookup ${(await ms(launchSql)).toFixed(2)} ms; ${plan.summary}`);
+    t.diagnostic(`1000 seeded items: old review-token scan ${(await ms(oldSql)).toFixed(2)} ms; indexed lookup ${(await ms(launchSql)).toFixed(2)} ms; ${plan.summary}`);
     for (let round = 0; round < 5; round++) {
       const responses = await Promise.all([
         world.engine.reconcileTick(),

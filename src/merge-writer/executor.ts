@@ -411,15 +411,9 @@ const proofsOf = (work: Pick<Work, 'criteria'>, pattern: RegExp) =>
 export const criterionProofs = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^(unit|integration):/);
 export const e2eProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^e2e:/);
 export const checkProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^check:/);
-/**
- * GY-4900: the e2e cases a merge trial runs on `files`, the merge's changed files: every case the item
- * binds but the shared smoke, which the batch gate runs once on the merged batch. A merge that changes
- * or adds a smoke step runs smoke itself, and so does an item a criterion of which asks for smoke from
- * the head (a re-land of a merge reverted for smoke); the gate's own trials always run what they name.
- */
-export const trialE2eProofsOf = (item: Pick<Work, 'key' | 'criteria'>, files: readonly string[]) =>
-  item.key === gateTrialKey || files.some(smokeStepFile) || item.criteria.some(criterion => proofFromHead(criterion, smokeProof))
-    ? e2eProofsOf(item) : e2eProofsOf(item).filter(proof => proof !== smokeProof);
+/** GY-4900: the e2e cases a merge trial runs on the merge's `files`: every case the item binds but the shared smoke, which the batch gate runs once on the merged batch — unless the merge changes a smoke step or a criterion asks for smoke from the head (a re-land); the gate's own trials run them all. */
+export const trialE2eProofsOf = (item: Pick<Work, 'key' | 'criteria'>, files: readonly string[]) => item.key === gateTrialKey || files.some(smokeStepFile) || item.criteria.some(criterion => proofFromHead(criterion, smokeProof))
+  ? e2eProofsOf(item) : e2eProofsOf(item).filter(proof => proof !== smokeProof);
 const allProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^(unit|integration|e2e|check):/);
 const resolveBaseTip = async (input: Pick<MergeTrialInput, 'baseTip' | 'root' | 'mergeSha'>, git: ChildRun) =>
   input.baseTip ?? String(await git('git', ['-C', input.root, 'rev-parse', `${input.mergeSha}^1`])).trim().toLowerCase();

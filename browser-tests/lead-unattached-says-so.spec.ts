@@ -84,8 +84,9 @@ test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead p
     await page.screenshot({ path: shot });
     await testInfo.attach('lead-unattached-1280x800', { path: shot, contentType: 'image/png' });
 
-    // A reload loses nothing: the message is still queued, once.
+    // A reload loses nothing: the message is still queued, once. (A sign-in link leaves no address, so the page is opened again.)
     await page.reload();
+    await page.evaluate(() => { location.hash = '#master'; });
     await expect(messages(page, line)).toHaveCount(1, { timeout: 15_000 });
     await expect(messages(page, line).locator('[data-lead-mark]')).toHaveText('Queued', settled);
 

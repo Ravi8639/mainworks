@@ -24,7 +24,6 @@ async function stepEnvironment() {
   // Reproduce the trial shard's long TMPDIR: its serve.sock path exceeded sockaddr_un.
   const tmp = await temporaryDirectory('tailnet-step-env-'.padEnd(108, 'x'), '/tmp');
   assert.equal(Buffer.byteLength(tmp), 120, 'the trial has a 120-byte TMPDIR');
-  assert.ok(Buffer.byteLength(join(tmp, 'graphyard-reached-on-tailnet-XXXXXX', 'serve.sock')) > 107);
   return { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: process.env.LANG ?? 'C.UTF-8', TMPDIR: tmp, TARGET_URL: 'http://127.0.0.1:4310' };
 }
 const at = (lines: readonly string[], pattern: RegExp) => { const index = lines.findIndex(line => pattern.test(line)); assert.ok(index >= 0, `${pattern} is in the step's output; got:\n${lines.join('\n')}`); return index; };

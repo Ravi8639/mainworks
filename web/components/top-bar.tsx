@@ -55,7 +55,7 @@ const notLive = (pending: number | null) => pending ? <> · {pending} {pending =
 
 /**
  * The board's one release line (GY-1979), shown only when it says something (GY-3483): "Live:
- * <sha8>" with the merges on main the live commit does not carry yet. A declared node application
+ * <sha8>" with the changes on main the live commit does not carry yet. A declared node application
  * (GY-2976) reads what the serve pass last served, with its required cases' verdict (GY-2983) once
  * one is recorded, the last build failure and a link to the declared URL; a managed install
  * (GY-2964) reads the deploy record naming its repository; elsewhere the production watch's report

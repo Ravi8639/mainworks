@@ -60,8 +60,8 @@ test('integration:lead-page-facts-current — the Lead page lists only open goal
   const { root } = await gitRepo({ label: 'lead-page-facts', files: { 'README.md': 'the repository\n' }, message: 'base', origin: true });
   const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
   try {
-    // Three hotfixes are delivered, each a merge on main; the live release moves from the first
-    // merge to main's tip below.
+    // Three hotfixes are delivered, each a merge on main. The page is read with main's tip live,
+    // then with the first merge live: what main holds since it is what is not live yet.
     const merges = ['Hotfix: keep the trial step open until its shards exit', 'Hotfix: re-queue a head refused by a base failure', 'Hotfix: count only the checks a trial ran']
       .map((title, n) => ({ title, sha: mergeIntoMain(root, `gy-47${n + 10}`, `Merge GY-47${n + 10}: ${title}`) }));
     const main = git(root, 'rev-parse', 'refs/remotes/origin/main');
@@ -107,8 +107,8 @@ test('integration:lead-page-facts-current — the Lead page lists only open goal
     const current = await leadPage(main);
     assert.deepEqual(current.status.live.waiting, [], 'no merge is on main after the live commit');
     assert.equal(current.line, `Live: ${main.slice(0, 8)}`);
-    assert.deepEqual(current.goals, [firstPriority.title, older.title, newer.title], 'goal order: open items only, by priority, oldest first on ties');
-    for (const item of [...merges.map(merge => merge.title), closedHotfix.title]) assert.ok(!current.goals.includes(item), `${item} is delivered or closed, so it is no goal`);
+    // Goal order: only the open goals, by priority, oldest first on ties — the delivered and closed hotfixes are P0 and would lead it.
+    assert.deepEqual(current.goals, [firstPriority.title, older.title, newer.title]);
     // The watch's own list still holds the two merges the live commit does not name exactly, though main is live: it is not the count.
     assert.deepEqual(current.status.production.pending, [merges[0]!.title, merges[1]!.title].map(title => current.work.find(item => item.title === title)!.key));
 

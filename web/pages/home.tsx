@@ -54,7 +54,7 @@ function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
 /**
  * The Home factory console (GY-4763): compact inline Needs You strip (when owner asks exist),
  * 4 scannable KPI tiles (Throughput, First-Pass Yield, Release check, Fleet/Compute),
- * and Active/Bottlenecks split above the fold, followed by the since-last-visit brief.
+ * then what changed since the last visit, and the Active/Bottlenecks split above the fold.
  */
 export default function HomePage(dashboard: Dashboard) {
   const { work, board, status, observedAt, api, setView, setFilter, setSelected, setCreating } = dashboard;
@@ -109,6 +109,7 @@ export default function HomePage(dashboard: Dashboard) {
   const fact = work.length === 0 ? 'The yard is quiet.' : summarySentence(counts);
 
   return <div className="home-console">
+    <PageHeader title="Home" fact={fact} actions={admin && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>New task</button>}/>
     {needs > 0 && <section className="panel work-group group-needs-you home-needs-strip" data-needs-you-strip aria-label="Needs you">
       <h2>Needs you <span className="count">{needs}</span><button type="button" className="text-button push" onClick={() => setView('needs-you')}>Open all requests →</button></h2>
       <ul className="shipped-list">{outdated.map(host => <li key={host} data-host-action={host}>
@@ -129,40 +130,39 @@ export default function HomePage(dashboard: Dashboard) {
 
     <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>
 
-    <PageHeader title="Home" fact={fact} actions={admin && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>New task</button>}/>
     {stall && <PageSection title="Stall alarm" className="work-group group-blocked" actions={<button type="button" className="text-button" onClick={() => setView('lead')}>Open Lead →</button>}>
       <p className="stall-alarm" role="alert">{stall}</p>
     </PageSection>}
 
-    <div className="home-split">
-      <section className="panel home-split-col" data-home-active aria-label="Active work">
-        <h2>Active <span className="count">{activeItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('in-flight'); setView('work'); }}>View all →</button></h2>
-        {activeItems.length > 0 ? <ul className="home-list">{activeItems.slice(0, 6).map(item => {
-          const age = formatDuration((now - Date.parse(item.stageEnteredAt)) / 60000);
-          return <li key={item.id} className="home-list-row" data-home-active-row={item.key}>
-            <TaskKey itemKey={item.key}/>
-            <span className="home-stage-pill">{stageLabel[item.stage] ?? 'Moving'}</span>
-            <button type="button" className="text-button home-row-title" onClick={() => setSelected(item.id)} title={item.title}>{item.title}</button>
-            <span className="muted home-row-age">{age}</span>
-          </li>;
-        })}{activeItems.length > 6 && <li className="muted home-list-more">+{activeItems.length - 6} more active</li>}</ul>
-          : <p className="muted">Nothing building right now; ready work starts when a Builder is free.</p>}
-      </section>
+    <HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}>
+      <FirstTimeChecklist/>
+      <div className="home-split">
+        <section className="panel home-split-col" data-home-active aria-label="Active work">
+          <h2>Active <span className="count">{activeItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('in-flight'); setView('work'); }}>View all →</button></h2>
+          {activeItems.length > 0 ? <ul className="home-list">{activeItems.slice(0, 6).map(item => {
+            const age = formatDuration((now - Date.parse(item.stageEnteredAt)) / 60000);
+            return <li key={item.id} className="home-list-row" data-home-active-row={item.key}>
+              <TaskKey itemKey={item.key}/>
+              <span className="home-stage-pill">{stageLabel[item.stage] ?? 'Moving'}</span>
+              <button type="button" className="text-button home-row-title" onClick={() => setSelected(item.id)} title={item.title}>{item.title}</button>
+              <span className="muted home-row-age">{age}</span>
+            </li>;
+          })}{activeItems.length > 6 && <li className="muted home-list-more">+{activeItems.length - 6} more active</li>}</ul>
+            : <p className="muted">Nothing building right now; ready work starts when a Builder is free.</p>}
+        </section>
 
-      <section className="panel home-split-col" data-home-bottlenecks aria-label="Bottlenecks">
-        <h2>Bottlenecks <span className="count">{blockedItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('stuck'); setView('work'); }}>Open stuck →</button></h2>
-        {bottlenecks.length > 0 ? <ul className="home-list">{bottlenecks.slice(0, 5).map(group => <li key={group.key} className="home-bottleneck" data-bottleneck-group>
-          <div className="home-bottleneck-head">
-            <span className="count bottleneck-count">{group.items.length}</span>
-            <span className="home-bottleneck-reason" title={group.label}>{group.label}</span>
-          </div>
-          <div className="home-bottleneck-items">{group.items.slice(0, 4).map(item => <button key={item.id} type="button" className="text-button bottleneck-item-btn" onClick={() => setSelected(item.id)} title={item.title}>{item.key} · {item.title}</button>)}{group.items.length > 4 && <span className="muted">+{group.items.length - 4} more</span>}</div>
-        </li>)}</ul>
-          : <p className="muted">Nothing blocked right now; stuck items group here by cause.</p>}
-      </section>
-    </div>
-
-    <FirstTimeChecklist/>
-    <HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/>
+        <section className="panel home-split-col" data-home-bottlenecks aria-label="Bottlenecks">
+          <h2>Bottlenecks <span className="count">{blockedItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('stuck'); setView('work'); }}>Open stuck →</button></h2>
+          {bottlenecks.length > 0 ? <ul className="home-list">{bottlenecks.slice(0, 5).map(group => <li key={group.key} className="home-bottleneck" data-bottleneck-group>
+            <div className="home-bottleneck-head">
+              <span className="count bottleneck-count">{group.items.length}</span>
+              <span className="home-bottleneck-reason" title={group.label}>{group.label}</span>
+            </div>
+            <div className="home-bottleneck-items">{group.items.slice(0, 4).map(item => <button key={item.id} type="button" className="text-button bottleneck-item-btn" onClick={() => setSelected(item.id)} title={item.title}>{item.key} · {item.title}</button>)}{group.items.length > 4 && <span className="muted">+{group.items.length - 4} more</span>}</div>
+          </li>)}</ul>
+            : <p className="muted">Nothing blocked right now; stuck items group here by cause.</p>}
+        </section>
+      </div>
+    </HomeBrief>
   </div>;
 }

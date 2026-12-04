@@ -4,8 +4,9 @@ import { serveXterm } from './xterm';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { statusLine } from '../src/model/incidents';
 
-// e2e:factory-console-declutter — GY-4763 (AC-1, AC-2, AC-3):
-// Verifies Home, Work and Lead as an engineer-first factory console at 1440x900 and 390x844.
+// e2e:factory-console-declutter — GY-4763 (AC-1 to AC-5):
+// Verifies Home, Work and Lead as an engineer-first factory console at 1440x900 and 390x844, and Home at
+// 1280x800 over a crowded project (40 held, 500 shipped) as the owner's 12-04 screenshot saw it.
 
 const minute = 60_000, hour = 60 * minute;
 const NOW = Date.parse('2026-12-03T15:00:00Z');
@@ -176,8 +177,14 @@ function asPullRequests(items: ReturnType<typeof factoryWorkload>) {
 }
 
 /** `openOnly` serves GY-4787's wire shape: the dashboard snapshot holds open items only beside the server's counts over every item, and closed rows load on demand. */
-async function openConsole(page: Page, hash: string, { withOwnerAsk = true, viewport = { width: 1440, height: 900 }, pullRequests = false, openOnly = false } = {}) {
-  const work = pullRequests ? asPullRequests(factoryWorkload({ withOwnerAsk })) : factoryWorkload({ withOwnerAsk });
+/** The owner's 12-04 project: 40 held items waiting, and 500 shipped since the last look. */
+const crowd = () => [
+  ...Array.from({ length: 40 }, (_, n) => makeItem(600 + n, `Held follow-up ${n + 1}`, { stage: 'ready', stageEnteredAt: at(-3 * hour), hold: true, holdReason: 'Held until the owner reorders goals' })),
+  ...Array.from({ length: 500 }, (_, n) => makeItem(1000 + n, `Shipped change ${n + 1}`, { goal: 'Bet 1', stage: 'done', stageEnteredAt: at(-2 * hour + n * 1000), delivery: { mergedAt: at(-2 * hour + n * 1000), mergeSha: sha(String(n % 10)), authorizationRevision: 1 } })),
+];
+
+async function openConsole(page: Page, hash: string, { withOwnerAsk = true, viewport = { width: 1440, height: 900 }, pullRequests = false, openOnly = false, crowded = false } = {}) {
+  const work = [...(pullRequests ? asPullRequests(factoryWorkload({ withOwnerAsk })) : factoryWorkload({ withOwnerAsk })), ...(crowded ? crowd() : [])];
   // Three merges today keep the Throughput rate above zero in every timezone, whatever the clock reads locally.
   const every = openOnly ? [...work, ...[514, 515].map(n => makeItem(n, `Shipped baseline ${n}`, { goal: 'Bet 1', stage: 'done', stageEnteredAt: at(-40 * minute), delivery: { mergedAt: at(-40 * minute), mergeSha: sha(String((n + 3) % 10)), authorizationRevision: 1 } }))] : work;
   const counts = openOnly ? dashboardCounts(every as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0)) : undefined;
@@ -202,7 +209,8 @@ async function openConsole(page: Page, hash: string, { withOwnerAsk = true, view
   await openSignedIn(page, {
     work,
     now: NOW_ISO,
-    status: statusFixture,
+    // The week's reverts and gates removed, which the header lists everywhere but Home.
+    status: crowded ? { ...statusFixture, thisWeek: { reverts: 2, revertedItems: ['GY-501', 'GY-502'], gatesRemoved: 1, gatesRemovedItems: ['GY-504'] } } : statusFixture,
     hash,
     onRoute: (route, path, url, fallback) => {
       if (path === 'flow') return route.fulfill({ json: flowFixture });
@@ -219,8 +227,56 @@ async function openConsole(page: Page, hash: string, { withOwnerAsk = true, view
       return fallback();
     },
   });
-  return { counts };
+  return { counts, work };
 }
+
+test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 500 shipped shows no first-time card, line counts or week reverts; a one-line status sentence, Needs you and Since you last looked fit without scrolling', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { counts } = await openConsole(page, '#home', { withOwnerAsk: true, openOnly: true, crowded: true, viewport: { width: 1280, height: 800 } });
+  expect(counts!.delivered, 'the fixture ships 500 changes and more').toBeGreaterThanOrEqual(500);
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  const since = page.getByRole('region', { name: 'Since you last looked', exact: true });
+  await expect(since.locator('[data-since-counts]')).toContainText('went live', { timeout: 15_000 });
+
+  // No First time here card on a project that has shipped work.
+  await expect(page.getByRole('region', { name: 'First time here?', exact: true })).toHaveCount(0);
+  // No code or test line counts, and no This week reverts list, anywhere on the page.
+  const page_ = await page.locator('body').innerText();
+  expect(page_).not.toMatch(/48,210|91,340|\blines?\b/i);
+  expect(page_).not.toMatch(/This week:|\breverts?\b/i);
+  await expect(page.locator('[data-reverts]')).toHaveCount(0);
+
+  // The status sentence is one line of at most 12 words.
+  const sentence = page.locator('main .page-heading .page-fact');
+  const words = (await sentence.innerText()).trim().split(/\s+/);
+  expect(words.length, `"${words.join(' ')}"`).toBeLessThanOrEqual(12);
+  const lines = await sentence.evaluate(element => element.getBoundingClientRect().height / (parseFloat(getComputedStyle(element).lineHeight) || 20));
+  expect(lines, 'the status sentence is one line').toBeLessThan(1.5);
+
+  // Needs you and Since you last looked are whole inside the 800 px viewport without scrolling.
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  for (const [name, region] of [['Needs you', page.locator('[data-needs-you-strip]')], ['Since you last looked', since]] as const) {
+    await expect(region).toBeVisible();
+    const box = (await region.boundingBox())!;
+    expect(box.y + box.height, `${name} ends above the 800 px fold`).toBeLessThanOrEqual(800);
+  }
+  // 500 shipped changes read as a count, never one bullet naming each.
+  await expect(since).toContainText('and 499 more');
+  expect((await since.boundingBox())!.height, 'Since you last looked stays compact').toBeLessThan(220);
+  await noSideScroll(page);
+
+  // Help can bring the card back; Got it dismisses it, and it stays dismissed after a reload.
+  await page.evaluate(() => { location.hash = '#guide'; });
+  await page.getByRole('button', { name: 'Show the first-time checklist', exact: true }).click();
+  const card = page.getByRole('region', { name: 'First time here?', exact: true });
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await card.getByRole('button', { name: 'Got it' }).click();
+  await expect(card).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-needs-you-strip]')).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
 
 const noSideScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

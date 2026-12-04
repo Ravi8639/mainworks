@@ -391,7 +391,8 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .master-tabpanel>.typed-input,.master-tabpanel>.master-messages{flex:1;min-height:0;margin-top:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 /* GY-3602: the Lead conversation — the page never scrolls; the feed scrolls inside its panel. */
 .lead-conversation{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-.lead-status{display:flex;align-items:center;gap:8px;margin:0 0 var(--space-3);font-size:var(--type-small);color:var(--text-2)}
+.lead-status-row{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--space-3)}
+.lead-status{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
 .lead-dot{width:8px;height:8px;border-radius:50%;background:var(--backlog);flex-shrink:0}
 .lead-status[data-lead-state='working'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}
@@ -644,6 +645,7 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 /* GY-4763: Home factory console — Needs You strip, 4 KPI tiles, Active/Bottlenecks split, compact incidents. */
 .home-console{display:flex;flex-direction:column;gap:var(--space-3);padding-top:var(--space-3)}
 .home-console .page-heading{margin:0}
+.home-console .since-looked{gap:6px;padding:12px 14px}.home-console .since-looked p,.home-console .since-looked ul{margin:0}
 .home-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-2)}
 .kpi-tile{gap:4px;padding:12px 14px;min-width:0}
 .kpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3)}

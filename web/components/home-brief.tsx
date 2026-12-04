@@ -1,14 +1,14 @@
 import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { formatDuration } from '../../src/model/duration';
 import { mergedAt } from '../groups';
 
 /**
  * GY-3671: what changed since this person last looked (counted from their own last visit), the
- * active goals, and a box that sends its text to the Lead.
+ * active goals, and a box that sends its text to the Lead. GY-4763: Home's lists sit between the first and the rest.
  */
-interface Props { counts?: DashboardCounts; work: Work[]; status: any; now: number; api(path: string, data?: unknown): Promise<any> }
+interface Props { counts?: DashboardCounts; work: Work[]; status: any; now: number; api(path: string, data?: unknown): Promise<any>; children?: ReactNode }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -18,7 +18,7 @@ const decisions = (work: Work[], since: number) => [
   ...work.flatMap(w => w.lastRework && Date.parse(w.lastRework.at) > since ? [{ at: w.lastRework.at, text: `The Lead sent “${w.title}” back: ${w.lastRework.reason}`, ask: `Why did you send “${w.title}” back?`, other: `Instead of sending “${w.title}” back, ` }] : []),
 ].sort((a, b) => b.at.localeCompare(a.at));
 
-export default function HomeBrief({ work: openWork, counts, status, now, api }: Props) {
+export default function HomeBrief({ work: openWork, counts, status, now, api, children }: Props) {
   const [closed, setClosed] = useState<Work[] | null>(null);
   const work = [...openWork, ...(closed ?? []).filter(w => !openWork.some(o => o.id === w.id))];
   const [since, setSince] = useState<number | null | undefined>(undefined), [failed, setFailed] = useState(false);
@@ -38,7 +38,7 @@ export default function HomeBrief({ work: openWork, counts, status, now, api }: 
   const live = fresh.filter(w => waiting && !waiting.has(w.key)), releasing = fresh.filter(w => !waiting || waiting.has(w.key));
   const led = since ? decisions(work, since) : [];
   const spend = since ? work.flatMap(w => (w.humanRequests ?? []).filter(r => r.kind === 'money-or-accounts' && r.answer?.outcome === 'provided' && Date.parse(r.answer.at) > since)).length : 0;
-  const bullets = [...(live.length ? [{ text: `Live: ${live.map(w => w.title).join(', ')}.` }] : []), ...led.map(d => ({ text: d.text, decision: d }))].slice(0, 3);
+  const bullets = [...(live.length ? [{ text: `Live: ${live.slice(0, 3).map(w => w.title).join(', ')}${live.length > 3 ? ` and ${live.length - 3} more` : ''}.` }] : []), ...led.map(d => ({ text: d.text, decision: d }))].slice(0, 3);
   // Active goals as Work groups them (a task's own `goal`): any goal with a task still open, and how many of its tasks shipped.
   const goals = [...new Set(work.flatMap(w => w.goal && w.stage !== 'done' && !isClosed(w) ? [w.goal] : []))].sort((a, b) => a.localeCompare(b))
     .map(goal => { const all = work.filter(w => w.goal === goal && !isClosed(w)); return { goal, ...(counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length }) }; });
@@ -53,6 +53,7 @@ export default function HomeBrief({ work: openWork, counts, status, now, api }: 
         {bullets.length > 0 && <ul>{bullets.map(b => <li key={b.text}>{b.text}{operator && 'decision' in b && <> <button type="button" className="text-button" onClick={() => setDraft(b.decision.ask)}>Ask why</button> · <button type="button" className="text-button" onClick={() => setDraft(b.decision.other)}>Do it differently</button></>}</li>)}</ul>}
       </>}
     </section>}
+    {children}
     {goals.length > 0 && <section className="panel goals" aria-label="Active goals"><h2>Active goals</h2>
       <ul>{goals.map(({ goal, shipped, total }) => <li key={goal} data-goal={goal}><strong>{goal}</strong> <span className="muted">{shipped} of {plural(total, 'task')} shipped</span></li>)}</ul>
     </section>}

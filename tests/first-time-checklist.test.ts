@@ -5,14 +5,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { dashboard } from './helpers/dashboard-fixture.js';
 import HomePage from '../web/pages/home.js';
 import GuidePage from '../web/pages/guide.js';
-import { checklistDismissed, dismissChecklist, showChecklist } from '../web/components/home-checklist.js';
+import { checklistDismissed, checklistShown, dismissChecklist, showChecklist } from '../web/components/home-checklist.js';
 import { boardWork } from '../browser-tests/ui-board.js';
 
 // unit:first-time-panel-copy — GY-4066, re-landed as GY-4071: the day-one checklist on Home carries the exact
 // copy GY-4066's description wrote: the heading, the seven steps and the guide line, one Got it button, each
-// named page a link to that page, and the guide line a link to the public guide in a new tab. It shows to
-// whoever has not dismissed it, a reader too; the first-run page and a browser that dismissed it show none.
-// Help shows the guide link line at its top.
+// named page a link to that page, and the guide line a link to the public guide in a new tab. GY-4763: Home
+// opens only once work has shipped, so it shows there only after Help asks for it, to a reader too, until Got
+// it; the first-run page shows none. Help shows the guide link line at its top.
 
 /** The owner's public guide for new factory managers. */
 const guide = 'https://claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
@@ -59,10 +59,12 @@ function withStorage(storage: unknown, check: () => void) {
   }
 }
 
-test('unit:first-time-panel-copy — Home shows the checklist with its exact copy and links after the status line, to a reader too; the first-run page shows none, and Help offers one button', () => {
+test('unit:first-time-panel-copy — Home shows the checklist only once Help asks, with its exact copy and links after the status line, to a reader too; the first-run page shows none, and Help offers one button', () => {
+  assert.equal(checklist(home(boardWork())), null, 'GY-4763: a project that has shipped work shows no checklist on its own');
+  showChecklist();
   const html = home(boardWork());
   const panel = checklist(html);
-  assert.ok(panel, 'the owner with merged work sees the checklist on Home');
+  assert.ok(panel, 'Help asked: the owner with merged work sees the checklist on Home');
   assert.equal(words(panel), [copy.heading, copy.intro, ...copy.steps, copy.guide, copy.button].join(''), 'the panel holds the copy and nothing else');
   assert.equal(words(panel.match(/<h2>.*?<\/h2>/)![0]), copy.heading);
   assert.deepEqual([...panel.matchAll(/<li>(.*?)<\/li>/g)].map(match => words(match[1])), copy.steps, 'the seven steps, one list item each');
@@ -78,6 +80,7 @@ test('unit:first-time-panel-copy — Home shows the checklist with its exact cop
   assert.ok(forReader, 'a reader is shown the checklist too: it shows to whoever has not dismissed it');
   assert.equal(words(forReader), words(panel), 'the same checklist');
   assert.match(help(), /<div class="page-actions"><button type="button">Show the first-time checklist<\/button><\/div>/, 'Help offers one button');
+  dismissChecklist();
 });
 
 test('unit:first-time-panel-copy — Help shows the guide link line at its top, opening the public guide in a new tab', () => {
@@ -87,22 +90,27 @@ test('unit:first-time-panel-copy — Help shows the guide link line at its top, 
   assert.ok(html.indexOf('Read the factory manager guide') < html.indexOf('aria-label="On this page"'), 'above everything else the page shows');
 });
 
-test('unit:first-time-panel-copy — Got it remembers the dismissal in this browser and Help forgets it; a browser with no storage shows the checklist again', () => {
+test('unit:first-time-panel-copy — Got it remembers the dismissal in this browser and Help brings the checklist back; a browser with no storage shows it on that page only', () => {
   const saved = new Map<string, string>();
   withStorage({ getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); }, removeItem: (key: string) => { saved.delete(key); } }, () => {
     assert.equal(checklistDismissed(), false);
-    assert.ok(checklist(home(boardWork())), 'nothing dismissed: shown');
+    assert.equal(checklist(home(boardWork())), null, 'nothing asked: none on a project that shipped');
+    showChecklist();
+    assert.equal(checklistShown(), true);
+    assert.ok(checklist(home(boardWork())), 'shown from Help');
     dismissChecklist();
     assert.equal(checklistDismissed(), true, 'the dismissal is kept in storage');
     assert.equal(checklist(home(boardWork())), null, 'dismissed: the next load shows none');
     showChecklist();
-    assert.equal(checklistDismissed(), false);
     assert.ok(checklist(home(boardWork())), 'shown again from Help');
+    dismissChecklist();
   });
-  // A private window, or this test's Node, has no storage: nothing is remembered, so the checklist shows.
+  // A private window, or this test's Node, has no storage: Help's request holds for this page only.
   withStorage(undefined, () => {
+    showChecklist();
+    assert.ok(checklist(home(boardWork())));
     dismissChecklist();
     assert.equal(checklistDismissed(), false);
-    assert.ok(checklist(home(boardWork())));
+    assert.equal(checklist(home(boardWork())), null);
   });
 });

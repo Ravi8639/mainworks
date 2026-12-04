@@ -121,11 +121,12 @@ console.log('[]');
 });
 
 for (const native of [false, true]) test(`integration:login-home-every-role-borrows — ${native ? 'confined sessions cannot read' : 'all role masks hide'} default and environment login-home tokens without loginHome config`, async () => {
+  // Trial checkouts can live under /var/tmp, which confinement replaces with scratch.
   const dir = await temporaryDirectory('login-home-token-mask', process.cwd());
   const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
   const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];
   const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');
-  const own = join(home, 'worker', 'token'), blank = join(dir, 'blank');
+  const own = join(checkout, 'worker.token'), blank = join(dir, 'blank');
   await mkdir(checkout);
   await mkdir(configHome, { recursive: true });
   for (const path of [...defaults, override, configured, own, blank]) {
@@ -140,9 +141,14 @@ for (const native of [false, true]) test(`integration:login-home-every-role-borr
         for (const mask of masks) {
           const words = credentialMaskWords(mask, [checkout], blank);
           for (const path of secrets) assert.ok(words.some((word, index) => word === path && words[index - 2] === '--ro-bind' && words[index - 1] === blank), `mask hides ${path}`);
+          const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
+          assert.ok(wrapper.some((word, index) => ['--bind', '--ro-bind'].includes(word)
+            && wrapper[index + 1] === wrapper[index + 2]
+            && wrapper[index + 2] !== '/'
+            && (own === wrapper[index + 2] || own.startsWith(`${wrapper[index + 2]}/`))),
+          'each role re-exposes the worker token after replacing /var/tmp');
           if (!native) continue;
           assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
-          const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
           const script = `const fs = require('node:fs'); for (const path of ${JSON.stringify(secrets)}) { try { fs.readFileSync(path); process.exit(21); } catch {} } if (fs.readFileSync(${JSON.stringify(own)}, 'utf8') !== 'worker-token') process.exit(22);`;
           const result = spawnSync(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' });
           assert.equal(result.status, 0, result.stderr || 'login-home token was readable or worker token was hidden');

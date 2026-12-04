@@ -430,6 +430,12 @@ async function liveWaiters(directory: string, drained: boolean) {
   }
   return waiters;
 }
+/** GY-4908: a build machine's trial slot for a Builder's `check trial`, only while one is free and no job (a merge trial) waits for a slot; never queues. */
+export async function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string) {
+  mkdirSync(queueDirectory(directory), { recursive: true });
+  if ((await liveWaiters(directory, false)).length) return null;
+  return tryTakeHostTrialSlot(directory, label, project, 'builder trial check');
+}
 /** The projects queued now, oldest first, read without locking: only for the line a waiting job prints. */
 const queuedProjects = (directory: string) =>
   readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });

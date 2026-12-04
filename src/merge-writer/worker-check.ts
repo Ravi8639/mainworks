@@ -1,17 +1,28 @@
 // GY-3283: a worker's `mainworks check NAME` runs on the host, as the merge trial runs that check:
 // the same image, Compose services and GRAPHYARD_SERVICE_* variables, under the trial load cap.
 // The worker sandbox never gets Docker; it gets the check's output and whether it passed.
+// GY-4908: `mainworks check trial` runs the whole head as its merge trial would, on a build machine,
+// without stopping at the first failure; it records no proof and the merge trial still decides.
 import { defaultChildRun } from '../child-runner.js';
 import { runTrial, trialHiddenPaths } from './trial.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
+import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
+import { heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot } from '../master/verification-slots.js';
+import { setting } from '../setting.js';
+import type { Work } from '../model.js';
 
 export interface WorkerCheckResult { check: string; head: string; passed: boolean; output: string }
+export interface BuilderTrialResult { head: string; host: string; passed: boolean; failures: string[]; output: string }
+
+/** The head's own changes since it left the base branch: a check that selects its files selects them as the trial would. */
+async function headChanges(root: string, baseBranch: string, head: string) {
+  const git = async (...args: string[]) => (await defaultChildRun('git', ['-C', root, ...args])).trim();
+  const baseTip = await git('merge-base', `refs/remotes/origin/${baseBranch}`, head).catch(() => git('merge-base', baseBranch, head));
+  return { baseTip, changedFiles: (await git('diff', '--name-only', '--no-renames', baseTip, head)).split('\n').filter(Boolean) };
+}
 
 export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial }): Promise<WorkerCheckResult> {
-  // The head's own changes since it left the base branch: a check that selects its files selects them as the trial would.
-  const git = async (...args: string[]) => (await defaultChildRun('git', ['-C', input.root, ...args])).trim();
-  const baseTip = await git('merge-base', `refs/remotes/origin/${input.baseBranch}`, input.head).catch(() => git('merge-base', input.baseBranch, input.head));
-  const changedFiles = (await git('diff', '--name-only', '--no-renames', baseTip, input.head)).split('\n').filter(Boolean);
+  const { baseTip, changedFiles } = await headChanges(input.root, input.baseBranch, input.head);
   // GY-3447: a worker's own check takes no host heavy-job slot; the trial load cap bounds it. GY-3446: under a host strict cap it does,
   // and GY-3526: only while its tests run on this machine — its shards on other hosts hold none, so a merge trial or the gate can start.
   const verdict = await (input.trial ?? runTrial)({
@@ -20,4 +31,37 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
   });
   const passed = verdict.build === 'pass' && verdict.tests.failed.length === 0;
   return { check: input.check, head: input.head, passed, output: verdict.logTail };
+}
+
+const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'>;
+  trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void }): Promise<BuilderTrialResult> {
+  const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
+  if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs on a build machine and none is added: add one with mainworks host add');
+  const deadline = Date.now() + workerVerificationTimeoutMs;
+  // A free build machine slot only, taken after every waiting merge trial: the Builder's run never delays one.
+  let held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable));
+  if (!held) input.onWait?.('waiting for a free build machine: merge trials go first');
+  while (!held) {
+    if (Date.now() >= deadline) throw new Error('No build machine was free for 55 minutes: run check trial again later');
+    await sleep(input.pollMs ?? 15_000);
+    held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable));
+  }
+  try {
+    const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work);
+    const run = await (input.trial ?? runMergeTrial)({
+      root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs: Math.max(60_000, deadline - Date.now()), key: work.key, retries: 0, secretScan: false,
+      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: held.host, keepGoing: true, attribute: false,
+      proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
+      discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
+    });
+    const failures = [
+      ...(run.build === 'fail' ? ['the install or build failed'] : []),
+      ...run.tests.failed.map(file => `test ${file}${run.assertions?.[file] ? `: ${run.assertions[file]}` : ''}`),
+      ...(run.e2e ?? []).filter(entry => entry.failed || entry.missing || !entry.executed)
+        .map(entry => `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}`),
+    ];
+    return { head, host: held.host, passed: failures.length === 0, failures, output: run.logTail };
+  } finally { held.release(); }
 }

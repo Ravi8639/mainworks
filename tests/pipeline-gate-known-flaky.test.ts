@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootstrapGate, gateRecordPath, gateSummary, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
 import { deployRecordPath, readDeployRecord } from '../src/deploy-watch.js';
-import { adminToken, cycleUntil, deployPass, git, pipelineWorld, repository, worldLoop } from './helpers/pipeline-world.js';
+import { adminToken, commandCase, cycleUntil, deployPass, git, pipelineWorld, repository, worldLoop } from './helpers/pipeline-world.js';
 import { apiOk } from './helpers/api.js';
 
 // GY-3431: the real loop's batch gate over real trials. A batch whose only failure is a check with

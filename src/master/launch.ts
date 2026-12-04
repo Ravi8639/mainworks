@@ -478,6 +478,8 @@ export async function awaitRuntimeStart(pane: string, kind: string, command: str
 export interface SessionStart extends PromptDelivery, StartBounds { directory: string; role?: string | null; prefix?: string[]; confirm?: 'inline' | 'follow'; retry?: string; contract?: RegisteredLaunch | null;
   /** `'master'`: the master session's own confinement (masterSessionConfinement, GY-1658), judged with `confinementProbe`. `false` is a test seam for launches whose runner is faked: no production launch passes it (GY-1658). */
   confinement?: false | 'master';
+  /** GY-4899: the install's leadSandbox=off — honoured only with `confinement: 'master'`: the Lead runtime starts with no wrapper and no GRAPHYARD_CONFINEMENT. */
+  unconfined?: boolean;
   confinementProbe?: MasterConfinementProbe;
   /** The master's private coordinator state beside its credential, granted explicitly by its launcher. */
   masterStateDirectory?: string;
@@ -507,7 +509,7 @@ export async function startAgentSession(name: string, kind: string, pane: string
   // A runtime whose trust prompt no flag suppresses has its folder recorded as trusted first (GY-184).
   const trust = await launchRecipe(kind)?.trust?.(options.cwd ?? options.directory, options.environment ?? {}, args);
   // The coordinator checkout is unwritable for this session at the OS level (GY-888), or the launch is refused.
-  const masterRoot = options.confinement === 'master' ? confinementRoot(kind, options.directory, options.coordinatorRoot) : null;
+  const masterRoot = options.confinement === 'master' && !options.unconfined ? confinementRoot(kind, options.directory, options.coordinatorRoot) : null;
   const confinement = masterRoot ? await masterSessionConfinement(kind, masterRoot, options.confinementProbe, [
       ...runtimeLoginHomes(options.environment, options.contract?.homeVariable, kind),
       ...(options.masterStateDirectory ? [options.masterStateDirectory] : []),

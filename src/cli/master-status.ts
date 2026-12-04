@@ -433,7 +433,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     loop: loop ? { state: loop.liveness.state, detail: loop.liveness.detail, cycle: loop.cycle, steps: loop.metrics?.steps ?? null } : { state: 'absent', detail: 'The loop cursor cannot be read' },
     // The loop's own master session (GY-2949): working / idle / `limited until T` while the account hold stands / absent.
     // GY-4194: nextHeartbeat shows the next Lead heartbeat time (or paused when no work can move) in one line.
-    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now), screenError },
+    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now), screenError,
+      // GY-4899: the install launches its Lead without the sandbox.
+      ...(master.run.leadSandbox === 'off' ? { sandbox: 'The Lead runs unconfined (leadSandbox=off)' } : {}) },
     delivery: stalled.length ? { state: 'stalled', reason: stalled.map(cause => cause.detail).join('\n'), nextAction: stalledDeliveryAction }
       : { state: state?.mergeWriter.inFlight ? 'validating' : 'no shared base failure', reason: null, nextAction: null },
     deliverySpeed: deliverySpeed(merged, open, now),

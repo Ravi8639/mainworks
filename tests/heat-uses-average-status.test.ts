@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cpuCelsius, cpuPressureStep } from '../src/daemon/cpu-pressure.js';
 import { daemonStatePath } from '../src/daemon/state.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
-import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // e2e:heat-uses-average (GY-3532): two minutes of loop cycles over a fixture hwmon whose package
 // holds 91C leave master status showing the latest sample beside the 120 s mean; since GY-3501 the
 // reading holds no launch.
 
 test('e2e:heat-uses-average — master status shows the latest CPU sample and the 120 s mean, and no launch waits on them', async () => {
-  const sensors = await temporaryDirectory('heat-uses-average-hwmon');
-  await mkdir(join(sensors, 'hwmon0'));
-  await writeFile(join(sensors, 'hwmon0', 'name'), 'coretemp\n');
-  await writeFile(join(sensors, 'hwmon0', 'temp1_label'), 'Package id 0\n');
+  const sensors = await hwmonFixture('heat-uses-average-hwmon', [{ name: 'coretemp', temps: [{ label: 'Package id 0' }] }]);
   const { config } = await loopConfigWithToken('heat-uses-average', { url: 'http://127.0.0.1:9', repository: 'owner/average', hostId: 'average-host', masterAgentName: 'graphyard-master-average' });
   const state = loopState(config), start = Date.parse('2030-01-01T00:00:00Z');
   const effects = loopEffects({ cpuPressure: async () => ({ pressure: 'some avg10=20.00 avg60=20.00 avg300=20.00 total=1\n', stat: null, celsius: await cpuCelsius(sensors) }) });

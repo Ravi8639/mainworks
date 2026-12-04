@@ -5,6 +5,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { patchEnv } from './helpers/env.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
@@ -49,9 +50,7 @@ test(`${proof} — with every heavy-job slot held, the loop submits a recorded f
 
   // Every heavy-job slot on this host is held by another project's job.
   // GY-3585: the sensor this fixture reads is its own and reads hot, as the host's did when the test failed.
-  const slots = join(base, 'heavy-jobs'), hwmon = join(base, 'hwmon');
-  await mkdir(join(hwmon, 'hwmon0'), { recursive: true });
-  await writeFile(join(hwmon, 'hwmon0', 'name'), 'k10temp\n'); await writeFile(join(hwmon, 'hwmon0', 'temp1_input'), `${trialHotCelsius * 1000}\n`);
+  const slots = join(base, 'heavy-jobs'), hwmon = await hwmonFixture(join(base, 'hwmon'), [{ name: 'k10temp', temps: [trialHotCelsius] }]);
   patchEnv({ [slotsDirectoryVariable]: slots }, t);
   // The other job holds its slot before the cap stands: a strict cap starts nothing on a hot CPU, this fixture included.
   const other = await acquireVerificationSlot({ directory: slots, label: 'merge trial (other project)', project: 'other', hwmon });

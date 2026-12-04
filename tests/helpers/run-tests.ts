@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, statfsSync, writeFileSync } from 'node:fs';
-import { cp, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -253,7 +254,9 @@ const defaultBuildDashboard = (cwd: string) => async (outDir: string) => {
 /**
  * Ensures `<cwd>/dist/index.html` exists without wiping sibling files (`dist/cli.mjs`, `dist/server.mjs`)
  * or racing another remote shard sharing the same checkout (GY-3656). Serializes behind a lock directory,
- * builds into a private staging directory, copies assets into `dist/`, and renames `index.html` last.
+ * builds into a private staging directory under `.graphyard/`, copies assets into `dist/`, and publishes
+ * `index.html` by copying to a temporary file inside `dist/` and renaming within `dist/` so it never
+ * renames across filesystems (GY-4727, GY-4733).
  */
 export async function ensureDashboardBuilt(
   cwd: string,
@@ -273,7 +276,8 @@ export async function ensureDashboardBuilt(
       await new Promise(resolve => setTimeout(resolve, pollMs));
     }
   }
-  const staging = join(cwd, '.graphyard', `dist-dashboard-${process.pid}-${Date.now()}`);
+  const staging = join(cwd, '.graphyard', `dist-dashboard-${randomUUID()}`);
+  const temporaryIndex = join(dist, `.index-${process.pid}.html`);
   try {
     if (existsSync(index)) return false;
     await build(staging);
@@ -282,9 +286,11 @@ export async function ensureDashboardBuilt(
       if (name === 'index.html') continue;
       await cp(join(staging, name), join(dist, name), { recursive: true, force: true });
     }
-    await rename(join(staging, 'index.html'), index);
+    await copyFile(join(staging, 'index.html'), temporaryIndex);
+    await rename(temporaryIndex, index);
     return true;
   } finally {
+    await rm(temporaryIndex, { force: true });
     await rm(staging, { recursive: true, force: true });
     await rm(lock, { recursive: true, force: true });
   }
@@ -359,7 +365,7 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
     const { buildLaunchTests, launchTestFiles } = await import('./compiled-launch-tests.js');
     const launchFiles = await launchTestFiles();
     if (resolve(cwd) === resolve(repository) && selection?.bounded && (selection.args.some(arg => /(?:upgrade-keeps-old-names|managed-worktree-root|trial-overload-timeout-retrial|merge-executor(?:-push-recovery|-base-advance)?|remote-skips-local-only|workers-follow-registry|passed-trial-requeued-after-acceptance|headless-workers|reporter-identity|headless-reviewers|helper-update-without-env)\.test\.ts$/.test(arg)) || selection.args.some(arg => launchFiles.some(file => arg.endsWith(file))))) {
-      environment.COMPILED_LAUNCH_TESTS = JSON.stringify(await buildLaunchTests(scratch));
+      environment.COMPILED_LAUNCH_TESTS = JSON.stringify(await buildLaunchTests(scratch, selection.args));
     }
 
     const browserWorkers = (options.browser || !selection) && !environment.PLAYWRIGHT_WORKERS && !args.some(arg => arg === '-j' || arg === '--workers' || arg.startsWith('--workers=') || arg.startsWith('-j'))

@@ -79,13 +79,16 @@ test('integration:builder-web-lesson AC-2 — the sentence is the five findings\
   assert.match(lesson, /every action you added clicked/, 'GY-4761: Re-login changed nothing on screen');
 });
 
-test('integration:builder-web-lesson AC-2 — a diff that changes no web/ file gets no lesson, and a deleted web/ file does', async t => {
+test('integration:builder-web-lesson AC-2 — a diff that changes no web/ file gets no lesson; a deleted or moved web/ file does', async t => {
   const outside = await reviewSelf(t, { 'src/feature.ts': 'changed\n', 'e2e/cases/page-steps.json': '{"id":"page-steps"}\n' });
   assert.equal(outside.code, 0, `review self exits 0: ${outside.stderr}`);
   assert.ok(outside.stdout.includes(`[AC-1] ${criteria[0]!.text}`), 'the standard is still printed for the diff');
   assert.deepEqual(lessons(outside.stdout), [], 'a Builder changing only src/ and e2e/ reads no web/ lesson');
   const removed = await reviewSelf(t, { 'web/pages/home.tsx': null });
   assert.equal(lessons(removed.stdout).length, 1, 'a removed page changes web/ as much as an edited one');
+  // The same bytes under src/: a pure rename, which a rename-aware listing shows by its new name alone.
+  const moved = await reviewSelf(t, { 'web/pages/home.tsx': null, 'src/home.tsx': 'base\n' });
+  assert.equal(lessons(moved.stdout).length, 1, 'a page moved out of web/ still changes web/');
 });
 
 test('integration:builder-web-lesson AC-2 — no reviewer\'s request gains the Builder\'s sentence, so no review rule moves', () => {

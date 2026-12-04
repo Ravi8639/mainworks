@@ -47,7 +47,8 @@ async function reviewSelf({ api, args }: CliContext) {
   const base = selfGit('merge-base', 'HEAD', `refs/remotes/origin/${baseBranch}`);
   const maps = await readVerificationMaps(process.cwd(), baseBranch, defaultChildRun).catch(() => []);
   const changedAssertions = extractChangedAssertions(selfGit('diff', '--no-color', '--no-ext-diff', base, head));
-  const files = selfGit('diff', '--name-only', base, head).split('\n').filter(Boolean);
+  // The diff's files with renames on both sides, as every other listing reads them, so a page moved out of web/ still changes web/.
+  const files = selfGit('diff', '--name-only', '--no-renames', base, head).split('\n').filter(Boolean);
   const standard = reviewStandard({ key: work.key, head, base }, work.criteria, null, { maps, paths: files }, { changedAssertions });
   console.log('Judge your own diff exactly as the independent reviewer will; fix every finding you would mark BLOCKING before you run complete.');
   console.log(standard);

@@ -10,8 +10,8 @@ export const deploySmokeProof = 'e2e:deploy-smoke';
  * gate's verdict on a commit holding the item's merge is what meets an `e2e:smoke` criterion.
  */
 export const smokeProof = 'e2e:smoke';
-/** A merge that changes or adds a smoke step (any file under e2e/cases/smoke*) runs smoke in its own trial. */
-export const smokeStepFile = (path: string) => path.startsWith('e2e/cases/smoke');
+/** A merge that changes or adds a smoke step (any file under e2e/cases/smoke*) runs smoke in its own trial; an entry that names no path changes none. */
+export const smokeStepFile = (path: string) => String(path ?? '').startsWith('e2e/cases/smoke');
 /**
  * A criterion that binds `proof` and anchors it to the head ("from this head …") asks the trial
  * itself to run it: a re-land of a merge the gate reverted for smoke carries one, so its trial

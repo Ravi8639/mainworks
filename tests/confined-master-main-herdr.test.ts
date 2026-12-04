@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cp, symlink } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { cliRelease, recordCommit } from '../src/release.js';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +34,14 @@ import { registryApplyFixture } from './helpers/registry-fixture.js';
 // runs both against the main Herdr's own socket.
 
 const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-const cli = join(checkout, 'bin', 'graphyard.mjs');
+const nodeModules = realpathSync(join(checkout, 'node_modules'));
+async function fixtureCli(directory: string) {
+  mkdirSync(directory, { recursive: true });
+  await Promise.all(['bin', 'src', 'package.json'].map(entry => cp(join(checkout, entry), join(directory, entry), { recursive: true })));
+  await symlink(nodeModules, join(directory, 'node_modules'));
+  recordCommit(directory, cliRelease().revision);
+  return join(directory, 'bin', 'graphyard.mjs');
+}
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const HEAD = sha40('candidate'), BASE = sha40('base');
 
@@ -84,6 +94,14 @@ test('GY-4733: the main Herdr fixture socket accepts connections under a trial-d
   }
 });
 
+test('e2e:confined-master-main-herdr — the fixture CLI starts from source with its real release identity', async () => {
+  const directory = await temporaryDirectory('herdr-fixture-cli');
+  const cli = await fixtureCli(directory);
+  assert.equal(existsSync(join(directory, 'dist')), false, 'exercise the cold source launcher');
+  const { stdout } = await promisify(execFile)(process.execPath, [cli, 'version', '--json'], { cwd: directory });
+  assert.equal(JSON.parse(stdout).cli.commit, cliRelease().revision);
+});
+
 test(`e2e:confined-master-main-herdr — a fixture install migrated from its private Herdr to the main one launches a confined master session that runs herdr agent list and master review GY-N against the main server's socket`, { timeout: 600_000 }, async () => {
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
   // The fixture HOME lives in this checkout, not the host's tmpdir: the confinement replaces /tmp
@@ -112,6 +130,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
     // The checkout a pre-GY-3212 release installed: its credential directory under the fixture
     // home, its workspace on its own private Herdr instance.
     const installId = 'owner-project', installDirectory = join(home, '.config', 'graphyard', installId);
+    const cli = await fixtureCli(join(installDirectory, 'deploy', 'build'));
     const instance = { configHome: join(installDirectory, 'herdr'), session: 'gy-fixture' };
     mkdirSync(join(instance.configHome, 'herdr', 'sessions', instance.session), { recursive: true });
     (await gitRepo({ root, files: { '.gitignore': '.graphyard/\n' } })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
@@ -148,7 +167,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
     const mainHerdr = join(home, '.config', 'herdr');
     mkdirSync(join(mainHerdr, 'sessions', 'wMain'), { recursive: true });
     const socket = join(mainHerdr, 'herdr.sock');
-    const localBin = join(home, '.local', 'bin');
+    const localBin = join(root, 'bin');
     mkdirSync(localBin, { recursive: true });
     writeFileSync(join(localBin, 'herdr'), [
       '#!/usr/bin/env node',
@@ -248,7 +267,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
         contract: { args: [sessionScript, '{request}'] },
         masterStateDirectory: dirname(config.credentialFile),
         stateDirectories: [resolve(config.credentialFile, '../..', 'reviewers'), worktreeRoot(root, migrated)],
-        credentialMask: masterCredentialMask(config, []), herdrPaths: herdrSessionPaths(migrated) } });
+        credentialMask: { ...masterCredentialMask(config, []), readonly: [nodeModules] }, herdrPaths: herdrSessionPaths(migrated) } });
     assert.equal(launched.started.state, 'started', launched.started.detail);
 
     // Both recovery steps ran inside the confinement and reached the main server through its socket:

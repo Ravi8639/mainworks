@@ -124,6 +124,7 @@ test('integration:stale-worktree-lock-cleared — a dispatch removes an index lo
       items.set(key, rework(key, claimed));
       const held = await holding(root, claimed.path, mode === 'live-outside' ? git(claimed.path, 'rev-parse', '--absolute-git-dir') : undefined);
       if (mode === 'fresh') { held.child.kill('SIGKILL'); await held.ended; }
+      else await aged(held.lock); // Age alone must not permit removing a live Git process's lock.
       try {
         const refused = dispatch(key, 7), failure = await refused.prepared.then(() => null, (error: Error) => error);
         assert.match(failure!.message, new RegExp(`^Worker launch failed: the worktree for ${key} epoch 7 could not be created \\(CLI [^)]*bin/graphyard\\.mjs\\): Git worktree creation failed while reserving ${claimed.branch} or releasing an earlier attempt's hold on it: [\\s\\S]*fatal: Unable to create '[^']*index\\.lock': File exists`), `${mode}: the dispatch fails with git's own refusal`);

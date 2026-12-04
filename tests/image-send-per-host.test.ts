@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { gunzipSync } from 'node:zlib';
 import { runChild, type ChildRun } from '../src/child-runner.js';
 import { remoteShardSession, runShardsOnHosts, HostDroppedError, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -44,7 +45,7 @@ cat > '${root}/received'
       let ready = false;
       void good.then(() => { ready = true; }, () => {});
       await waitFor(() => ready);
-      assert.equal(await readFile(join(root, 'received'), 'utf8'), 'image-bytes');
+      assert.equal(gunzipSync(await readFile(join(root, 'received'))).toString('utf8'), 'image-bytes');
       assert.equal(finished, false);
       // Allow stuck's byte-forwarder progress notification to arrive before advancing the clock.
       await waitFor(() => stuckProgress.includes('mainworks-image-bytes\n'));

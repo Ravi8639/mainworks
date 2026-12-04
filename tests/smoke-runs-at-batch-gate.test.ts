@@ -87,8 +87,8 @@ test('integration:smoke-runs-at-batch-gate — a merge trial leaves smoke to the
     await cycleUntil(loop, 'the gate reverts the change that broke smoke', () => gate().lastOutcome?.outcome === 'reverted');
     const record = gate();
     assert.equal(record.lastOutcome!.reason, `reverted ${breaker.key} for failing e2e:smoke`);
-    assert.deepEqual(record.merges.map(merge => [merge.item, merge.reverted]), [[clean.key, false], [breaker.key, true]], 'only the breaker is reverted');
-    const ran = new Set(await ranAt()), landings = [cleanItem.mergeLedger!.mergeSha, breakerItem.mergeLedger!.mergeSha];
+    assert.deepEqual(record.merges.map(merge => [merge.item, merge.reverted]), [[breaker.key, true]], 'only the breaker is reverted; a landing is recorded as kept when its batch verifies');
+    const ran = new Set(await ranAt()), landings = [cleanItem.mergeLedger!.mergeSha!, breakerItem.mergeLedger!.mergeSha!];
     assert.ok(ran.has(world.base), 'smoke ran on the verified commit to judge the failure against it');
     assert.ok(ran.has(world.main()) || landings.some(sha => ran.has(sha)), 'smoke ran on the batch tip');
     assert.ok(landings.some(sha => sha !== tipBeforeGate && ran.has(sha)), `smoke re-ran on a batch prefix: ${[...ran].join(', ')}`);
@@ -99,7 +99,8 @@ test('integration:smoke-runs-at-batch-gate — a merge trial leaves smoke to the
     // The recut batch passes smoke, so a commit holding the clean change's merge is verified and served: its smoke criterion is met.
     const tip = world.main();
     await cycleUntil(loop, 'the recut batch verifies', () => gate().verified === tip);
-    assert.equal(git(world.checkout, 'merge-base', '--is-ancestor', cleanItem.mergeLedger!.mergeSha, gate().verified!), '', 'the verified commit contains the clean merge');
+    assert.equal(git(world.checkout, 'merge-base', '--is-ancestor', cleanItem.mergeLedger!.mergeSha!, gate().verified!), '', 'the verified commit contains the clean merge');
+    assert.deepEqual(gate().merges.map(merge => [merge.item, merge.reverted]), [[breaker.key, true], [clean.key, false]], 'the clean landing is kept');
     assert.equal(await deployPass(world), 'deployed');
     assert.equal(readDeployRecord(deployRecordPath(world.checkout))?.tip, tip);
 
@@ -172,7 +173,7 @@ test('integration:smoke-runs-at-batch-gate — a merge that adds a smoke step ru
 
     // An added step that passes lands with smoke counted by its own trial.
     const passing = await world.submit('A change that adds a passing smoke step', { 'e2e/cases/smoke.d/GY-2.json': JSON.stringify({ kind: 'command', name: 'added-passing-step', run: 'true' }) }, { proofs: ['e2e:smoke'] });
-    await cycleUntil(loop, 'the head whose added smoke step passes lands', async () => (await world.work()).find(item => item.id === passing.id)?.stage === 'done');
+    await cycles(loop, 'the head whose added smoke step passes lands', async () => (await world.work()).find(item => item.id === passing.id)?.stage === 'done');
     assert.deepEqual((await world.work()).find(item => item.id === passing.id)!.mergeLedger!.trial!.proofs['e2e:smoke'], { executed: 1, failed: 0 }, 'smoke ran in the item\'s own trial');
   } finally { await world.close(); }
 });

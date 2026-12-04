@@ -318,6 +318,8 @@ function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fa
  * commit is a known red, and any other failing step is one the batch introduced.
  */
 export const failingStepName = (detail: string | null | undefined): string => /^step \d+ (.+?)(?:: |$)/.exec(detail ?? '')?.[1] ?? detail ?? '';
+/** The 1-based position of the step a trial's failing-case detail names, or null when it names none. */
+export const failingStepIndex = (detail: string | null | undefined): number | null => { const index = /^step (\d+) /.exec(detail ?? '')?.[1]; return index ? Number(index) : null; };
 
 /** Runs one gate from the last verified commit to main's tip (or adopts an in-flight batch), updating `record` in place. */
 export async function runGate(ports: GatePorts, record: GateRecord): Promise<GateOutcome> {
@@ -417,7 +419,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     };
     // GY-4900: smoke is judged against the verified commit by its failing step. A step that fails there too is a known red: it reverts nothing and is filed once. Any other failing step is one the batch introduced.
     const stepAt = (commit: string, check: string) => ports.seen?.steps?.[`${commit} ${check}`];
-    const knownSmokeSteps = new Set<string>();
+    const knownSmokeSteps = new Map<string, number>();
+    let smokeMasked = false;
     if (failed.length) {
       // GY-4900: smoke is never excused by an open flaky item. It gets its one re-run like every check; a smoke that fails again is judged against the verified commit below.
       const rerun = failed.filter(check => check === smokeProof || !noteFlaky(check, ports.flaky?.(check)));
@@ -443,9 +446,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         const failsThere = await inStep(`probing ${smokeProof} on the verified commit`, () => run(verified, [smokeProof], true));
         (record.results[verified] ??= {})[smokeProof] = failsThere.includes(smokeProof);
         await ports.checkpoint?.();
-        if (failsThere.includes(smokeProof)) knownSmokeSteps.add(failingStepName(stepAt(verified, smokeProof)));
+        if (failsThere.includes(smokeProof)) { const there = stepAt(verified, smokeProof); knownSmokeSteps.set(failingStepName(there), failingStepIndex(there) ?? Infinity); }
       }
       const smokeKnown = knownSmokeSteps.has(failingStepName(stepAt(tip, smokeProof)));
+      // Smoke stops at its first failing step, so on every prefix the known step hides any step after it: a new failure behind it cannot be bisected to its merge.
+      smokeMasked = again.includes(smokeProof) && !smokeKnown
+        && [...knownSmokeSteps.values()].some(index => (failingStepIndex(stepAt(tip, smokeProof)) ?? -1) >= index);
       const probed: string[] = [];
       for (const check of again) if (check !== smokeProof && (check === 'e2e:graphyard-feature-map' || check.startsWith('test:') || (check.startsWith('e2e:') && !(await mustPass()).has(check)))) probed.push(check);
       await probe(probed);
@@ -480,7 +486,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     for (const check of confirmed) {
       const reverted = revertedShas(record), withItem = landings.filter((landing): landing is OwnedLanding => !!landing.item);
       const alreadyReverted = withItem.filter(landing => reverted.has(landing.sha)), owned = withItem.filter(landing => !reverted.has(landing.sha));
-      // GY-4900: a smoke the batch newly fails is held — never kept as flaky — when nothing is left to revert for it or no prefix shows its culprit.
+      // GY-4900: a smoke the batch newly fails is held — never kept as flaky — when nothing is left to revert for it or its culprit cannot be shown.
       const smokeHold = (why: string) => hold(`${short(tip)} fails ${smokeProof} at a step that passes on ${short(verified)}${why}; ${short(verified)} stays served until a merge moves main off this batch`);
       // A confirmed smoke is new by its step (above), so a recut batch is bisected again rather than held on the step that already fails on the verified commit.
       if (check !== smokeProof && record.attempt.recuts >= 1 && !(await verifiedPasses(check))) return hold(`the recut batch ${short(tip)} still fails ${check}; ${short(verified)} stays served`);
@@ -490,34 +496,30 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         await exemptFlaky(check, `The batch gate's check ${check} passes on ${short(verified)} and still fails on ${short(tip)} with every culprit reverted. The batch gate exempts it; make it deterministic.`);
         continue;
       }
+      if (smokeMasked) return smokeHold(` behind ${[...knownSmokeSteps.keys()][0]}, which already fails on ${short(verified)}, and no re-run of smoke on the batch's prefixes can show which merge introduced it`);
       // GY-3409: start bisect at the landing that introduced a new e2e case, and use it as revert fallback.
       const id = check.startsWith('e2e:') ? check.slice(4) : null;
       let introduced: OwnedLanding | undefined;
       if (id && !(await ports.catalog(verified)).includes(id))
         for (const landing of owned) if ((await ports.catalog(landing.sha)).includes(id)) { introduced = landing; break; }
-      // GY-4900: a smoke step that already fails on the verified commit fails every prefix, so it is not the failure bisected; `shown` says a prefix was seen failing at another step.
-      const failsHere = async (commit: string) => (await run(commit, [check])).includes(check) && (check !== smokeProof || !knownSmokeSteps.has(failingStepName(stepAt(commit, check))));
-      const bisect = async (candidates: readonly OwnedLanding[], priorReverts: readonly OwnedLanding[], tipCommit: string, testLast: boolean): Promise<{ culprit: OwnedLanding | null; shown: boolean }> => {
-        if (!candidates.length) return { culprit: null, shown: false };
+      // GY-4900: a smoke step that already fails on the verified commit fails every prefix, so it is not the failure bisected.
+      const failsHere = async (commit: string) => (await run(commit, [check])).includes(check) && !knownSmokeSteps.has(failingStepName(stepAt(commit, check)));
+      const bisect = async (candidates: readonly OwnedLanding[], priorReverts: readonly OwnedLanding[], tipCommit: string, testLast: boolean): Promise<OwnedLanding | null> => {
+        if (!candidates.length) return null;
         await step(`bisecting ${check} over the batch's prefixes`);
-        let lo = 0, hi = testLast ? candidates.length : candidates.length - 1, shown = false;
+        let lo = 0, hi = testLast ? candidates.length : candidates.length - 1;
         while (lo < hi) {
           const middle = (lo + hi - 1) >> 1, landing = candidates[middle]!;
           const commit = middle === candidates.length - 1 ? tipCommit
             : priorReverts.length && ports.without ? (await ports.without(landing.sha, priorReverts)) ?? landing.sha
             : landing.sha;
-          if (await failsHere(commit)) { hi = middle; shown = true; } else lo = middle + 1;
+          if (await failsHere(commit)) hi = middle; else lo = middle + 1;
           await checkNewestTip();
         }
-        return { culprit: candidates[lo] ?? null, shown };
+        return candidates[lo] ?? null;
       };
-      // The known step can hide a later new one on every prefix: with no prefix shown failing at another step, no merge is shown to be the culprit.
-      const unattributed = (found: { culprit: OwnedLanding | null; shown: boolean }) => check === smokeProof && knownSmokeSteps.size && !found.shown
-        ? smokeHold(` behind ${[...knownSmokeSteps][0]}, which already fails on ${short(verified)}, and no prefix of the batch shows which merge introduced it`) : null;
       const pendingReverts: OwnedLanding[] = [];
-      let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, found = await bisect(remaining, alreadyReverted, tip, false), culprit = found.culprit;
-      const masked = unattributed(found);
-      if (masked) return masked;
+      let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, culprit = await bisect(remaining, alreadyReverted, tip, false);
       const tryRevert = (target: OwnedLanding, label: string) => inStep(label, () => ports.revert(target, tip, check, pendingReverts, line => void step(`${label}: ${line}`).catch(() => undefined)));
       while (culprit) {
         let revertedOut = await tryRevert(culprit, `reverting ${culprit.item.key} for ${check}`), fallback: string | undefined;
@@ -532,9 +534,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
           if (check !== smokeProof && !(await verifiedPasses(check))) return hold(`${short(tip)} fails ${check} on the verified commit too and its revert proved nothing`);
           pendingReverts.push(culprit);
           remaining = remaining.filter(landing => landing.sha !== culprit!.sha);
-          found = await bisect(remaining, [...alreadyReverted, ...pendingReverts], revertedOut.revertSha ?? tip, true); culprit = found.culprit;
-          const hidden = unattributed(found);
-          if (hidden) return hidden;
+          culprit = await bisect(remaining, [...alreadyReverted, ...pendingReverts], revertedOut.revertSha ?? tip, true);
           if (!culprit) {
             if (check === smokeProof) return smokeHold(' with every culprit reverted');
             await exemptFlaky(check, `The batch gate's check ${check} failed on ${short(tip)} and still failed with its culprit reverted, while no prefix of the reverted tip failed. The batch gate exempts it; make it deterministic.`);

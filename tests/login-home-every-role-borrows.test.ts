@@ -143,9 +143,18 @@ for (const native of [false, true]) test(`integration:login-home-every-role-borr
           if (!native) continue;
           assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
           const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
-          const script = `const fs = require('node:fs'); for (const path of ${JSON.stringify(secrets)}) { try { fs.readFileSync(path); process.exit(21); } catch {} } if (fs.readFileSync(${JSON.stringify(own)}, 'utf8') !== 'worker-token') process.exit(22);`;
+          const script = `const fs = require('node:fs'); const read = path => { try { return fs.readFileSync(path, 'utf8'); } catch (error) { return { error: error.code }; } };
+            process.stdout.write(JSON.stringify({ readable: ${JSON.stringify(secrets)}.filter(path => typeof read(path) === 'string'), worker: read(${JSON.stringify(own)}) }));`;
           const result = spawnSync(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' });
-          assert.equal(result.status, 0, result.stderr || 'login-home token was readable or worker token was hidden');
+          const runs = await Promise.all(Array.from({ length: 20 }, () => promisify(execFile)(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' })
+            .then(out => ({ ok: true, out: out.stdout, err: out.stderr }), (error: { code?: unknown; signal?: unknown; stdout?: string; stderr?: string; message?: string }) => ({ ok: false, out: `code=${String(error.code)} signal=${String(error.signal)} stdout=${error.stdout}`, err: `${error.stderr} msg=${error.message?.slice(0, 300)}` }))));
+          const bad = runs.filter(run => !run.ok || JSON.parse(run.out).readable.length || JSON.parse(run.out).worker !== 'worker-token');
+          assert.equal(bad.length, 0, `STRESS ${bad.length}/20 failed: ${JSON.stringify(bad.slice(0, 3))}`);
+          const child = `confined child exit ${result.status}${result.signal ? ` signal ${result.signal}` : ''}${result.error ? ` spawn error ${result.error.message}` : ''}, stderr: ${result.stderr || '(empty)'}`;
+          const report = (() => { try { return JSON.parse(result.stdout) as { readable: string[]; worker: unknown }; } catch { return null; } })();
+          assert.deepEqual(report?.readable, [], `login-home token was readable (${report ? report.readable.join(', ') : 'no report'}); ${child}`);
+          assert.equal(report?.worker, 'worker-token', `worker token was hidden (${JSON.stringify(report?.worker)}); ${child}`);
+          assert.equal(result.status, 0, child);
         }
       }
     });

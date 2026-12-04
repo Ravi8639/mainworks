@@ -329,18 +329,24 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
     foldObservations(fleet.registry, report, { actor: host, at: new Date(now).toISOString() });
   }
 
+  const roleLive = liveSessions(fleet.registry).filter(session => session.role === role);
   const ineligible = (account: FleetAccount) => accountIneligibility(fleet.registry, account, now, host, { expiredSmokeRetestable: true });
+  const roleAccountLimit = (account: FleetAccount) => {
+    if (role !== 'worker') return null;
+    const count = roleLive.filter(session => session.account === account.name).length;
+    return count >= definition.concurrency ? `${account.name} is at its ${role} session limit (${count} of ${definition.concurrency} live)` : null;
+  };
   const accounts = definition.accounts.map(name => {
     const account = fleet.registry.accounts.find(entry => entry.name === name);
-    const reason = account ? ineligible(account) ?? roleRuntimeRefusal(fleet.registry, account, role) : `${name} is not a registered account`;
+    const reason = account ? ineligible(account) ?? roleAccountLimit(account) ?? roleRuntimeRefusal(fleet.registry, account, role) : `${name} is not a registered account`;
     return { environment: name, healthy: !reason, reason, quota: account?.quota.state ?? 'unknown', resetsAt: account?.quota.resetsAt ?? null };
   });
-  const running = liveSessions(fleet.registry).filter(session => session.role === role).length;
+  const running = roleLive.length;
   const full = running >= roleLimit(definition) ? `role ${role} is at its concurrency limit (${running} of ${roleLimit(definition)} live)` : null;
   // With none of its own accounts healthy, the role still launches when another registry account can serve it (GY-3092).
   const failover = definition.accounts.length && !accounts.some(account => account.healthy) ? fleetOrder(fleet.registry, definition, null).find(name => {
     const account = fleet.registry.accounts.find(entry => entry.name === name)!;
-    return !ineligible(account) && !roleUnsupported(fleet.registry, definition, name);
+    return !ineligible(account) && !roleAccountLimit(account) && !roleUnsupported(fleet.registry, definition, name);
   }) : undefined;
   const usable = !full && (accounts.some(account => account.healthy) || !!failover);
   return { available: usable, reason: usable ? null : full ?? `No eligible account for ${role}: ${accounts.map(account => account.reason).join('; ') || 'the role names no account'}`, accounts, running, failover: failover ?? null };

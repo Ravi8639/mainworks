@@ -276,7 +276,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
         steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'pass', output: [] });
       } catch (error) {
         const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
-        const reason = redactedMessage(error, secrets);
+        const reason = record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets);
         steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'fail', output: [reason] });
         failingStep = { index, name: name(step), reason }; hostFailure = error instanceof E2eHostError; break;
       }
@@ -420,7 +420,7 @@ const recordScenarioRun = async (
   api: Api, report: E2eReport, id: string, revision: number, runId: string,
   attempt: Pick<AttemptResult, 'durationMs' | 'outcome' | 'executed' | 'failingStep' | 'steps'>, pending?: boolean,
 ) => {
-  const failingStep = attempt.failingStep && pending ? { ...attempt.failingStep, reason: `${attempt.failingStep.reason}${pendingNote}`.slice(0, 1000) } : attempt.failingStep;
+  const failingStep = attempt.failingStep && pending ? { ...attempt.failingStep, reason: `${attempt.failingStep.reason}${pendingNote}`.slice(0, 2500) } : attempt.failingStep;
   const steps = summarizeStepEvidence(attempt.steps);
   const screenshots = await collectStepScreenshots(id, attempt.steps);
   return api(`scenarios/${encodeURIComponent(id)}/runs`, { revision, runId, baseUrl: report.url, sha: report.sha, environment: report.environment,

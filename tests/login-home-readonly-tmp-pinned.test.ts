@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -33,6 +33,6 @@ test('integration:login-home-every-role-borrows — every fixture follows redire
   ], { env: { ...environment, TMPDIR: redirected }, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
   assert.match(stdout, /# fail 0/);
   const directories: string[] = (await readFile(records, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(directories.filter(path => path.includes('/graphyard-login-home-roles-')).length, 1);
-  assert.equal(directories.filter(path => path.includes('/graphyard-login-home-token-mask-')).length, 2);
+  assert.equal(directories.filter(path => basename(path).includes('login-home-roles-')).length, 1);
+  assert.equal(directories.filter(path => basename(path).includes('login-home-token-mask-')).length, 2);
 });

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { deployOnce, deployRecordPath } from '../src/deploy-watch.js';
+import { deployOnce } from '../src/deploy-watch.js';
 import { acquireVerificationSlot, gateSlot, heldSlots, projectVariable, slotsDirectoryVariable, type HeldSlot } from '../src/master/verification-slots.js';
 import { deployPorts } from './helpers/deploy-ports.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

@@ -590,11 +590,13 @@ else:
         if not strings(request['files'], '\\0\\n'): refuse()
         listed, records = os.path.join(run, 'tests-' + args[1] + '.txt'), os.path.join(run, 'tests-' + args[1] + '.jsonl')
         with open(listed, 'w') as file: file.write('\\n'.join(request['files']) + '\\n')
+        # Expose the short durable shard outside nested confinement's masked /tmp and /var/tmp.
+        # /trial is private to this Docker container; the host allocation is removed below.
         held_share, shard_root = acquire_shares(('shards', 'containers')), None
         with contextlib.suppress(OSError): shard_root = tempfile.mkdtemp(prefix='g-', dir='/var/tmp') if verb == 'run-e2e' else None
         try:
             if shard_root: os.chmod(shard_root, 0o2770)
-            code = launch('bridge' if verb == 'run-e2e' else 'none', [{'{list}': listed, '{records}': records}.get(word, word) for word in argv], {'MAINWORKS_E2E_ROOT': shard_root} if shard_root else {}, held_share=held_share, hot_override=hot_celsius, extra_mounts=[[shard_root, shard_root, False]] if shard_root else ())
+            code = launch('bridge' if verb == 'run-e2e' else 'none', [{'{list}': listed, '{records}': records}.get(word, word) for word in argv], {'MAINWORKS_E2E_ROOT': '/trial'} if shard_root else {}, held_share=held_share, hot_override=hot_celsius, extra_mounts=[[shard_root, "/trial", False]] if shard_root else ())
         finally:
             if shard_root: shutil.rmtree(shard_root, ignore_errors=True)
             release_shares(held_share)

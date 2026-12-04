@@ -136,9 +136,12 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
   const shardRoot = dirname(dirname(info.checkout));
   const creates = await dockerCreates(hosts.state('box'));
   assert.ok(creates.length >= 1, 'stub build machine created a container for the e2e shard');
+  const shardEnv = creates.at(-1)!.find(value => value.startsWith('MAINWORKS_E2E_ROOT='))!;
+  assert.equal(shardEnv, 'MAINWORKS_E2E_ROOT=/trial');
+  assert.ok(!/^MAINWORKS_E2E_ROOT=\/(?:tmp|var\/tmp|run|dev)(?:\/|$)/.test(shardEnv), `confinement must retain the shard root: ${shardEnv}`);
   const mounts = creates.at(-1)!.filter((_, index, argv) => argv[index - 1] === '--mount');
   assert.ok(
-    mounts.includes(`type=bind,src=${shardRoot},dst=${shardRoot}`),
+    mounts.includes(`type=bind,src=${shardRoot},dst=/trial`),
     `e2e container must bind-mount its short root writable (${shardRoot}): ${JSON.stringify(mounts)}`,
   );
 

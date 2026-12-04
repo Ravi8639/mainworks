@@ -87,6 +87,7 @@ declare module './work.js' { interface Work { mergeLedger?: MergeLedgerState | n
  * more. The bound the merge writer's own summary judges its flight by too.
  */
 export const mergeStallMs = 30 * 60_000;
+export const mergeStepWaiting = (step?: string) => step?.startsWith('waiting for a host heavy-job slot') ?? false;
 
 /** The step a submitted head's merge is at right now, or null when none is in flight for it. */
 export interface CurrentMergeStep extends MergeLedgerStep { atMs: number; fresh: boolean }
@@ -98,7 +99,7 @@ export function currentMergeStep(work: Pick<Work, 'candidate' | 'mergeLedger'>, 
     : ledger.intentAt && Number.isFinite(Date.parse(ledger.intentAt)) ? { step: 'queue wait', at: ledger.intentAt } : null;
   if (!at) return null;
   const atMs = Date.parse(at.at);
-  return { ...at, atMs, fresh: now - atMs < mergeStallMs };
+  return { ...at, atMs, fresh: mergeStepWaiting(at.step) || now - atMs < mergeStallMs };
 }
 
 

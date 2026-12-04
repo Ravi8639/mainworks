@@ -893,7 +893,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const timeoutError = (targetPhase: TrialPhase = phase, detail = tail()) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail);
   // GY-2963: report step starts and log each step's duration.
   let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false;
-  const closeStep = () => { if (!stepClosed) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
+  const closeStep = () => { if (!stepClosed && !stepLabel.startsWith('waiting for ')) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
   const stepSeconds = (ms: number) => `${Math.round(ms / 100) / 10}s`;
   input.onStep?.(stepLabel);
   const imageWait = (reason: string | null) => { if (reason) log.push(`[remote] ${reason}`); input.onStep?.(reason ?? stepLabel); };
@@ -973,18 +973,17 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     if (!input.trialHost) return part();
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
-      localFallbackPreviousStep = stepLabel; enterStep(`${step} on this machine`);
+      localFallbackPreviousStep = stepLabel;
       const slots = await import('../master/verification-slots.js');
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
-        let waited = false;
         localFallbackSlot = await slots.acquireVerificationSlot({
           directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
-          onWait: () => { const reason = slots.waitStep(directory); if (remoteTrial) log.push(`[remote] local part waiting: ${reason}`); else { waited = true; input.onStep?.(reason); } },
+          onWait: () => enterStep(slots.waitStep(directory)),
           signal: input.signal, drainable: true,
         });
-        if (waited) input.onStep?.(stepLabel);
       }
+      enterStep(`${step} on this machine`);
       localFallbackSlotDepth++;
     });
     try { return await part(); }

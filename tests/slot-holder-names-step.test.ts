@@ -68,7 +68,7 @@ const machinesWithHost = (away = false): Machine[] => [
 
 const shellConfigJson = mergeGateConfigFixture([{ check: 'test', command: 'sh scripts/tests.mjs', selection: { command: 'sh scripts/select.mjs' } }]);
 
-test('integration:slot-holder-names-step — local fallback slot inside a remote trial records its step and start time in master status heavyJobs.holders', { timeout: 120_000 }, async () => {
+test('integration:local-only-tests-slot-wait integration:slot-holder-names-step — local fallback slot inside a remote trial records its step and start time in master status heavyJobs.holders', { timeout: 120_000 }, async () => {
   const images = preseededWarmImages();
   const hosts = await shardHosts('slot-holder-names-step', ['host-a'], images);
   await seedHostBins(hosts, ['host-a'], images);
@@ -133,6 +133,8 @@ done < "$files_from"
     GRAPHYARD_TRIAL_IMAGE: image,
     GRAPHYARD_VERIFICATION_POLL_MS: '15',
   });
+  const blocker = await acquireVerificationSlot({ directory: slots, slots: 1, label: 'test merge GY-OLD' });
+  const steps: string[] = [];
   try {
     const trialPromise = heavyTrial('GY-4640', undefined, undefined, async trialHost => {
       assert.equal(trialHost, 'gy-compute@host-a', 'trial is placed on the stub build machine');
@@ -146,6 +148,7 @@ done < "$files_from"
         run,
         cores: 6,
         secretScan: false,
+        onStep: step => steps.push(step),
         trialHost,
         slotsDirectory: slots,
         remote: { hosts: ['gy-compute@host-a'], read },
@@ -153,12 +156,20 @@ done < "$files_from"
     });
 
     try {
+      await Promise.race([
+        until(() => steps.some(step => step.startsWith('waiting for a host heavy-job slot')), 'local slot wait is visible', 30_000, 20),
+        trialPromise.then(verdict => { throw new Error(`trial ended before its slot wait: ${verdict.logTail}; steps: ${steps.join(', ')}`); }),
+      ]);
+      assert.match(steps.at(-1)!, /GY-OLD/);
+      assert.ok(!steps.includes('local-only tests on this machine'), 'tests are not announced before admission');
+      blocker.release();
       await until(async () => {
         if (!existsSync(eventsFile)) return false;
         const lines = (await readFile(eventsFile, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { step: string; where: string });
         return lines.some(line => line.step === 'local-in-flight' && line.where === 'here');
       }, 'local-only test is paused inside this machine slot', 60_000, 20);
 
+      assert.ok(steps.includes('local-only tests on this machine'));
       const status = await masterStatusReport(repo.root, master, async () => ({ work: [], now: new Date().toISOString() }), async () => '');
       const holders = status.heavyJobs.holders as Array<{ label: string; host: string; step?: string | null; stepSince?: string | null; since: string | null }>;
       const localHolder = holders.find(holder => holder.label === 'test merge GY-4640' && holder.host === 'this machine');
@@ -172,6 +183,7 @@ done < "$files_from"
       assert.equal(remoteHolder.step, 'merge trial', `remote trial holder names its step: ${JSON.stringify(remoteHolder)}`);
       assert.ok(typeof remoteHolder.stepSince === 'string' && !Number.isNaN(Date.parse(remoteHolder.stepSince)), `remote holder records when the step started: ${JSON.stringify(remoteHolder)}`);
     } finally {
+      blocker.release();
       await writeFile(localGate, '');
       await trialPromise.catch(() => {});
     }

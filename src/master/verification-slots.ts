@@ -407,7 +407,7 @@ export async function whileNoHeavyJob<T>(label: string, job: () => Promise<T>, d
 /** GY-3396: a test merge's heavy job, by its item key (or the batch gate's), in the words the Work page shows. */
 export const testMergeLabel = (key: string) => `test merge ${key}`;
 /** The same wait as a test merge's step, which the control plane bounds at 100 characters. */
-export const waitStep = (directory: string) => `waiting for a host heavy-job slot, held by ${localSlots(directory).map(holderText).join(', ')}`.slice(0, 100);
+export const waitStep = (directory: string) => `waiting for a host heavy-job slot, held by ${localSlots(directory).map(entry => entry.owner?.label.startsWith('test merge ') ? entry.owner.label.slice('test merge '.length) : holderText(entry)).join(', ')}`.slice(0, 100);
 
 /** GY-3460 / GY-3487: shared FIFO/fair queue of kernel-locked tickets in `queue/` (deploy tier `0-`, ordinary `1-`). */
 const queueDirectory = (directory: string) => join(directory, 'queue');

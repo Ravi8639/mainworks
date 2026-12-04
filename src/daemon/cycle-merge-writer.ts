@@ -18,7 +18,7 @@ import { isReworkCause, type MergeLedgerState, type MergeRefusalCause } from '..
 import { mergeWriterTrialGround } from '../model/rework-ground.js';
 import { installIdFor } from '../install/types.js';
 import { defaultMergeWriterParallel, mergeWriterSettings, trialTimeoutMinutes } from '../master/merge-writer-settings.js';
-import { mergeStallMs } from '../model/merge-ledger.js';
+import { mergeStallMs, mergeStepWaiting } from '../model/merge-ledger.js';
 import { mergeSubject, trialMerge, TrialCancelledError, TrialTimeoutError, trialHiddenPaths, trialHostFaultHost, trialHostFaultPrefix, trialNetworkPoolFault, trialSandboxFault } from '../merge-writer/trial.js';
 import { trialRepositoryImageFault } from '../merge-writer/repository-trial-image.js';
 import { trialImageMissingFault } from '../install/trial-image.js';
@@ -316,7 +316,8 @@ function carriedHeadStale(work: readonly Work[], key: string, head: string): str
 const cancelReason = (reason: unknown) => reason instanceof TrialCancelledError ? reason.reason : reason instanceof Error ? reason.message : String(reason);
 
 /** How long an in-flight position's step has run on the cycle's clock; null when it names no moment. */
-const stepAge = (position: { startedAt: string; stepStartedAt?: string }, now: number): number | null => {
+const stepAge = (position: { startedAt: string; stepStartedAt?: string; step?: string }, now: number): number | null => {
+  if (mergeStepWaiting(position.step)) return null;
   const at = Date.parse(position.stepStartedAt ?? position.startedAt);
   return Number.isFinite(at) ? Math.max(0, now - at) : null;
 };
@@ -1028,6 +1029,7 @@ export async function mergeWriterStep(cycle: Cycle) {
   const motionBoundMs = mergeWriterFlightBoundMs(cycle.config?.run ?? {});
   if (writer.motionBoundMs !== motionBoundMs) { writer.motionBoundMs = motionBoundMs; changed = true; }
   const live = flightsOf(state);
+  const cancelled = new Set<string>();
   for (const flight of live) if (!flight.settled) {
     if (flight.adopted && !flight.trials?.size) {
       const staleFlight = (flight.keys ?? [flight.key]).map(key => carriedHeadStale(snapshot.work, key, flight.head)).find(Boolean);
@@ -1035,10 +1037,16 @@ export async function mergeWriterStep(cycle: Cycle) {
     }
     for (const running of flight.trials ?? []) {
       const stale = running.heads.map(({ key, head }) => carriedHeadStale(snapshot.work, key, head)).find(Boolean);
-      if (stale && !running.controller.signal.aborted) running.controller.abort(new TrialCancelledError(stale));
+      if (stale && !running.controller.signal.aborted) {
+        running.heads.forEach(({ key }) => cancelled.add(key));
+        running.controller.abort(new TrialCancelledError(stale));
+      }
     }
   }
+  // Settle cancelled flights before counting occupied lanes for this cycle.
+  await Promise.all([...live].filter(flight => flight.trials?.size && [...flight.trials].every(running => running.controller.signal.aborted)).map(flight => flight.done));
   const replaced = await replaceStalledHostTrials(cycle, live);
+  for (const key of cancelled) replaced.add(key);
   for (const [directory, collect] of awaitedRuns.get(state) ?? []) {
     const finished = await finishedTrialRun(directory);
     if (finished) collect(finished);
@@ -1170,7 +1178,7 @@ export type MergeWriterSummary = {
 };
 export const mergeWriterSummary = (writer: MergeWriterState | null | undefined, now?: number): MergeWriterSummary => {
   if (!writer) return { queue: [], inFlight: null, lastMergeAt: null, refusals: [], reworks: [] };
-  const timed = <T extends { startedAt: string; stepStartedAt?: string }>(entry: T) => {
+  const timed = <T extends { startedAt: string; stepStartedAt?: string; step?: string }>(entry: T) => {
     const age = now === undefined ? null : stepAge(entry, now);
     return age === null ? entry : { ...entry, stepMs: age, stalled: age >= mergeStallMs };
   };

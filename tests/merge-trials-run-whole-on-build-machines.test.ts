@@ -565,7 +565,7 @@ done < "$files_from"
   assert.ok(testsStepIndex >= 0, `mixed trial entered tests on ${mixedHost}: ${JSON.stringify(mixedSteps)}`);
   assert.deepEqual(
     mixedSteps.slice(testsStepIndex).filter((step, index, steps) => step !== steps[index - 1]),
-    [`tests on ${mixedHost}`, 'local-only tests on this machine', `tests on ${mixedHost}`],
+    [`tests on ${mixedHost}`, 'waiting for a host heavy-job slot, held by GY-OTHER', 'local-only tests on this machine', `tests on ${mixedHost}`],
     `local fallback names this machine, then restores the remote step so stalls blame only the active host: ${JSON.stringify(mixedSteps)}`,
   );
   assert.ok(mixedTimings.includes(`tests on ${mixedHost}`), `mixed trial timed tests on ${mixedHost}: ${JSON.stringify(mixedTimings)}`);

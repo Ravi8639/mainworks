@@ -55,11 +55,11 @@ const notLive = (pending: number | null) => pending ? <> · {pending} {pending =
 
 /**
  * The board's one release line (GY-1979), shown only when it says something (GY-3483): "Live:
- * <sha8>" with the merged changes the live commit does not carry yet. A declared node application
+ * <sha8>" with the merges on main the live commit does not carry yet. A declared node application
  * (GY-2976) reads what the serve pass last served, with its required cases' verdict (GY-2983) once
  * one is recorded, the last build failure and a link to the declared URL; a managed install
  * (GY-2964) reads the deploy record naming its repository; elsewhere the production watch's report
- * (src/model/release.ts), with its open deployment incidents. With no deploy configured, or
+ * (src/production-watch.ts), with its open deployment incidents. With no deploy configured, or
  * nothing observing production, there is no line — Settings → Delivery says so.
  */
 export function ReleaseLine({ status }: { status?: Dashboard['status'] }) {
@@ -91,12 +91,17 @@ export function ReleaseLine({ status }: { status?: Dashboard['status'] }) {
     if (deploy.configured !== true || typeof deploy.tip !== 'string' || !deploy.tip) return null;
     return <p className="release-line" data-release-line="serving">Live: {shortSha(deploy.tip)}{notLive(typeof deploy.pending === 'number' ? deploy.pending : null)}</p>;
   }
-  const watch = status?.production as { observedAt?: unknown; serving?: unknown; error?: unknown; pending?: unknown; incidents?: unknown } | null | undefined;
+  const watch = status?.production as { observedAt?: unknown; serving?: unknown; error?: unknown; incidents?: unknown } | null | undefined;
   if (!watch?.observedAt || typeof watch.serving !== 'string' || !watch.serving || watch.error) return null;
   const incidents = Array.isArray(watch.incidents) ? watch.incidents.length : 0;
-  const pending = Array.isArray(watch.pending) ? watch.pending.filter(entry => typeof entry === 'string').length : 0;
+  // GY-4823: the changes not live yet are the merges on main after the live commit, as /api/status's
+  // `live` reads them from git (GY-3452) — none when the live commit is main. The watch's own pending
+  // list is never the count: it keeps every merge production does not serve exactly.
+  const live = status?.live as { commit?: unknown; waiting?: unknown } | null | undefined;
+  const commit = typeof live?.commit === 'string' && live.commit ? live.commit : watch.serving;
+  const pending = Array.isArray(live?.waiting) ? live.waiting.length : 0;
   return <p className="release-line" data-release-line="serving" data-healthy={incidents === 0} data-pending={pending}>
-    Live: {shortSha(watch.serving)}{notLive(pending)}
+    Live: {shortSha(commit)}{notLive(pending)}
     {incidents > 0 && <> · <strong>unhealthy: {incidents} open deployment {incidents === 1 ? 'incident' : 'incidents'}</strong></>}
   </p>;
 }

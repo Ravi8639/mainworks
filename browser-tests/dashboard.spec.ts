@@ -143,7 +143,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       ...(lease ? { lease: { owner: 'worker-1', epoch: 1, expiresAt: at(-30) } } : {}) });
     const items = [state('GY-2', 'ready', false, 45), state('GY-3', 'build', false, 30, true), state('GY-4', 'review', true, 890)];
     const status = { actor: { id: 'fixture', role: 'admin', sessionKind: 'human' }, github: true, reviewProviders: ['github'], repository: 'fixture/repository', jobs: [],
-      production: { observedAt: at(1), serving: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345a6b', error: null, pending: ['GY-9'], incidents: [] } };
+      production: { observedAt: at(1), serving: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345a6b', error: null, pending: ['GY-9'], incidents: [] },
+      live: { commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345a6b', waiting: ['GY-9'], weeklyWaiting: 1 } };
     await page.setViewportSize(viewport);
     await installApiFixture(page, { work: items, now: () => new Date().toISOString(), status, routes: { board: () => boardFromStatus(items as any, Date.now(), status) } });
     await page.goto('/?sign-in#work'); await login(page);
@@ -169,7 +170,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
 for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
   test(`the release line and the section tabs share the top bar on ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await fixture(page, 'admin', { production: { observedAt: '2026-01-01T00:00:00Z', serving: 'a'.repeat(40), error: null, pending: ['GY-9'], incidents: [] } }); await login(page);
+    await fixture(page, 'admin', { production: { observedAt: '2026-01-01T00:00:00Z', serving: 'a'.repeat(40), error: null, pending: ['GY-9'], incidents: [] }, live: { commit: 'a'.repeat(40), waiting: ['GY-9'], weeklyWaiting: 1 } }); await login(page);
     await openPage(page, 'Tests', 'Test cases');
     const line = page.locator('.release-line');
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });

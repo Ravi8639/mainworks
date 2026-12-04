@@ -109,8 +109,8 @@ test('integration:lead-page-facts-current — the Lead page lists only open goal
     assert.equal(current.line, `Live: ${main.slice(0, 8)}`);
     assert.deepEqual(current.goals, [firstPriority.title, older.title, newer.title], 'goal order: open items only, by priority, oldest first on ties');
     for (const item of [...merges.map(merge => merge.title), closedHotfix.title]) assert.ok(!current.goals.includes(item), `${item} is delivered or closed, so it is no goal`);
-    // The watch's own list still holds the merges the live commit does not name exactly: it is not the count.
-    assert.deepEqual(current.status.production.pending, [merges[1]!.title, merges[2]!.title].map(title => current.work.find(item => item.title === title)!.key));
+    // The watch's own list still holds the two merges the live commit does not name exactly, though main is live: it is not the count.
+    assert.deepEqual(current.status.production.pending, [merges[0]!.title, merges[1]!.title].map(title => current.work.find(item => item.title === title)!.key));
 
     // Live is the first merge: the two merges main holds since it are not live yet, and the first hotfix is.
     const lagging = await leadPage(merges[0]!.sha);

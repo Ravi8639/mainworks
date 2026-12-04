@@ -6,6 +6,20 @@ type Git = (args: string[]) => Promise<string>;
 const codeExtension = /\.(?:[cm]?[jt]sx?)$/;
 
 /**
+ * Whether a recorded base failure (`tip`, `files`) still stands on main's `tip`: true (returning its
+ * file scope) when `tip` is unchanged or nothing main changed since touches the failing tests or the
+ * files they select; null once one does or when the checkout no longer holds the old tip.
+ */
+export async function baseFailureStands(git: Git, failure: { tip: string; files: readonly string[] }, tip: string): Promise<Set<string> | null> {
+  try {
+    const scope = await scopeOf(git, failure.tip, failure.files);
+    if (failure.tip === tip.toLowerCase()) return scope;
+    const since = (await git(['diff', '--name-only', failure.tip, tip])).split('\n').map(line => line.trim()).filter(Boolean);
+    return since.some(file => scope.has(file)) ? null : scope;
+  } catch { return null; } // a tip the checkout no longer holds stands for nothing
+}
+
+/**
  * GY-3451: the base failure that still stands on main's `tip`, with its failing test files and their scope: one the
  * ledger records on `tip` itself, or on an earlier tip when nothing main changed since touches the failing tests or
  * the files they select — a change that misses them cannot have turned main green. Null once one does.
@@ -17,12 +31,8 @@ export async function standingBaseFailure(git: Git, ledger: Readonly<Record<stri
     const parsed = parseBaseFailureReason(reason);
     if (!parsed || seen.has(`${parsed.tip}:${parsed.files.join(',')}`)) continue;
     seen.add(`${parsed.tip}:${parsed.files.join(',')}`);
-    try {
-      const scope = await scopeOf(git, parsed.tip, parsed.files);
-      if (parsed.tip === tip.toLowerCase()) return { reason, files: parsed.files, scope };
-      const since = (await git(['diff', '--name-only', parsed.tip, tip])).split('\n').map(line => line.trim()).filter(Boolean);
-      if (!since.some(file => scope.has(file))) return { reason, files: parsed.files, scope };
-    } catch { continue; } // a tip the checkout no longer holds stands for nothing
+    const scope = await baseFailureStands(git, parsed, tip);
+    if (scope) return { reason, files: parsed.files, scope };
   }
   return null;
 }
@@ -53,7 +63,7 @@ async function baseFailureScope(git: Git, tip: string, tests: readonly string[])
 }
 
 const scopes = new Map<string, Set<string>>();
-async function scopeOf(git: Git, tip: string, files: string[]) {
+async function scopeOf(git: Git, tip: string, files: readonly string[]) {
   const key = `${tip}:${files.join(',')}`;
   if (!scopes.has(key)) { if (scopes.size >= 8) scopes.clear(); scopes.set(key, await baseFailureScope(git, tip, files)); }
   return scopes.get(key)!;

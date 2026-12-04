@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
-import { checkoutRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import { checkoutRepositoryPolicy, parseRepositoryPolicyText } from '../src/model-boundary/repository-policy.js';
 import { commandApplication, serveHead } from '../src/merge-writer/serve-head.js';
 import { serveReviewHead } from '../src/review-serve.js';
 import { trialEnvironment } from '../src/merge-writer/trial.js';
@@ -11,7 +11,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { serveStarter } from '../src/reviewer.js';
 import { freePort } from '../src/serve-app.js';
-import { resolveServePort } from '../src/e2e/serve-port.js';
 import { listen } from './helpers/http-server.js';
 
 // Exercise both local launch paths with the repository's real control plane command.
@@ -30,7 +29,7 @@ test('integration:e2e-serve-free-port — concurrent e2e and product-review serv
   const running = launches.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
   try {
     assert.deepEqual(launches.filter(result => result.status === 'rejected'), [], 'both real commands become ready concurrently');
-    assert.ok(serve.url.includes('{port}'), 'the repository declares a port per serve');
+    assert.deepEqual(parseRepositoryPolicyText(JSON.stringify({ e2e: { serve } })).e2e.serve, serve, 'the policy accepts the placeholder configuration');
     assert.equal(running.length, 2);
     assert.notEqual(running[0].url, running[1].url);
     for (const run of running) {
@@ -54,13 +53,12 @@ test('integration:e2e-serve-free-port — concurrent e2e and product-review serv
 
 // The remote review launcher executes this same shell prefix on the selected host.
 test('integration:e2e-serve-free-port — remote review substitutes the command and fixed configurations stay unchanged', async () => {
-  const fixed = checkoutRepositoryPolicy(process.cwd()).e2e.serve!;
-  const env = { GRAPHYARD_E2E_SERVE_PORT: '12345' };
-  assert.deepEqual(await resolveServePort(fixed, env), { serve: fixed, env });
   const port = String(await freePort()), url = `http://127.0.0.1:${port}`;
   const serve = { command: `node -e "require('http').createServer((q,r)=>r.end(process.env.GRAPHYARD_E2E_SERVE_PORT)).listen({port}, '127.0.0.1')"`, url: 'http://127.0.0.1:{port}', readySeconds: 10 };
-  const [command, ...prefix] = serveStarter(serve, url, port, null);
-  await promisify(execFile)(command, [...prefix, process.execPath, '-e',
-    `fetch('${url}').then(r=>r.text()).then(body=>{if(body!=='${port}')process.exit(1)})`], { timeout: 15_000 });
-  await assert.rejects(fetch(url));
+  for (const config of [serve, { ...serve, url, command: serve.command.replaceAll('{port}', port) }]) {
+    const [command, ...prefix] = serveStarter(config, url, port, null);
+    await promisify(execFile)(command, [...prefix, process.execPath, '-e',
+      `fetch('${url}').then(r=>r.text()).then(body=>{if(body!=='${port}')process.exit(1)})`], { timeout: 15_000 });
+    await assert.rejects(fetch(url));
+  }
 });

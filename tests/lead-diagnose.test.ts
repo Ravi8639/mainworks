@@ -126,7 +126,7 @@ test(`${proof} — the loop's snapshot names load, e2e port listeners, trial, e2
   assert.match(out, new RegExp(`^Revisions: main ${short(mainTip)} · loop ${short(loopCommit)} · server ${health.commit ? short(health.commit) : 'none'} · host shim ${short(hostShimDigest)}$`, 'm'), out);
   const behind = `The loop runs ${short(loopCommit)}, behind main ${short(mainTip)}: the batch gate has not verified main's tip (last verified none)`;
   assert.match(out, new RegExp(`^${behind.replace(/[()]/g, '\\$&')}$`, 'm'), out);
-  const status = await masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), async () => '');
+  const status = await masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), (command, args, options) => command === 'git' ? defaultChildRun(command, args, options) : '');
   const lines = (status.attention as { subject: string; text: string }[]).filter(entry => entry.subject === 'the loop');
   assert.deepEqual(lines.map(entry => entry.text), [behind], 'lead status names the loop behind main in one line');
   // A snapshot older than two loop cycles says so.

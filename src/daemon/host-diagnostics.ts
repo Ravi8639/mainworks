@@ -2,11 +2,11 @@
 // this machine's load, who listens on the e2e serve ports, every trial, e2e and test process with
 // its age and trial run, each trial host's load and containers, and the revisions the loop, server
 // and host shims run beside main's tip. `lead diagnose` prints the snapshot.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
 import { cpus, hostname, loadavg } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { atomicPrivateWrite } from '../private-file.js';
+import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
 import { hostShimDigest } from '../host-shim.js';
@@ -44,13 +44,12 @@ export function loopBehindMain(input: { loop: string | null; main: string | null
 }
 
 /** The loop-behind line read from ROOT's own records: main's tip, the gate's verified commit and the deploy record. */
-export function readLoopBehind(root: string, baseBranch: string, loop: string | null): { main: string | null; line: string | null } {
-  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
-  let main: string | null = null;
-  try { main = git('rev-parse', '--verify', '-q', `refs/remotes/origin/${baseBranch}`) || null; } catch { main = null; }
+export async function readLoopBehind(root: string, baseBranch: string, loop: string | null, run: ChildRun = defaultChildRun): Promise<{ main: string | null; line: string | null }> {
+  const git = async (...args: string[]) => String(await run('git', ['-C', root, ...args], { timeoutMs: 10_000 })).trim();
+  const main = await git('rev-parse', '--verify', '-q', `refs/remotes/origin/${baseBranch}`).then(sha => /^[0-9a-f]{40}$/.test(sha) ? sha : null, () => null);
+  const ancestor = !!loop && !!main && loop !== main && await git('merge-base', '--is-ancestor', loop, main).then(() => true, () => false);
   const gate = readGateRecord(gateRecordPath(root)), deploy = readDeployRecord(deployRecordPath(root));
-  const isAncestor = (older: string, newer: string) => { try { git('merge-base', '--is-ancestor', older, newer); return true; } catch { return false; } };
-  return { main, line: loopBehindMain({ loop, main, verified: gate?.verified ?? null, verifying: gate?.inFlight?.tip ?? null, served: deploy?.tip ?? null, deployFailure: deploy?.failed ? deploy.reason : null, isAncestor }) };
+  return { main, line: loopBehindMain({ loop, main, verified: gate?.verified ?? null, verifying: gate?.inFlight?.tip ?? null, served: deploy?.tip ?? null, deployFailure: deploy?.failed ? deploy.reason : null, isAncestor: () => ancestor }) };
 }
 
 interface ProcessEntry { pid: number; ppid: number; startedAt: string | null; command: string; words: string[] }
@@ -131,7 +130,7 @@ export async function collectDiagnostics(input: { root: string; baseBranch: stri
     return kind ? [{ pid: entry.pid, kind, startedAt: entry.startedAt, command: entry.command.slice(0, 300), trial }] : [];
   }).slice(0, 300);
   const server = input.serverUrl ? await fetch(`${input.serverUrl}/healthz`, { signal: AbortSignal.timeout(5_000) }).then(response => response.json()).then((body: any) => typeof body?.commit === 'string' ? body.commit : null, () => null) : null;
-  const loop = input.state.release?.commit ?? null, behind = readLoopBehind(input.root, input.baseBranch, loop);
+  const loop = input.state.release?.commit ?? null, behind = await readLoopBehind(input.root, input.baseBranch, loop);
   return {
     version: 1, at: new Date(input.now ?? Date.now()).toISOString(), host: hostname(), intervalSeconds: input.intervalSeconds, load: loadavg().map(value => Math.round(value * 100) / 100), cores: cpus().length,
     revisions: { main: behind.main, loop, server, shim: hostShimDigest, loopBehind: behind.line },

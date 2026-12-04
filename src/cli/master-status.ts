@@ -311,7 +311,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const gateRecord = readGateRecord(gateRecordPath(root));
   const heldGateAttention = [...gateHoldAttention(gateRecord, now), ...diagnosticsAttention(gateRecord, now)];
   // GY-4833: one line when the loop runs a revision behind main, naming why.
-  const loopBehind = readLoopBehind(root, master.baseBranch, state?.release?.commit ?? null).line;
+  const loopBehind = (await readLoopBehind(root, master.baseBranch, state?.release?.commit ?? null, run)).line;
   const loopBehindAttention = loopBehind ? [{ subject: 'the loop', text: loopBehind, next: 'It catches up once main is verified and served; lead diagnose shows what each part runs' }] : [];
   // GY-3450: a gate in flight whose checks have not started for five minutes, naming who holds the host's heavy-job slots.
   const gateStalled = state?.actions[gateStallKey]?.state === 'failed' ? [{ subject: 'the batch gate', text: state.actions[gateStallKey]!.detail, next: 'Free a host heavy-job slot (stop the stuck holder it names); the alarm clears once a gate check starts' }] : [];

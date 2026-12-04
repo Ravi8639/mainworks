@@ -62,21 +62,19 @@ const startBridge = async () => {
   await new Promise<void>(done => bridgeTerminals(listeningUrl, 'test-coordinator', bridgeStopping!.signal, done, readSession, undefined, 50));
 };
 const sockets = new Set<import('node:stream').Duplex>();
-// Hold one upgrade unanswered so the browser must take its existing retry deadline.
-// Used only by the refusal spec's regression proof; subsequent upgrades reach the real server.
-if (process.env.TEST_TERMINAL_HOLD_FIRST_UPGRADE === '1') {
+// Hold terminal upgrades unanswered, so the browser must take its existing retry deadline: the first
+// one only (TEST_TERMINAL_HOLD_FIRST_UPGRADE, the refusal spec's regression proof), or every one while
+// a proof asks (GY-4822: a plane whose terminal never answers, as the owner saw on 12-04).
+let holding = false, firstPending = process.env.TEST_TERMINAL_HOLD_FIRST_UPGRADE === '1';
+const held = new Set<import('node:stream').Duplex>();
+{
   const listeners = http.listeners('upgrade');
   http.removeAllListeners('upgrade');
-  let held = false;
   http.on('upgrade', (req, socket, head) => {
-    if (!held && req.url?.startsWith('/api/terminal?')) {
-      held = true;
-      sockets.add(socket);
-      socket.on('close', () => sockets.delete(socket));
-      console.log('terminal proof: held first upgrade');
-      return;
-    }
-    for (const listener of listeners) listener.call(http, req, socket, head);
+    if (!req.url?.startsWith('/api/terminal?') || !(holding || firstPending)) { for (const listener of listeners) listener.call(http, req, socket, head); return; }
+    if (firstPending) { firstPending = false; console.log('terminal proof: held first upgrade'); }
+    held.add(socket);
+    socket.on('close', () => held.delete(socket));
   });
 }
 http.on('upgrade', (req, socket) => { if (req.url?.startsWith('/api/terminal?')) { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); } });
@@ -84,6 +82,11 @@ http.on('upgrade', (req, socket) => { if (req.url?.startsWith('/api/terminal?'))
 // page still open would hold the server open; its terminal reconnects, as it does across a real deploy.
 process.on('message', (message: any) => {
   if (message === 'drop-terminals') { for (const socket of sockets) socket.destroy(); return; }
+  // GY-4822: hold every terminal upgrade, or release them: the held sockets drop, so the page's own retry connects.
+  if (message && typeof message === 'object' && message.type === 'hold-terminals') { holding = true; process.send!({ holding: true }); return; }
+  if (message && typeof message === 'object' && message.type === 'release-terminals') {
+    holding = false; for (const socket of held) socket.destroy(); held.clear(); process.send!({ holding: false }); return;
+  }
   if (message && typeof message === 'object' && message.type === 'reset') {
     for (const socket of sockets) socket.destroy();
     process.env.HERDR_STUB_LOG = String(message.logFile);

@@ -81,3 +81,53 @@ test('unit:lead-feed — the status line never says connecting when the terminal
   const working = leadStatus({ session: { state: 'working', since: iso(start - 5 * minute) }, mode: 'control', reason: '' }, start);
   assert.equal(working.words, 'Lead is working'); assert.equal(working.state, 'working'); assert.match(working.age ?? '', /5m/);
 });
+
+// GY-4822: the Lead page says when the Lead is not attached, and queues the owner's messages until it is.
+test('unit:lead-unattached — a Lead session is missing while no answer or no pane reaches the page, never on a refusal or a pane with a reason', async () => {
+  const { leadMissing, unattachedStatus } = await import('../web/pages/master');
+  assert.equal(leadMissing({ session: null, mode: 'connecting', reason: '' }), true, 'no answer yet');
+  assert.equal(leadMissing({ session: { state: 'absent' }, mode: 'control', reason: '' }), true, 'the pane is gone');
+  assert.equal(leadMissing({ session: { state: 'reconnecting', pane: null }, mode: 'reconnecting', reason: '' }), true);
+  assert.equal(leadMissing({ session: null, mode: 'refused', reason: 'herdr is not installed' }), false, 'a refusal keeps its cause');
+  assert.equal(leadMissing({ session: { state: 'working', pane: 'w1:master' }, mode: 'control', reason: '' }), false, 'attached');
+  assert.equal(leadMissing({ session: { state: 'limited until 2026-12-04T10:00:00Z', pane: null }, mode: 'control', reason: '' }), false, 'a reason of its own keeps its words');
+  assert.equal(leadMissing({ session: { state: 'working', pane: 'w1:master' }, mode: 'observe', reason: '' }), false, 'a watcher still has the Lead');
+  // The one line: the Lead is not attached here, and when it last was, as the loop last named a pane.
+  assert.deepEqual(unattachedStatus(iso(start - 3 * minute), start), { words: 'Lead is not attached here', age: 'last attached 3m ago', state: 'unattached' });
+  assert.deepEqual(unattachedStatus(iso(start - 26 * 60 * minute), start), { words: 'Lead is not attached here', age: 'last attached 1d 2h ago', state: 'unattached' });
+  assert.deepEqual(unattachedStatus(iso(start - 20_000), start), { words: 'Lead is not attached here', age: 'last attached just now', state: 'unattached' });
+  assert.deepEqual(unattachedStatus(null, start), { words: 'Lead is not attached here', age: null, state: 'unattached' }, 'never seen attached: no time is invented');
+  assert.deepEqual(unattachedStatus('not a date', start), { words: 'Lead is not attached here', age: null, state: 'unattached' });
+});
+
+test('unit:lead-unattached — a message sent with no Lead session is queued with its sender, kept across reloads, and once typed it hides the history line it became', async () => {
+  const { readQueue, writeQueue, shownHistory, queuedLines } = await import('../web/lead-queue');
+  const store = new Map<string, string>();
+  const storage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) };
+  assert.deepEqual(readQueue(storage), [], 'nothing is queued on a fresh browser');
+  const queued = { id: 'q1', who: 'operator', text: 'What do you need from me?', at: iso(start) };
+  writeQueue(storage, [queued]);
+  assert.deepEqual(readQueue(storage), [queued], 'the unsent message survives a reload');
+  // The feed shows the queued message as its sender's line, marked Queued, and every history line as it was.
+  const history = [{ who: 'operator', at: iso(start - minute), text: 'Earlier line' }];
+  assert.deepEqual(shownHistory(history, readQueue(storage)), history);
+  assert.deepEqual(queuedLines([queued]), [{ ...queued, mark: 'Queued' }]);
+  // The pane takes it: the line is the oldest with its who and text (none stood before), so that one is hidden and the entry shows Delivered.
+  const delivered = { ...queued, delivered: { baseline: 0 } };
+  const typed = [{ who: 'operator', at: iso(start + minute), text: queued.text }, ...history];
+  assert.deepEqual(shownHistory(typed, [delivered]), history, 'the history line the entry became is not shown twice');
+  assert.deepEqual(queuedLines([delivered]), [{ ...delivered, mark: 'Delivered' }]);
+  // The same words sent twice: the second entry hides the second-oldest line, and the first line stands.
+  const again = { id: 'q2', who: 'operator', text: queued.text, at: iso(start + 2 * minute), delivered: { baseline: 1 } };
+  const twice = [{ who: 'operator', at: iso(start + 3 * minute), text: queued.text }, ...typed];
+  assert.deepEqual(shownHistory(twice, [delivered, again]), history);
+  // Another person's same words are their own line.
+  assert.deepEqual(shownHistory([{ who: 'steerer', at: iso(start), text: queued.text }], [delivered]), [{ who: 'steerer', at: iso(start), text: queued.text }]);
+  // A delivered entry a day old steps aside for its history line; an unsent one never ages out.
+  const old = { ...delivered, at: iso(start - 25 * 60 * minute) };
+  store.set('graphyard-lead-queue', JSON.stringify([old, queued]));
+  assert.deepEqual(readQueue(storage, start + 26 * 60 * minute), [queued]);
+  assert.deepEqual(readQueue({ getItem: () => '{not json' }), [], 'an unreadable queue queues nothing');
+  assert.deepEqual(readQueue(undefined), [], 'no storage, no queue');
+  assert.deepEqual(writeQueue(undefined, [queued]), [queued]);
+});

@@ -96,13 +96,17 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
 
 test('e2e:lead-conversation-above-fold — failed history read stays in the header across navigation', async ({ page, context }) => {
   const plane = await openLivePlane(context, 'lead-viewport-history');
-  let failHistory = false;
+  let failHistory = false, historyFailed = false, refuseHistory = false;
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await serveXterm(page);
     await page.routeWebSocket(/\/api\/terminal/, socket => socket.send(JSON.stringify({ type: 'hello', mode: 'control', session: { state: 'working', pane: '1' } })));
     await page.route('**/api/work-snapshot**', route => {
-      if (failHistory) return route.fulfill({ status: 503, json: { error: 'History unavailable' } });
+      if (refuseHistory && new URL(route.request().url()).searchParams.get('view') === 'closed') return route.fulfill({ status: 403, json: { error: 'History permission denied' } });
+      if (failHistory && (historyFailed || new URL(route.request().url()).searchParams.get('view') === 'closed')) {
+        historyFailed = true;
+        return route.fulfill({ status: 503, json: { error: 'History unavailable' } });
+      }
       return route.fallback();
     });
     await signInWithLink(page, plane.url, 'settings');
@@ -115,7 +119,15 @@ test('e2e:lead-conversation-above-fold — failed history read stays in the head
     await page.locator('[data-nav="settings"]').click();
     await expect(page.getByText(/No role is configured yet/)).toBeVisible();
     expect(await page.locator('.notice:visible, .stall-alarm:visible').allTextContents()).toHaveLength(1);
+    await page.locator('[data-nav="lead"]').click();
+    const recoveredHistory = page.waitForResponse(response => response.url().includes('view=closed') && response.ok());
     failHistory = false;
+    await recoveredHistory;
     await expect(page.locator('.caretaker-pill')).not.toContainText('Reconnecting', { timeout: 15_000 });
+    await page.locator('[data-nav="settings"]').click();
+    refuseHistory = true;
+    await page.locator('[data-nav="lead"]').click();
+    await expect(page.getByRole('alert')).toHaveText('History permission denied');
+    await expect(page.locator('.caretaker-pill')).not.toContainText('Reconnecting');
   } finally { await page.unrouteAll({ behavior: 'wait' }); await plane.close(); }
 });

@@ -28,11 +28,6 @@ export async function takeLock(lock: string, holder = ''): Promise<boolean> {
 /** GY-3718: the host-wide lock every install's image provisioning and old-image removal take, so no image is removed during a build. */
 export const imageLock = 'graphyard-local-images';
 
-/**
- * GY-4839: a deploy's image work never waits on a warm image send holding the image lock, so a stuck one cannot keep an old build serving.
- * Only a release before GY-4770 takes that lock for a send, and a send and a build do not conflict.
- */
-export const besideWarmImageSend = (holder: string) => /^a warm image send to /.test(holder);
 /** GY-4030: a child process runs under the host locks its parent holds, named in this variable. */
 export const heldLocksVariable = 'MAINWORKS_HELD_LOCKS';
 const heldLocks = new AsyncLocalStorage<ReadonlySet<string>>();
@@ -62,3 +57,9 @@ export async function withHostLock<T>(name: string, work: () => Promise<T>, opti
     await rm(lock, { force: true });
   }
 }
+
+/**
+ * GY-4839: a deploy's image work never waits on a warm image send holding the image lock, so a stuck one cannot keep an old build serving.
+ * Only a release before GY-4770 takes that lock for a send, and a send and a build do not conflict.
+ */
+export const besideWarmImageSend = (holder: string) => /^a warm image send to /.test(holder);

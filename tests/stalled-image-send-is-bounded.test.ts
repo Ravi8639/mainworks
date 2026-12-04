@@ -4,7 +4,7 @@
 // left holding the image lock; and every ssh control master a shard run opens closes when the run ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -86,7 +86,7 @@ const liveMasters = async (root: string): Promise<number[]> => {
   const alive: number[] = [];
   for (const file of await readdir(join(root, 'masters')).catch(() => [] as string[])) {
     const pid = Number(await readFile(join(root, 'masters', file), 'utf8'));
-    try { process.kill(pid, 0); alive.push(pid); } catch { /* ended */ }
+    try { if (!/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'))) alive.push(pid); } catch { /* ended */ }
   }
   return alive;
 };
@@ -131,22 +131,20 @@ test(`${proof} — a send that moves no byte for 2 minutes is ended, its host co
       const [late] = (await readShardHosts([other], run, 4, transport, hostsFile)).slice(1);
       assert.equal(late!.away, true, 'the ended run answers no probe');
       await waitFor(async () => (await liveMasters(root)).length === 0, 'every control master the run opened is closed');
-    });
-    await withEnv({ HOME: root, MAINWORKS_LOCK_ROOT: join(root, 'locks') }, async () => {
-      const hostsFile = join(dirname(hostKnownHostsFile()), 'hosts.json');
+
       // A later trial reads the machine away with the stall's reason, so its shards go elsewhere.
-      const [here, stalled, ready] = await readShardHosts([msi, other], run, 4, undefined, hostsFile);
+      const [here, benched, ready] = await readShardHosts([msi, other], run, 4, undefined, hostsFile);
       assert.equal(here!.away, false);
-      assert.deepEqual([stalled!.away, stalled!.reason], [true, stallReason]);
+      assert.deepEqual([benched!.away, benched!.reason], [true, stallReason]);
       assert.equal(ready!.away, false);
-      const session = remoteShardSession({ root, sha, image: 'mainworks-trial:stalled-send', run, deadline: Date.now() + 900_000, hostsFile, warm: async () => warm });
+      const placed = remoteShardSession({ root, sha, image: 'mainworks-trial:stalled-send', run, deadline: Date.now() + 900_000, hostsFile, warm: async () => warm });
       try {
         const placement = await runShardsOnHosts({ count: 4, breadth: 1,
-          hosts: [here!, stalled!, ready!].map((reading, index): PlacedHost<string> => ({ name: reading.name, room: index === 0 ? 0 : 4, reading })),
-          run: async (host, index) => { await session.ready(host.name); await writeFile(join(root, `shard-${index}`), host.name); } });
+          hosts: [here!, benched!, ready!].map((reading, index): PlacedHost<string> => ({ name: reading.name, room: index === 0 ? 0 : 4, reading })),
+          run: async (host, index) => { await placed.ready(host.name); await writeFile(join(root, `shard-${index}`), host.name); } });
         assert.deepEqual(placement.ran, Array(4).fill(other), 'the whole workload is placed on the machine that is warm');
         for (let index = 0; index < 4; index++) assert.equal(await readFile(join(root, `shard-${index}`), 'utf8'), other);
-      } finally { await session.close(); }
+      } finally { await placed.close(); }
       // The bench clears; the machine's next use sends again and it takes shards.
       const bench = (await readdir(dirname(hostsFile))).find(file => file.startsWith('host-bench-'));
       assert.ok(bench, 'the bench is on disk');

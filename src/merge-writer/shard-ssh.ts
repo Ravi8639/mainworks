@@ -33,6 +33,7 @@ export function shardSshSession(run: ChildRun, knownHosts = hostKnownHostsFile()
   };
   return {
     async session<T>(target: string, use: (words: string[]) => T | Promise<T>): Promise<T> {
+      if (closed) throw ended(target);
       const entry = host(target), config = await entry.config, sockets = await directory!;
       for (let attempt = 1; ; attempt++) {
         let connection: Connection | undefined;

@@ -14,6 +14,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { trialAdmission, trialContainerWaiting, trialCpuShares, trialFaultLine, type TrialLoad } from './trial-load.js';
 import { appArmorEnabled, trialAppArmorProfile } from './trial-apparmor.js';
 import { setting } from '../setting.js';
+import { timedDocker } from '../helper-docker.js';
 import { allowedCpus } from '../reserved-cpus.js';
 import { stateDirectory } from '../install/layout.js';
 
@@ -29,30 +30,6 @@ export const trialHarness = '/mainworks-harness';
 const sourceRoot = fileURLToPath(new URL('../../', import.meta.url));
 /** The module tree the running code resolves its imports from (tsx among them): what a detached child of this code runs with. */
 export const harnessModules = dirname(dirname(fileURLToPath(import.meta.resolve('tsx/package.json'))));
-
-/** GY-4884: Python for the build-machine helper and its launcher: every Docker call runs under `timeout` (a session's `start` past its
- * 8 h cap, `load` and `compose up` 30 min, the rest `seconds`); one that times out leaves `marker`, so the probe says Docker is not answering. */
-export const timedDocker = String.raw`
-def time_docker(marker, seconds):
-    class TimedDocker(subprocess.Popen):
-        def __init__(self, args, *rest, **options):
-            self.hung_marker = None
-            if isinstance(args, (list, tuple)) and args[:1] in (['docker'], ('docker',)):
-                args = list(args)
-                words = args[3:] if args[1:2] == ['--host'] else args[1:]
-                limit = 32400 if words[:1] == ['start'] else 1800 if words[:1] == ['load'] or (words[:1] == ['compose'] and 'up' in words) else seconds
-                args, self.hung_marker = ['timeout', '--foreground', '-k', '10', str(limit)] + args, marker
-            super().__init__(args, *rest, **options)
-        def wait(self, timeout=None):
-            code = super().wait(timeout)
-            if code == 124 and self.hung_marker:
-                try:
-                    os.makedirs(os.path.dirname(self.hung_marker), exist_ok=True)
-                    open(self.hung_marker, 'a').close()
-                except OSError: pass
-            return code
-    subprocess.Popen = TimedDocker
-`;
 
 // Resolve the invocation's cwd and environment at spawn time, including the E2E
 // session host's stdin. Docker never receives candidate-controlled launch flags.

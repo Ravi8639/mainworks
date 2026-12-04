@@ -8,7 +8,8 @@
 // Containers get no Docker socket, seccomp/system paths unconfined (mainworks-trial AppArmor where enabled; GY-3549);
 // shards have --network=none, e2e cases use bridge (GY-4140), and Compose checks stay within their run directory.
 import { createHash } from 'node:crypto';
-import { timedDocker, trialLauncher } from './merge-writer/trial-container.js';
+import { trialLauncher } from './merge-writer/trial-container.js';
+import { dockerProbeLine, helperGuards } from './helper-docker.js';
 import { trialAppArmorProfile } from './merge-writer/trial-apparmor.js';
 import { cpuSensorNames, defaultDiskFloorGb, k10tempTctlHotCelsius, minimumTrialContainers, trialCpuShares, trialFaultLine, trialHotCelsius, trialPressureBoundSeconds, trialStartOrder } from './merge-writer/trial-load.js';
 import { sessionNice } from './session-share.js';
@@ -16,15 +17,9 @@ import { sessionNice } from './session-share.js';
 /** GY-4008: the CPU's sysfs directory; the fixture points it elsewhere. */
 export const cpuSysfs = '${GRAPHYARD_CPU_SYSFS:-/sys/devices/system/cpu}';
 const turboProbeLine = `_c=${cpuSysfs}; if [ -r "$_c/intel_pstate/no_turbo" ]; then echo "turbo-off $(cat "$_c/intel_pstate/no_turbo")"; elif [ -r "$_c/cpufreq/boost" ]; then [ "$(cat "$_c/cpufreq/boost")" = 0 ] && echo "turbo-off 1" || echo "turbo-off 0"; fi`;
-/** GY-4884: where a helper's timed-out Docker call leaves its mark; the probe reads it. */
-const dockerHungFile = '$HOME/.graphyard/docker-hung';
-/** Read-only: Docker's answer (GY-4884: 'docker-hung' when it does not answer in time, or after a helper's call timed out until a deeper check answers), cores, load, the /proc/stat cpu line, CPU sensors (with GY-3948 5-sample median over ~2s; one sample when GRAPHYARD_PROBE_SAMPLE_SECONDS=0, GY-4333) and the trial containers running now. */
+/** Read-only: Docker's answer (GY-4884: or that it hangs), cores, load, the /proc/stat cpu line, CPU sensors (with GY-3948 5-sample median over ~2s; one sample when GRAPHYARD_PROBE_SAMPLE_SECONDS=0, GY-4333) and the trial containers running now. */
 export const hostProbeScript = [
-  // GY-3697: without Docker, one line says whether its user unit is enabled and active.
-  'timeout 5 docker info --format "{{.ID}}" >/dev/null 2>&1; _d=$?',
-  `if [ $_d = 124 ] || { [ $_d = 0 ] && [ -f "${dockerHungFile}" ] && ! { timeout 4 docker ps -aq && timeout 4 docker images -q; } >/dev/null 2>&1; }; then echo docker-hung; echo graphyard-no-docker; exit 0; fi`,
-  `rm -f "${dockerHungFile}"`,
-  '[ $_d = 0 ] || { echo "docker-unit $(systemctl --user is-enabled docker.service 2>/dev/null) $(systemctl --user is-active docker.service 2>/dev/null)"; echo graphyard-no-docker; exit 0; }',
+  dockerProbeLine,
   'echo "cores $(nproc)"',
   'echo "load $(cut -d " " -f 1 /proc/loadavg)"',
   'head -n 1 /proc/stat',
@@ -106,17 +101,7 @@ run_verbs() {
   exec python3 -I -c "$(cat <<'GRAPHYARD_VERBS'
 import contextlib, fcntl, glob, hashlib, json, os, re, select, shutil, signal, subprocess, sys, tempfile, threading, time
 LAUNCHER = ${JSON.stringify(trialLauncher)}
-${timedDocker}
-DOCKER_HUNG, DOCKER_SECONDS = os.path.join(os.path.expanduser('~'), '.graphyard', 'docker-hung'), int(os.environ.get('GRAPHYARD_DOCKER_SECONDS') or 300)
-time_docker(DOCKER_HUNG, DOCKER_SECONDS)
-# GY-4884: when the ssh session ends (the reader of stdout closes), this helper and everything it started end too.
-def end_with_session():
-    poller = select.poll()
-    poller.register(1, 0)
-    if any(events & (select.POLLERR | select.POLLHUP) for _, events in poller.poll()): os.killpg(os.getpid(), signal.SIGTERM)
-with contextlib.suppress(OSError): os.setpgid(0, 0)
-if os.getpgrp() == os.getpid(): threading.Thread(target=end_with_session, daemon=True).start()
-asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
+${helperGuards}asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 def refuse():
     sys.exit('graphyard-host-shim refuses: ' + asked)
 shared = len(sys.argv) == 3

@@ -33,12 +33,12 @@ test('unit:confined-session-symlinked-home — bind destinations resolve links a
         assert.equal(path, realpathSync(path));
       }
       i += 2;
-  }
-  assert.ok(words.some((word, i) => word === '--bind' && words[i + 1] === target && words[i + 2] === target));
-  if (insideCheckout) assert.ok(words.lastIndexOf(target) > words.indexOf(root), 'the writable target is bound after the read-only checkout');
-  assert.equal(realpathSync(link), target, 'the host link reaches the bound target');
-  const plan = seatbeltPlan([...wrapper.slice(1), '/bin/true'], environment);
-  assert.ok(plan.profile.includes(`(allow file-read* file-write* (subpath "${target}"))`));
+    }
+    assert.ok(words.some((word, i) => word === '--bind' && words[i + 1] === target && words[i + 2] === target));
+    if (insideCheckout) assert.ok(words.lastIndexOf(target) > words.indexOf(root), 'the writable target is bound after the read-only checkout');
+    assert.equal(realpathSync(link), target, 'the host link reaches the bound target');
+    const plan = seatbeltPlan([...wrapper.slice(1), '/bin/true'], environment);
+    assert.ok(plan.profile.includes(`(allow file-read* file-write* (subpath "${target}"))`));
   }
 });
 

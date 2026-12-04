@@ -23,7 +23,7 @@ const proof = 'integration:trial-host-shim-refreshed';
 const beforeGy4685 = hostShimVerbs.filter(verb => verb !== 'run-e2e:2');
 const olderDigest = '4812'.repeat(16);
 const older = 'gy-compute@older', current = 'gy-compute@current', refusing = 'gy-compute@refusing';
-const shortRoot = /^\/var\/tmp\/g-[A-Za-z0-9_]{8}\/s-[A-Za-z0-9_]{6}\/c$/;
+const shortRoot = /^\/mnt\/s-[A-Za-z0-9_]{6}\/c$/;
 
 /** The helper `host add` left on omarchypc: this release's script without GY-4685's short e2e root, printing another digest. */
 function olderHelper(root: string, signers = join(root, 'mainworks-helper-signers')): string {

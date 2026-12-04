@@ -23,7 +23,7 @@ const proof = 'integration:trial-host-shim-refreshed';
 const beforeGy4685 = hostShimVerbs.filter(verb => verb !== 'run-e2e:2');
 const olderDigest = '4812'.repeat(16);
 const older = 'gy-compute@older', current = 'gy-compute@current', refusing = 'gy-compute@refusing';
-const shortRoot = /^\/var\/tmp\/g-[A-Za-z0-9_]{8}$/;
+const shortRoot = /^\/var\/tmp\/g-[A-Za-z0-9_]{8}\/s-[A-Za-z0-9_]{6}\/c$/;
 
 /** The helper `host add` left on omarchypc: this release's script without GY-4685's short e2e root, printing another digest. */
 function olderHelper(root: string, signers = join(root, 'mainworks-helper-signers')): string {
@@ -37,16 +37,16 @@ function olderHelper(root: string, signers = join(root, 'mainworks-helper-signer
 ${script.slice(end)}`;
 }
 
-interface ShardRecord { checkout: string; e2eRoot: string | null }
+interface ShardRecord { checkout: string }
 let fixture: Awaited<ReturnType<typeof trialE2eHosts>>, restoreConfig: () => void, recordFile: string;
 before(async () => {
   // The machine's own directory (hosts.json and the helper signing key) is this test's alone.
   restoreConfig = patchEnv({ GRAPHYARD_CONFIG_HOME: await temporaryDirectory('gy-4812-config') });
   recordFile = join(await temporaryDirectory('gy-4812-shards'), 'shards.jsonl');
   fixture = await trialE2eHosts('gy-4812-shim', { older: beforeGy4685.join(' '), current: null, refusing: beforeGy4685.join(' ') }, () => ({
-    // The shard records the root its helper gave it: only GY-4685's helper sets MAINWORKS_E2E_ROOT.
+    // The shard records its checkout: GY-4685's helper puts it under a short root, an older one under the long run directory.
     'scripts/record-shard.mjs': `import { appendFileSync } from 'node:fs';
-appendFileSync(process.argv[2], JSON.stringify({ checkout: process.cwd(), e2eRoot: process.env.MAINWORKS_E2E_ROOT ?? null }) + '\\n');
+appendFileSync(process.argv[2], JSON.stringify({ checkout: process.cwd() }) + '\\n');
 `,
     'e2e/cases/alpha.json': JSON.stringify({ id: 'alpha', title: 'The shard records its root', tags: ['api'], target: 'any', required: false,
       steps: [{ kind: 'command', name: 'record the shard root', run: `node scripts/record-shard.mjs ${recordFile}`, timeoutSeconds: 60 }] }),
@@ -66,6 +66,8 @@ const record = async (target: string) => {
 };
 const shards = async (): Promise<ShardRecord[]> => existsSync(recordFile) ? (await readFile(recordFile, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as ShardRecord) : [];
 const helperUpdates = async (target: string) => (await fixture.commands(target)).filter(command => command.startsWith('update-shim '));
+/** The socket smoke step 84 listens on under its checkout (herdr-home-XXXXXX/.config/herdr/herdr.sock): 108 bytes at most, or listen fails EINVAL. */
+const socketUnder = (checkout: string) => join(checkout, 'herdr-home-fo036q/.config/herdr/herdr.sock');
 
 test(`${proof} — a recorded host on an older helper takes this release's helper before its first shard; a host already current is sent nothing; one that refuses keeps its shard`, { timeout: 600_000 }, async () => {
   // omarchypc as it stands: recorded with the helper `host add` installed, which gives an e2e shard no short root.
@@ -77,10 +79,10 @@ test(`${proof} — a recorded host on an older helper takes this release's helpe
   const alpha = refreshed.result.e2e?.find(entry => entry.case === 'alpha');
   assert.deepEqual([alpha?.executed, alpha?.failed, alpha?.host], [1, 0, older], refreshed.result.logTail);
   const shard = (await shards()).at(-1)!;
-  assert.match(shard.e2eRoot ?? '', shortRoot, `the shard ran from the short root only this release's helper gives: ${JSON.stringify(shard)}`);
-  assert.ok(shard.checkout.startsWith(shard.e2eRoot!) && !shard.checkout.includes('/.graphyard/runs/'), `no long run directory under the checkout: ${shard.checkout}`);
+  assert.match(shard.checkout, shortRoot, `the shard's checkout sits under the short root only this release's helper gives: ${JSON.stringify(shard)}`);
+  assert.ok(Buffer.byteLength(socketUnder(shard.checkout)) <= 107, `a socket under the checkout fits: ${socketUnder(shard.checkout)}`);
   const sent = await fixture.commands(older), firstShard = sent.findIndex(command => /^run-(?:e2e|shard) /.test(command));
-  assert.equal(await helperUpdates(older), 1, `the trial sent this release's helper once, for its e2e shard and its test shards: ${JSON.stringify(sent)}`);
+  assert.equal((await helperUpdates(older)).length, 1, `the trial sent this release's helper once, for its e2e shard and its test shards: ${JSON.stringify(sent)}`);
   assert.ok(sent.findIndex(command => command.startsWith('update-shim ')) < firstShard, `the helper went before the first shard: ${JSON.stringify(sent)}`);
   const after = await probeHost(older);
   assert.ok(after.ok && after.shim === hostShimDigest, `the host now runs this release's helper: ${JSON.stringify(after)}`);
@@ -92,7 +94,7 @@ test(`${proof} — a recorded host on an older helper takes this release's helpe
   const left = await fixture.trial(undefined, ['e2e:alpha']);
   const kept = left.result.e2e?.find(entry => entry.case === 'alpha');
   assert.deepEqual([kept?.executed, kept?.failed, kept?.host], [1, 0, current], left.result.logTail);
-  assert.match((await shards()).at(-1)?.e2eRoot ?? '', shortRoot, 'its shard runs from the short root as before');
+  assert.match((await shards()).at(-1)?.checkout ?? '', shortRoot, 'its shard runs from the short root as before');
   assert.deepEqual(await helperUpdates(current), [], `a host already current is sent no helper: ${JSON.stringify(await fixture.commands(current))}`);
   assert.equal(existsSync(join(fixture.hosts.home(current), '.graphyard', 'shims', 'graphyard-host-shim-')), false, 'nothing was written beside its installed helper');
 
@@ -101,9 +103,11 @@ test(`${proof} — a recorded host on an older helper takes this release's helpe
   const refused = await fixture.trial(undefined, ['e2e:alpha']);
   const keptOlder = refused.result.e2e?.find(entry => entry.case === 'alpha');
   assert.deepEqual([keptOlder?.executed, keptOlder?.failed, keptOlder?.host], [1, 0, refusing], refused.result.logTail);
-  assert.equal((await helperUpdates(refusing)).length, 1, 'the helper was offered once');
+  const offers = await fixture.commands(refusing), offered = offers.filter(command => command.startsWith('update-shim ')).length, shardsRun = offers.filter(command => /^run-(?:e2e|shard) /.test(command)).length;
+  assert.deepEqual([offered, shardsRun], [2, 2], `the helper was offered before its e2e shard and again before its test shard: ${JSON.stringify(offers)}`);
   const olderShard = (await shards()).at(-1)!;
-  assert.deepEqual([olderShard.e2eRoot, olderShard.checkout.includes('/.graphyard/runs/')], [null, true], `the shard ran under the older helper: ${JSON.stringify(olderShard)}`);
+  assert.match(olderShard.checkout, /\/hosts\/refusing\/home\/\.graphyard\/runs\/trial-[A-Za-z0-9_]{6,40}\/s-[A-Za-z0-9_]{6}\/c$/, `the shard ran under the older helper, from the long run directory: ${JSON.stringify(olderShard)}`);
+  assert.ok(Buffer.byteLength(socketUnder(olderShard.checkout)) > 107, `its sockets no longer fit: ${socketUnder(olderShard.checkout)}`);
   const stillOlder = await probeHost(refusing);
   assert.ok(stillOlder.ok && stillOlder.shim === olderDigest, `the refusing host keeps its helper: ${JSON.stringify(stillOlder)}`);
 });

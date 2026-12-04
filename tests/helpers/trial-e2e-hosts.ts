@@ -95,8 +95,8 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
 
   /** Every verb `target` was asked for so far, in order. */
   const commands = async (target: string): Promise<string[]> => {
-    const log = join(hosts.root, 'ssh-commands.log');
-    return existsSync(log) ? (await readFile(log, 'utf8')).split('\n').filter(line => line.startsWith(`${target}\t`)).map(line => line.slice(target.length + 1)) : [];
+    const log = join(hosts.root, 'ssh-commands.log'), name = target.replace(/^.*@/, '');
+    return existsSync(log) ? (await readFile(log, 'utf8')).split('\n').filter(line => line.startsWith(`${name}\t`)).map(line => line.slice(name.length + 1)) : [];
   };
   /** One merge trial of the repository's head with `proofs`, the hosts `targets` read with `adjust` applied (ready, 8 free cores and cool by default);
    * without `targets` the trial reads the machine's recorded hosts (hosts.json), as the merge writer's does. */

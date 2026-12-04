@@ -173,9 +173,11 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   }
   // Waiting tasks on Task page show plain owner Now / Next lines, never the blocked master instruction
   const reviewTask = visibleText(renderTask('GY-505'));
+  assert.match(reviewTask, /Waiting for review ·/, 'waiting header shows one state label followed by its age');
   assert.match(reviewTask, /Now: Waiting for a reviewer\./, 'waiting-for-review task page shows plain Now line');
   assert.doesNotMatch(reviewTask, /Clear what blocks it/, 'waiting-for-review task page never shows blocked master instruction');
   const testTask = visibleText(renderTask('GY-506'));
+  assert.match(testTask, /Queued for testing ·/, 'queued header shows one state label followed by its age');
   assert.match(testTask, /Now: Waiting for a test slot\./, 'queued-for-testing task page shows plain Now line');
   assert.doesNotMatch(testTask, /Clear what blocks it/, 'queued-for-testing task page never shows blocked master instruction');
 

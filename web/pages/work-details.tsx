@@ -308,7 +308,9 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
     : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
   const stepText = trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve);
-  const showStep = !badgeGroup || stepText !== state.label;
+  const showStep = !badgeGroup || (stepText !== state.label
+    && !(state.label === 'Waiting for review' && stepText === 'In review')
+    && !(state.label === 'Queued for testing' && stepText === 'Testing'));
   const panel = (name: typeof tabs[number], content: React.ReactNode) => <div role="tabpanel" aria-label={name} className="task-panel" hidden={tab !== name}>{content}</div>;
   return <article className="item-page" aria-label={item.title}>
     <button type="button" className="text-button back" autoFocus onClick={() => setSelected(null)}>← Back</button>

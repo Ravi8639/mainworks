@@ -184,7 +184,7 @@ test('e2e:task-shows-evidence — a running trial shows its test output, counts 
     steps: [...timings.trial.steps.slice(0, 3), { step: 'tests', durationMs: 17 * 60_000, result: 'running' }] } });
   const task = page.locator('article.item-page');
   await expect(task.locator('[data-task-state]')).not.toContainText('Test merge failed');
-  await expect(task.locator('[data-task-state]')).toHaveText(/^Queued for testing\s*Testing · 30m$/);
+  await expect(task.locator('[data-task-state]')).toHaveText(/^Queued for testing · 30m$/);
   const checks = task.getByRole('region', { name: 'Checks' });
   await expect(checks.locator('[data-check="tests"]')).toHaveText(/tests.*running.*17 min/);
   await expect(checks.getByLabel('Test output')).toHaveText(sofar);
@@ -233,7 +233,7 @@ test('e2e:task-shows-evidence — a moving task held past the bound is marked ov
     pipeline: { ...item.pipeline, submittedAt: at(31), resubmittedAt: at(31) } };
   await open(page, 390, late, { ...timings, trial: { ...timings.trial, steps: timings.trial.steps.map(step => ({ ...step, result: 'passed' })) } });
   const state = page.locator('article.item-page [data-task-state]');
-  await expect(state).toHaveText(/^Queued for testing Testing · ▲ 31m overdue$/);
+  await expect(state).toHaveText(/^Queued for testing · ▲ 31m overdue$/);
   expect(await state.locator('.status-age.overdue').count()).toBe(1);
   expect(await noSideScroll(page)).toBe(true);
 });

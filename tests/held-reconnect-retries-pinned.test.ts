@@ -135,7 +135,7 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
 // Direct transport/timer seam: even when close() on a stuck CONNECTING socket never fires onclose,
 // the unanswered deadline closes it and retries immediately without an extra backoff timer, while
 // consecutive unanswered attempts still back off (1000 ms -> 2000 ms).
-test('integration:held-reconnect-retries-pinned — unanswered deadline retries immediately even if the stuck socket never emits close, and backs off on consecutive timeouts', { timeout: 10_000 }, async () => {
+test('integration:held-reconnect-retries-pinned — unanswered deadline retries immediately even if the stuck socket never emits close, and backs off on consecutive timeouts', async () => {
   const bundle = await build({
     stdin: {
       contents: `

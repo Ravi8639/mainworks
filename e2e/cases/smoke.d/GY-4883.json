@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "a confined session starts with a symlinked agent home and writes through both paths (GY-4883)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/confined-session-symlinked-home.test.ts",
+  "timeoutSeconds": 60
+}

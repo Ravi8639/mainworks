@@ -60,7 +60,8 @@ export const isSocketPath = (path: string) => { try { return statSync(path).isSo
 const canonicalPath = (path: string) => { try { return realpathSync(path); } catch { return path; } };
 const existingCanonical = (paths: readonly (string | null | undefined)[] | undefined, check: (path: string) => boolean = existsSync): string[] =>
   [...new Set((paths ?? []).filter((path): path is string => !!path && isAbsolute(path) && check(path)).map(canonicalPath))];
-const bindSelf = (flag: '--bind' | '--ro-bind', paths: readonly string[]): string[] => paths.flatMap(path => [flag, path, path]);
+// The read-only host retains aliases; mount their real targets so both names reach the same grant.
+const bindSelf = (flag: '--bind' | '--ro-bind', paths: readonly string[]): string[] => paths.flatMap(path => { const real = canonicalPath(path); return [flag, real, real]; });
 
 /** macOS's bwrap: the same words applied with Seatbelt (bin/seatbelt.mjs), present wherever sandbox-exec is. */
 export const macosBwrap = fileURLToPath(new URL('../../bin/macos/bwrap', import.meta.url));
@@ -307,20 +308,20 @@ export function hostFilesystemWords(scratch: string, environment: NodeJS.Process
   assertIsolatableHostControlEndpoints(environment);
   const variable = (name: string, fallback: string) => {
     const value = environment[name];
-    return ['--setenv', name, value && isAbsolute(value) && writable.some(path => withinOrEqual(value, path)) ? value : fallback];
+    return ['--setenv', name, value && isAbsolute(value) && writable.some(path => withinOrEqual(canonicalPath(value), canonicalPath(path))) ? value : fallback];
   };
   const resolver = existsSync('/etc/resolv.conf') ? realpathSync('/etc/resolv.conf') : null;
   // GY-3384, GY-3470: hide system ssh_config includes whose root owner maps to nobody inside userns.
   const sshConfig = existsSync('/etc/ssh/ssh_config') ? ['--ro-bind', '/dev/null', '/etc/ssh/ssh_config'] : [];
   // GY-3108: agy reads login only from `$HOME/.gemini/antigravity-cli`, ignoring AGY_CONFIG_DIR.
   const home = variable('HOME', '/tmp/home'), agy = variable('AGY_CONFIG_DIR', '')[2];
-  const agyHome = agy && join(home[2], '.gemini', 'antigravity-cli') !== agy ? ['--bind', agy, join(home[2], '.gemini', 'antigravity-cli')] : [];
+  const agyHome = agy && join(home[2], '.gemini', 'antigravity-cli') !== agy ? ['--bind', canonicalPath(agy), canonicalPath(join(home[2], '.gemini', 'antigravity-cli'))] : [];
   // GY-4115: keep host mise data read-only when HOME moves.
   const operatorHome = environment.HOME;
   const mise = environment.MISE_DATA_DIR || (operatorHome || environment.XDG_DATA_HOME ? resolve(environment.XDG_DATA_HOME || join(operatorHome!, '.local', 'share'), 'mise') : null);
-  const miseData = home[2] !== operatorHome && mise && isAbsolute(mise) && existsSync(mise) ? ['--ro-bind', mise, mise, '--setenv', 'MISE_DATA_DIR', mise] : [];
+  const miseData = home[2] !== operatorHome && mise && isAbsolute(mise) && existsSync(mise) ? [...bindSelf('--ro-bind', [mise]), '--setenv', 'MISE_DATA_DIR', mise] : [];
   return ['--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', ...sshConfig,
-    '--tmpfs', '/run', ...(resolver?.startsWith('/run/') ? ['--ro-bind', resolver, resolver] : []), '--bind', scratch, '/tmp', '--bind', scratch, '/var/tmp',
+    '--tmpfs', '/run', ...(resolver?.startsWith('/run/') ? ['--ro-bind', resolver, resolver] : []), '--bind', canonicalPath(scratch), canonicalPath('/tmp'), '--bind', canonicalPath(scratch), canonicalPath('/var/tmp'),
     ...variable('TMPDIR', '/tmp'), ...variable('TMP', '/tmp'), ...variable('TEMP', '/tmp'),
     '--dir', '/tmp/home', ...home, ...agyHome, ...miseData,
     '--dir', '/tmp/runtime', ...variable('XDG_RUNTIME_DIR', '/tmp/runtime'),
@@ -345,7 +346,7 @@ export function readOnlyMountWrapper(input: { coordinatorRoot: string; sessionDi
   const fetchHead = join(checkoutWorktreeAdminDirectory(root) ?? gitDir, 'FETCH_HEAD');
   const shared = [...sharedDirectories, ...(existsSync(fetchHead) && !isDirectoryPath(fetchHead) ? [fetchHead] : [])];
   const own = directory !== root ? [directory] : [];
-  const writable = [...(input.writable ?? []), ...(setting(slotsDirectoryVariable) ? [setting(slotsDirectoryVariable)!] : [])].filter(existsSync);
+  const writable = existingCanonical([...(input.writable ?? []), ...(setting(slotsDirectoryVariable) ? [setting(slotsDirectoryVariable)!] : [])]);
   const writableDirectories = writable.filter(isDirectoryPath);
   const scratch = join(stateDirectory(directory), 'scratch');
   mkdirSync(scratch, { recursive: true, mode: 0o700 });

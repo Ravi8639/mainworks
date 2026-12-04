@@ -574,13 +574,9 @@ export function remoteShardSummary(runs: readonly RemoteShardRun[], probes?: rea
     latest: latest ? { run: latest.label ?? 'merge trial', shards: latest.shards, remote: latest.remote } : { run: 'none', shards: 0, remote: 0 } };
 }
 
-export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login' | 'sliceCpuWeight'>[], listed?: ReadonlySet<string>) => {
+export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login' | 'sliceCpuWeight' | 'local'>[], listed?: ReadonlySet<string>) => {
   const first = new Map<string, (typeof probes)[number]>();
-  for (const probe of probes) {
-    const key = machineName(probe.host), previous = first.get(key);
-    // A factory's local reading must not hide its build user's slice reading on the same machine.
-    if (!previous || (previous.sliceCpuWeight === undefined && probe.sliceCpuWeight !== undefined)) first.set(key, probe);
-  }
+  for (const probe of probes) if (!probe.local && !first.has(machineName(probe.host))) first.set(machineName(probe.host), probe);
   return [...first].flatMap(([key, probe]) => {
     const isListed = listed?.has(key) ?? false, subject = `host ${probe.host}`, add = hostAddCommand(probe.host, probe.login);
     if (!probe.away && typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
@@ -588,10 +584,8 @@ export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 
     if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its graphyard-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
     if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`,
       next: isMissingSignersUpdateError(probe.updateError) ? `Run mainworks host add ${hostLoginTarget(probe.host, probe.login)} once (sudo asked once)` : isListed ? `Fix the helper update error on ${key}; the loop retries hourly` : `Run ${add}` }];
-    if (!probe.away && (probe.older || probe.perInstallPool || probe.memoryCapped)) {
-      const detail = `${probe.host} runs an older helper${notes() ? ` (${notes()})` : ''}${probe.e2eLocal ? ', so its e2e cases run on this machine' : ''}`;
-      return [{ subject, text: isListed ? detail : `${detail}: run ${add} to update it`, next: isListed ? `The loop updates the helper on ${key} automatically when supported` : `Run ${add}` }];
-    }
+    const detail = `${probe.host} runs an older helper${notes() ? ` (${notes()})` : ''}${probe.e2eLocal ? ', so its e2e cases run on this machine' : ''}`;
+    if (!probe.away && (probe.older || probe.perInstallPool || probe.memoryCapped)) return [{ subject, text: isListed ? detail : `${detail}: run ${add} to update it`, next: isListed ? `The loop updates the helper on ${key} automatically when supported` : `Run ${add}` }];
     return !probe.away && probe.migrated && !isListed ? [{ subject, text: `${probe.host}: updated without sudo (running current helper)`, next: 'No owner action needed; helper updates automatically without sudo' }] : [];
   });
 };

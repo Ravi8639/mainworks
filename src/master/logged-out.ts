@@ -3,9 +3,9 @@
 // reads such an account as logged in and every launch on it fails the same way. The agent's own
 // message is the evidence: the account is held in the registry under it, and the launch moves to
 // the role's next eligible account.
-import { recordLoggedOut, type FleetProbe } from '../fleet.js';
+import type { FleetProbe } from '../fleet.js';
 import type { MasterConfig } from './profiles.js';
-import { selectAccount, type LaunchSelection } from './environments.js';
+import { recordLoggedOut, selectAccount, type LaunchSelection } from './environments.js';
 
 export { detectLoggedOut } from './runtime-prompt.js';
 

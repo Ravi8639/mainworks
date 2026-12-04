@@ -35,13 +35,6 @@ export interface FleetClient {
 export interface FleetSelection { selected: boolean; reason: string; skipped: SessionSkip[]; session: FleetSession | null; account: FleetAccount | null; runtime: FleetRuntime | null; model: FleetModel | null; policy?: RolePolicy | null; revision: number }
 /** Session-owned handover details for an account whose login lives on a remote login home (GY-4086). */
 export interface LoginHomeHandover { conversation?: string; url: string; host: string; account: string; home: string; tokenFile: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null }
-/** Hold a refused login until a newer live check or explicit account update restores it. */
-export async function recordLoggedOut(config: FleetConfig, account: string, reason: string, registry?: Pick<FleetClient, 'observe'>, now = Date.now()) {
-  const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
-  if (!client?.observe || !config.hostId) throw new Error('Holding a logged-out account requires the control-plane registry');
-  await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: reason.slice(0, 500), session: 'login', since: new Date(now).toISOString() } }] });
-}
-
 export interface FleetLaunchAccount { name: string; kind: string; home: string | null; key?: AccountKey | null; loginHome?: LoginHomeHandover; fleet: { runtime: string; contract: LaunchContract; model: string; modelId: string | null; session: string; reason: string; role?: FleetRoleName; policy?: RolePolicy; revision?: number } }
 
 class FleetUnreachableError extends Error {

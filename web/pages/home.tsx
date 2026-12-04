@@ -67,7 +67,8 @@ export default function HomePage(dashboard: Dashboard) {
     return () => { active = false; };
   }, [api]);
 
-  if (!hasMergedWork(work)) return <FirstRunPage {...dashboard}/>;
+  // GY-4787: the first dashboard snapshot holds open items only, so an install with deliveries counts as started even before its closed rows arrive.
+  if (!(dashboard.counts?.delivered ?? 0) && !hasMergedWork(work)) return <FirstRunPage {...dashboard}/>;
 
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const rows = [...(status?.humanOnly ?? openHumanOnly(work.map(item => ({ work: item })), now))].sort((a, b) => b.waitedMs - a.waitedMs);
@@ -162,6 +163,6 @@ export default function HomePage(dashboard: Dashboard) {
     </div>
 
     <FirstTimeChecklist/>
-    <HomeBrief work={work} status={status} now={now} api={api}/>
+    <HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/>
   </div>;
 }

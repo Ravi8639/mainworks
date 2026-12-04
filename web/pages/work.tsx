@@ -104,8 +104,8 @@ export function FlowLine({ flow }: { flow?: FlowReport | null }) {
   </>;
 }
 
-/** Dense filterable table with compact Bet/Goal filter chips; keeps WorkPage itself hook-free for direct unit tests. */
-function WorkList({ rows, goals, progress, resetKey, renderTable, empty }: {
+/** GY-4763: the dense table behind compact Bet/Goal filter chips; it holds the chip state, so `WorkList` itself stays hook-free for direct unit tests. */
+function GoalFiltered({ rows, goals, progress, resetKey, renderTable, empty }: {
   rows: Row[];
   goals: string[];
   progress(goal: string): { shipped: number; total: number };
@@ -129,10 +129,27 @@ function WorkList({ rows, goals, progress, resetKey, renderTable, empty }: {
 }
 
 /**
- * Work (GY-3600, GY-4763): one dense filterable table of real tasks with compact Bet filter chips and
- * inline tags, omitting the PR column in control-plane mode. Hook-free, so unit tests call it directly.
+ * Work (GY-3600, GY-4763): one dense filterable table of real tasks with Needs you pinned on top, compact Bet filter
+ * chips and inline tags, omitting the PR column in control-plane mode. The groups are the board's (`GET /api/board`),
+ * never derived here; a task's goal is its own `goal` field. Historical rows load when the list opens; `WorkList`, the
+ * table itself, is hook-free, so unit tests call it directly.
  */
-export default function WorkPage({ work, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api }: Dashboard) {
+export default function WorkPage(props: Dashboard) {
+  const { work: openWork, counts: totals, query, observedAt, filter, api } = props;
+  const [closed, setClosed] = useState<Work[]>([]), [closedError, setClosedError] = useState('');
+  const work = [...openWork, ...closed.filter(w => !openWork.some(o => o.id === w.id))];
+  const dayStart = new Date(Number.isNaN(observedAt) ? Date.now() : observedAt).setHours(0, 0, 0, 0);
+  useEffect(() => {
+    if (!totals || (filter && filter !== 'shipped-today' && !query.trim())) { setClosed([]); return; }
+    let active = true;
+    const after = query.trim() ? '' : `&after=${encodeURIComponent(new Date(dayStart).toISOString())}`;
+    void api(`work-snapshot?view=closed${after}`).then(result => { if (active) { setClosed(result.work); setClosedError(''); } }, () => { if (active) setClosedError('Could not load shipped tasks. Reload to try again.'); });
+    return () => { active = false; };
+  }, [api, filter, query, dayStart, totals?.delivered, totals?.closed]);
+  return <WorkList {...props} work={work} closedError={closedError}/>;
+}
+
+export function WorkList({ work, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api, closedError = '' }: Dashboard & { closedError?: string }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status), serve = serveView(status);
   const byId = new Map(work.map(item => [item.id, item]));
@@ -144,6 +161,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     ...delivered.sort((a, b) => mergedAt(b) - mergedAt(a)).map(item => ({ item, group: 'shipped' as Group, today: mergedAt(item) >= today })),
   ];
   const counts = Object.fromEntries(workFilters.map(name => [name, rows.filter(row => inFilter[name](row.group, row.today)).length])) as Record<WorkFilter, number>;
+  if (totals) counts['shipped-today'] = totals.mergedToday;
   const needle = query.trim().toLowerCase().replace(/^#/, '');
   const pr = (item: Work) => item.candidate?.pr ?? item.submission?.pr;
   const shown = needle
@@ -153,8 +171,8 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   const goals = goalsOf(shown);
 
   // The header line: merges an hour over the last 6 hours and the median review-to-live time of the last day's releases; the filter chips carry the counts, shown once (GY-3987).
-  const merges = delivered.filter(item => now - mergedAt(item) <= 6 * 3_600_000).length / 6;
-  const reviewToLive = median(delivered.flatMap(item => {
+  const merges = (totals?.merged6h ?? delivered.filter(item => now - mergedAt(item) <= 6 * 3_600_000).length) / 6;
+  const reviewToLive = totals ? totals.reviewToLive : median(delivered.flatMap(item => {
     const live = releasedAt(item, release), started = Date.parse(item.pipeline?.submittedAt ?? item.candidate?.createdAt ?? '');
     return live !== null && now - live <= 24 * 3_600_000 && Number.isFinite(started) && live >= started ? [live - started] : [];
   }));
@@ -164,7 +182,7 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   // GY-3593: the caretaker's newest lines that need the owner, in one notice under the Needs you strip.
   const caretaker: string[] = status?.caretaker?.needsOwner ?? [];
   const ordered = [...shown].sort((a, b) => order[a.group] - order[b.group]);
-  const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
+  const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return totals?.goals[goal] ?? { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
   // GY-4763 AC-2: the merge writer opens no pull request, so an installation whose control plane has observed a
   // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
   const showPr = !work.some(item => item.observation?.source === 'control-plane');
@@ -222,13 +240,14 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
     <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={filter === name ? 'chip active' : 'chip'} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
       {filterLabel[name]} <span className="count">{counts[name]}</span>
     </button>)}</div>
-    <WorkList
+    {closedError && <p role="alert">{closedError}</p>}
+    <GoalFiltered
       rows={ordered}
       goals={goals}
       progress={progress}
       resetKey={`${filter}:${needle}`}
       renderTable={table}
-      empty={work.length === 0 ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
+      empty={work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
         : <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now; clear a filter to see other tasks.'}</p>}
     />
   </div>;

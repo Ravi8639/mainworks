@@ -18,14 +18,21 @@ export function workerOrder(registry: AgentRegistry, role: Pick<FleetRole, 'name
 }
 
 /**
- * The trial order that spreads concurrent launches across provider plans (GY-2943): accounts on a
- * plan no live session draws on lead, the plans already holding one trail, each group in the role's
- * own order — one plan's rate limit must not take every launch down with it.
+ * The trial order that spreads concurrent launches across accounts and provider plans (GY-2943, GY-4791):
+ * fewest live sessions on the account first, then fewest live sessions on its provider plan, with
+ * the role's preference order breaking ties.
  */
-export function planSpreadOrder(registry: AgentRegistry, order: readonly string[]): string[] {
+export function planSpreadOrder(registry: AgentRegistry, order: readonly string[], hostSessions: readonly { account: string }[] = []): string[] {
   const planOf = (name: string) => { const account = registry.accounts.find(entry => entry.name === name); return account ? deriveAccountPlan(account, registry.accounts).planId : ''; };
-  const busy = new Set(liveSessions(registry).map(session => planOf(session.account)));
-  return [...order.filter(name => !busy.has(planOf(name))), ...order.filter(name => busy.has(planOf(name)))];
+  const byAccount = new Map<string, number>(), byPlan = new Map<string, number>();
+  for (const session of [...liveSessions(registry), ...hostSessions]) {
+    byAccount.set(session.account, (byAccount.get(session.account) ?? 0) + 1);
+    const plan = planOf(session.account);
+    if (plan) byPlan.set(plan, (byPlan.get(plan) ?? 0) + 1);
+  }
+  return [...order].sort((a, b) =>
+    (byAccount.get(a) ?? 0) - (byAccount.get(b) ?? 0)
+    || (byPlan.get(planOf(a)) ?? 0) - (byPlan.get(planOf(b)) ?? 0));
 }
 /**
  * Why a role cannot run on an account's runtime, or null (GY-3092): a role that limits its sessions

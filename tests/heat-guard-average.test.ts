@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cpuCelsius, cpuPressureStep, cpuWaiting, trialCapNow } from '../src/daemon/cpu-pressure.js';
 import type { DaemonState } from '../src/daemon/state.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { loopFixture } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -18,19 +18,10 @@ const proof = 'integration:heat-guard-average';
 const pressure = 'some avg10=20.00 avg60=20.00 avg300=20.00 total=1\n';
 
 /** A coretemp hwmon: a labelled package sensor (unless `packageC` is null) and two cores. */
-async function hwmon(root: string, packageC: number | null, cores: [number, number]) {
-  await rm(join(root, 'hwmon0'), { recursive: true, force: true });
-  await mkdir(join(root, 'hwmon0'), { recursive: true });
-  await writeFile(join(root, 'hwmon0', 'name'), 'coretemp\n');
-  if (packageC !== null) {
-    await writeFile(join(root, 'hwmon0', 'temp1_label'), 'Package id 0\n');
-    await writeFile(join(root, 'hwmon0', 'temp1_input'), `${packageC * 1000}\n`);
-  }
-  for (const [index, celsius] of cores.entries()) {
-    await writeFile(join(root, 'hwmon0', `temp${index + 2}_label`), `Core ${index}\n`);
-    await writeFile(join(root, 'hwmon0', `temp${index + 2}_input`), `${celsius * 1000}\n`);
-  }
-}
+const hwmon = (root: string, packageC: number | null, cores: [number, number]) => hwmonFixture(root, [{
+  name: 'coretemp',
+  temps: [...(packageC === null ? [] : [{ label: 'Package id 0', celsius: packageC }]), ...cores.map((celsius, i) => ({ label: `Core ${i}`, celsius }))],
+}]);
 
 /** Thirteen cycles over 120 s (GY-3532: the heat window), each reading `at(i)`'s sensors; returns the state after the last. */
 async function minute(at: (cycle: number) => [number | null, [number, number]]): Promise<DaemonState> {

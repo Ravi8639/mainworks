@@ -6,6 +6,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { realFreeCores, remoteableTestFile, runShardsOnHosts, splitLocalOnlyTests, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
 
@@ -68,8 +69,8 @@ process.exit(failed ? 1 : 0);
   };
   const timings: string[] = [];
   await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
-    const result = await runTrial({ root, base: await temporaryDirectory('local-only-base'), mergeSha: sha, changedFiles: files, timeoutMs: 90_000, cores: 2, run, retries: 0, onTiming: step => timings.push(step),
-      remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 2, 0), reading('gy-compute@box', 8, 0)] } });
+    const result = await runTrial(trialOptionsFixture({ root, base: await temporaryDirectory('local-only-base'), mergeSha: sha, changedFiles: files, timeoutMs: 90_000, cores: 2, run, onTiming: step => timings.push(step),
+      remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 2, 0), reading('gy-compute@box', 8, 0)] } }));
     assert.equal(result.build, 'pass', result.logTail);
     assert.deepEqual({ passed: result.tests.passed, failed: result.tests.failed, files: result.tests.files }, { passed: files.length, failed: [], files: files.length }, result.logTail);
     const lines = (await readFile(answers, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string; remote: boolean; passed: boolean });

@@ -10,7 +10,7 @@ import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { mergeOne, type MergeRecordEvent } from '../src/merge-writer/executor.js';
 import { masterGuide } from '../src/master/guide.js';
 import { loopConfig } from './helpers/loop-fixture.js';
-import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { mergePortsFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { proofPassesOnBasePrefix } from '../src/model/rework-ground.js';
 import type { Work } from '../src/model.js';
 import { runTrial } from '../src/merge-writer/trial.js';
@@ -146,8 +146,8 @@ test('integration:candidate-e2e-on-base — edited cases and new or edited asser
     repo.head = git(repo.root, 'rev-parse', 'HEAD');
     git(repo.root, 'checkout', '-q', '--detach', repo.base);
 
-    const base = await runTrial({ root: repo.root, base: await temporaryDirectory('candidate-e2e-base'), mergeSha: repo.base,
-      e2eFrom: repo.head, e2eProofs: [e2eProof], changedFiles: [], timeoutMs: 120_000, environment: { PATH: process.env.PATH! }, run });
+    const base = await runTrial(trialOptionsFixture({ root: repo.root, base: await temporaryDirectory('candidate-e2e-base'), mergeSha: repo.base,
+      e2eFrom: repo.head, e2eProofs: [e2eProof], changedFiles: [], timeoutMs: 120_000, environment: { PATH: process.env.PATH! }, run }));
     assert.equal(base.e2e?.[0]?.executed, 1);
     assert.equal(base.e2e?.[0]?.failed, 1, 'candidate assertion fails against base HTML; added application files are not overlaid');
     assert.match(base.e2e?.[0]?.output?.join('\n') ?? '', /returns UI must exist/, 'the assertion itself ran on base');

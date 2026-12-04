@@ -25,9 +25,8 @@ export class OperatorAgents {
 
   /** `lease` runs the check on the lease pool, for a lease command's own authentication (GY-558). */
   async assertConfiguredPrincipalSafe(principal: { id: string; tokenHash: string }, { lease = false }: { lease?: boolean } = {}) {
-    const collision = (await (lease ? this.store.leasePool : this.store.pool).query(`SELECT 1 FROM operator_agents a
-      LEFT JOIN operator_credentials c ON c.agent_id=a.id
-      WHERE a.id=$1 OR c.token_hash=$2 LIMIT 1`, [principal.id, principal.tokenHash])).rowCount;
+    const collision = (await (lease ? this.store.leasePool : this.store.pool).query(`SELECT 1 FROM operator_agents WHERE id=$1
+      UNION ALL SELECT 1 FROM operator_credentials WHERE token_hash=$2 LIMIT 1`, [principal.id, principal.tokenHash])).rowCount;
     demand(!collision, 'Configured principal collides with a persisted operator agent', 401);
   }
 

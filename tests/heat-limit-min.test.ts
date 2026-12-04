@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
 import { useTestStore } from './helpers/test-store.js';
-import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { apiOk } from './helpers/api.js';
@@ -52,23 +51,9 @@ const calm = (stat: number) => ({ pressure: pressureText(20), stat: statText(sta
 const profile: WorkerProfile = { name: 'w1', principal: worker.id, agentName: 'agent-w1', mode: 'launch', kind: 'claude', credentialFile: '/outside/w1.token', agentArgs: [], environment: {} } as unknown as WorkerProfile;
 
 /** A laptop's /sys/class/hwmon: a package and a core sensor (crit 105C) and a hotter non-CPU one the reading ignores. */
-async function laptopHwmon() {
-  const root = await temporaryDirectory('heat-limit-min-hwmon');
-  await mkdir(join(root, 'hwmon0'));
-  await writeFile(join(root, 'hwmon0', 'name'), 'coretemp\n');
-  await writeFile(join(root, 'hwmon0', 'temp1_crit'), '105000\n');   // Package id 0
-  await writeFile(join(root, 'hwmon0', 'temp2_crit'), '105000\n');   // Core 16
-  await mkdir(join(root, 'hwmon1'));
-  await writeFile(join(root, 'hwmon1', 'name'), 'nvme\n');
-  await writeFile(join(root, 'hwmon1', 'temp1_input'), '110000\n');
-  await heat(root, 95, 96);
-  return root;
-}
+const laptopHwmon = () => hwmonFixture('heat-limit-min-hwmon', [{ name: 'coretemp', temps: [{ celsius: 95, crit: 105 }, { celsius: 96, crit: 105 }] }, { name: 'nvme', temps: [110] }]);
 /** Rewrites the two CPU sensors to `packageC` and `coreC`. */
-const heat = async (root: string, packageC: number, coreC: number) => {
-  await writeFile(join(root, 'hwmon0', 'temp1_input'), `${packageC * 1000}\n`);
-  await writeFile(join(root, 'hwmon0', 'temp2_input'), `${coreC * 1000}\n`);
-};
+const heat = (root: string, packageC: number, coreC: number) => hwmonFixture(root, [{ name: 'coretemp', temps: [{ celsius: packageC, crit: 105 }, { celsius: coreC, crit: 105 }] }]);
 
 /** `mainworks master status` over this fixture's snapshot and daemon state, as the CLI reads it. */
 async function status(config: MasterConfig, state: DaemonState) {

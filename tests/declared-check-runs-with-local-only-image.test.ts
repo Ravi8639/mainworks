@@ -13,7 +13,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { commitFile, dockerCalls, dockerCount, dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { freePort } from './helpers/http-server.js';
 import { patchEnv } from './helpers/env.js';
-import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3825 AC-1 & AC-2: a declared preMerge check whose Compose file names an image built locally on
 // the coordinator (never pushed) runs on a compute host: the image is sent once by image id before
@@ -66,18 +66,11 @@ async function trial(sha = repository.sha) {
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
   const services: typeof startCheckServices = async request => { started.push(request); return { network: 'container:local-oracle', close: async () => {} }; };
-  const result = await runTrial({
-    root: repository.root,
-    base: await temporaryDirectory('declared-check-local-base'),
-    mergeSha: sha,
-    changedFiles: ['scripts/check-oracle.mjs'],
-    timeoutMs: 240_000,
-    cores: 2,
-    run,
-    retries: 0,
-    services,
+  const result = await runTrial(trialOptionsFixture({
+    root: repository.root, base: await temporaryDirectory('declared-check-local-base'), mergeSha: sha,
+    changedFiles: ['scripts/check-oracle.mjs'], cores: 2, run, services,
     remote: { hosts: [target], read: async (named, transport) => (await readShardHosts(named, run, 2, transport)).map(reading => ({ ...reading, celsius: null })) },
-  });
+  }));
   const lines = existsSync(ran) ? readFileSync(ran, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as { cwd: string; host: string; port: number }) : [];
   return { result, lines, started, localCheck: local.filter(args => args.includes('scripts/check-oracle.mjs')) };
 }

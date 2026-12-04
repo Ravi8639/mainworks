@@ -18,7 +18,7 @@ import { readShardHosts, warmImageTag, warmLockHash } from '../src/merge-writer/
 import { runTrial } from '../src/merge-writer/trial.js';
 import type { startCheckServices } from '../src/compose-preview.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCalls, dockerCreates, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { heldLocksVariable, imageLock } from '../src/host-lock.js';
 import { freePort } from './helpers/http-server.js';
@@ -86,11 +86,11 @@ connect({ host, port }).once('connect', () => {
       return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, [slotsDirectoryVariable]: undefined, PATH: `${hosts.bin}:${process.env.PATH}` } });
     };
     const services: typeof startCheckServices = async request => { started.push(request); return { network: 'container:local-postgres', close: async () => {} }; };
-    const result = await runTrial({ root: repository.root, base: await temporaryDirectory(`declared-check-${label}-base`), slotsDirectory: join(hosts.root, 'slots'), mergeSha: repository.sha, changedFiles: ['scripts/needs-postgres.mjs'], timeoutMs: 240_000, cores: 2, run, retries: 0, services,
+    const result = await runTrial(trialOptionsFixture({ root: repository.root, base: await temporaryDirectory(`declared-check-${label}-base`), slotsDirectory: join(hosts.root, 'slots'), mergeSha: repository.sha, changedFiles: ['scripts/needs-postgres.mjs'], cores: 2, run, services,
       onTiming: step => timings.push(step),
       // GY-3704: as the detached run records it in its steps.jsonl.
       onHostCheck: entry => { mkdirSync(dirname(steps()), { recursive: true }); appendFileSync(steps(), `${JSON.stringify({ ...entry, at: new Date().toISOString() })}\n`); },
-      remote: { hosts: [target], read: async (named, transport) => (await readShardHosts(named, run, 2, transport)).map(reading => ({ ...reading, celsius: null })) } });
+      remote: { hosts: [target], read: async (named, transport) => (await readShardHosts(named, run, 2, transport)).map(reading => ({ ...reading, celsius: null })) } }));
     const lines = existsSync(ran) ? readFileSync(ran, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as { cwd: string; host: string; port: number }) : [];
     return { result, lines, timings, started, localCheck: local.filter(args => args.includes('scripts/needs-postgres.mjs')) };
   }

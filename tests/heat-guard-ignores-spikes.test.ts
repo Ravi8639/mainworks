@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cpuCelsius, cpuPressureStep } from '../src/daemon/cpu-pressure.js';
@@ -11,6 +11,7 @@ import { daemonStatePath, emptyDaemonState } from '../src/daemon/state.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { cycleConfig, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // e2e:heat-guard-ignores-spikes (GY-3426): a core sensor spikes to 99C for one reading whenever
@@ -20,14 +21,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 test('e2e:heat-guard-ignores-spikes — with a fixture hwmon whose core spikes briefly while the package stays cool, master status shows the averaged package temperature and no launches waiting', async () => {
   const sensors = await temporaryDirectory('heat-guard-spikes-hwmon');
-  await mkdir(join(sensors, 'hwmon0'));
-  await writeFile(join(sensors, 'hwmon0', 'name'), 'coretemp\n');
-  await writeFile(join(sensors, 'hwmon0', 'temp1_label'), 'Package id 0\n');
-  await writeFile(join(sensors, 'hwmon0', 'temp2_label'), 'Core 0\n');
-  const heat = async (packageC: number, coreC: number) => {
-    await writeFile(join(sensors, 'hwmon0', 'temp1_input'), `${packageC * 1000}\n`);
-    await writeFile(join(sensors, 'hwmon0', 'temp2_input'), `${coreC * 1000}\n`);
-  };
+  const heat = (packageC: number, coreC: number) => hwmonFixture(sensors, [{ name: 'coretemp', temps: [{ label: 'Package id 0', celsius: packageC }, { label: 'Core 0', celsius: coreC }] }]);
 
   const credentials = await temporaryDirectory('heat-guard-spikes');
   const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/spikes', hostId: 'spike-host', masterAgentName: 'graphyard-master-spikes' });

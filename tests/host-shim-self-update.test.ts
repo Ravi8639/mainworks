@@ -13,6 +13,7 @@ import { outdatedShimAttention, readShardHosts } from '../src/merge-writer/remot
 import { runTrial } from '../src/merge-writer/trial.js';
 import { fakeHosts } from './helpers/fake-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCreates, fixtureShim, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
 
@@ -58,8 +59,8 @@ test(`${proof} — the loop updates a host on an older shim, its line clears and
     assert.equal(updated.older, undefined, 'the probe after the update reads current');
     assert.deepEqual(outdatedShimAttention([updated]), []);
   }
-  const result = await runTrial({ root: repository.root, base: await temporaryDirectory('host-shim-self-update-base'), mergeSha: repository.sha, changedFiles: files, timeoutMs: 240_000, cores: 2, run, retries: 0,
-    remote: { hosts: [target], read: async named => (await readShardHosts(named, run, 2)).map(reading => ({ ...reading, cores: reading.away ? 0 : 2, busy: 0, steal: 0, celsius: null })) } });
+  const result = await runTrial(trialOptionsFixture({ root: repository.root, base: await temporaryDirectory('host-shim-self-update-base'), mergeSha: repository.sha, changedFiles: files, cores: 2, run,
+    remote: { hosts: [target], read: async named => (await readShardHosts(named, run, 2)).map(reading => ({ ...reading, cores: reading.away ? 0 : 2, busy: 0, steal: 0, celsius: null })) } }));
   assert.equal(result.build, 'pass', result.logTail);
   assert.ok((await dockerCreates(hosts.state('box'))).length > 0, 'the updated host ran shards');
 

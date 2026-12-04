@@ -11,7 +11,7 @@ import { remoteableTestFile, type HostReading } from '../src/merge-writer/remote
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
-import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-3612 AC-1: a real test file that calls withDatabase runs and passes on a remote shard:
 // the shard starts the shared pre-migrated Postgres cluster in its container, sets
@@ -53,18 +53,11 @@ test('integration:database-tests-run-on-a-remote-shard — a real withDatabase t
   const reading = (name: string, cores: number, busy: number): HostReading => ({ name, cores, busy, steal: 0, celsius: 60, limit: 92, away: false });
   const timings: string[] = [];
   await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
-    const result = await runTrial({
-      root: repository.root,
-      base: await temporaryDirectory('db-remote-shard-base'),
-      mergeSha: sha,
-      changedFiles: [dbFile],
-      timeoutMs: 240_000,
-      cores: 2,
-      run,
-      retries: 0,
-      onTiming: step => timings.push(step),
+    const result = await runTrial(trialOptionsFixture({
+      root: repository.root, base: await temporaryDirectory('db-remote-shard-base'), mergeSha: sha,
+      changedFiles: [dbFile], cores: 2, run, onTiming: step => timings.push(step),
       remote: { hosts: ['gy-compute@box'], read: async () => [reading('this-machine', 2, 2), reading('gy-compute@box', 8, 0)] },
-    });
+    }));
     assert.equal(result.build, 'pass', result.logTail);
     assert.deepEqual({ passed: result.tests.passed, failed: result.tests.failed }, { passed: 1, failed: [] }, result.logTail);
     assert.ok(timings.some(step => /^tests: shard \d+ on gy-compute@box$/.test(step)), `expected shard on remote host, got: ${timings.join(', ')}`);

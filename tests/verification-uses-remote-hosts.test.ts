@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
@@ -9,6 +9,7 @@ import { acquireVerificationSlot, setStrictCap, slotHolders, slotsDirectoryVaria
 import { readRemoteShardRuns, readShardHosts, remoteShardSummary } from '../src/merge-writer/remote-shards.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { runWorkerCheck } from '../src/merge-writer/worker-check.js';
+import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
@@ -93,9 +94,7 @@ test('e2e:verification-uses-remote-hosts — master status shows a worker verifi
     await new Promise(done => setTimeout(done, 500));
     // While its shards run on the hosts, the strict cap's one slot is free: a merge trial starts at once (on a cool CPU reading).
     assert.deepEqual(slotHolders(slots), [], 'the worker verification holds no slot while its shards run elsewhere');
-    const sensors = await temporaryDirectory('verification-remote-sensors');
-    mkdirSync(join(sensors, 'hwmon0'));
-    writeFileSync(join(sensors, 'hwmon0', 'name'), 'coretemp\n'); writeFileSync(join(sensors, 'hwmon0', 'temp1_label'), 'Package id 0\n'); writeFileSync(join(sensors, 'hwmon0', 'temp1_input'), '60000\n');
+    const sensors = await hwmonFixture('verification-remote-sensors', [{ name: 'coretemp', temps: [{ label: 'Package id 0', celsius: 60 }] }]);
     const waits: string[] = [];
     const trial = await acquireVerificationSlot({ directory: slots, label: 'merge trial GY-2', hwmon: sensors, pollMs: 20, onWait: line => waits.push(line) });
     assert.deepEqual(waits, [], 'the merge trial did not wait');

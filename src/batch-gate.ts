@@ -3,6 +3,7 @@
 // .graphyard/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
 // exempt without rerun), known-red checks are probed on the verified commit, and confirmed failures
 // bisect by halving prefixes and revert the culprit (preferring a forward fix on newest main, GY-4337).
+// GY-4900: smoke is judged by its failing step against the verified commit and is never excused as flaky.
 // A loop restart adopts the in-flight batch as cut (GY-3135). Daily diagnostics run on the verified
 // commit and file items without blocking.
 import { createHash } from 'node:crypto';

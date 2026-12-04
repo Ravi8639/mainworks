@@ -19,7 +19,7 @@ export function operator({ work, data }: Ctx) {
 
 export async function run({ db, actor, work, data }: Ctx) {
   if (actor.role !== 'operator-agent') admin(actor);
-  work.ready = true; work.hold = undefined; work.holdReason = undefined; work.heldBy = undefined;
+  work.ready = true; work.hold = undefined; work.holdReason = undefined; work.heldBy = undefined; work.heldAt = undefined; work.holdUntil = undefined;
   work.releasedBy = data.by ?? actor.id; work.releaseReason = data.reason ?? `Released by ${work.releasedBy}`;
   await adoptFollowUpWindow(db, work);
 }

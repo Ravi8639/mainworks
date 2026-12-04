@@ -198,7 +198,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     if (result.action === 'filed' && result.item) filed.add(result.item);
     return { item: result.action === 'unwired' ? null : result.item };
   };
-  const seen = { assertions: {} as Record<string, string>, flaked: new Set<string>() };
+  const seen = { assertions: {} as Record<string, string>, flaked: new Set<string>(), steps: {} as Record<string, string | null> };
   const catalog = async (commit: string) => {
     // GY-3336: a repository with no e2e/cases directory — a fresh install of a repository Mainworks
     // has never gated — answers an empty catalog, not a failing gate: `ls-tree COMMIT:e2e/cases`
@@ -248,7 +248,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     run: async (commit, checks, files, timeoutMs, signal, onStep) => {
       const ran = await trialFailures(reads, commit, checks, files, timeoutMs, trusted, false, signal, onStep);
       Object.assign(seen.assertions, ran.assertions);
-      for (const file of ran.flaked) seen.flaked.add(file);
+      for (const file of ran.flaked) seen.flaked.add(file); for (const check of checks) if (check.startsWith('e2e:')) seen.steps[`${commit} ${check}`] = ran.details[check] ?? null; // GY-4900: each e2e check's failing step at its commit, so the gate tells a smoke step already failing on the verified commit from one the batch introduced
       return ran.failed;
     },
     without: async (commit, reverted) => {

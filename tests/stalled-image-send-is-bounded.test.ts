@@ -4,8 +4,8 @@
 // left holding the image lock; and every ssh control master a shard run opens closes when the run ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, symlinkSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultChildRun, runChild, type ChildRun } from '../src/child-runner.js';
@@ -219,8 +219,10 @@ test(`${proof} — the read-only remote trial runs the login-home isolation work
     'package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
     [file]: readFileSync(join(source, file), 'utf8'),
   });
-  for (const path of ['src', 'tests/helpers']) symlinkSync(join(source, path), join(repo.root, path));
-  git(repo.root, 'add', '-A'); git(repo.root, 'commit', '-qm', 'link sources');
+  // Copy sources: the outer smoke checkout can itself be under /var/tmp, which this inner trial masks.
+  for (const path of ['src', 'bin', 'tests/helpers']) await cp(join(source, path), join(repo.root, path), { recursive: true });
+  symlinkSync(realpathSync(join(source, 'node_modules')), join(repo.root, 'node_modules'));
+  git(repo.root, 'add', '-A'); git(repo.root, 'add', '-f', 'node_modules'); git(repo.root, 'commit', '-qm', 'copy sources and link dependencies');
   await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}` }, async () => {
     const session = remoteShardSession({ root: repo.root, sha: git(repo.root, 'rev-parse', 'HEAD'), image, run: defaultChildRun, deadline: Date.now() + 150_000 });
     try {

@@ -118,7 +118,7 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
     const mount = (await dockerCreates(hosts.state('box'))).at(-1)!.find(value => value.startsWith('type=bind,src=') && value.endsWith(',dst=/mnt'));
     assert.ok(mount, 'the shard uses its writable /mnt bind');
     shardRoot = mount.split(',')[1].slice(4);
-    socketReport = await readFile(join(dirname(shardRoot), 'socket-paths.json'), 'utf8');
+    socketReport = await readFile(join(dirname(shardRoot), 'repo', 'socket-paths.json'), 'utf8');
     assert.equal(existsSync(shardRoot), false, `shard root ${shardRoot} must be removed after the shard finishes`);
   } finally {
     await remote.close();

@@ -486,6 +486,11 @@ export async function shardHosts(label: string, names: string[], images: Record<
   await writeFile(join(localState, 'image_ids.txt'), [...new Set(Object.values(images))].map(v => `${v}\n`).join(''));
   for (const name of names) {
     await mkdir(join(root, 'hosts', name, 'home'), { recursive: true }); await mkdir(join(root, 'hosts', name, 'bin'));
+    // Probe updated helpers through the same fixture filesystem as installed helpers.
+    await executable(join(root, 'hosts', name, 'bin', 'cat'), `#!/bin/sh
+case "$1" in /sys/fs/cgroup/*) exec /bin/cat '${root}/hosts/${name}'"$1" ;; esac
+exec /bin/cat "$@"
+`);
     await executable(join(root, 'hosts', name, 'bin', 'docker'), dockerStandIn(join(root, 'hosts', name, 'docker')));
   }
   await executable(join(bin, 'ssh'), `#!/bin/sh

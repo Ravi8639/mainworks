@@ -70,6 +70,10 @@ const systemDocker = "#!/bin/sh\ncase \"$1\" in info) exit 0 ;; ps) printf 'a1\\
 
 /** Stand-ins for the privileged commands the printed script calls, each acting on the host's fixture root. */
 const standins = (dir: string, host: FakeHost): Record<string, string> => ({
+  cat: `#!/bin/sh
+case "$1" in /sys/fs/cgroup/*) exec /bin/cat '${dir}'"$1" ;; esac
+exec /bin/cat "$@"
+`,
   docker: `#!/bin/sh
 case "$1" in --version) echo "Docker version 29.10.0, build mainworks-fixture" ;; info) exit 0 ;; ps) printf 'a1\nb2\n' ;; *) exit 1 ;; esac
 `,
@@ -311,7 +315,7 @@ async function setupHostRoot(host: FakeHost, dir: string) {
 /** The one rewrite of a prepare script: the test is not root, so the shim's /usr/local/bin and the files it writes under /etc/ssh and /etc/systemd/system land inside the fixture. */
 const fixturePaths = (script: string, dir: string, host: FakeHost) => {
   const rewritten = script.replaceAll('/usr/local/bin/graphyard-host-shim', join(dir, 'usr-local-bin', 'graphyard-host-shim'))
-    .replaceAll('/sys/fs/cgroup/', `${dir}/sys/fs/cgroup/`).replaceAll('/etc/ssh/', `${dir}/etc/ssh/`).replaceAll('/etc/systemd/system/', `${dir}/etc/systemd/system/`);
+    .replaceAll('/etc/ssh/', `${dir}/etc/ssh/`).replaceAll('/etc/systemd/system/', `${dir}/etc/systemd/system/`);
   return host.hwmon === false ? rewritten.replaceAll('/sys/class/hwmon', join(dir, 'hwmon')) : rewritten;
 };
 
@@ -459,7 +463,7 @@ PATH="$home/bin:/usr/bin:/bin"
 # GY-3834: the owner's login on an unprepared host: its sudo and privileged tools are the stand-ins, its paths the fixture's.
 if [ "$user" = ${ownerLogin} ] && [ -d "$dir/standins" ]; then
   PATH="$dir/standins:$PATH"
-  last=$(printf '%s' "$last" | sed "s#/usr/local/bin/graphyard-host-shim#$dir/usr-local-bin/graphyard-host-shim#g; s#/sys/fs/cgroup/#$dir/sys/fs/cgroup/#g; s#/etc/ssh/#$dir/etc/ssh/#g; s#/etc/systemd/system/#$dir/etc/systemd/system/#g")
+  last=$(printf '%s' "$last" | sed "s#/usr/local/bin/graphyard-host-shim#$dir/usr-local-bin/graphyard-host-shim#g; s#/etc/ssh/#$dir/etc/ssh/#g; s#/etc/systemd/system/#$dir/etc/systemd/system/#g")
   [ -f "$dir/no-hwmon" ] && last=$(printf '%s' "$last" | sed "s#/sys/class/hwmon#$dir/hwmon#g")
 fi
 exec sh -c "$last"

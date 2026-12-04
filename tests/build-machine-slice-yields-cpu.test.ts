@@ -39,9 +39,9 @@ test(`${proof} — the installed probe, recorded readings and status report the 
   const probe = await probeHost('gy-compute@box', run);
   assert.equal(probe.ok && probe.sliceCpuWeight, 20);
   const weight = join(hosts.host('box'), 'sys/fs/cgroup/user.slice/user-1001.slice/cpu.weight');
-  // Removing the applied weight models an existing host not yet prepared with this release.
-  await rm(weight);
-  let readings = await readHostReadings([], { file, run });
+  // Restoring the default kernel weight models an existing host not yet prepared with this release.
+  await writeFile(weight, '100\n');
+  let readings = await readHostReadings([], { file, run, local: 'box' });
   let remote = readings.filter(reading => !reading.local);
   assert.equal(remote[0]?.away, false, 'missing weight never removes compute capacity');
   let attention = outdatedShimAttention(loopHosts(encodeLoopHosts(remote))!);
@@ -64,11 +64,11 @@ test(`${proof} — the installed probe, recorded readings and status report the 
   const config = loopConfig({ credentialFile: join(hosts.root, 'coordinator.token') });
   const state = emptyDaemonState(config);
   const status = async () => {
-    state.hosts = await readHostReadings(state.hosts, { file, run });
+    state.hosts = await readHostReadings(state.hosts, { file, run, local: 'box' });
     await writeDaemonState(config, state);
     return masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), async () => '') as Promise<{ attention: { text: string }[] }>;
   };
-  await rm(weight);
+  await writeFile(weight, '100\n');
   assert.equal((await status()).attention.filter(line => /box:.*CPU slice/.test(line.text)).length, 1);
   await hosts.prepare('box');
   assert.equal((await status()).attention.filter(line => /box:.*CPU slice/.test(line.text)).length, 0);

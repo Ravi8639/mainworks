@@ -576,10 +576,14 @@ export function remoteShardSummary(runs: readonly RemoteShardRun[], probes?: rea
 
 export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login' | 'sliceCpuWeight'>[], listed?: ReadonlySet<string>) => {
   const first = new Map<string, (typeof probes)[number]>();
-  for (const probe of probes) if (!first.has(machineName(probe.host))) first.set(machineName(probe.host), probe);
+  for (const probe of probes) {
+    const key = machineName(probe.host), previous = first.get(key);
+    // A factory's local reading must not hide its build user's slice reading on the same machine.
+    if (!previous || (previous.sliceCpuWeight === undefined && probe.sliceCpuWeight !== undefined)) first.set(key, probe);
+  }
   return [...first].flatMap(([key, probe]) => {
     const isListed = listed?.has(key) ?? false, subject = `host ${probe.host}`, add = hostAddCommand(probe.host, probe.login);
-    if (!probe.away && probe.sliceCpuWeight !== undefined && (probe.sliceCpuWeight === null || probe.sliceCpuWeight > 20)) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
+    if (!probe.away && typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
     const notes = (prefix = '') => [probe.perInstallPool ? `${prefix}per-install trial-slots pool` : '', probe.memoryCapped ? 'still memory-capped' : ''].filter(Boolean).join(', ');
     if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its graphyard-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
     if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`,

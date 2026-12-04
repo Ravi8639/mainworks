@@ -635,13 +635,13 @@ export async function readHostReadings(previous: HostReading[], options: { file?
     const at = new Date().toISOString(), since = was?.away ? was.since ?? was.at ?? at : at;
     const shared = { host, ...(target ? {} : { local: true }), ...(record?.factories?.length ? { factories: record.factories } : {}), at, ...(updateError ? { updateError, updateFailedAt, ...(updateDigest ? { updateDigest } : {}) } : {}), ...(cooldown ? { sessionCooldown: cooldown } : {}), ...(bench ? { bench } : {}) };
     if (!probe.ok) {
-      if (target && !login) login = await resolveLoginTarget(target, options.run);
+      if (target && (!login || login.startsWith(`${hostUser}@`))) login = await resolveLoginTarget(target, options.run);
       if (target && isSshKeyRefusal(probe.reason) && !(was?.away && was.reason === probe.reason)) options.log?.(`[hosts] ${probe.reason}`);
       return { ...shared, ...(login ? { login } : {}), away: true, since, ...('update' in probe ? { update: true } : {}), reason: probe.reason, cores: null, celsius: null, steal: null, runs: null, busy: null, stat: null };
     }
     const older = Boolean(target && (probe.shim !== hostShimDigest || (probe.verbs !== null && trialVerbs.some(v => !probe.verbs!.includes(v)))));
     const perInstallPool = Boolean(target && !hasSharedTrialSlots(probe)), memoryCapped = Boolean(target && !hasUncappedTrialMemory(probe)), migrated = Boolean(target && probe.migrated), e2eLocal = Boolean(target && !supportsNetworkedE2e(probeShimVerbs(probe)));
-    if (target && (older || perInstallPool || memoryCapped || migrated || updateError) && !login) login = await resolveLoginTarget(target, options.run);
+    if (target && (older || perInstallPool || memoryCapped || migrated || updateError || (typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20)) && (!login || login.startsWith(`${hostUser}@`))) login = await resolveLoginTarget(target, options.run);
     const takesNone = record?.sessions && target ? sessionHelperReason(target, probe, login) : null;
     const limit = typeof record?.hotCelsius === 'number' && Number.isFinite(record.hotCelsius) ? record.hotCelsius : probe.limit;
     const reading = { ...shared, ...(target && probe.sliceCpuWeight !== undefined ? { sliceCpuWeight: probe.sliceCpuWeight } : {}), ...(login ? { login } : {}), away: false, ...(older ? { older: true } : {}), ...(perInstallPool ? { perInstallPool: true } : {}), ...(memoryCapped ? { memoryCapped: true } : {}), ...(e2eLocal ? { e2eLocal: true } : {}), ...(migrated ? { migrated: true } : {}), ...(takesNone ? { takesNone } : {}), cores: probe.cores, celsius: probe.celsius, limit, ...(probe.sensor ? { sensor: probe.sensor } : {}), steal: stealPercent(was?.stat ?? null, probe.stat), runs: probe.runs, busy: probe.load, ...(probe.turboOff === null ? {} : { turboOff: probe.turboOff }), stat: probe.stat, ...(probe.share ? { share: probe.share } : {}) };

@@ -247,6 +247,8 @@ const reclaimStale = async (path: string) => Boolean(await withFileLock(join(pat
     return true;
   } catch { return false; }
 }));
+/** Reclaim one slot directory if its kernel lock is no longer held. */
+export const reclaimStaleSlot = (directory: string, slot: number) => reclaimStale(slotPath(directory, slot));
 
 /** Reclaim dead slots matching `match` and return the current held slots. */
 async function reclaimStaleSlots(directory: string, match: (entry: HeldEntry) => boolean = () => true): Promise<HeldEntry[]> {

@@ -103,6 +103,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:0f81409c920c8457f1806d0f64d5cf57fad5e91510b655b288b4869afd0f4878',
   // GY-4781: indexed persisted reviewer token lookup.
   'sha256:cc768776d72bf9c28b6dc9c298bea80b85c0959e56a5c92f2ab139d6390619ba',
+  // GY-4901: the Release test stage's settings and its pointer and approval log.
+  'sha256:ebf7ec9dd8ccae443064d3a2952d66954e1ccd23268a215a8ae938f600af38ea',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

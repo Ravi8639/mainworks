@@ -23,7 +23,7 @@ import type { E2eStep } from './case.js';
  */
 const keptOutputLines = 50;
 /** Host variables a step's process keeps: what a command needs to run at all, never a credential. */
-export const hostPassthrough = ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TZ', 'DISPLAY', 'XDG_RUNTIME_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'CI', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'] as const;
+export const hostPassthrough = ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TZ', 'DISPLAY', 'XDG_RUNTIME_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'NODE_COMPILE_CACHE', 'CI', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'] as const;
 
 /** The environment a step's process gets: the host basics, the target, what was live when one serves (GY-2985), and the case's secrets — none of the three overridable by a secret. */
 export function stepEnvironment(url: string, secrets: Record<string, string>, host: NodeJS.ProcessEnv = process.env, baselineUrl?: string): Record<string, string> {
@@ -216,7 +216,8 @@ export async function runCommandStep(step: Extract<E2eStep, { kind: 'command' }>
   const result = started(await context.run(step.run, [], { cwd: context.root, env: { ...context.env, [screenshotsDirectoryVariable]: shots }, timeoutMs: step.timeoutSeconds * 1000, shell: true, signal: context.signal }), 'the step\'s command could not start');
   const screenshot = await newestPng(shots);
   const sanitized = redact(result.output, context.secrets);
-  const lines = sanitized.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n?/g, '\n').split('\n');
+  const clean = sanitized.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n?/g, '\n');
+  const lines = clean.split('\n');
   const test = lines.find(line => /^\s*(?:✖ (?!failing tests:)|not ok \d+ - )/.test(line));
   const error = lines.find(line => /\b\w*error(?: \[[^\]]+\])?:/i.test(line));
   const diagnostics = result.code !== 0 || result.timedOut ? [test, error].filter((line): line is string => !!line) : [];
@@ -225,7 +226,9 @@ export async function runCommandStep(step: Extract<E2eStep, { kind: 'command' }>
   const tail = lastLines(sanitized).filter(line => !diagnostics.includes(line));
   const retained = diagnostics.map(line => line.trim().slice(0, 500));
   const output = [...retained, ...tail.slice(-(keptOutputLines - retained.length))];
-  const reason = result.timedOut ? `the command did not finish within ${step.timeoutSeconds} s` : result.code === 0 ? null : `the command exited ${result.code ?? 'by signal'}${diagnostic ? `: ${diagnostic}` : ''}`;
+  // GY-4733: include the last 2 KB of redacted stdout/stderr when a command times out so the stalling phase is visible.
+  const timeoutTail = result.timedOut ? clean.slice(-2048).trim() : '';
+  const reason = result.timedOut ? `the command did not finish within ${step.timeoutSeconds} s${timeoutTail ? `\n${timeoutTail}` : ''}` : result.code === 0 ? null : `the command exited ${result.code ?? 'by signal'}${diagnostic ? `: ${diagnostic}` : ''}`;
   return { record: { kind: 'command', outcome: reason ? 'fail' : 'pass', output, ...(screenshot ? { screenshots: [screenshot] } : {}) }, reason };
 }
 

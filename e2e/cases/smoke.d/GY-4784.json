@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "base-failure refusals requeue automatically after a repair (GY-4815); warm image sends proceed per host and fail after five minutes without byte progress while deploy builds stay independent (GY-4770)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/base-failure-clear-requeues.test.ts tests/image-send-per-host.test.ts",
+  "timeoutSeconds": 120
+}

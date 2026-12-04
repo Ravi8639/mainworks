@@ -60,6 +60,8 @@ const isDocumentation = file => file.startsWith('docs/') || file.endsWith('.md')
 // Fast static rule checks always run in item trials and the release check, whatever the change selects (GY-3826).
 // The schema generation guard is one (GY-4067): it reaches the SQL a table's projection embeds only through other
 // modules, which an item trial's one-hop selection skips, and it is the check a DDL change must meet before it lands.
+// The lean-smoke proof is one (GY-4784): it reads e2e/cases/smoke.d/ only at run time through loadCases, which no
+// selection can see for a step file a change adds, and it is the check a new smoke step must meet before it lands.
 const staticRuleTests = [
   'tests/architecture.test.ts',
   'tests/architecture-pinned.test.ts',
@@ -70,6 +72,7 @@ const staticRuleTests = [
   'tests/schema-generation-guard.test.ts',
   'tests/owner-asks-only-for-passwords-money-credentials.test.ts',
   'tests/mainworks-settings-fallback.test.ts',
+  'tests/lean-smoke-and-no-line-count-gates.test.ts',
 ];
 const staticRuleSet = new Set(staticRuleTests);
 

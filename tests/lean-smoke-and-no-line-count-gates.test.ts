@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCases } from '../src/e2e/case.js';
+import { changedDeclarations, changedExports, dependencyMap, listTestFiles, selectAffected } from '../scripts/ci-tests.mjs';
+import { git, gitRepo } from './helpers/git-repo.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const testsDir = join(root, 'tests');
@@ -86,4 +89,29 @@ test('unit:lean-smoke-and-no-line-count-gates — e2e/cases/smoke.json + e2e/cas
     .filter(s => /split\([^)]*(?:\\n|10)\)[^;]*\.length|lines\s*[<>]=?\s*\d+/.test(s.run))
     .map(s => s.name ?? s.run.slice(0, 80));
   assert.deepEqual(inlineGates, [], `smoke steps must not embed inline line-count gates:\n${inlineGates.join('\n')}`);
+});
+
+test('unit:lean-smoke-and-no-line-count-gates — an item trial that adds a new smoke step file selects this proof, so the cap is met before the step lands (AC-2)', async () => {
+  // This proof reads e2e/cases/smoke.d/ only at run time through loadCases, which no selection can see for a step
+  // file a change adds. It is a static rule (scripts/ci-tests.mjs), as the schema generation guard is (GY-4067).
+  const proof = 'tests/lean-smoke-and-no-line-count-gates.test.ts';
+  const { root: scratch, head: base } = await gitRepo({ label: 'lean-smoke-proof-selection', files: {
+    'package.json': '{"type":"module"}\n',
+    [proof]: '// the proof\n',
+    'tests/unrelated.test.ts': '// unrelated test so affected mode stays narrow\n',
+  } });
+  const step = 'e2e/cases/smoke.d/GY-9998.json';
+  mkdirSync(dirname(join(scratch, step)), { recursive: true });
+  writeFileSync(join(scratch, step), JSON.stringify({ kind: 'command', name: 'a new smoke step', run: 'true', timeoutSeconds: 60 }) + '\n');
+  git(scratch, 'add', '.');
+  git(scratch, 'commit', '-qm', 'add a smoke step');
+
+  const changed = [step], tests = listTestFiles(scratch), map = dependencyMap(scratch, tests);
+  // What the merge writer's trial asks its selector: against the base tip, one hop from the changed file.
+  const trial = selectAffected(changed, map, tests, changedDeclarations(changed, base, scratch), changedExports(changed, base, scratch));
+  const release = selectAffected(changed, map, tests);
+  for (const [name, selection] of [['item trial', trial], ['release check', release]] as const) {
+    assert.equal(selection.mode, 'affected', selection.reason);
+    assert.deepEqual(selection.files, [proof], `${name} selects ${selection.files.length} files for a new smoke step file; ${proof} must be the one`);
+  }
 });

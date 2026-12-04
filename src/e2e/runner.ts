@@ -292,7 +292,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
     options.signal?.removeEventListener('abort', closeOnCancel);
     if (browser) await (browser as E2eBrowser).close().catch(() => {});
   }
-  return { executed, failingStep, steps, ...(hostFailure ? { hostFailure } : {}), ...(failures.length > 1 ? { failures } : {}) };
+  return { executed, failingStep, steps, ...(hostFailure ? { hostFailure } : {}), ...(keepGoing && failures.length ? { failures } : {}) };
 }
 /** GY-4908: set to 1 in a run's environment, a case keeps running after a failing step. */
 export const keepGoingVariable = 'GRAPHYARD_E2E_KEEP_GOING';

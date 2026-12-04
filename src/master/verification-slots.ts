@@ -436,6 +436,19 @@ export async function tryTakeIdleHostTrialSlot(directory: string, label: string,
   if ((await liveWaiters(directory, false)).length) return null;
   return tryTakeHostTrialSlot(directory, label, project, 'builder trial check');
 }
+/** GY-4908: a slot on this machine for a `check trial`'s local part, taken only while one is free, nothing is drained and no job waits; it never queues. */
+export async function takeIdleSlot(directory: string, label: string, project?: string, signal?: AbortSignal, pollMs = 1000): Promise<HeldSlot> {
+  mkdirSync(queueDirectory(directory), { recursive: true });
+  for (;;) {
+    if (signal?.aborted) throw signal.reason;
+    if (!readHeavyDrain(directory) && !(await liveWaiters(directory, false)).length) {
+      const limit = heavyJobLimit(directory);
+      const held = await tryTake(directory, limit, makeOwner(label, { project, step: 'builder trial check' }), 0, async () => (await running(directory)).length <= limit && !(await liveWaiters(directory, false)).length);
+      if (held) return held;
+    }
+    await sleep(pollMs);
+  }
+}
 /** The projects queued now, oldest first, read without locking: only for the line a waiting job prints. */
 const queuedProjects = (directory: string) =>
   readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });

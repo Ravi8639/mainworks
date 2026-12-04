@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -9,8 +9,10 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executor.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
 import { trialHarness } from '../src/merge-writer/trial-container.js';
+import { runTrial } from '../src/merge-writer/trial.js';
+import { patchEnv } from './helpers/env.js';
 import { workerVerificationPump } from '../src/daemon/worker-verification.js';
-import { acquireTrialSlot, acquireVerificationSlot, heavyJobLimit, heldSlots, tryTakeHostTrialSlot, testMergeLabel, writeMachines } from '../src/master/verification-slots.js';
+import { acquireTrialSlot, acquireVerificationSlot, heavyJobLimit, heldSlots, setStrictCap, tryTakeHostTrialSlot, testMergeLabel, writeMachines } from '../src/master/verification-slots.js';
 import { workerPrompt } from '../src/master/dispatch.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { useTestStore } from './helpers/test-store.js';
@@ -41,7 +43,7 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   // This machine has one heavy-job slot and the stub build machine one trial slot.
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
 
-  let work = await lifecycle(engine, operator, { type: 'feature', title: 'Trial check', criteria: [{ id: 'AC-1', text: 'Flow passes', proofs: ['e2e:flow'] }] }, { claim: worker });
+  let work = await lifecycle(engine, operator, { type: 'feature', title: 'Trial check', criteria: [{ id: 'AC-1', text: 'Flow passes', proofs: ['e2e:flow', 'e2e:solo'] }] }, { claim: worker });
   const coordinator = await temporaryDirectory('coordinator', root), branch = `graphyard/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
   await gitRepo({ root: coordinator, files: {} });
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
@@ -55,7 +57,11 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   writeFileSync(join(repository, 'e2e', 'cases', 'flow.json'), JSON.stringify({ id: 'flow', title: 'Flow', tags: ['api'], target: 'any', required: true, steps: [
     step('first', failing('first step broke', 1)), step('second', 'node -e "0"'), step('third', failing('third step broke', 2)),
   ] }));
-  git(repository, 'add', '-A'); git(repository, 'commit', '-qm', 'a head with two failing checks and two failing e2e steps');
+  // A case failing on its one step still names it with the end of its output.
+  writeFileSync(join(repository, 'e2e', 'cases', 'solo.json'), JSON.stringify({ id: 'solo', title: 'Solo', tags: ['api'], target: 'any', required: false, steps: [
+    step('only', `node -e "console.log('solo head line'); console.log('solo tail line'); process.exit(1)"`),
+  ] }));
+  git(repository, 'add', '-A'); git(repository, 'commit', '-qm', 'a head with two failing checks and three failing e2e steps');
   const head = git(repository, 'rev-parse', 'HEAD');
   work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: repository, branch }, randomUUID());
   const eventsBefore = (await engine.store.events(work.id)).length;
@@ -73,7 +79,7 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
     placed.push(input);
     order.push('builder trial');
     assert.equal(heldSlots(slots).find(entry => entry.owner?.host === build)?.owner?.label, `builder trial check ${work.key}`, 'the run holds the build machine\'s trial slot');
-    return runMergeTrial({ ...input, trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, e2eOrigins: { flow: 'http://127.0.0.1:1' } });
+    return runMergeTrial({ ...input, trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, e2eOrigins: { flow: 'http://127.0.0.1:1', solo: 'http://127.0.0.1:1' } });
   };
 
   // Merge trial A holds the build machine, B this machine's slots, and C waits in the queue.
@@ -110,7 +116,7 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   assert.equal(placed[0]!.trialHost, build);
   assert.equal(placed[0]!.mergeSha, head);
   assert.equal(placed[0]!.keepGoing, true);
-  assert.deepEqual(placed[0]!.e2eProofs, ['e2e:flow']);
+  assert.deepEqual(placed[0]!.e2eProofs, ['e2e:flow', 'e2e:solo']);
   assert.equal(heldSlots(slots).length, 0, 'every slot is free once the run ends');
 
   // Every failing check and both failing e2e steps come back with their output; the passing step does not.
@@ -125,7 +131,8 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   assert.match(result.out, /step 3 third/);
   assert.match(result.out, /third step broke/);
   assert.doesNotMatch(result.out, /step 2 second/);
-  assert.match(result.out, new RegExp(`trial check failed: 3 failure\\(s\\) on ${head.slice(0, 12)} on ${build}; no proof recorded, the merge trial still decides`));
+  assert.match(result.out, /FAILED e2e case solo: step 1 only: [^\n]*\n(?:[^\n]*\n)*?solo tail line\n/, 'a single failing step keeps the tail of its output');
+  assert.match(result.out, new RegExp(`trial check failed: 4 failure\\(s\\) on ${head.slice(0, 12)} on ${build}; no proof recorded, the merge trial still decides`));
 
   // It records nothing on the item: no proof, no verification, no gate input.
   const after = await engine.store.events(work.id);
@@ -134,6 +141,41 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   assert.equal(current.passedVerification, undefined);
   assert.equal(current.candidate ?? null, null, 'nothing was submitted');
   assert.deepEqual(current.evidence ?? [], [], 'no proof evidence was recorded');
+});
+
+test('integration:builder-trial-check — when the build machine drops, the run\'s local part waits behind merge trials for this machine\'s slot and holds just one', { timeout: 120_000 }, async t => {
+  const root = await temporaryDirectory('builder-trial-fallback', process.cwd());
+  const slots = await temporaryDirectory('slots', root), marker = join(root, 'ran');
+  patchEnv({ GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, GRAPHYARD_HWMON: join(root, 'no-sensor') }, t);
+  // One slot on this machine, under a strict cap of one: a second take by the same run would never be granted.
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
+  setStrictCap(slots, { value: 1, until: new Date(Date.now() + 3_600_000).toISOString() }, 'test');
+  const { head } = await gitRepo({ root: join(root, 'repo'), files: { 'graphyard.json': mergeGateConfigFixture([{ check: 'mark', command: `node -e require("fs").writeFileSync(${JSON.stringify(marker)},"")` }]) } });
+  // The build machine is gone: its SSH fails, so the whole trial falls back to this machine.
+  const run: ChildRun = async (command, args, options = {}) => {
+    if (command === 'ssh') throw Object.assign(new Error('ssh: connect to host build-a: No route to host'), { status: 255, stdout: '', stderr: 'ssh: connect to host build-a: No route to host' });
+    return defaultChildRun(command, args, command === 'git' ? options : { ...options, wrapper: undefined });
+  };
+  const b = await acquireVerificationSlot({ directory: slots, label: testMergeLabel('GY-B'), pollMs: 20 });
+  const order: string[] = [];
+  const trial = runTrial({ root: join(root, 'repo'), base: await temporaryDirectory('trials', root), mergeSha: head, changedFiles: ['graphyard.json'], timeoutMs: 90_000, retries: 0, secretScan: false,
+    key: 'GY-L', trialHost: build, keepGoing: true, localSlot: 'builder trial check GY-L', run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] } })
+    .then(verdict => { order.push('builder trial'); return verdict; });
+  await new Promise(done => setTimeout(done, 1_000));
+  // A merge trial queued after the run started still goes first.
+  const c = acquireVerificationSlot({ directory: slots, label: testMergeLabel('GY-C'), pollMs: 20 }).then(held => { order.push('merge trial C'); return held; });
+  await new Promise(done => setTimeout(done, 300));
+  b.release();
+  const cHeld = await c;
+  await new Promise(done => setTimeout(done, 500));
+  assert.deepEqual(order, ['merge trial C']);
+  assert.equal(existsSync(marker), false, 'the local part did not run ahead of merge trial C');
+  cHeld.release();
+  const verdict = await trial;
+  assert.equal(verdict.build, 'pass', verdict.logTail);
+  assert.deepEqual(verdict.tests.failed, [], verdict.logTail);
+  assert.ok(existsSync(marker), 'the check ran on this machine under one slot');
+  assert.equal(heldSlots(slots).length, 0);
 });
 
 test('integration:builder-trial-check — a merge trial run alone still stops at the first failing check, as it decides today', { timeout: 120_000 }, async () => {

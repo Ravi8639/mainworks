@@ -6,7 +6,7 @@ import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath
 import { availableParallelism, constants, homedir, hostname, tmpdir } from 'node:os';
 import { benchHost, localBenchKey } from '../hosts.js';
 import { basename, delimiter, dirname, join, matchesGlob, relative, isAbsolute, resolve } from 'node:path';
-import { defaultChildRun, type ChildRun } from '../child-runner.js';
+import { defaultChildRun, inheritedVariables, type ChildRun } from '../child-runner.js';
 import { allocateSessionCheckout, defaultWorktreeRootMinFreeGb, removeSessionCheckout, removeTree, verifyWorktreeRoot, volatileFilesystem, type FilesystemProbe } from '../install/worktree-root.js';
 import { isolatedTestEnvironment, npmCiEnvironment } from '../cli/test-isolation.js';
 import { affectedPackages, affectedPackagesFrom, buildArgv, buildStepFailure, declaredBuildArgvFromText, installArgv, packageManager, packageManagerFrom, pnpm, testArgv, type PackageManager } from '../package-manager.js';
@@ -666,7 +666,8 @@ export interface RunTrialInput {
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
   localSlot?: string;
   onMetrics?: (metrics: TrialRunMetrics) => void;
-  /** GY-4908: a Builder's `check trial`: every check and every e2e step runs and each failure is reported, none stopping the rest. */
+  /** GY-4908: a Builder's `check trial`: every check and every e2e step runs and each failure is reported, none stopping the rest;
+   * a local part takes this machine's slot only while one is free and no job waits for one. */
   keepGoing?: boolean;
 }
 const tailLength = 4000;
@@ -981,7 +982,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
         let waited = false;
-        localFallbackSlot = await slots.acquireVerificationSlot({
+        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal) : await slots.acquireVerificationSlot({
           directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
           onWait: () => { const reason = slots.waitStep(directory); if (remoteTrial) log.push(`[remote] local part waiting: ${reason}`); else { waited = true; input.onStep?.(reason); } },
           signal: input.signal, drainable: true,
@@ -990,7 +991,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       }
       localFallbackSlotDepth++;
     });
-    try { return await part(); }
+    // The held slot covers the part: a nested heavy job (onThisMachine) takes no second one.
+    const { heldVariable } = await import('../master/verification-slots.js');
+    try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [heldVariable]: '1' }, part) : part()); }
     finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>

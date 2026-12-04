@@ -32,7 +32,7 @@ for (const width of [390, 1280]) {
     await page.getByRole('link', { name: /Rate-limit the login endpoint/ }).click();
     await expect(page.getByRole('heading', { name: 'Rate-limit the login endpoint', level: 1 })).toBeVisible();
     // Now says what is happening without repeating the state beside the title; Next names the action.
-    const stateWord = (await page.locator('[data-task-state] strong').innerText()).trim();
+    const stateWord = (await page.locator('[data-task-state] [data-status-badge]').innerText()).trim();
     await expect(page.locator('.where-now .page-fact')).toHaveText(/^Now: \S/);
     await expect(page.locator('.where-now .page-fact')).not.toContainText(`${stateWord} ·`);
     await expect(page.locator('.where-now .next-line')).not.toContainText('(automatic)');

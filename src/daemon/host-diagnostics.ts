@@ -57,7 +57,8 @@ interface ProcessEntry { pid: number; ppid: number; startedAt: string | null; co
 function readProcesses(): Map<number, ProcessEntry> {
   const boot = Number(/^btime (\d+)$/m.exec(read('/proc/stat'))?.[1]);
   const entries = new Map<number, ProcessEntry>();
-  for (const name of readdirSync('/proc')) {
+  // No /proc (a macOS install) reads as no processes, never a failed snapshot.
+  for (const name of (() => { try { return readdirSync('/proc'); } catch { return []; } })()) {
     if (!/^\d+$/.test(name)) continue;
     const stat = read(`/proc/${name}/stat`), end = stat.lastIndexOf(') ');
     if (end < 0) continue;

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -123,8 +123,9 @@ console.log('[]');
 for (const native of [false, true]) test(`integration:login-home-every-role-borrows — ${native ? 'confined sessions cannot read' : 'all role masks hide'} default and environment login-home tokens without loginHome config`, async () => {
   // Trial checkouts can live under /var/tmp, which confinement replaces with scratch.
   // GY-4817: confinement binds scratch over /tmp and /var/tmp, where trial shards may run; run from each.
-  // GY-4884: a build machine's e2e container writes /var/tmp only in its own root there (MAINWORKS_E2E_ROOT).
-  for (const parent of new Set([process.cwd(), '/tmp', process.env.MAINWORKS_E2E_ROOT || '/var/tmp'])) {
+  // GY-4884: a build machine's e2e container mounts /var/tmp read-only, so no shard runs from it there.
+  const writable = (path: string) => { try { accessSync(path, constants.W_OK); return true; } catch { return false; } };
+  for (const parent of new Set([process.cwd(), '/tmp', ...(writable('/var/tmp') ? ['/var/tmp'] : [])])) {
     const dir = await temporaryDirectory('login-home-token-mask', parent);
     const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
     const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];

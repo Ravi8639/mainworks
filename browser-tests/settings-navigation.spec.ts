@@ -27,7 +27,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // Settings holds Agents, Workers, Costs, Setup, Delivery, Help, and Operator automation behind Advanced.
     await entry(page, 'Settings');
     await heading(page, 'Agents');
-    await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Setup', 'Delivery', 'Help']);
+    await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help']);
     await expect(tabs(page).getByText('Advanced', { exact: true })).toBeVisible();
     await expect(tabs(page).getByRole('button', { name: 'Operator automation', includeHidden: true })).toBeHidden();
     await tabs(page).getByRole('button', { name: 'Setup', exact: true }).click();

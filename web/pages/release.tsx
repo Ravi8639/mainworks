@@ -20,7 +20,7 @@ function fact(view: ReleaseStageView | null) {
  * names who may approve; the page then shows what runs on test and on live, what waits, and one
  * Approve button for a named approver.
  */
-export function ReleasePage({ api, observedAt, canEdit }: Pick<Dashboard, 'api' | 'observedAt'> & { canEdit: boolean }) {
+export function ReleasePage({ api, observedAt }: Pick<Dashboard, 'api' | 'observedAt'>) {
   const [view, setView] = useState<ReleaseStageView | null>(null);
   const [line, setLine] = useState<{ text: string; ok: boolean } | null>(null);
   const [form, setForm] = useState<{ enabled: boolean; testUrl: string; liveUrl: string; approvers: string } | null>(null);
@@ -51,7 +51,7 @@ export function ReleasePage({ api, observedAt, canEdit }: Pick<Dashboard, 'api' 
         {view.history.map(entry => <li key={`${entry.kind}-${entry.commit}-${entry.at}`}>{new Date(entry.at).toLocaleString()} · {entry.kind === 'approve' ? 'Approved' : entry.kind === 'test' ? 'Test moved to' : 'Live moved to'} <span className="mono">{short(entry.commit)}</span> by {entry.by}: {entry.why}</li>)}
       </ul></details>}
     </PageSection>}
-    {form && canEdit && <PageSection title="Setup" label="Release setup">
+    {form && <PageSection title="Setup" label="Release setup">
       <form className="release-form" onSubmit={event => { event.preventDefault(); void save(); }}>
         <label className="inline"><input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })}/> Test stage before production</label>
         <label>Test address<input type="url" placeholder="https://test.example.com" value={form.testUrl} onChange={event => setForm({ ...form, testUrl: event.target.value })}/></label>

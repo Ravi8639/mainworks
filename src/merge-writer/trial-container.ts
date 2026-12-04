@@ -231,6 +231,10 @@ export function parseTrialVerdict<T>(output: string, nonce: string): { ok: true;
   catch { return { ok: false, reason: trialVerdictMissingNonce, stripped }; }
 }
 
+/** GY-4723: end a local e2e runner that produces no stdout/stderr for this long instead of holding until the trial timeout. */
+export const defaultE2eSilenceMs = 10 * 60_000;
+const formatE2eSilence = (ms: number) => ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : `${Math.round(ms / 100) / 10}s`;
+
 /** Only trusted orchestration receives Docker access; candidate commands receive a private root. */
 export async function containerTrialE2e(input: {
   worktree: string; mergeSha: string; proofs: readonly string[]; env: Record<string, string>;
@@ -239,6 +243,9 @@ export async function containerTrialE2e(input: {
   origins?: Record<string, string>;
   /** GY-3343: the trial run's directory, where a serve command's whole output is kept. */
   runDirectory?: string;
+  /** GY-4723: abort the local e2e runner when it produces no output for this long. */
+  silenceMs?: number;
+  signal?: AbortSignal;
 }): Promise<TrialE2eCase[]> {
   const holds = async (path: string) => {
     try { execFileSync('git', ['-C', input.worktree, 'cat-file', '-e', input.mergeSha + ':' + path], { stdio: 'ignore' }); return true; }
@@ -276,16 +283,43 @@ const cases = await runTrialE2eGroup(${JSON.stringify(target)}, ${JSON.stringify
 process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' ' + JSON.stringify(cases) + '\\n');
 `);
       // GY-3180: the group answers for every case the head fails, so a runner that ended with no answer never judged the head; one out of budget stays the merge's.
+      // GY-4723: abort a local e2e runner that produces no output for silenceMs instead of holding until the trial timeout.
+      const silenceMs = input.silenceMs ?? defaultE2eSilenceMs;
+      const silenceAbort = new AbortController();
+      const onParentAbort = () => silenceAbort.abort(input.signal?.reason);
+      if (input.signal?.aborted) onParentAbort(); else input.signal?.addEventListener('abort', onParentAbort, { once: true });
+      let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '';
+      const armSilence = () => {
+        if (silenceTimer) clearTimeout(silenceTimer);
+        if (!(silenceMs > 0 && Number.isFinite(silenceMs)) || silenceAbort.signal.aborted) return;
+        silenceTimer = setTimeout(() => {
+          silentCause = `the E2E runner produced no output for ${formatE2eSilence(silenceMs)}${lastLine ? ` (last: ${lastLine.slice(0, 200)})` : ''}`;
+          input.log(`[e2e] ${silentCause}`);
+          silenceAbort.abort();
+        }, silenceMs);
+        silenceTimer.unref?.();
+      };
+      const noteOutput = (chunk: string) => {
+        if (!chunk.length) return;
+        const line = chunk.split('\n').map(entry => entry.trim()).filter(entry => entry && !entry.startsWith(trialVerdictPrefix)).at(-1);
+        if (line) lastLine = line;
+        armSilence();
+      };
+      armSilence();
       let output: string;
       try {
         output = String(await input.run('node', ['--import', `${trialHarness}/node_modules/tsx/dist/loader.mjs`, script], {
           cwd: input.worktree, env: input.env, timeoutMs: left(), wrapper, input: `${nonce}\n`,
+          signal: silenceAbort.signal, group: true, onStdout: noteOutput, onStderr: noteOutput,
         }));
       } catch (error) {
+        if (silentCause) return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: silentCause! }));
         if ((error as { timedOut?: boolean }).timedOut) throw error;
         return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true,
           failingStep: `the E2E runner could not start: ${error instanceof Error ? error.message : String(error)}` }));
       } finally {
+        if (silenceTimer) clearTimeout(silenceTimer);
+        input.signal?.removeEventListener('abort', onParentAbort);
         const log = serveOutputName(target.id, input.mergeSha);
         if (input.runDirectory) await copyFile(join(directory, log), join(input.runDirectory, log)).catch(() => {});
       }

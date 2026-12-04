@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { openSignedIn } from './signed-in';
+import { firstDashboardLoad, openSignedIn } from './signed-in';
 
 // GY-3598: the four places. Settings holds Agents, Workers, Costs, Setup, Delivery and Help, with
 // Operator automation behind an Advanced fold for the admin alone; Product sits under Lead and
@@ -7,10 +7,15 @@ import { openSignedIn } from './signed-in';
 // the old direct links still open, and nothing scrolls sideways.
 
 // This journey starts in Work; an address without a fragment opens Home.
-const open = (page: Page, role: string, hash = '#work') => openSignedIn(page, {
-  board: role, hash,
-  routes: { 'operator-agents': [{ id: 'a', displayName: 'Master loop', capabilities: ['work.create'], scope: { repositories: [], workItems: [] }, fingerprints: [], revision: 1, revokedAt: null, lastMutation: { kind: 'create', actor: 'operator', at: '2026-01-01T00:00:00Z', reason: 'Scoped master loop' } }] },
-});
+// GY-4922: a page's heading waits for the dashboard's first load to be answered, not for one 5 s locator window.
+async function open(page: Page, role: string, hash = '#work') {
+  const loaded = firstDashboardLoad(page);
+  await openSignedIn(page, {
+    board: role, hash,
+    routes: { 'operator-agents': [{ id: 'a', displayName: 'Master loop', capabilities: ['work.create'], scope: { repositories: [], workItems: [] }, fingerprints: [], revision: 1, revokedAt: null, lastMutation: { kind: 'create', actor: 'operator', at: '2026-01-01T00:00:00Z', reason: 'Scoped master loop' } }] },
+  });
+  await loaded;
+}
 
 const primary = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' });

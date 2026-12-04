@@ -288,29 +288,43 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       const silenceAbort = new AbortController();
       const onParentAbort = () => silenceAbort.abort(input.signal?.reason);
       if (input.signal?.aborted) onParentAbort(); else input.signal?.addEventListener('abort', onParentAbort, { once: true });
-      let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '';
+      let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '', stepBoundMs = 0;
+      const stepProgress = /^\[e2e\] .+ step \d+\/\d+ \((\d+)s\):/, caseDone = /^\[e2e\] .+ done$/;
       const armSilence = () => {
         if (silenceTimer) clearTimeout(silenceTimer);
         if (!(silenceMs > 0 && Number.isFinite(silenceMs)) || silenceAbort.signal.aborted) return;
+        const boundMs = Math.max(silenceMs, stepBoundMs);
         silenceTimer = setTimeout(() => {
-          silentCause = `the E2E runner produced no output for ${formatE2eSilence(silenceMs)}${lastLine ? ` (last: ${lastLine.slice(0, 200)})` : ''}`;
+          silentCause = `the E2E runner produced no output for ${formatE2eSilence(boundMs)}${lastLine ? ` (last: ${lastLine.slice(0, 200)})` : ''}`;
           input.log(`[e2e] ${silentCause}`);
           silenceAbort.abort();
-        }, silenceMs);
+        }, boundMs);
         silenceTimer.unref?.();
       };
-      const noteOutput = (chunk: string) => {
-        if (!chunk.length) return;
-        const line = chunk.split('\n').map(entry => entry.trim()).filter(entry => entry && !entry.startsWith(trialVerdictPrefix)).at(-1);
-        if (line) lastLine = line;
-        armSilence();
+      const noteStream = () => {
+        let pending = '';
+        return (chunk: string) => {
+          if (!chunk.length) return;
+          pending += chunk;
+          const parts = pending.split('\n');
+          pending = parts.pop()!;
+          for (const raw of parts) {
+            const entry = raw.trim();
+            if (!entry || entry.startsWith(trialVerdictPrefix)) continue;
+            lastLine = entry;
+            const match = stepProgress.exec(entry);
+            if (match) stepBoundMs = Number(match[1]) * 1000 + Math.min(silenceMs, 30_000);
+            else if (caseDone.test(entry)) stepBoundMs = 0;
+          }
+          armSilence();
+        };
       };
       armSilence();
       let output: string;
       try {
         output = String(await input.run('node', ['--import', `${trialHarness}/node_modules/tsx/dist/loader.mjs`, script], {
           cwd: input.worktree, env: input.env, timeoutMs: left(), wrapper, input: `${nonce}\n`,
-          signal: silenceAbort.signal, group: true, onStdout: noteOutput, onStderr: noteOutput,
+          signal: silenceAbort.signal, group: true, onStdout: noteStream(), onStderr: noteStream(),
         }));
       } catch (error) {
         if (silentCause) return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: silentCause! }));

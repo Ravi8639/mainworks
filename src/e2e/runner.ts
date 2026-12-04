@@ -270,9 +270,10 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
     for (const [index, step] of definition.steps.entries()) {
       if (options.signal?.aborted) { failingStep = { index, name: name(step), reason: 'the run was cancelled' }; break; }
       executed++;
-      options.onProgress?.(`[e2e] ${definition.id} step ${index + 1}/${definition.steps.length}: ${name(step)}`);
+      const stepBudgetMs = timeoutOf(step, context);
+      options.onProgress?.(`[e2e] ${definition.id} step ${index + 1}/${definition.steps.length} (${Math.ceil(stepBudgetMs / 1000)}s): ${name(step)}`);
       try {
-        const record = await withTimeout(runStep(step, index, context), timeoutOf(step, context) + 1_000, `step ${index + 1}`);
+        const record = await withTimeout(runStep(step, index, context), stepBudgetMs + 1_000, `step ${index + 1}`);
         if (record) steps.push({ index, name: name(step), ...record });
       } catch (error) {
         const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
@@ -281,6 +282,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       }
     }
   } finally {
+    options.onProgress?.(`[e2e] ${definition.id} done`);
     options.signal?.removeEventListener('abort', closeOnCancel);
     if (browser) await (browser as E2eBrowser).close().catch(() => {});
   }

@@ -121,3 +121,40 @@ test('integration:release-check-e2e-silent-step-ends — a live batch-gate e2e r
   assert.equal(run.e2e![0]!.executed, 1);
   assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? run.logTail);
 });
+
+test('integration:release-check-e2e-silent-step-ends — a command step running silently within its declared timeoutSeconds exceeds e2eSilenceMs without being aborted', async () => {
+  const { scratch, root, mergeSha } = await fixtureRepo('release-check-e2e-step-budget', [
+    { kind: 'command', name: 'silent step within declared timeout', run: 'node -e "setTimeout(() => {}, 3500)"', timeoutSeconds: 10 },
+  ]);
+  const uncontained: ChildRun = async (command, args, options) => {
+    const script = args.at(-1) ?? '';
+    if (command === 'node' && script.endsWith('run.mjs')) {
+      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
+      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
+    }
+    return defaultChildRun(command, args, { ...options, wrapper: undefined });
+  };
+
+  const run = await runMergeTrial({
+    root,
+    base: join(scratch, 'managed'),
+    mergeSha,
+    changedFiles: ['e2e/cases/home.json'],
+    proofs: [],
+    e2eProofs: ['e2e:home'],
+    proofFiles: [],
+    run: uncontained,
+    remote: { hosts: [] },
+    timeoutMs: 60_000,
+    e2eSilenceMs: 2_500,
+    key: gateTrialKey,
+    environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
+    retries: 0,
+    cpu: () => null,
+  });
+
+  assert.equal(run.build, 'pass', run.logTail);
+  assert.equal(run.e2e?.length, 1);
+  assert.equal(run.e2e![0]!.executed, 1);
+  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? run.logTail);
+});

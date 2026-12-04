@@ -226,7 +226,7 @@ const caseRunSchema = z.object({
   outcome: z.enum(['pass', 'fail']),
   /** The steps that ran, the failing one included. */
   executed: z.number().int().min(0).max(500),
-  failingStep: z.object({ index: z.number().int().min(0).max(499), name: z.string().min(1).max(500), reason: z.string().min(1).max(1000) }).strict().nullable(),
+  failingStep: z.object({ index: z.number().int().min(0).max(499), name: z.string().min(1).max(500), reason: z.string().min(1).max(2500) }).strict().nullable(),
 }).strict().refine(run => (run.outcome === 'fail') === (run.failingStep !== null), 'A failed run names its failing step, and a passing run names none');
 
 /** The detail an E2E case run adds to a scenario run: where it ran, how long it took, the step that failed. */

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { deployUnitOf, installUnitsPath, proposedInstallUnits, readInstallUnits, resolveInstallUnits, systemdCommandLineWords } from './units.js';
 import { knownGoodCli, knownGoodState } from '../master/known-good.js';
 import { installDirectory } from './secrets.js';
@@ -154,8 +154,10 @@ export function durableCheckoutPreflight(root: string, temporary: string[] = tem
  */
 export function testSuiteHomeGuard(unitDirectory: string) {
   if (!underTestRunner()) return;
+  // Compared both as written and resolved: a unit directory not yet created under a symlinked TMPDIR
+  // (the e2e shard's short /tmp link, GY-4685) cannot be resolved, while tmpdir() itself can.
   const temporary = canonical(tmpdir());
-  if (within(canonical(unitDirectory), temporary)) return;
+  if (within(canonical(unitDirectory), temporary) || within(resolve(unitDirectory), resolve(tmpdir()))) return;
   throw new LoopSupervisorRefusal(`the test suite may not write ${unitDirectory}: under the test runner the loop's unit directory must be rooted in ${temporary}`,
     'give the test host a home under the system temporary directory (LoopSupervisorHost.home); the real user home is written only by mainworks master init run by an operator');
 }

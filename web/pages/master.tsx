@@ -236,15 +236,22 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   // The signed-in person's own queued lines; another account on this browser never sends them.
   const mine = queue.filter(entry => entry.who === actor?.id);
   const canType = pane.mode === 'control' && !!pane.session?.pane;
-  // The Lead attached: every line that waited goes into its pane at once, oldest first.
+  const latestQueue = useRef(mine), latestTyped = useRef(typed);
+  latestQueue.current = mine; latestTyped.current = typed;
+  // The Lead attached: the lines that waited go into its pane, oldest first, a breath apart as a person
+  // types them (four pastes in one instant can merge in a pane's program). A line the pane does not
+  // take stays queued for the next attach.
   useEffect(() => {
     if (!canType) return;
-    const typedNow = mine.filter(entry => !entry.delivered && terminal.current?.typeLine(entry.text));
-    if (!typedNow.length) return;
-    const delivered = deliveredEntries(typedNow, typed);
-    setQueue(current => writeQueue(current.map(entry => delivered.find(done => done.id === entry.id) ?? entry)));
-    setTimeout(refreshTyped, 900);
-  }, [canType, queue, typed, actor?.id]);
+    let live = true;
+    const lines = deliveredEntries(latestQueue.current.filter(entry => !entry.delivered), latestTyped.current);
+    lines.forEach((entry, index) => setTimeout(() => {
+      if (!live || !terminal.current?.typeLine(entry.text)) return;
+      setQueue(current => writeQueue(current.map(queued => queued.id === entry.id ? entry : queued)));
+    }, index * 500));
+    if (lines.length) setTimeout(() => { if (live) refreshTyped(); }, lines.length * 500 + 900);
+    return () => { live = false; };
+  }, [canType]);
   const entries = leadFeed({ typed: [...shownHistory(typed, mine), ...queuedLines(mine)], requests, ledger, registry, incidents: incidents as never, work });
   useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [entries.length, activeTab]);
   useEffect(() => { if (activeTab === 'live') terminal.current?.focus(); }, [activeTab]);

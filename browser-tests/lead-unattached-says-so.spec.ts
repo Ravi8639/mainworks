@@ -13,18 +13,18 @@ import { saveMasterState } from './master-state';
 test.use({ screenshot: 'off' });
 
 const settled = { timeout: 15_000 };
-const line = 'What do you need from me?';
+const lines = ['What do you need from me?', 'The release check is stuck again.'];
 
 /**
  * e2e:lead-unattached-says-so (GY-4822): the Lead page never again says Lead is connecting… forever.
  * A real browser signs in as the operator to the real control plane serving the built dashboard with
  * the stub herdr Lead pane, and the plane never answers a terminal upgrade, as on 12-04. After 15 s
  * without a Lead session the status line says the Lead is not attached here and when it last was, the
- * box says messages queue until it attaches, and a message sent meanwhile shows as Queued, typed into
- * no pane, and survives a reload. When the plane answers again the queued line is typed into the
+ * box says messages queue until it attaches, and two messages sent meanwhile show as Queued, typed
+ * into no pane, and survive a reload. When the plane answers again each queued line is typed into the
  * Lead's pane, recorded in the typed history, and shows once as Delivered.
  */
-test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead page says so and queues the owner’s message, then delivers it when the Lead attaches, at 1280x800', async ({ browser }, testInfo) => {
+test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead page says so and queues the owner’s messages, then delivers them when the Lead attaches, at 1280x800', async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
   const site = await temporaryDirectory('lead-unattached');
   await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
@@ -42,7 +42,15 @@ test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead p
   };
   /** What reached the Lead's pane, as the stub recorded every terminal.input command. */
   const paneInput = async () => (await readFile(logFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(entry => JSON.parse(entry)).filter(entry => entry.command?.type === 'terminal.input').map(entry => entry.command.text as string).join('');
+  /** The typed history, as the control plane records each line a person types into the Lead's pane. */
+  const history = async () => ((await (await fetch(`${url}/api/typed-input`, { headers: { Authorization: 'Bearer test-human-operator' } })).json() as { typed: { who: string; text: string }[] }).typed);
   const messages = (page: Page, text: string) => page.locator('.lead-entry[data-kind="message"]').filter({ hasText: text });
+  const marks = async (page: Page, mark: 'Queued' | 'Delivered') => {
+    for (const text of lines) {
+      await expect(messages(page, text), `${text} shows once`).toHaveCount(1);
+      await expect(messages(page, text).locator('[data-lead-mark]'), `${text} is marked ${mark}`).toHaveText(mark);
+    }
+  };
 
   let context: import('@playwright/test').BrowserContext | undefined;
   try {
@@ -66,15 +74,16 @@ test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead p
     await expect(page.locator('.lead-box-note').filter({ hasText: 'queued' })).toBeVisible(settled);
     await expect(page.locator('.lead-box-note').filter({ hasText: 'queued' })).toContainText('when it attaches');
 
-    // The message sent meanwhile is queued: marked so, typed into no pane.
-    await page.locator('#lead-message').fill(line);
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(page.locator('#lead-message')).toHaveValue('', settled);
-    await expect(messages(page, line)).toHaveCount(1);
-    await expect(messages(page, line).locator('[data-lead-mark]')).toHaveText('Queued', settled);
-    expect(await paneInput(), 'nothing is typed while no Lead session is attached').not.toContain(line);
-    const read = await (await fetch(`${url}/api/typed-input`, { headers: { Authorization: 'Bearer test-human-operator' } })).json() as { typed: { who: string; text: string }[] };
-    expect(read.typed.some(entry => entry.text === line), 'the history holds nothing until the Lead receives it').toBe(false);
+    // The messages sent meanwhile are queued: marked so, typed into no pane, in no history.
+    for (const [index, text] of lines.entries()) {
+      await page.locator('#lead-message').fill(text);
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(page.locator('#lead-message')).toHaveValue('', settled);
+      await expect(messages(page, text).locator('[data-lead-mark]')).toHaveText('Queued', settled);
+      if (index) await expect(messages(page, lines[0]!)).toHaveCount(1);
+    }
+    expect(await paneInput(), 'nothing is typed while no Lead session is attached').not.toContain(lines[0]);
+    expect((await history()).some(entry => lines.includes(entry.text)), 'the history holds nothing until the Lead receives it').toBe(false);
     // AC-2: the page works at 1280 px, and the state is kept for product review.
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no horizontal scroll at 1280 px').toBe(0);
     expect(page.viewportSize()).toEqual({ width: 1280, height: 800 });
@@ -90,21 +99,22 @@ test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead p
     await testInfo.attach('lead-unattached-390x844', { body: await page.screenshot({ type: 'jpeg', quality: 70 }), contentType: 'image/jpeg' });
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // A reload loses nothing: the message is still queued, once. (A sign-in link leaves no address, so the page is opened again.)
+    // A reload loses nothing: both messages are still queued, each once. (A sign-in link leaves no address, so the page is opened again.)
     await page.reload();
     await page.evaluate(() => { location.hash = '#master'; });
-    await expect(messages(page, line)).toHaveCount(1, { timeout: 15_000 });
-    await expect(messages(page, line).locator('[data-lead-mark]')).toHaveText('Queued', settled);
+    await expect(messages(page, lines[1]!).locator('[data-lead-mark]')).toHaveText('Queued', { timeout: 15_000 });
+    await marks(page, 'Queued');
 
-    // AC-1: the plane answers again and the Lead's pane attaches; the queued line is delivered.
+    // AC-1: the plane answers again and the Lead's pane attaches; each queued line is delivered, once.
     await terminals('release-terminals');
     await expect(status).toContainText('Lead is working', { timeout: 40_000 });
-    await expect(messages(page, line).locator('[data-lead-mark]')).toHaveText('Delivered', { timeout: 20_000 });
-    await expect.poll(paneInput, settled).toContain(`\x1b[200~${line}\x1b[201~`);
-    await expect.poll(async () => ((await (await fetch(`${url}/api/typed-input`, { headers: { Authorization: 'Bearer test-human-operator' } })).json() as { typed: { who: string; text: string }[] }).typed
-      .filter(entry => entry.who === 'operator' && entry.text === line)).length, settled).toBe(1);
-    await expect(messages(page, line)).toHaveCount(1);
-    await expect(messages(page, line)).toHaveAttribute('data-who', 'operator');
+    await expect(messages(page, lines[0]!).locator('[data-lead-mark]')).toHaveText('Delivered', { timeout: 20_000 });
+    await expect(messages(page, lines[1]!).locator('[data-lead-mark]')).toHaveText('Delivered', { timeout: 20_000 });
+    for (const text of lines) {
+      await expect.poll(paneInput, settled).toContain(`\x1b[200~${text}\x1b[201~`);
+      await expect.poll(async () => (await history()).filter(entry => entry.who === 'operator' && entry.text === text).length, settled).toBe(1);
+    }
+    await marks(page, 'Delivered');
     await context.close();
   } finally {
     for (const open of context?.pages() ?? []) await open.close().catch(() => {});

@@ -377,12 +377,23 @@ elif command == 'create':
     if mapped_bind or readonly:
         # Real bind aliases preserve cwd and socket paths; read-only fixtures also enforce Docker's writable boundaries.
         isolate = ['bwrap', '--die-with-parent', '--unshare-pid', '--ro-bind' if readonly else '--bind', '/', '/', '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
+        binds = []
         for flag, value in zip(args, args[1:]):
             if flag == '--tmpfs' and readonly:
                 isolate += ['--tmpfs', value.split(':')[0]]
             if flag == '--mount':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
-                isolate += ['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']]
+                binds.append(['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']])
+        # GY-4920: the stand-in's image contents and state are host paths, which Docker would keep in the container's own root; when a
+        # mapped bind covers one (the /mnt shard root, while TMPDIR is /mnt/s-…), it is bound back at its own path.
+        nm = s['deps'].get(image_name) or os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')
+        own = [STATE] + ([nm] if nm else []) + ([os.path.dirname(os.path.realpath(os.path.join(warm_dir, 'dist', entry))) for entry in ('cli.mjs', 'server.mjs')] if warm_dir else [])
+        covers = [bind[2] for bind in binds if bind[1] != bind[2]]
+        binds += [['--ro-bind' if readonly else '--bind', os.path.realpath(path), path] for path in dict.fromkeys(own)
+                  if os.path.exists(path) and any(path.startswith(os.path.join(dst, '')) for dst in covers)]
+        # As Docker does, shallower destinations mount first, so the run under /mnt/s-… stays mounted over the shard root.
+        for bind in sorted(binds, key=lambda bind: len(os.path.normpath(bind[2]).split('/'))):
+            isolate += bind
         isolate += ['--chdir', workdir, '--']
     cname = args[args.index('--name') + 1]
     cmd_words = isolate + [args[at + 1]] + args[at + 3:]

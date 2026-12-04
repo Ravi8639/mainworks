@@ -9,11 +9,15 @@ export const sendInTurn = <T>(target: string, work: () => T | Promise<T>, onWait
     { holder: `a warm image send to ${target}`, onWait: holder => { waited = true; return onWait?.(`Sending the warm image to ${target} waits for ${holder} to finish`); } });
 };
 
-// Count bytes only after stdout accepted them; backpressure must stop the progress clock too.
+// Compress with fast gzip and count bytes only after stdout accepted them; backpressure stops the progress clock too.
 const imageProgress = 'mainworks-image-bytes';
-const imageMeter = `let last = 0;
+const imageMeter = `const { createGzip } = require('node:zlib');
+let last = 0;
+const gz = createGzip({ level: 1 });
+process.stdin.on('error', error => gz.destroy(error));
+process.stdin.pipe(gz);
 (async () => {
-  for await (const chunk of process.stdin) {
+  for await (const chunk of gz) {
     await new Promise((resolve, reject) => process.stdout.write(chunk, error => error ? reject(error) : resolve()));
     if (Date.now() - last >= 1000) { process.stderr.write('${imageProgress}\\n'); last = Date.now(); }
   }

@@ -321,6 +321,10 @@ const stepAge = (position: { startedAt: string; stepStartedAt?: string }, now: n
   return Number.isFinite(at) ? Math.max(0, now - at) : null;
 };
 
+/** Parts of a remote placement that run here or wait their turn: no evidence of a stall (GY-4744). */
+const localPart = /local-only|this machine|^waiting for|trial image/i;
+const trialStallKey = (key: string, head: string) => `trial-stall:${key}:${head}`;
+
 /** Replace the first stalled remote step per head; its replacement keeps the normal timeout bound.
  * run-e2e has no shard silence watch. Only a step explicitly running on the assigned host can
  * bench it: local fallbacks, image builds and slot waits are not evidence against that host.
@@ -337,16 +341,28 @@ async function replaceStalledHostTrials(cycle: Cycle, live: Set<Flight>): Promis
       const position = running.heads.map(({ key }) => writer.inFlights?.find(entry => entry.key === key)).find(entry => entry?.host && entry.host !== 'this machine');
       const age = position ? stepAge(position, now()) : null;
       if (!position?.host || age === null || age < mergeStallMs || running.controller.signal.aborted) continue;
-      if (!position.step?.endsWith(` on ${position.host}`)) continue;
-      if (running.heads.some(({ key, head }) => previousReplacements.some(entry => entry.key === key && entry.head === head))) continue;
-      const host = position.host, minutes = Math.floor(age / 60_000), target = machines.find(machine => machineName(machine.name) === host)?.name ?? host;
-      await benchHost(target, `its merge trial of ${running.heads.map(({ key }) => key).join(', ')} went ${minutes} min in '${position.step}' without advancing`).catch(() => {});
-      if (machines.length) { machines = machines.map(machine => machineName(machine.name) === host ? { ...machine, away: true } : machine); writeMachines(slots, machines); }
+      // GY-4780: a stalled step that is not running on the host (the tests step after every shard reported, a stuck image send) is re-trialled without benching it.
+      const onHost = !!position.step?.endsWith(` on ${position.host}`);
+      if (!onHost && localPart.test(position.step ?? '')) continue;
+      const host = position.host, minutes = Math.floor(age / 60_000), keys = running.heads.map(({ key }) => key).join(', ');
+      if (running.heads.some(({ key, head }) => previousReplacements.some(entry => entry.key === key && entry.head === head))) {
+        // GY-4780: a second stall is left to its deadline and told to the Lead once.
+        const first = running.heads[0]!, stallKey = trialStallKey(first.key, first.head);
+        if (!state.actions[stallKey]) recordAction(cycle, stallKey, first.key, 'failed', `${keys}: the merge trial stalled again, ${minutes} min at '${position.step}' on ${host}, after one automatic re-trial; find what the step waits on, then hold and release ${first.key}.`, 1, 'attention');
+        continue;
+      }
+      if (onHost) {
+        const target = machines.find(machine => machineName(machine.name) === host)?.name ?? host;
+        await benchHost(target, `its merge trial of ${keys} went ${minutes} min in '${position.step}' without advancing`).catch(() => {});
+        if (machines.length) { machines = machines.map(machine => machineName(machine.name) === host ? { ...machine, away: true } : machine); writeMachines(slots, machines); }
+      }
       for (const { key, head } of running.heads) {
         const replacements = writer.stallReplacements ??= [];
         if (!replacements.some(entry => entry.key === key && entry.head === head)) writer.stallReplacements = [...replacements, { key, head }].slice(-mergeWriterKeptQueue);
       }
-      running.controller.abort(new TrialCancelledError(`its trial went ${minutes} min in '${position.step}' without advancing, so ${host} is treated as a host fault: the trial was cancelled, ${host} benched for ${Math.round(hostBenchMs / 60_000)} minutes and the head is tried on another machine`));
+      running.controller.abort(new TrialCancelledError(onHost
+        ? `its trial went ${minutes} min in '${position.step}' without advancing, so ${host} is treated as a host fault: the trial was cancelled, ${host} benched for ${Math.round(hostBenchMs / 60_000)} minutes and the head is tried on another machine`
+        : `its trial went ${minutes} min in '${position.step}' on ${host} without advancing, so it is treated as a host fault: the trial was cancelled and the head is trialled again at once`));
       stalled.push({ flight, heads: running.heads.map(({ key }) => key) });
     }
   }
@@ -962,6 +978,7 @@ async function settleFlights(cycle: Cycle, reads: MergeWriterReads, live: Set<Fl
       }
       const { outcome } = result;
       settledNow.add(itemKey);
+      delete state.actions[trialStallKey(itemKey, head)];
       if (state.actions[trialImageKey]?.state === 'failed') delete state.actions[trialImageKey];
       if (outcome.outcome === 'merged' || outcome.outcome === 'reconciled') {
         writer.lastMergeAt = nowIso(cycle);

@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "a merge trial stalled at a step not running on its build machine is cancelled and re-trialled at once with no rework and no bench; a second stall of the same candidate is reported to the Lead (GY-4780)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/stalled-trial-retried.test.ts",
+  "timeoutSeconds": 60
+}

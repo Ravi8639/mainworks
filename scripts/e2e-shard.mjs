@@ -21,7 +21,8 @@ writeFileSync(written, '');
 // GY-4114: a repository borrowing the clone's objects, not a worktree: git lists the clone's worktrees while it
 // adds one, so two shards adding at once failed reading the other's half-written .git/worktrees entry.
 // GY-4105, GY-4111: the checkout sits on durable disk (never tmpfs /tmp, where Mainworks refuses a managed worktree root, GY-88).
-// GY-4685: build machines mount a short durable directory in MAINWORKS_E2E_ROOT so Unix sockets under the checkout stay within 108 bytes.
+// GY-4685, GY-4882: build machines mount durable storage at /trial via MAINWORKS_E2E_ROOT.
+// Its short path fits Unix sockets and survives nested confinement replacing /tmp and /var/tmp.
 const checkout = process.cwd(), root = process.env.MAINWORKS_E2E_ROOT || dirname(checkout), scratch = mkdtempSync(join(root, 's-')), worktree = join(scratch, 'c');
 chmodSync(scratch, 0o2770);
 const git = args => execFileSync('git', args, { stdio: 'pipe' });

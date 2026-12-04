@@ -41,12 +41,13 @@ const repoReady = (async () => {
   // Visible under confinement (which mounts its own temporary filesystem).
   await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
   const scratchDir = await temporaryDirectory('headless-reviewers', join(process.cwd(), '.graphyard'));
-  const [rootDir, binDir, credentialDirectory, worktreeRoot] = await Promise.all([
+  const [rootDir, credentialDirectory, worktreeRoot] = await Promise.all([
     temporaryDirectory('coordinator', scratchDir),
-    temporaryDirectory('bin', scratchDir),
     temporaryDirectory('credentials', scratchDir),
     temporaryDirectory('checkouts', scratchDir),
   ]);
+  // The coordinator checkout is re-exposed read-only even when the trial lives under scratch.
+  const binDir = await temporaryDirectory('bin', rootDir);
   const { git, head: tip } = await gitRepo({ root: rootDir, files: { 'README.md': 'Named spec file.' } });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   git('update-ref', 'refs/remotes/origin/main', tip);
@@ -234,7 +235,8 @@ test('e2e:headless-reviewers — confined request runs on the host with mount is
   await configure([{ name: 'confined', kind: 'muse' }]);
   const namespace = await readlink('/proc/self/ns/mnt');
   const record = await dispatch(reviewItem('GY-9470'), { confined: true });
-  assert.equal((await reviewed(record.id)).verdict?.state, 'APPROVED');
+  const result = await reviewed(record.id);
+  assert.equal(result.verdict?.state, 'APPROVED', result.resolution);
   const child = await started('confined');
   assert.notEqual(child.namespace, namespace);
   assert.equal(child.credential, false);

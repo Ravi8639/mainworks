@@ -542,8 +542,7 @@ else:
         load_spec = {'slots': os.path.join(base_home, '.gy', 'trial-slots'), 'cap': cap, 'order': ${trialStartOrder.merge}, 'hotCelsius': ${trialHotCelsius},
                      'floorBytes': float(os.environ.get('GRAPHYARD_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': ${trialPressureBoundSeconds}}
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
-        # Match local trials: private durable scratch, reclaimed when this launch ends.
-        with tempfile.TemporaryDirectory(prefix='var-tmp-', dir=run) as scratch:
+        with tempfile.TemporaryDirectory(prefix='var-tmp-', dir=run) as scratch: # Private durable scratch, as in local trials.
             os.chmod(scratch, 0o1777)
             spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
                     'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
@@ -555,8 +554,7 @@ else:
                 '    if git diff --quiet "$(cat "$warm/commit")" HEAD -- src bin/built-entry.mjs package.json 2>/dev/null; then '
                 '      for f in "$warm"/dist/*.mjs; do [ -f "$f" ] || continue; ln -sf "$f" "dist/$(basename "$f")"; done; '
                 '    elif [ -f bin/built-entry.mjs ]; then node bin/built-entry.mjs; fi;     : > dist/.warm-done;   fi; exec 9>&-; fi; exec "$@"')
-            os.chdir(os.path.join(run, 'repo'))
-            sys.stdout.flush()
+            os.chdir(os.path.join(run, 'repo')); sys.stdout.flush()
             proc = subprocess.Popen([sys.executable, '-I', '-S', '-c', LAUNCHER, json.dumps(spec), '/bin/sh', '-c', prelude, 'sh'] + command, **options,
                                     env={'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': '/tmp', 'CI': '1', **variables,
                                          'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'safe.directory', 'GIT_CONFIG_VALUE_0': os.getcwd()})

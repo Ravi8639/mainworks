@@ -3,6 +3,7 @@ import { observationWindowHold, type Gate, type Work } from './work.js';
 import type { PipelineTimeline } from '../pipeline-speed.js';
 import { assignment } from './assignment.js';
 import { ciCheckRefusalPattern, mergeWriterPushPattern, mergeWriterTrialPattern } from './gates.js';
+import { smokeProof } from './proof.js';
 import { formatAge } from './duration.js';
 import { humanRequestBlocker } from './human-request.js';
 // GY-3280: the escalation clock of a recorded blocker (model/work.ts `blockedAt`), re-exported
@@ -250,7 +251,8 @@ export function plainStatus(work: Work, now: number): PlainStatus {
     case 'review': return make(first.some(r => r.raw.startsWith('Outstanding change requests')) ? `A reviewer asked for changes on${on || ' it'}` : `Waiting for review of${on || ' the work'}`, 'waiting', next);
     case 'test': return make(`Waiting for automated checks on${on || ' the work'}`, 'waiting', next);
     case 'acceptance': {
-      const total = work.criteria.filter(c => !c.bootstrap).flatMap(c => c.proofs).length;
+      // GY-4900: smoke is judged by the batch gate after the merge, so it is no proof passed here.
+      const total = work.criteria.filter(c => !c.bootstrap).flatMap(c => c.proofs).filter(proof => proof !== smokeProof).length;
       const open = first.filter(r => /^AC-\d+:/.test(r.raw)).length;
       // Criteria are listed once in the item view, so the blocking line names the proof, not the criterion.
       const proof = first[0]?.raw.match(/^AC-\d+: (\S+) needs/)?.[1];

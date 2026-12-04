@@ -304,6 +304,8 @@ export const masterRunSchema = z.object({
   githubCallSharePercent: z.number().int().min(1).max(100).optional(),
   // GY-3890: on by default (absent); `master config planner=off` turns the planner off with the operator-agent identity, and `planner=on` (or `planner=`) clears it.
   planner: z.object({ enabled: z.literal(false), by: z.string().trim().min(1).max(200), at: z.string().datetime() }).strict().optional(),
+  // GY-4916: maximum total open items before the planner skips filing new drafts (default 25).
+  plannerWipCap: z.number().int().min(1).max(1000).optional(),
   runtimes: narrowRoleRuntimeSchema.optional(),
   pi: piRuntimeSchema.optional(),
   mergeWriter: mergeWriterSettingsSchema.optional(),

@@ -344,9 +344,10 @@ test('unit:agents-page-simple-default — the page opens on account cards and th
   const markup = renderToStaticMarkup(createElement(FleetPage, { api, status: { actor: { role: 'admin' }, fleet, connects } } as any));
   assert.ok(markup.includes('Connect an account'), 'one primary connect action sits at the top');
   assert.equal(markup.split('data-connect-account').length - 1, 1, 'exactly one Connect an account button on the default view');
-  assert.ok(markup.includes('data-account-row="claude-a"'), 'the operator\'s accounts appear in the structured table');
-  assert.ok(markup.includes('data-label="Roles"'), 'each row states the roles that use the account');
-  assert.ok(markup.includes('data-label="Status"'), 'each row states its health status');
+  assert.ok(markup.includes('data-account="claude-a"'), 'the operator\'s accounts open as cards');
+  assert.ok(markup.includes('Roles:'), 'each card states the roles that use the account');
+  assert.ok(markup.includes('Login:'), 'each card states its health (login and quota)');
+  assert.ok(markup.includes('Resets:'), 'each card states when exhausted quota resets');
   assert.ok(markup.includes('data-account-details-toggle="claude-a"'), 'each row offers expandable diagnostics');
   assert.ok(markup.includes('data-change-roles="claude-a"'), 'the row offers Edit, which opens the role editor');
   assert.ok(markup.includes('https://example.com/device') && markup.includes('ABCD-1234'), 'a sign-in under way shows its URL and code');

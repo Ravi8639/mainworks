@@ -56,7 +56,7 @@ test('unit:fleet-panel-renders-registry — the fleet panel lists every account 
   assert.equal(view.accounts.length, 3);
   for (const account of view.accounts) {
     assert.ok(overview.includes(`data-account-row="${account.name}"`), `${account.name} has a table row`);
-    assert.ok(page.includes(`data-account="${account.name}"`), `${account.name} has diagnostics`);
+    assert.ok(overview.includes(`data-account="${account.name}"`), `${account.name} is listed with its diagnostics`);
   }
   const claudeA = card(page, 'claude-a');
   // What it runs, and that it cannot launch right now, with the registry's own reason.
@@ -173,6 +173,7 @@ test('unit:fleet-why-no-duplication — an idle account\'s status note holds no 
   // What the other cells already say is still on the row: its roles, and its reset time (shown once in status-until).
   assert.ok(accountRow(page, 'idle').includes('<td data-label="Roles" class="account-roles">worker, reviewer</td>'));
   assert.ok(accountRow(page, 'spent').includes(`<time class="status-until" dateTime="${spentUntil}"`));
+  assert.ok(accountRow(page, 'spent').includes(`>back ${new Date(spentUntil).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at `), `spent's row shows back day at time: ${accountRow(page, 'spent')}`);
   assert.equal(whyCell(accountRow(page, 'busy')), 'worker on GY-1236, reviewer on GY-1315');
 });
 

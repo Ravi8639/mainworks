@@ -10,7 +10,7 @@ import { appArmorEnabled, trialAppArmorLoadCommand, trialAppArmorProfile, trialA
 import { setting } from '../setting.js';
 import { timedPull } from './image-pulls.js';
 import { retryImagePipe } from './image-build.js';
-import { imageLock, withHostLock } from '../host-lock.js';
+import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';
 
 /** GY-3188: trial images build on Mainworks's own builder, so its cache is pruned without touching another project's. */
 export const trialBuilder = 'mainworks-trial';
@@ -150,7 +150,7 @@ export const provisionTrialImage = async (ctx: Pick<AdapterContext, 'transport' 
   } finally {
     await ctx.transport.exec('rm', ['-rf', directory], { allowFailure: true });
   }
-}, { holder: 'a trial image build' });
+}, { holder: 'a trial image build', beside: besideWarmImageSend });
 /** GY-3339/GY-4521: on an AppArmor host, the profile trial containers run under (merge-writer/trial-apparmor.ts); none elsewhere or when already installed with the same content. */
 const installedTrialAppArmor = () => {
   try { return readFileSync(setting('APPARMOR_PROFILE_FILE') || trialAppArmorProfilePath, 'utf8'); } catch { return null; }
@@ -199,6 +199,6 @@ export function ensureTrialImage(root = fileURLToPath(new URL('../..', import.me
         && (await transport.exec('docker', ['tag', legacyTrialContainerImage, image], { allowFailure: true })).code === 0) return;
       try { await provisionTrialImage({ sourceRoot: root, transport }, publishedSourceImages(root)?.trial ?? null); }
       catch (error) { throw new Error(`${trialImageMissingPrefix}${image} is missing on this host and could not be provisioned: ${error instanceof Error ? error.message : String(error)}`); }
-    }, { holder: 'a trial image build' });
+    }, { holder: 'a trial image build', beside: besideWarmImageSend });
   })().finally(() => { provisioning = null; });
 }

@@ -15,10 +15,6 @@ export const MANAGER_GUIDE = 'https://claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg'
 /** Help's request in this page, for a browser with no storage. */
 let reopened = false;
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
-/** Whether this browser dismissed the checklist. */
-export function checklistDismissed(): boolean {
-  return stored() === '1';
-}
 /** GY-4763: Home only opens on a project that has shipped, so the checklist shows there only once Help asks for it, until Got it. */
 export function checklistShown(): boolean {
   return reopened || stored() === 'shown';

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { dashboard } from './helpers/dashboard-fixture.js';
 import HomePage from '../web/pages/home.js';
 import GuidePage from '../web/pages/guide.js';
-import { checklistDismissed, checklistShown, dismissChecklist, showChecklist } from '../web/components/home-checklist.js';
+import { checklistShown, dismissChecklist, showChecklist } from '../web/components/home-checklist.js';
 import { boardWork } from '../browser-tests/ui-board.js';
 
 // unit:first-time-panel-copy — GY-4066, re-landed as GY-4071: the day-one checklist on Home carries the exact
@@ -93,13 +93,14 @@ test('unit:first-time-panel-copy — Help shows the guide link line at its top, 
 test('unit:first-time-panel-copy — Got it remembers the dismissal in this browser and Help brings the checklist back; a browser with no storage shows it on that page only', () => {
   const saved = new Map<string, string>();
   withStorage({ getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); }, removeItem: (key: string) => { saved.delete(key); } }, () => {
-    assert.equal(checklistDismissed(), false);
+    assert.equal(checklistShown(), false);
     assert.equal(checklist(home(boardWork())), null, 'nothing asked: none on a project that shipped');
     showChecklist();
     assert.equal(checklistShown(), true);
     assert.ok(checklist(home(boardWork())), 'shown from Help');
     dismissChecklist();
-    assert.equal(checklistDismissed(), true, 'the dismissal is kept in storage');
+    assert.equal(saved.get('mainworks.first-time-checklist'), '1', 'the dismissal is kept in storage');
+    assert.equal(checklistShown(), false);
     assert.equal(checklist(home(boardWork())), null, 'dismissed: the next load shows none');
     showChecklist();
     assert.ok(checklist(home(boardWork())), 'shown again from Help');
@@ -110,7 +111,7 @@ test('unit:first-time-panel-copy — Got it remembers the dismissal in this brow
     showChecklist();
     assert.ok(checklist(home(boardWork())));
     dismissChecklist();
-    assert.equal(checklistDismissed(), false);
+    assert.equal(checklistShown(), false);
     assert.equal(checklist(home(boardWork())), null);
   });
 });

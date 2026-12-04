@@ -109,7 +109,6 @@ export default function HomePage(dashboard: Dashboard) {
   const fact = work.length === 0 ? 'The yard is quiet.' : summarySentence(counts);
 
   return <div className="home-console">
-    <PageHeader title="Home" fact={fact} actions={admin && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>New task</button>}/>
     {needs > 0 && <section className="panel work-group group-needs-you home-needs-strip" data-needs-you-strip aria-label="Needs you">
       <h2>Needs you <span className="count">{needs}</span><button type="button" className="text-button push" onClick={() => setView('needs-you')}>Open all requests →</button></h2>
       <ul className="shipped-list">{outdated.map(host => <li key={host} data-host-action={host}>
@@ -130,6 +129,7 @@ export default function HomePage(dashboard: Dashboard) {
 
     <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>
 
+    <PageHeader title="Home" fact={fact} actions={admin && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>New task</button>}/>
     {stall && <PageSection title="Stall alarm" className="work-group group-blocked" actions={<button type="button" className="text-button" onClick={() => setView('lead')}>Open Lead →</button>}>
       <p className="stall-alarm" role="alert">{stall}</p>
     </PageSection>}

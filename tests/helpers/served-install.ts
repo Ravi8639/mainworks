@@ -5,8 +5,8 @@ import { listen } from './http-server.js';
 import { api } from './api.js';
 
 /** One control plane with the owner's human admin credential and the loop's coordinator credential. */
-export async function servedInstall(label: string, options: { clock?: () => number; principals?: Parameters<typeof server>[1] } = {}) {
-  const store = await withDatabase(label);
+export async function servedInstall(label: string, options: { clock?: () => number; principals?: Parameters<typeof server>[1]; cluster?: string } = {}) {
+  const store = await withDatabase(label, { cluster: options.cluster });
   await store.init();
   const engine = new Engine(store, 120, `owner/${label}`);
   engine.gitRunner = null;

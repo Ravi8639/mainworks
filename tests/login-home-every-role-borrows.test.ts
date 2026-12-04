@@ -143,9 +143,9 @@ for (const native of [false, true]) test(`integration:login-home-every-role-borr
           if (!native) continue;
           assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
           const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
-          const script = `const fs = require('node:fs'); for (const path of ${JSON.stringify(secrets)}) { try { fs.readFileSync(path); process.exit(21); } catch {} } if (fs.readFileSync(${JSON.stringify(own)}, 'utf8') !== 'worker-token') process.exit(22);`;
+          const script = `const fs = require('node:fs'); for (const path of ${JSON.stringify(secrets)}) { try { fs.readFileSync(path); console.error('Readable login-home token: ' + path); process.exit(21); } catch {} } if (fs.readFileSync(${JSON.stringify(own)}, 'utf8') !== 'worker-token') process.exit(22);`;
           const result = spawnSync(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', script], { cwd: checkout, encoding: 'utf8' });
-          assert.equal(result.status, 0, result.stderr || 'login-home token was readable or worker token was hidden');
+          assert.equal(result.status, 0, result.stderr || `confined login-home probe exited ${result.status} (signal ${result.signal})`);
         }
       }
     });

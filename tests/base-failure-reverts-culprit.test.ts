@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import type { Work } from '../src/model.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import { loopEffects } from './helpers/loop-fixture.js';
 import { cycleConfig, gitIdentity, iso, ledgerOf, ledgerRow, testStageItem, workLedger, type LedgerRow } from './helpers/merge-writer-cycle.js';
-import { admin, config as executorConfig, effectsFor, gitAsync, isolatedFixture, start as executorStart, worker } from './helpers/merge-executor-fixture.js';
+import { admin, closeTemplate, config as executorConfig, effectsFor, ensureTemplate, gitAsync, isolatedFixture, start as executorStart, worker } from './helpers/merge-executor-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
@@ -28,6 +28,8 @@ import { workFixture } from './helpers/work-fixture.js';
 // repository; only npm's install and build are stood in for.
 
 const own = 'integration:base-failure-reverts-culprit';
+before(() => ensureTemplate());
+after(() => closeTemplate());
 const start = Date.parse('2030-06-01T00:00:00Z');
 const sizeTest = 'tests/size.test.ts', brokenFile = 'src/beta.ts';
 

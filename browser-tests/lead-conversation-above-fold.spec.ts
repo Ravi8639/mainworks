@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { rm, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
-import { signIn } from './signed-in';
+import { signIn, openLivePlane, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 
 test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
@@ -75,7 +75,8 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
         expect((await page.locator('.caretaker-pill').boundingBox())!.width).toBeLessThan(width);
         await expect(page.locator('.caretaker-pill')).toContainText('1 fault');
         await expect(page.locator('.connection')).toHaveCount(0);
-        expect(await page.locator('.notice:visible, .stall-alarm:visible').count()).toBeLessThanOrEqual(1);
+        const notices = page.locator('.notice:visible, .stall-alarm:visible');
+        expect(await notices.count(), `${place} at ${width}px: ${(await notices.allTextContents()).join(' | ')}`).toBeLessThanOrEqual(1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
       }
       failRead = false;
@@ -90,4 +91,31 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
     if (child.exitCode === null) { const ended = once(child, 'exit'); child.send('stop'); await ended; }
     await rm(site, { recursive: true, force: true });
   }
+});
+
+
+test('e2e:lead-conversation-above-fold — failed history read stays in the header across navigation', async ({ page, context }) => {
+  const plane = await openLivePlane(context, 'lead-viewport-history');
+  let failHistory = false;
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await serveXterm(page);
+    await page.routeWebSocket(/\/api\/terminal/, socket => socket.send(JSON.stringify({ type: 'hello', mode: 'control', session: { state: 'working', pane: '1' } })));
+    await page.route('**/api/work-snapshot**', route => {
+      if (failHistory) return route.fulfill({ status: 503, json: { error: 'History unavailable' } });
+      return route.fallback();
+    });
+    await signInWithLink(page, plane.url, 'settings');
+    await expect(page.getByText(/No role is configured yet/)).toBeVisible();
+    failHistory = true;
+    const failedHistory = page.waitForResponse(response => response.url().includes('view=closed') && response.status() === 503);
+    await page.locator('[data-nav="lead"]').click();
+    await failedHistory;
+    await expect(page.locator('.caretaker-pill')).toContainText('Reconnecting');
+    await page.locator('[data-nav="settings"]').click();
+    await expect(page.getByText(/No role is configured yet/)).toBeVisible();
+    expect(await page.locator('.notice:visible, .stall-alarm:visible').allTextContents()).toHaveLength(1);
+    failHistory = false;
+    await expect(page.locator('.caretaker-pill')).not.toContainText('Reconnecting', { timeout: 15_000 });
+  } finally { await page.unrouteAll({ behavior: 'wait' }); await plane.close(); }
 });

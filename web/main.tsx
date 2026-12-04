@@ -77,7 +77,7 @@ function App() {
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
   const api = useCallback(async (path: string, data?: unknown) => {
     const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data) });
-    const body = await response.json(); if (!response.ok) throw new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')); return body;
+    const body = await response.json(); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
   }, [token]);
   async function signOut() {
     if (token.startsWith('gyh_')) {
@@ -206,11 +206,17 @@ function App() {
   }, [work, linked, !!status, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
   useEffect(() => {
+    if (!connected) return;
     if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead'].includes(view))) { setHistorical([]); return; }
     let active = true; const epoch = sessionEpoch.current;
-    void api(selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
+    void api(selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => {
+      if (!active || epoch !== sessionEpoch.current) return;
+      // History reads share the polling connection state; a failed read is not a second banner.
+      if (error.status >= 500 || error instanceof TypeError) { setConnected(false); setError(RECONNECTING); }
+      else setError(error.message);
+    });
     return () => { active = false; };
-  }, [view, !!status, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
+  }, [view, !!status, connected, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
   const pageWork = selected && historical.length ? historical : [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }

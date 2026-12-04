@@ -16,9 +16,10 @@ import { setTheme, useTheme } from '../theme';
 const shortSha = (sha: string) => <span className="mono" title={sha}>{sha.slice(0, 8)}</span>;
 
 /**
- * GY-3483: the header's strip says what is happening now — live agent sessions (the Workers page's
- * open ones plus the master's pane), the checks running (merge trials and a batch gate on main, as
- * /api/status counts them) and today's merges. Each number rides a data attribute for readers and tests.
+ * GY-3483: what is happening now — live agent sessions (the Workers page's open ones plus the
+ * master's pane), the checks running (merge trials and a batch gate on main, as /api/status counts
+ * them) and today's merges. GY-4762: it rides inside the top bar's one status pill, so it reads
+ * compactly. Each number rides a data attribute for readers and tests.
  */
 function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: DashboardCounts; work: Work[]; observedAt: number; status?: Dashboard['status']; onWork: boolean }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
@@ -27,18 +28,17 @@ function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: 
   const today = new Date(now).setHours(0, 0, 0, 0);
   const merged = counts?.mergedToday ?? work.filter(item => item.stage === 'done' && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt) && mergedAt(item) >= today).length;
   const plural = (n: number, word: string) => <><span className="mono">{n}</span> {word}{n === 1 ? '' : 's'}</>;
-  return <p className="activity-strip" aria-label="Activity" data-on-shift={agents} data-in-trial={checks} data-shipped-tonight={merged}>
-    <span className="beacon" aria-hidden="true"/>{plural(agents, 'agent')} working
-    <span aria-hidden="true"> · </span>{plural(checks, 'check')} running
+  return <span className="activity-strip" aria-label="Activity" data-on-shift={agents} data-in-trial={checks} data-shipped-tonight={merged}>
+    <span className="beacon" aria-hidden="true"/>{plural(agents, 'agent')}
+    <span aria-hidden="true"> · </span>{plural(checks, 'check')}
     {/* GY-3987: on Work the Shipped today chip carries today's merges, so the strip leaves them out there. */}
-    {!onWork && <><span aria-hidden="true"> · </span><span className="mono">{merged}</span> merged today</>}
-  </p>;
+    {!onWork && <><span aria-hidden="true"> · </span><span className="mono">{merged}</span> merged</>}
+  </span>;
 }
 
 /**
  * Shipped and going live (GY-3452): the week's merges the live commit contains, and those it does
- * not carry yet — the Work page card's one count, so the two never disagree. With no live commit
- * known the release line already says so, and the strip stays out of the way.
+ * not carry yet. With no live commit known the release line already says so, and the strip stays out of the way.
  */
 function ShippedStrip({ work, counts, observedAt, live }: { counts?: DashboardCounts; work: Work[]; observedAt: number; live?: { commit?: unknown; waiting?: unknown; weeklyWaiting?: number } | null }) {
   if (typeof live?.commit !== 'string') return null;
@@ -52,6 +52,17 @@ function ShippedStrip({ work, counts, observedAt, live }: { counts?: DashboardCo
 
 /** "· <n> changes not live yet", or nothing when the live commit carries every merge. */
 const notLive = (pending: number | null) => pending ? <> · {pending} {pending === 1 ? 'change' : 'changes'} not live yet</> : null;
+
+/**
+ * GY-4762: the commit live right now, as the release line reads it — what the declared serve last
+ * served, the managed deploy's tip, or what the production watch sees serving — or null when none is known.
+ */
+export function liveCommit(status?: Dashboard['status']): string | null {
+  const text = (value: unknown) => typeof value === 'string' && value ? value : null;
+  if (status?.serving?.serve && typeof status.serving.serve === 'object') return text(status.serving.commit);
+  if (status?.deploy && typeof status.deploy === 'object') return status.deploy.configured === true ? text(status.deploy.tip) : null;
+  return status?.production?.observedAt && !status.production.error ? text(status.production.serving) : null;
+}
 
 /**
  * The board's one release line (GY-1979), shown only when it says something (GY-3483): "Live:
@@ -218,8 +229,13 @@ function MainworksMark() {
  * navigation links (Home, Work, Lead, Settings) with the current one marked, the Caretaker pill,
  * and Pause team. At 390 px, CSS turns `<nav aria-label="Main">` into a fixed bottom tab bar.
  */
-export function MainTopBar(dashboard: Dashboard) {
-  const { view, setView, setSelected, status, work, observedAt, api, refresh, sessionEpoch, setError } = dashboard;
+export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
+  const { view, setView, setSelected, selected, status, work, observedAt, api, refresh, sessionEpoch, setError, onPalette, signOut } = dashboard;
+  const theme = useTheme();
+  const actor = status?.actor;
+  const live = liveCommit(status);
+  // GY-4762: pages folded under a section's Advanced, one click away in the menu.
+  const more = visibleViews(dashboard).filter(page => page.advanced && !page.inlineOnly);
   const currentSection: Section = viewFor(view).section ?? 'work';
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
@@ -276,10 +292,15 @@ export function MainTopBar(dashboard: Dashboard) {
     : `Caretaker ✓ ${minutesAgo} min ago`;
   const pillText = dashboard.connected ? healthText : `Reconnecting…${faults.length ? ` · ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}` : ''}`;
 
-  return <header className="main-top-bar">
+  return <header className="main-top-bar top-bar">
     <a href="#home" className="brand-link" onClick={event => { event.preventDefault(); go('home'); }}>
       <MainworksMark/><span className="brand brand-name">{COMMAND_NAME}</span>
     </a>
+    {status?.repository && <div className="repo-pill" title={live ? `Live: ${live}` : status.repository}>
+      <p className="project-name" data-title><img className="project-emblem" src="/favicon.svg" alt=""/>{status.repository}</p>
+      {live && <span className="repo-sha mono" data-live-sha={live}>{live.slice(0, 8)}</span>}
+    </div>}
+    <OpenApp status={status}/>
     <nav className="main-nav" aria-label="Main">
       {sections.map(place => {
         const active = currentSection === place.id;
@@ -289,12 +310,23 @@ export function MainTopBar(dashboard: Dashboard) {
       })}
     </nav>
     <a href={faultHref} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')} onClick={event => { event.preventDefault(); openFaults(); }}>
+      {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
       {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
       {pillText}
     </a>
     <button type="button" className={allPaused ? 'pause-team-btn paused' : 'pause-team-btn'} disabled={pausing || !!cannotPause} title={cannotPause ?? undefined} onClick={() => void togglePause()}>
       {allPaused ? 'Resume team' : 'Pause team'}
     </button>
+    {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
+    <details className="account-menu">
+      <summary aria-label="Account menu">☰</summary>
+      <div className="account-menu-panel">
+        {actor && <span className="signed-in" title="Signed in as">{[actor.displayName, roleName(actor.role)].filter(Boolean).join(' · ')}</span>}
+        <button type="button" className="text-button theme-button" aria-label={`Switch theme to ${theme === 'night' ? 'Daylight' : 'Night Yard'}`} title="Night Yard is the default look; Daylight is the light one" onClick={() => setTheme(theme === 'night' ? 'daylight' : 'night')}>{theme === 'night' ? '☀ Daylight' : '☾ Night Yard'}</button>
+        {more.map(page => <button key={page.id} type="button" className="text-button" data-menu-view={page.id} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); setSelected(null); setView(page.id); }}>{page.label}</button>)}
+        <button type="button" className="text-button" onClick={signOut}>{dashboard.token ? 'Sign out' : 'Sign in'}</button>
+      </div>
+    </details>
   </header>;
 }
 
@@ -311,33 +343,21 @@ function VersionLabel({ status }: { status: any }) {
 }
 
 /**
- * The section sub-bar: the configured repository, live activity strip, release line, and sub-page
- * tabs for the current place (Work, Lead, Settings).
+ * GY-4762: the page's own header under the one top bar — the current place's sub-page tabs and,
+ * on Work, the release line, shipped and going live, and this week's reverts. Nothing here repeats on every page.
  */
-export default function TopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, status, selected, work, observedAt, onPalette, signOut } = dashboard;
+export default function PageHeader(dashboard: Dashboard) {
+  const { view, setView, status, selected, work, observedAt } = dashboard;
   const section = viewFor(view).section;
   const pages = section ? visibleViews(dashboard).filter(page => page.section === section && !page.inlineOnly) : [];
   const tabs = pages.filter(page => !page.advanced), advanced = pages.filter(page => page.advanced);
-  const theme = useTheme();
-  const actor = status?.actor;
+  const onWork = view === 'work' && !selected;
   const tab = (page: View) => { const term = meaning(page.label); return <button key={page.id} type="button" className={page.id === view ? 'tab active' : 'tab'} aria-current={page.id === view ? 'page' : undefined} onClick={() => setView(page.id)}>{term ? <Term term={term} focusable={false}>{page.label}</Term> : page.label}</button>; };
-  return <div className="top-bar">
-    <div className="top-bar-row">
-      {status?.repository && <p className="project-name" data-title><img className="project-emblem" src="/favicon.svg" alt=""/>{status.repository}</p>}
-      <div className="top-bar-live">
-        {(view !== 'home' || selected) && <ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/>}
-        <ShippedStrip counts={dashboard.counts} work={work} observedAt={observedAt} live={status?.live}/>
-        <OpenApp status={status}/>
-        {actor && <span className="signed-in" title="Signed in as">{[actor.displayName, roleName(actor.role)].filter(Boolean).join(' · ')}</span>}
-        <button type="button" className="text-button theme-button" aria-label={`Switch theme to ${theme === 'night' ? 'Daylight' : 'Night Yard'}`} title="Night Yard is the default look; Daylight is the light one" onClick={() => setTheme(theme === 'night' ? 'daylight' : 'night')}>{theme === 'night' ? '☀' : '☾'}</button>
-        <button type="button" className="text-button" onClick={signOut}>{dashboard.token ? 'Sign out' : 'Sign in'}</button>
-        {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
-      </div>
-    </div>
+  return <div className="page-header">
     {status && (view !== 'home' || selected) && <HostUpdateLine status={status}/>}
-    {status && <ReleaseLine status={status}/>}
-    {status && <WeekLine status={status} work={work} open={dashboard.setSelected}/>}
+    {status && onWork && <ReleaseLine status={status}/>}
+    {onWork && <ShippedStrip counts={dashboard.counts} work={work} observedAt={observedAt} live={status?.live}/>}
+    {status && onWork && <WeekLine status={status} work={work} open={dashboard.setSelected}/>}
     {!selected && pages.length >= 2 && <nav className="tabs" aria-label="Pages in this section">{tabs.map(tab)}{advanced.length > 0 && <details className="tabs-advanced" open={advanced.some(page => page.id === view) || undefined}><summary className="tab">Advanced</summary>{advanced.map(tab)}</details>}</nav>}
     {status && <VersionLabel status={status}/>}
   </div>;

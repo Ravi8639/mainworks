@@ -103,7 +103,7 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     const context = await browser.newContext({ viewport: { width: 1050, height: 720 } });
     await serveXterm(context);
     const page = await context.newPage();
-    await page.clock.install();
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
     await page.addInitScript(() => {
       const NativeWebSocket = window.WebSocket;
       const opened: WebSocket[] = (window as any).__terminalSockets = [];
@@ -126,8 +126,9 @@ test('integration:held-reconnect-retries-pinned — a held first reconnect retri
     await page.getByRole('status').filter({ hasText: 'Lead is restarting…' }).waitFor({ timeout: 15_000 });
 
     const socketsBeforeDrop = await page.evaluate(() => (window as any).__terminalSockets.length as number);
-    const dropAt = await page.evaluate(() => Date.now());
-    await page.clock.pauseAt(dropAt);
+    // Pause at a fixed future instant, beyond the whole file's five-minute budget.
+    // Reading Date.now() first races the CDP round trips and can pause in the past.
+    await page.clock.pauseAt(new Date('2026-01-01T02:00:00Z'));
     dropTerminalsOnce();
     await page.locator('.live-terminal[data-terminal="reconnecting"]').waitFor({ timeout: 15_000 });
 

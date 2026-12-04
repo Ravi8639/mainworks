@@ -19,10 +19,12 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const fast = join(root, 'tests', 'helpers', 'run-fast.mjs'), tailnet = join(root, 'tests', 'install-reached-only-on-its-tailnet.test.ts');
+// The full workload builds the cold template; the failure run reuses it, with a fresh owned cluster.
+let stepTmpdir: Promise<string> | undefined;
 /** The e2e step's environment: the host basics and the target, as src/e2e/steps.ts stepEnvironment gives a command step. */
 async function stepEnvironment() {
   // Reproduce the trial shard's long TMPDIR: its serve.sock path exceeded sockaddr_un.
-  const tmp = await temporaryDirectory('tailnet-step-env-'.padEnd(108, 'x'), '/tmp');
+  const tmp = await (stepTmpdir ??= temporaryDirectory('tailnet-step-env-'.padEnd(108, 'x'), '/tmp'));
   assert.equal(Buffer.byteLength(tmp), 120, 'the trial has a 120-byte TMPDIR');
   return { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: process.env.LANG ?? 'C.UTF-8', TMPDIR: tmp, TARGET_URL: 'http://127.0.0.1:4310' };
 }

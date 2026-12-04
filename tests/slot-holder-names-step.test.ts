@@ -68,7 +68,7 @@ const machinesWithHost = (away = false): Machine[] => [
 
 const shellConfigJson = mergeGateConfigFixture([{ check: 'test', command: 'sh scripts/tests.mjs', selection: { command: 'sh scripts/select.mjs' } }]);
 
-test('integration:local-only-tests-slot-wait integration:slot-holder-names-step — local fallback slot inside a remote trial records its step and start time in master status heavyJobs.holders', { timeout: 120_000 }, async () => {
+for (const proof of ['integration:local-only-tests-slot-wait', 'integration:slot-holder-names-step']) test(`${proof} — local fallback slot inside a remote trial records its step and start time in master status heavyJobs.holders`, { timeout: 120_000 }, async () => {
   const images = preseededWarmImages();
   const hosts = await shardHosts('slot-holder-names-step', ['host-a'], images);
   await seedHostBins(hosts, ['host-a'], images);

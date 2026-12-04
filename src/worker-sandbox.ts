@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { realRuntimeBinary } from './runtime-binary.js';
 import { attachContainedStep, type ContainedStepKind } from './model/contained-step.js';
 
 /**
@@ -192,9 +193,10 @@ export function verifyWorkerSandbox(launch: { kind?: string; args: string[]; env
   }
   const script = ['/bin/sh', '-c', probeScript, 'sh', ...paths];
   const inner = sandbox && sandbox.mode(launch.args) !== null ? sandbox.probe(launch.args, cwd, script, wrapper.length > 0) : { command: script[0], args: script.slice(1) };
+  const probeEnv = { ...process.env, ...launch.environment };
+  inner.command = realRuntimeBinary(inner.command, probeEnv);
   const probe = wrapper.length ? { command: wrapper[0], args: [...wrapper.slice(1), inner.command, ...inner.args] } : inner;
   const where = wrapper.length ? ` inside the coordinator confinement (${wrapper[0]})` : '';
-  const probeEnv = { ...process.env, ...launch.environment };
   const stepKind: ContainedStepKind | null = role === 'reviewer' ? 'review' : role === 'producer' ? 'proof' : (!role || role === 'worker') ? 'worker' : null;
   const withProbe = (error: WorkerSandboxError, errorText: string) => stepKind
     ? attachContainedStep(error, { step: stepKind, label: `${kind}-sandbox-probe`, argv: [probe.command, ...probe.args], cwd, env: probeEnv, error: errorText })

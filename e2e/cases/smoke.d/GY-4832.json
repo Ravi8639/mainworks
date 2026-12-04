@@ -1,0 +1,1 @@
+{ "kind": "command", "name": "Codex sandbox probes resolve the installed binary like session launch and report failed exec paths on one line (GY-4832)", "run": "node --import tsx tests/helpers/run-tests.ts tests/codex-probe-finds-binary.test.ts", "timeoutSeconds": 60 }

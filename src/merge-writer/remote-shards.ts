@@ -10,8 +10,8 @@ import { imageLock, withHostLock } from '../host-lock.js';
 import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { allowedCpus } from '../reserved-cpus.js';
-import { probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2 } from '../host-shim.js';
-import { benchHost, hostAddCommand, hostBench, hostKnownHostsFile, hostLoginTarget, probeHost, readHosts, sshTarget, type HostReading as HostProbe, type HostShareProbe } from '../hosts.js';
+import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2 } from '../host-shim.js';
+import { benchHost, hostAddCommand, hostBench, hostKnownHostsFile, hostLoginTarget, probeHost, readHosts, refreshHostHelper, sshTarget, type HostReading as HostProbe, type HostShareProbe } from '../hosts.js';
 import { generateTrialVerdictNonce, harnessModules, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
 import { stateDirectory } from '../install/layout.js';
@@ -21,8 +21,9 @@ import { localEnvironment } from '../app-environments.js';
 import { featureMapCaseId } from '../app-feature-check.js';
 import { machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
 import { isMissingSignersUpdateError } from '../model/loop-presence.js';
+import { sendImagePipe, sendInTurn } from './image-send.js';
 
-export interface HostReading { name: string; cores: number; busy: number; steal: number; celsius: number | null; limit: number; sensor?: string; hotCelsiusOverride?: number; away: boolean; reason?: string; compose?: boolean; sandbox?: boolean; verbs?: readonly string[]; share?: HostShareProbe | null }
+export interface HostReading { name: string; cores: number; busy: number; steal: number; celsius: number | null; limit: number; sensor?: string; hotCelsiusOverride?: number; away: boolean; reason?: string; compose?: boolean; sandbox?: boolean; verbs?: readonly string[]; /** GY-4812: the digest the host's helper printed; a host on another one takes this release's before its first shard. */ shim?: string | null; share?: HostShareProbe | null }
 export interface RemoteCheckEnd { out: string; status: number; steps: { step: string; ms: number }[] }
 export interface RemoteShardEnd { ok: boolean; out: string; status: number | null; records: string; verdictError?: string }
 export interface RemoteStepEnd { ok: boolean; out: string; status: number | null; verdictError?: string }
@@ -125,7 +126,7 @@ export async function readShardHosts(targets: readonly string[], run: ChildRun, 
       const oldVerbs = verbs && [supportsWarmImageV2, supportsCheckImages, supportsRunShardNonce, supportsNetworkedE2e, supportsHeatLimit].some(supports => !supports(verbs));
       return { name, cores: probe.cores ?? cores, busy: probe.load ?? 0, steal: probe.stat?.total ? probe.stat.steal / probe.stat.total : 0, celsius: probe.celsius, limit: override ?? probe.limit, away: false,
         ...(probe.sensor ? { sensor: probe.sensor } : {}), ...(override !== undefined ? { hotCelsiusOverride: override } : {}), ...(target && probe.compose ? { compose: true } : {}),
-        ...(target && probe.sandbox ? { sandbox: true } : {}), ...(oldVerbs ? { verbs } : {}), ...(target && probe.share ? { share: probe.share } : {}) };
+        ...(target && probe.sandbox ? { sandbox: true } : {}), ...(oldVerbs ? { verbs } : {}), ...(target && probe.shim ? { shim: probe.shim } : {}), ...(target && probe.share ? { share: probe.share } : {}) };
     }));
   } finally { if (!transport) await ssh.close(); }
 }
@@ -356,18 +357,12 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
     await Promise.all(readings.filter(reading => !reading.away).map(async ({ name, verbs }) => {
       try {
         const tag = supportsWarmImageV2(verbs) ? built.tag : await (v1Tag ??= warmBase({ root: input.root, sha: input.commit, image, run: input.run, deadline }, 'v1'));
-        await transport.session(name, words => sendInTurn(name, () => input.run('sh', ['-c', sshPipe(`docker save ${shellQuote(tag)}`, words, `receive-image ${tag}`)], { timeoutMs: remainingMs(deadline) }))); pushed.push(name);
+        await transport.session(name, words => sendInTurn(name, () => sendImagePipe(input.run, s => sshPipe(s, words, `receive-image ${tag}`), `docker save ${shellQuote(tag)}`, remainingMs(deadline)))); pushed.push(name);
       } catch (error) { failed.push({ host: name, reason: (error instanceof Error ? error.message : String(error)).slice(-300) }); }
     }));
   } finally { await transport.close(); }
   return { ...built, pushed, failed };
 }
-
-const sendInTurn = <T>(target: string, work: () => T | Promise<T>, onWait?: (reason: string | null) => unknown) => {
-  let waited = false;
-  return withHostLock(imageLock, async () => { if (waited) await onWait?.(null); return work(); },
-    { holder: `a warm image send to ${target}`, onWait: holder => { waited = true; return onWait?.(`Sending the warm image to ${target} waits for ${holder} to finish`); } });
-};
 
 export const warmInUseDirectory = (home = homedir()) => join(home, '.graphyard', 'warm-in-use');
 
@@ -398,7 +393,7 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
 }
 
 /** One trial's remote hosts: prepares each host once via `prepare-run`, runs shards/steps/checks, and cleans up on `close`. */
-export function remoteShardSession(input: { root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void }) {
+export function remoteShardSession(input: { root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void }) {
   const repo = mirrorName(input.root), local = localRunner(input.run, input.deadline), transport = input.transport ?? shardSshSession(input.run);
   const hostsByName = new Map((input.hosts ?? []).map(host => [host.name, host])), verbsOf = (target: string) => hostsByName.get(target)?.verbs;
   const hotOverride = (target: string) => { const override = hostsByName.get(target)?.hotCelsiusOverride; return override !== undefined && supportsHeatLimit(verbsOf(target)) ? { hotCelsius: override } : {}; };
@@ -411,7 +406,7 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
       return await transport.session(target, async words => {
         const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline) });
         return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: remainingMs(input.deadline) })
-          : source.startsWith('docker save ') ? await sendInTurn(target, piped, input.onWait) : await piped());
+          : source.startsWith('docker save ') ? await sendInTurn(target, () => sendImagePipe(input.run, s => sshPipe(s, words, verb), source, remainingMs(input.deadline), input.signal), input.onWait) : await piped());
       });
     } catch (error) {
       if ((error as { timedOut?: boolean }).timedOut && verb.startsWith('run-check ')) throw error;
@@ -429,6 +424,9 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
   const prepare = async (target: string) => {
     const bench = await hostBench(target, input.hostsFile);
     if (bench) throw new HostDroppedError(target, bench.reason);
+    // GY-4812: a host on another release's helper takes this release's before its first shard, as it takes the image it lacks; one that cannot keeps its shard.
+    const installed = hostsByName.get(target)?.shim;
+    if (installed && installed !== hostShimDigest) { const problem = await refreshHostHelper(target, { run: input.run }).catch((error: Error) => error.message); input.onLog?.(`[remote] ${target} ${problem ? `keeps an older helper: ${problem}` : "runs this release's helper before its first shard"}`); }
     const image = await warmImage(supportsWarmImageV2(verbsOf(target)) ? 'v2' : 'v1').catch(error => { throw new HostDroppedError(target, error instanceof Error ? error.message : String(error)); });
     for (let step = 0; step < 3; step++) {
       const answer = lastLine(await shim(target, `prepare-run ${repo} ${input.sha} ${image}`));
@@ -582,8 +580,7 @@ export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 
     if (!probe.away && typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
     const notes = (prefix = '') => [probe.perInstallPool ? `${prefix}per-install trial-slots pool` : '', probe.memoryCapped ? 'still memory-capped' : ''].filter(Boolean).join(', ');
     if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its graphyard-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
-    if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`,
-      next: isMissingSignersUpdateError(probe.updateError) ? `Run mainworks host add ${hostLoginTarget(probe.host, probe.login)} once (sudo asked once)` : isListed ? `Fix the helper update error on ${key}; the loop retries hourly` : `Run ${add}` }];
+    if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`, next: isMissingSignersUpdateError(probe.updateError) ? `Run mainworks host add ${hostLoginTarget(probe.host, probe.login)} once (sudo asked once)` : isListed ? `Fix the helper update error on ${key}; the loop retries hourly` : `Run ${add}` }];
     const detail = `${probe.host} runs an older helper${notes() ? ` (${notes()})` : ''}${probe.e2eLocal ? ', so its e2e cases run on this machine' : ''}`;
     if (!probe.away && (probe.older || probe.perInstallPool || probe.memoryCapped)) return [{ subject, text: isListed ? detail : `${detail}: run ${add} to update it`, next: isListed ? `The loop updates the helper on ${key} automatically when supported` : `Run ${add}` }];
     return !probe.away && probe.migrated && !isListed ? [{ subject, text: `${probe.host}: updated without sudo (running current helper)`, next: 'No owner action needed; helper updates automatically without sudo' }] : [];
@@ -591,10 +588,9 @@ export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 
 };
 
 export const benchedHostAttention = (probes: readonly Pick<HostProbe, 'host' | 'bench'>[]) => probes.flatMap(probe => probe.bench ? [{ subject: `host ${probe.host}`,
-  text: `${probe.host} is benched: ${probe.bench.image ? `missing image ${probe.bench.image}` : probe.bench.reason}`, next: `Send or rebuild ${probe.bench.image ?? 'the trial base image'} on ${probe.host}; the bench clears after 30 minutes` }] : []);
+  text: `${probe.host} is benched: ${probe.bench.image ? `missing image ${probe.bench.image}` : probe.bench.reason}`, next: probe.bench.image ? `Send or rebuild ${probe.bench.image} on ${probe.host}; the bench clears after 30 minutes` : 'The bench clears after 30 minutes; trials then take the host again' }] : []);
 
-export const connectionResetAttention = (runs: readonly RemoteShardRun[]) => (runs.at(-1)?.hosts ?? []).filter(host => host.away && /connection reset|kex_exchange_identification/i.test(host.reason ?? '')).map(host =>
-  ({ subject: `host ${host.name}`, text: `${host.name} takes no trial shards: it reset the SSH connection`, next: `Check that sshd is running on ${host.name}; the next trial tries it again` }));
+export const connectionResetAttention = (runs: readonly RemoteShardRun[]) => (runs.at(-1)?.hosts ?? []).filter(host => host.away && /connection reset|kex_exchange_identification/i.test(host.reason ?? '')).map(host => ({ subject: `host ${host.name}`, text: `${host.name} takes no trial shards: it reset the SSH connection`, next: `Check that sshd is running on ${host.name}; the next trial tries it again` }));
 
 export function zeroRemoteShareAttention(runs: readonly RemoteShardRun[], probes?: readonly Pick<HostProbe, 'host' | 'local' | 'away'>[]) {
   const [previous, latest] = runs.filter(run => !run.label && run.shards > 10).slice(-2);
@@ -621,11 +617,11 @@ async function catalogImage(input: { root: string; commit: string; baseTip?: str
 }
 
 const catalogHarness = `\${GRAPHYARD_WARM_DIR:-${warmDirectory}}/harness`;
-export async function catalogHosts(input: { root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal }) {
+export async function catalogHosts(input: { root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
   const targets = input.hosts ?? await shardHosts(), transport = shardSshSession(input.run), image = input.image ?? trialImage();
   const read = (named: readonly string[]) => readRemoteHosts(named, input.run, transport, input.read);
   const readings = targets.length ? await rereadHotHosts(await read(targets), read, { delayMs: input.heatRereadMs, sleep: input.heatSleep, signal: input.signal }) : [];
-  const session = remoteShardSession({ root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
+  const session = remoteShardSession({ root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
   return {
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
     run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {

@@ -4,11 +4,11 @@
 // left holding the image lock; and every ssh control master a shard run opens closes when the run ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runChild, type ChildRun } from '../src/child-runner.js';
+import { defaultChildRun, runChild, type ChildRun } from '../src/child-runner.js';
 import { deployOnce, deployRecordPath } from '../src/deploy-watch.js';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { hostBench, hostKnownHostsFile } from '../src/hosts.js';
@@ -20,6 +20,7 @@ import { shardSshSession } from '../src/merge-writer/shard-ssh.js';
 import { deployPorts } from './helpers/deploy-ports.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
+import { dockerCreates, git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 
 const proof = 'integration:stalled-image-send-is-bounded';
 const msi = 'gy-compute@vish-msi-compute', other = 'gy-compute@other-compute', warm = 'graphyard-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc';
@@ -204,4 +205,56 @@ test(`${proof} — a deploy restart completes while a warm image send is stalled
       } finally { abort.abort(); release(); await stalled; await session.close(); await older; }
     });
   } finally { await endLeftoverMasters(root); }
+});
+
+// The smoke case runs whole on a remote host, including its /var/tmp login isolation checks.
+test(`${proof} — the read-only remote trial runs the login-home isolation workload`, { timeout: 180_000 }, async () => {
+  const image = 'mainworks-trial:login-scratch';
+  const hosts = await shardHosts('stalled-send-login-scratch', ['box'], { [image]: `sha256:${'4839'.repeat(16)}` });
+  await mkdir(hosts.state('box'), { recursive: true });
+  await writeFile(join(hosts.state('box'), 'read-only-root'), '');
+  const file = 'tests/login-home-every-role-borrows.test.ts';
+  const source = process.cwd();
+  const repo = await shardRepository('login-scratch-repo', [], {
+    'package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
+    [file]: readFileSync(join(source, file), 'utf8'),
+  });
+  for (const path of ['src', 'tests/helpers']) symlinkSync(join(source, path), join(repo.root, path));
+  git(repo.root, 'add', '-A'); git(repo.root, 'commit', '-qm', 'link sources');
+  await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}` }, async () => {
+    const session = remoteShardSession({ root: repo.root, sha: git(repo.root, 'rev-parse', 'HEAD'), image, run: defaultChildRun, deadline: Date.now() + 150_000 });
+    try {
+      const ended = await session.run('gy-compute@box', 0, [file], (_list, records) => ['sh', '-c',
+        '"$0" --import "$1" --test --test-reporter=spec "$2"; code=$?; echo ran > "$3"; exit $code',
+        process.execPath, import.meta.resolve('tsx'), file, records], 2);
+      assert.equal(ended.ok, true, ended.out);
+      assert.match(ended.out, /✔ integration:login-home-every-role-borrows/);
+    } finally { await session.close(); }
+  });
+});
+
+test(`${proof} — each remote launch mounts private durable scratch and removes it on success or failure`, { timeout: 60_000 }, async () => {
+  const image = 'mainworks-trial:private-scratch';
+  const hosts = await shardHosts('private-scratch', ['box'], { [image]: `sha256:${'4839'.repeat(16)}` });
+  const repo = await shardRepository('private-scratch-repo', []);
+  await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}` }, async () => {
+    const session = remoteShardSession({ root: repo.root, sha: repo.sha, image, run: defaultChildRun, deadline: Date.now() + 50_000 });
+    try {
+      for (const code of [0, 1]) {
+        const ended = await session.run('gy-compute@box', code, ['scratch'], (_list, records) => ['sh', '-c', 'echo ran > "$1"; exit "$2"', 'sh', records, String(code)], 2);
+        assert.equal(ended.ok, code === 0, ended.out);
+      }
+      const creates = await dockerCreates(hosts.state('box'));
+      const scratches = creates.map(words => words.find(word => word.includes(',dst=/var/tmp')));
+      assert.equal(scratches.length, 2);
+      for (const mount of scratches) {
+        assert.ok(mount, 'remote launcher supplies writable /var/tmp');
+        assert.ok(!mount.endsWith(',readonly'));
+        const path = mount.split(',').find(word => word.startsWith('src='))!.slice(4);
+        assert.ok(path.includes('/.graphyard/runs/'), 'scratch belongs to the run, not host /var/tmp');
+        assert.equal(existsSync(path), false, 'launch reclaims scratch after both success and failure');
+      }
+      assert.notEqual(scratches[0], scratches[1], 'each launch has private scratch');
+    } finally { await session.close(); }
+  });
 });

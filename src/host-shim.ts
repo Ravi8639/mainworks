@@ -542,32 +542,35 @@ else:
         load_spec = {'slots': os.path.join(base_home, '.gy', 'trial-slots'), 'cap': cap, 'order': ${trialStartOrder.merge}, 'hotCelsius': ${trialHotCelsius},
                      'floorBytes': float(os.environ.get('GRAPHYARD_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': ${trialPressureBoundSeconds}}
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
-        spec = {'image': run_image, 'mounts': [[run, run, False], *extra_mounts], 'network': network,
-                'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
-                'limits': {'cpus': max(1, min(cpus, cores)), 'pids': 4096},
-                'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}
-        prelude = ('umask 0002; warm="\${GRAPHYARD_WARM_DIR:-/warm}"; if [ ! -e node_modules ] && [ -d /deps/node_modules ]; then ln -sfn /deps/node_modules node_modules; fi; '
-            'if [ -d "$warm/compile-cache" ] && [ -z "\${NODE_COMPILE_CACHE:-}" ]; then export NODE_COMPILE_CACHE="$warm/compile-cache"; fi; '
-            'if [ -f "$warm/commit" ] && [ -f "$warm/dist/cli.mjs" ]; then   mkdir -p dist; exec 9>dist/.warm-lock; flock 9;   if [ ! -f dist/.warm-done ]; then '
-            '    if git diff --quiet "$(cat "$warm/commit")" HEAD -- src bin/built-entry.mjs package.json 2>/dev/null; then '
-            '      for f in "$warm"/dist/*.mjs; do [ -f "$f" ] || continue; ln -sf "$f" "dist/$(basename "$f")"; done; '
-            '    elif [ -f bin/built-entry.mjs ]; then node bin/built-entry.mjs; fi;     : > dist/.warm-done;   fi; exec 9>&-; fi; exec "$@"')
-        os.chdir(os.path.join(run, 'repo'))
-        sys.stdout.flush()
-        proc = subprocess.Popen([sys.executable, '-I', '-S', '-c', LAUNCHER, json.dumps(spec), '/bin/sh', '-c', prelude, 'sh'] + command, **options,
-                                env={'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': '/tmp', 'CI': '1', **variables,
-                                     'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'safe.directory', 'GIT_CONFIG_VALUE_0': os.getcwd()})
-        yielded, prev = [False], signal.getsignal(signal.SIGTERM)
-        def on_term(number, frame):
-            yielded[0] = True
-            if proc.poll() is None: proc.terminate()
-        if held_share and held_share['borrowed']: signal.signal(signal.SIGTERM, on_term)
-        try: code = proc.wait()
-        finally: signal.signal(signal.SIGTERM, prev)
-        if yielded[0] and held_share and held_share['borrowed']:
-            release_shares(held_share)
-            yield_borrowed(75)
-        return code
+        # Match local trials: private durable scratch, reclaimed when this launch ends.
+        with tempfile.TemporaryDirectory(prefix='var-tmp-', dir=run) as scratch:
+            os.chmod(scratch, 0o1777)
+            spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
+                    'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
+                    'limits': {'cpus': max(1, min(cpus, cores)), 'pids': 4096},
+                    'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}
+            prelude = ('umask 0002; warm="\${GRAPHYARD_WARM_DIR:-/warm}"; if [ ! -e node_modules ] && [ -d /deps/node_modules ]; then ln -sfn /deps/node_modules node_modules; fi; '
+                'if [ -d "$warm/compile-cache" ] && [ -z "\${NODE_COMPILE_CACHE:-}" ]; then export NODE_COMPILE_CACHE="$warm/compile-cache"; fi; '
+                'if [ -f "$warm/commit" ] && [ -f "$warm/dist/cli.mjs" ]; then   mkdir -p dist; exec 9>dist/.warm-lock; flock 9;   if [ ! -f dist/.warm-done ]; then '
+                '    if git diff --quiet "$(cat "$warm/commit")" HEAD -- src bin/built-entry.mjs package.json 2>/dev/null; then '
+                '      for f in "$warm"/dist/*.mjs; do [ -f "$f" ] || continue; ln -sf "$f" "dist/$(basename "$f")"; done; '
+                '    elif [ -f bin/built-entry.mjs ]; then node bin/built-entry.mjs; fi;     : > dist/.warm-done;   fi; exec 9>&-; fi; exec "$@"')
+            os.chdir(os.path.join(run, 'repo'))
+            sys.stdout.flush()
+            proc = subprocess.Popen([sys.executable, '-I', '-S', '-c', LAUNCHER, json.dumps(spec), '/bin/sh', '-c', prelude, 'sh'] + command, **options,
+                                    env={'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': '/tmp', 'CI': '1', **variables,
+                                         'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'safe.directory', 'GIT_CONFIG_VALUE_0': os.getcwd()})
+            yielded, prev = [False], signal.getsignal(signal.SIGTERM)
+            def on_term(number, frame):
+                yielded[0] = True
+                if proc.poll() is None: proc.terminate()
+            if held_share and held_share['borrowed']: signal.signal(signal.SIGTERM, on_term)
+            try: code = proc.wait()
+            finally: signal.signal(signal.SIGTERM, prev)
+            if yielded[0] and held_share and held_share['borrowed']:
+                release_shares(held_share)
+                yield_borrowed(75)
+            return code
     if verb == 'clean':
         if os.path.exists(os.path.join(run, 'compose-project')): compose_down('docker', 'compose', '-p', project)
         shutil.rmtree(run, ignore_errors=True)

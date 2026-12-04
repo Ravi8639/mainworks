@@ -592,7 +592,7 @@ export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 
 };
 
 export const benchedHostAttention = (probes: readonly Pick<HostProbe, 'host' | 'bench'>[]) => probes.flatMap(probe => probe.bench ? [{ subject: `host ${probe.host}`,
-  text: `${probe.host} is benched: ${probe.bench.image ? `missing image ${probe.bench.image}` : probe.bench.reason}`, next: `Send or rebuild ${probe.bench.image ?? 'the trial base image'} on ${probe.host}; the bench clears after 30 minutes` }] : []);
+  text: `${probe.host} is benched: ${probe.bench.image ? `missing image ${probe.bench.image}` : probe.bench.reason}`, next: probe.bench.image ? `Send or rebuild ${probe.bench.image} on ${probe.host}; the bench clears after 30 minutes` : 'The bench clears after 30 minutes; trials then take the host again' }] : []);
 
 export const connectionResetAttention = (runs: readonly RemoteShardRun[]) => (runs.at(-1)?.hosts ?? []).filter(host => host.away && /connection reset|kex_exchange_identification/i.test(host.reason ?? '')).map(host =>
   ({ subject: `host ${host.name}`, text: `${host.name} takes no trial shards: it reset the SSH connection`, next: `Check that sshd is running on ${host.name}; the next trial tries it again` }));

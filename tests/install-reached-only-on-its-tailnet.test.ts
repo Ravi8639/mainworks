@@ -39,6 +39,7 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
   const started = Date.now();
   const phase = (name: string) => process.stderr.write(`[tailnet-phase +${Date.now() - started}ms ${new Date().toISOString()}] ${name}\n`);
   phase('served-install:start');
+  // Own the database lifetime: sibling teardown must not terminate this step's connections (GY-4744).
   // GY-4733: this step's own Postgres, started and stopped by the test itself, so no shared cluster's teardown can end it.
   // The server's own lines join the step's output: a trial then shows what the server did, not only what the store saw.
   const cluster = await startPostgres(undefined, undefined, undefined, line => process.stderr.write(`[postgres] ${line}`));
@@ -129,5 +130,11 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     const filed = await as(reader, 'work', { type: 'chore', priority: 3, title: 'Filed by a reader', why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'x', proofs: ['e2e:smoke'] }] });
     assert.equal(filed.status, 403, `a reader files no work: ${JSON.stringify(filed.body)}`);
     phase('sign-in-and-principals:done');
-  } finally { phase('teardown:start'); closing.socket?.closeAllConnections(); closing.socket?.close(); await closing.install?.close(); await cluster.stop(); phase('teardown:done'); }
+  } finally {
+    phase('teardown:start');
+    closing.socket?.closeAllConnections();
+    closing.socket?.close();
+    try { await closing.install?.close(); } finally { await cluster.stop(); }
+    phase('teardown:done');
+  }
 });

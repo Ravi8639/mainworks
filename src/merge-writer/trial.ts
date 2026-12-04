@@ -906,7 +906,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let localPrepared = false, localDepsReady = false, localBuilt = false;
   const makeGate = () => { let wait: Promise<void> | null = null; return async (fn: () => Promise<void>) => { while (wait) await wait; let done!: () => void; wait = new Promise<void>(resolve => { done = resolve; }); try { await fn(); } finally { wait = null; done(); } }; };
   const slotGate = makeGate(), readyGate = makeGate();
-  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0;
+  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
   const firstRemoteStepIndex = 9001;
   let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname());
@@ -973,6 +973,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     if (!input.trialHost) return part();
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
+      localFallbackPreviousStep = stepLabel; enterStep(`${step} on this machine`);
       const slots = await import('../master/verification-slots.js');
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
@@ -987,7 +988,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       localFallbackSlotDepth++;
     });
     try { return await part(); }
-    finally { if (--localFallbackSlotDepth === 0 && localFallbackSlot) { localFallbackSlot.release(); localFallbackSlot = null; } }
+    finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
     withLocalFallbackSlot(step, async () => { await ensureLocalReady({ build }); return part(); });
@@ -1464,7 +1465,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
         for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
         for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);
-        local.push(...await here(remote.here));
+        if (input.signal?.aborted) throw input.signal.reason; else local.push(...await here(remote.here));
         const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
         return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
       });

@@ -78,10 +78,7 @@ export function httpFleetClient(config: Required<Pick<FleetConfig, 'url'>> & Pic
     clearHostAccountSession(session);
     await call(`agent-registry/sessions/${session}/end`, { reason, ...(outcome ? { outcome } : {}) });
   },
-    observe: request => call('agent-registry/observe', request).catch(error => {
-      if (!request.logins || !/answered 400/.test(error instanceof Error ? error.message : '')) throw error;
-      return call('agent-registry/observe', { ...request, logins: undefined });
-    }) };
+    observe: request => call('agent-registry/observe', request).catch(error => request.logins && /answered 400/.test(error instanceof Error ? error.message : '') ? call('agent-registry/observe', { ...request, logins: undefined }) : Promise.reject(error)) };
 }
 
 // One failed read is not repeated for every launch of the same cycle.
@@ -325,8 +322,7 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   const logins = host ? await readMachineLogins(probe, () => discoverHostLogins()) : null;
   if ((observations.length || loginHomeReachable || logins || factory && fleet.registry.loginHome?.host === host) && fleet.client.observe && host) {
     const report = { host, observations: observations.map(({ account, quota }) => ({ account, quota })), ...(loginHomeReachable ? { loginHomeReachable } : {}), ...(factory ? { factory } : {}), ...(logins ? { logins } : {}) };
-    await fleet.client.observe(report);
-    foldObservations(fleet.registry, report, { actor: host, at: new Date(now).toISOString() });
+    await fleet.client.observe(report); foldObservations(fleet.registry, report, { actor: host, at: new Date(now).toISOString() });
   }
 
   const roleLive = liveSessions(fleet.registry).filter(session => session.role === role);
@@ -357,7 +353,6 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
 // ---------------------------------------------------------------------------
 
 export interface HostLogin { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: EnvironmentHealth['quota']; reason: string | null; login: string | null; source: 'environment' | 'default-home' | 'executable'; /** A login whose credential is a Z.AI key. */ provider?: 'zai' }
-export type ProposedLogin = HostLogin | (Pick<HostLogin, 'name' | 'runtime' | 'home' | 'loggedIn' | 'quota' | 'reason'> & Partial<Pick<HostLogin, 'provider'>>);
 const onPath = (executable: string) => { try { execFileSync('which', [executable], { stdio: 'ignore' }); return true; } catch { return false; } };
 
 /** Resolve the real install directory, bypassing mise shims and global configuration (GY-3090). */
@@ -456,14 +451,14 @@ const zaiStrongModels: Partial<Record<string, FleetModel>> = Object.fromEntries(
 
 export interface FleetProposal { runtimes: FleetRuntime[]; models: FleetModel[]; accounts: FleetAccountInput[]; roles: FleetRole[] }
 /** Propose discovered accounts and their runtimes/models, appending to existing role orders without replacing configuration. */
-export function proposeFleet(logins: readonly ProposedLogin[], host: string, current: Pick<AgentRegistry, 'runtimes' | 'models' | 'accounts' | 'roles'> = { runtimes: [], models: [], accounts: [], roles: [] }, install?: (program: string) => string | null): FleetProposal {
+export function proposeFleet(logins: readonly (Pick<HostLogin, 'name' | 'runtime' | 'home' | 'loggedIn'> & Partial<HostLogin>)[], host: string, current: Pick<AgentRegistry, 'runtimes' | 'models' | 'accounts' | 'roles'> = { runtimes: [], models: [], accounts: [], roles: [] }, install?: (program: string) => string | null): FleetProposal {
   const usable = logins.filter(login => login.loggedIn !== false);
   const runtimes = [...new Set(usable.map(login => login.runtime))].filter(name => !current.runtimes.some(runtime => runtime.name === name))
     .flatMap(name => proposedRuntimes.filter(runtime => runtime.name === name)).map(runtime => install ? pinRuntime(runtime, install) : runtime);
   const known = (name: string) => current.runtimes.some(runtime => runtime.name === name) || runtimes.some(runtime => runtime.name === name);
   const modelName = (runtime: string) => `${runtime}-default`;
   const taken = new Set(current.accounts.map(account => account.name));
-  const sameLogin = (login: ProposedLogin) => current.accounts.some(account => account.runtime === login.runtime && account.credential.host === host && account.credential.home === login.home);
+  const sameLogin = (login: Pick<HostLogin, 'runtime' | 'home'>) => current.accounts.some(account => account.runtime === login.runtime && account.credential.host === host && account.credential.home === login.home);
   const accounts: FleetAccountInput[] = [];
   for (const login of usable.filter(entry => known(entry.runtime) && !sameLogin(entry))) {
     let name = login.name; for (let suffix = 2; taken.has(name); suffix++) name = `${login.name}-${suffix}`;

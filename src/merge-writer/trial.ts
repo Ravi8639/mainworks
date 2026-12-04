@@ -1060,7 +1060,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const entries = options.entries ?? log, cpuBefore = cpu.sample();
     let out: string;
     if (input.signal?.aborted) throw input.signal.reason;
-    try { out = String(await run(command, args, { cwd: worktree, env: (options.env ?? env) as Record<string, string>, timeoutMs: remaining(), ...(options.wrapper ?? wrapper ? { wrapper: options.wrapper ?? wrapper } : {}), ...(input.signal ? { signal: input.signal } : {}) })); }
+    try { out = String(await run(command, args, { group: true, cwd: worktree, env: (options.env ?? env) as Record<string, string>, timeoutMs: remaining(), ...(options.wrapper ?? wrapper ? { wrapper: options.wrapper ?? wrapper } : {}), ...(input.signal ? { signal: input.signal } : {}) })); }
     catch (error) {
       const out = output(error), ended = endedOf(error, out);
       const timedOut = isTimedOut(error) || now() >= deadline || repositoryCheckFailure(out).timedOut || /Timed out waiting \d+ms from config\.webServer|file timed out|file timeout/i.test(out);

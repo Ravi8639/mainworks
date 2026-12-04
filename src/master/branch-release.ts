@@ -6,6 +6,7 @@ import type { ChildRun } from '../child-runner.js';
 import type { Work } from '../model.js';
 import { branchHolders, heldBranchRefusal, holderRefusals } from '../worktree-holders.js';
 import { failureText, worktreesDirectory } from './worktrees.js';
+import { clearStaleIndexLock } from './stale-index-lock.js';
 
 // ---- Stale attempt worktrees hold the item's branch (GY-860) -------------------------------------
 
@@ -235,6 +236,9 @@ export async function registeredReworkHead(root: string, branch: string, registe
  * refused reservation or a failed release is a workspace failure that costs no attempt — except
  * that a reservation refused because another `worktree` run for this epoch made it first leaves
  * that run's reservation and the claim alone (GY-1059), so the run still building keeps both.
+ * GY-4840: once no holder is refused, the index lock a killed Git process left in the worktree
+ * being reserved or in a holder is removed when stale, so no step of the release, the reclaim or
+ * the checkout after it is refused on it at every dispatch. A fresh or live lock stays.
  */
 export async function reserveReleasingHold(root: string, branch: string, path: string, run: ChildRun, mutate: (name: string, data: unknown) => Promise<unknown>, epoch: number, host: string,
   work: Pick<Work, 'key' | 'lease' | 'submission'>, now: number) {
@@ -249,6 +253,7 @@ export async function reserveReleasingHold(root: string, branch: string, path: s
     await releaseUnderFailure(mutate, epoch, detail);
     throw new Error(`Git worktree creation failed: ${detail} The claim was released as a workspace failure, so the attempt costs nothing.`);
   }
+  for (const worktree of [path, ...holders.map(holder => holder.path)]) await clearStaleIndexLock(run, worktree);
   try { return await releaseHeldBranch(root, branch, path, run, preserved => mutate('workspace', { epoch, host, path, branch, ...(preserved ? { preserved } : {}) })); }
   catch (error) {
     const detail = failureText(error);

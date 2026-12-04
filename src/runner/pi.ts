@@ -223,6 +223,15 @@ export function processIdentity(pid: number): string | null {
     return end < 0 ? null : stat.slice(end + 2).trim().split(/\s+/)[19] ?? null;
   } catch { return null; }
 }
+/** A process's process group id (/proc/PID/stat field 5), or null when unreadable. */
+export function processGroupId(pid: number): number | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'), end = stat.lastIndexOf(') ');
+    if (end < 0) return null;
+    const pgrp = Number(stat.slice(end + 2).trim().split(/\s+/)[2]);
+    return Number.isInteger(pgrp) && pgrp > 0 ? pgrp : null;
+  } catch { return null; }
+}
 /** Whether the run's process is still the one it started as. */
 export function runAlive(meta: Pick<RunMeta, 'pid' | 'identity'>) {
   if (!meta.pid) return false;

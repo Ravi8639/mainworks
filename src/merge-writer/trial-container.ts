@@ -11,7 +11,7 @@ import { addressPoolsSpent, composeBounds, composeProjectName, composeServiceCon
 import { execFileSync } from 'node:child_process';
 import { mkdtemp } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { trialAdmission, trialCpuShares, trialFaultLine, type TrialLoad } from './trial-load.js';
+import { trialAdmission, trialContainerWaiting, trialCpuShares, trialFaultLine, type TrialLoad } from './trial-load.js';
 import { appArmorEnabled, trialAppArmorProfile } from './trial-apparmor.js';
 import { setting } from '../setting.js';
 import { allowedCpus } from '../reserved-cpus.js';
@@ -289,10 +289,10 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       const onParentAbort = () => silenceAbort.abort(input.signal?.reason);
       if (input.signal?.aborted) onParentAbort(); else input.signal?.addEventListener('abort', onParentAbort, { once: true });
       let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '', stepBoundMs = 0;
-      const stepProgress = /^\[e2e\] .+ step \d+\/\d+ \((\d+)s\):/, caseDone = /^\[e2e\] .+ done$/;
+      const stepProgress = /^\[e2e\] .+? step \d+\/\d+ \((\d+)s\):/, caseDone = /^\[e2e\] .+ done$/;
       const armSilence = () => {
         if (silenceTimer) clearTimeout(silenceTimer);
-        if (!(silenceMs > 0 && Number.isFinite(silenceMs)) || silenceAbort.signal.aborted) return;
+        if (!(silenceMs > 0 && Number.isFinite(silenceMs)) || silenceAbort.signal.aborted || trialContainerWaiting(lastLine)) return;
         const boundMs = Math.max(silenceMs, stepBoundMs);
         silenceTimer = setTimeout(() => {
           silentCause = `the E2E runner produced no output for ${formatE2eSilence(boundMs)}${lastLine ? ` (last: ${lastLine.slice(0, 200)})` : ''}`;

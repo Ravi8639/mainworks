@@ -158,3 +158,84 @@ test('integration:release-check-e2e-silent-step-ends — a command step running 
   assert.equal(run.e2e![0]!.executed, 1);
   assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? run.logTail);
 });
+
+test('integration:release-check-e2e-silent-step-ends — a launcher admission wait past e2eSilenceMs is not killed, and the watchdog arms once starting is printed', async () => {
+  const { scratch, root, mergeSha } = await fixtureRepo('release-check-e2e-admission-wait', [
+    { kind: 'http', method: 'GET', path: '/', status: 200 },
+  ]);
+  const waitingLauncher = (waitMs: number, hangAfterStart: boolean): ChildRun => async (command, args, options) => {
+    const script = args.at(-1) ?? '';
+    if (command === 'node' && script.endsWith('run.mjs')) {
+      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, repository));
+      const launcherScript = `
+        const { spawn } = require('node:child_process');
+        let stdin = '';
+        process.stdin.setEncoding('utf8');
+        process.stdin.on('data', chunk => { stdin += chunk; });
+        process.stdin.on('end', () => {
+          process.stderr.write('mainworks trial container: waiting: the machine-wide cap of 6 trial containers is reached\\n');
+          setTimeout(() => {
+            process.stderr.write('mainworks trial container: starting\\n');
+            if (${JSON.stringify(hangAfterStart)}) { setInterval(() => {}, 60_000); return; }
+            const child = spawn(process.execPath, ['--import', 'tsx', ${JSON.stringify(script)}], { cwd: ${JSON.stringify(repository)}, stdio: ['pipe', 'inherit', 'inherit'] });
+            child.stdin.end(stdin);
+            child.on('exit', (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
+          }, ${waitMs});
+        });
+      `;
+      return defaultChildRun(process.execPath, ['-e', launcherScript], { ...options, cwd: repository, wrapper: undefined });
+    }
+    return defaultChildRun(command, args, { ...options, wrapper: undefined });
+  };
+
+  // Part 1: launcher waits silently past e2eSilenceMs, then starts and runs the case normally.
+  const run = await runMergeTrial({
+    root,
+    base: join(scratch, 'managed-pass'),
+    mergeSha,
+    changedFiles: ['e2e/cases/home.json'],
+    proofs: [],
+    e2eProofs: ['e2e:home'],
+    proofFiles: [],
+    run: waitingLauncher(3_200, false),
+    remote: { hosts: [] },
+    timeoutMs: 60_000,
+    e2eSilenceMs: 2_500,
+    key: gateTrialKey,
+    environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
+    retries: 0,
+    cpu: () => null,
+  });
+
+  assert.equal(run.build, 'pass', run.logTail);
+  assert.equal(run.e2e?.length, 1);
+  assert.equal(run.e2e![0]!.executed, 1);
+  assert.equal(run.e2e![0]!.failed, 0, run.e2e![0]!.failingStep ?? run.logTail);
+
+  // Part 2: launcher waits silently past e2eSilenceMs, prints starting, then hangs silently -> watchdog arms after starting and aborts.
+  const hangWaitMs = 1_200, hangSilenceMs = 500;
+  const startedAt = Date.now();
+  const error = await runMergeTrial({
+    root,
+    base: join(scratch, 'managed-hang'),
+    mergeSha,
+    changedFiles: ['e2e/cases/home.json'],
+    proofs: [],
+    e2eProofs: ['e2e:home'],
+    proofFiles: [],
+    run: waitingLauncher(hangWaitMs, true),
+    remote: { hosts: [] },
+    timeoutMs: 15_000,
+    e2eSilenceMs: hangSilenceMs,
+    key: gateTrialKey,
+    environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
+    retries: 0,
+    cpu: () => null,
+  }).then(() => null, caught => caught);
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.ok(error instanceof TrialRunnerError, `expected TrialRunnerError, got ${error instanceof Error ? error.stack : String(error)}`);
+  assert.match(error.outputTail, /e2e case home:.*no output.*starting/i, `expected silence cause after starting, got: ${error.outputTail}`);
+  assert.ok(elapsedMs >= hangWaitMs + hangSilenceMs - 100, `ended too early (${elapsedMs}ms) during admission wait`);
+  assert.ok(elapsedMs < 10_000, `held too long (${elapsedMs}ms) instead of ending after starting`);
+});

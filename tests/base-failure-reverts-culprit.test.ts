@@ -7,7 +7,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { mergeWriterIdle, mergeWriterInFlight, mergeWriterReads, mergeWriterStep, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { baseFailureHoldMs, type MergeTrialRun } from '../src/merge-writer/executor.js';
+import { type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { findBaseFailureCulprit, type BaseFailure } from '../src/merge-writer/base-failure-revert.js';
 import { revertMergeCommit } from '../src/merge-writer/serve-revert.js';
 import type { Work } from '../src/model.js';
@@ -149,16 +149,15 @@ test(`${own} — the second of three merges breaks a test: the writer reverts it
 
   // GY-3004's trial finds tests/size.test.ts failing on main's tip too: it is refused for the base.
   await loop.step();
-  const refused = loop.ledgerOfKey(yard.discovering.key);
-  assert.equal(refused?.state, 'refused', JSON.stringify({ rows: loop.ledger.rows, actions: loop.actions(), trials: loop.trials }));
-  assert.equal(refused.refusal?.cause, 'host-fault', refused.refusal?.reason);
-  assert.match(refused.refusal!.reason, /^base failure: tests tests\/size\.test\.ts fail on the base tip/);
+  const refusals = loop.ledger.rows.filter(row => row.work === yard.discovering.key && row.kind === 'merge.refused').map(row => row.payload as { reason: string; cause: string });
+  assert.equal(refusals[0]?.cause, 'host-fault', JSON.stringify({ rows: loop.ledger.rows, actions: loop.actions(), trials: loop.trials }));
+  assert.match(refusals[0]!.reason, /^base failure: tests tests\/size\.test\.ts fail on the base tip/);
   const failureTip = (loop.ledger.rows.find(row => row.work === yard.discovering.key && row.kind === 'merge.intent')!.payload as { baseTip: string }).baseTip;
   assert.equal(failureTip, yard.tip, 'the failure was found on main\'s tip');
 
   // The writer answered it itself: the second merge's revert is on main, through its own trial, and the first and third merges stay.
-  const revert = tipOf(yard.origin);
-  assert.notEqual(revert, yard.tip, `a revert landed on main: ${JSON.stringify({ actions: loop.actions(), trials: loop.trials, baseRevert: loop.state.mergeWriter.baseRevert })}`);
+  const revert = git(yard.origin, 'rev-list', '--first-parent', '--reverse', `${yard.tip}..main`).split('\n')[0]!;
+  assert.ok(revert, `a revert landed on main: ${JSON.stringify({ actions: loop.actions(), trials: loop.trials, baseRevert: loop.state.mergeWriter.baseRevert })}`);
   assert.equal(git(yard.origin, 'rev-parse', `${revert}^`), failureTip, 'the revert sits on the tip whose trial failed');
   assert.equal(git(yard.origin, 'log', '-1', '--format=%s', revert), `Revert "Merge GY-3002: beta page"`);
   assert.match(git(yard.origin, 'log', '-1', '--format=%B', revert), new RegExp(`This reverts commit ${yard.second.sha}\\.`));
@@ -183,18 +182,19 @@ test(`${own} — the second of three merges breaks a test: the writer reverts it
   assert.deepEqual(loop.state.mergeWriter.baseRevert!.answered.map(entry => [entry.culprit, entry.revert?.revertSha, entry.revert?.reworked]), [['GY-3002', revert, true]]);
   assert.ok(loop.actions().some(detail => /Reverted GY-3002's merge .*GY-3002 went back to rework/.test(detail)), loop.actions().join('\n'));
 
-  // The hold lifted with the revert: a head queued behind it is trialled at once and lands, with no Lead action.
+  // The hold lifted with the revert: the head that found the failure is queued again at once (GY-4815) and lands on the green main.
+  assert.equal(refusals[1]?.cause, 'stale', JSON.stringify(refusals));
+  assert.equal(loop.ledgerOfKey(yard.discovering.key).state, 'reconciled', JSON.stringify(loop.ledger.rows.filter(row => row.work === yard.discovering.key)));
+  assert.equal(show(yard.origin, 'main', 'src/lib.ts'), 'export const value = 1;\nexport const other = 0;', 'GY-3004 landed after the revert');
+
+  // A head queued behind it is trialled at once and lands, with no Lead action.
   work.push(yard.queued);
   loop.clock.now += 1000;
   await loop.step();
   assert.equal(loop.ledgerOfKey(yard.queued.key).state, 'reconciled', JSON.stringify(loop.ledger.rows.filter(row => row.work === yard.queued.key)));
   assert.equal(show(yard.origin, 'main', 'src/app.ts'), "import { value } from './lib.ts';\nexport const app = value + 1;\nexport const page = 'home';", 'GY-3005 landed');
 
-  // The head whose trial found the failure is trialled once its base-failure wait elapses, and lands on the green main.
-  loop.clock.now += baseFailureHoldMs;
-  await loop.step();
-  assert.equal(loop.ledgerOfKey(yard.discovering.key).state, 'reconciled', JSON.stringify(loop.ledger.rows.filter(row => row.work === yard.discovering.key)));
-  assert.equal(git(yard.origin, 'log', '--first-parent', '--format=%s', `${revert}..main`), 'Merge GY-3004: Item 3004\nMerge GY-3005: Item 3005', 'nothing but the two heads landed after the revert');
+  assert.equal(git(yard.origin, 'log', '--first-parent', '--format=%s', `${revert}..main`), 'Merge GY-3005: Item 3005\nMerge GY-3004: Item 3004', 'nothing but the two heads landed after the revert, GY-3004 first');
   assert.equal(loop.reworks.length, 1, 'the culprit went back to rework once');
   assert.equal(loop.state.mergeWriter.baseRevert!.searching, null);
 });

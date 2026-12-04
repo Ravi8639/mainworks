@@ -376,7 +376,7 @@ elif command == 'create':
     readonly = '--read-only' in args and os.path.exists(os.path.join(STATE, 'read-only-root'))
     if mapped_bind or readonly:
         # Real bind aliases preserve cwd and socket paths; read-only fixtures also enforce Docker's writable boundaries.
-        isolate = ['bwrap', '--ro-bind' if readonly else '--bind', '/', '/', '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
+        isolate = ['bwrap', '--die-with-parent', '--unshare-pid', '--ro-bind' if readonly else '--bind', '/', '/', '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
         for flag, value in zip(args, args[1:]):
             if flag == '--tmpfs' and readonly:
                 isolate += ['--tmpfs', value.split(':')[0]]

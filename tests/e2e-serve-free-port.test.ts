@@ -7,12 +7,19 @@ import { commandApplication, serveHead } from '../src/merge-writer/serve-head.js
 import { serveReviewHead } from '../src/review-serve.js';
 import { trialEnvironment } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { serveStarter } from '../src/reviewer.js';
+import { freePort } from '../src/serve-app.js';
+import { resolveServePort } from '../src/e2e/serve-port.js';
 import { listen } from './helpers/http-server.js';
 
 // Exercise both local launch paths with the repository's real control plane command.
 test('integration:e2e-serve-free-port — concurrent e2e and product-review serves get distinct free ports and clean up independently', { timeout: 300_000 }, async t => {
   const checkout = process.cwd(), root = await temporaryDirectory('e2e-serve-free-port');
-  const serve = checkoutRepositoryPolicy(checkout).e2e.serve!;
+  const declared = checkoutRepositoryPolicy(checkout).e2e.serve!;
+  const serve = { ...declared, url: 'http://127.0.0.1:{port}/healthz?ready',
+    command: `test '{port}' = "$GRAPHYARD_E2E_SERVE_PORT" && ${declared.command}` };
   const occupied = await listen((_request, response) => response.end('another application'), t);
   const env = { ...trialEnvironment(process.env), GRAPHYARD_E2E_SERVE_PORT: String(occupied.port), PORT: String(occupied.port), MAINWORKS_SERVE_PORT: String(occupied.port), GRAPHYARD_E2E_TOKEN: 'free-port-proof-token-at-least-32-characters' };
   const trial = serveHead(checkout, commandApplication(serve), { sha: 'a'.repeat(40), env, scratch: root, budgetMs: 240_000 });
@@ -43,4 +50,17 @@ test('integration:e2e-serve-free-port — concurrent e2e and product-review serv
   const failed = serveHead(checkout, commandApplication({ ...serve, command: 'echo deliberate-serve-failure >&2; exit 7' }), { sha: 'a'.repeat(40), env, scratch: root, budgetMs: 10_000 });
   await assert.rejects(failed.ready, /deliberate-serve-failure/);
   await failed.close();
+});
+
+// The remote review launcher executes this same shell prefix on the selected host.
+test('integration:e2e-serve-free-port — remote review substitutes the command and fixed configurations stay unchanged', async () => {
+  const fixed = checkoutRepositoryPolicy(process.cwd()).e2e.serve!;
+  const env = { GRAPHYARD_E2E_SERVE_PORT: '12345' };
+  assert.deepEqual(await resolveServePort(fixed, env), { serve: fixed, env });
+  const port = String(await freePort()), url = `http://127.0.0.1:${port}`;
+  const serve = { command: `node -e "require('http').createServer((q,r)=>r.end(process.env.GRAPHYARD_E2E_SERVE_PORT)).listen({port}, '127.0.0.1')"`, url: 'http://127.0.0.1:{port}', readySeconds: 10 };
+  const [command, ...prefix] = serveStarter(serve, url, port, null);
+  await promisify(execFile)(command, [...prefix, process.execPath, '-e',
+    `fetch('${url}').then(r=>r.text()).then(body=>{if(body!=='${port}')process.exit(1)})`], { timeout: 15_000 });
+  await assert.rejects(fetch(url));
 });

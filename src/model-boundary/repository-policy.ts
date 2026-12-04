@@ -26,14 +26,14 @@ const declaredEntrySchema = sensitiveEntrySchema.extend({ only: z.enum(['risk', 
 /**
  * GY-2965: how a head is served for end-to-end runs in the merge writer's trial — `command` run in
  * the trial checkout until `url` answers, waited for at most `readySeconds`.
- * A `{port}` in the URL allocates a free port per launch, supplied as PORT,
+ * A `{port}` in the URL or command allocates a free port per launch, supplied as PORT,
  * MAINWORKS_SERVE_PORT and GRAPHYARD_E2E_SERVE_PORT to the command. A repository that
  * already declares a previewable application (delivery.applications) needs no `serve`: the trial
  * serves that application the way a preview does.
  */
 export const e2eServeSchema = z.object({
   command: z.string().trim().min(1).max(500),
-  url: z.string().max(200).refine(value => z.url().safeParse(value.replace('{port}', '1')).success, 'Invalid serve URL'),
+  url: z.string().max(200).refine(value => z.url().safeParse(value.replaceAll('{port}', '1')).success, 'Invalid serve URL'),
   readySeconds: z.number().int().min(1).max(600),
 }).strict();
 /**

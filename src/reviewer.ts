@@ -353,7 +353,7 @@ export function serveStarter(serve: E2eServe, url: string, port: string, build: 
 ${build ? `${build.map(quote).join(' ')} >&2 || exit 1
 ` : ''}(PORT=${port} MAINWORKS_SERVE_PORT=${port} GRAPHYARD_E2E_SERVE_PORT=${port} exec sh -c "$command" </dev/null >&2) & served=$!
 node -e ${quote(wait)} "$url" "$seconds" >&2 || { kill $served 2>/dev/null; exit 1; }
-"$@"; status=$?; kill $served 2>/dev/null; exit $status`, serve.command, url, String(serve.readySeconds)];
+"$@"; status=$?; kill $served 2>/dev/null; exit $status`, serve.command.replaceAll('{port}', port), url, String(serve.readySeconds)];
 }
 
 export async function headServeDeclaration(root: string, sha: string, run: ChildRun = defaultChildRun): Promise<E2eServe | null> {

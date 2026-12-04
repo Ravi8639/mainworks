@@ -130,7 +130,7 @@ const discovering = new Map<string, Promise<unknown>>();
  * refused with ServeTurnTakenError — only when that head cannot serve on its own port.
  */
 export async function serveReviewHead(input: Parameters<typeof startReviewServe>[0] & { refuseTurn?: boolean }): Promise<{ url: string; directory: string; close(): Promise<void> }> {
-  if (input.serve.url.includes('{port}')) {
+  if (input.serve.url.includes('{port}') || input.serve.command.includes('{port}')) {
     const served = await startReviewServe(input);
     return { ...served, close: () => stopReviewServe(served.directory) };
   }

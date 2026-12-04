@@ -115,6 +115,11 @@ test('e2e:release-stage-settings — Settings › Release sets up a test stage f
     await expect(small.getByRole('region', { name: 'Release', exact: true }).locator('.page-fact')).toHaveText('Test stage off: each verified commit goes straight to production.', settled);
     await expect(small.getByRole('region', { name: 'Now', exact: true })).toHaveCount(0);
     await phone.close();
+
+    // The guide under docs/ explains it in under one page.
+    const guide = await readFile('docs/release-stage.md', 'utf8');
+    expect(guide.split(/\s+/).length, 'docs/release-stage.md stays under one page').toBeLessThan(500);
+    for (const fact of ['Settings › Release', 'Who may approve', 'Approve', '/version', 'forward']) expect(guide).toContain(fact);
   } finally {
     const ended = once(child, 'exit'); child.send('stop'); await ended; await database.close(); await app.close();
   }

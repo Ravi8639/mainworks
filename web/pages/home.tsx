@@ -21,7 +21,7 @@ import TaskKey from '../components/task-key';
  * Whoever has not dismissed it on this browser finds the day-one checklist under the heading (GY-4066).
  */
 export default function HomePage(dashboard: Dashboard) {
-  if (!hasMergedWork(dashboard.work)) return <FirstRunPage {...dashboard}/>;
+  if (!(dashboard.counts?.delivered ?? 0) && !hasMergedWork(dashboard.work)) return <FirstRunPage {...dashboard}/>;
   const { work, board, status, observedAt, api, setView, setSelected, setCreating } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const rows = [...(status?.humanOnly ?? openHumanOnly(work.map(item => ({ work: item })), now))].sort((a, b) => b.waitedMs - a.waitedMs);
@@ -76,6 +76,6 @@ export default function HomePage(dashboard: Dashboard) {
     {stall && <PageSection title="Stall alarm" className="work-group group-blocked" actions={<button type="button" className="text-button" onClick={() => setView('lead')}>Open Lead →</button>}>
       <p className="stall-alarm" role="alert">{stall}</p>
     </PageSection>}
-    <HomeBrief work={work} status={status} now={now} api={api}/>
+    <HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/>
   </>;
 }

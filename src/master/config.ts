@@ -311,8 +311,8 @@ export async function saveProducerProfile(root: string, profileInput: unknown, v
  * identity paths, the environment inventory — is onboarding's or the operator's: no CLI path
  * writes it, and the master's harness grants no direct edit of master.json, so re-pointing a credential can never be a routine master action.
  */
-export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'githubCallSharePercent'] as const;
-const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'githubCallSharePercent'] as const;
+export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'githubCallSharePercent', 'leadSandbox'] as const;
+const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'githubCallSharePercent', 'leadSandbox'] as const;
 /** GY-3446: the temporary limits, each set with `until=TIME`; `hostHeavyJobs` is the host-wide strict cap every install here shares. */
 const temporaryFields = ['trialCap', 'launchHotCelsius', 'hostHeavyJobs'] as const;
 type TemporaryLimit = { value: number; until: string } | null;
@@ -324,6 +324,7 @@ export interface MasterOwnedSettings {
   trialCap?: TemporaryLimit; launchHotCelsius?: TemporaryLimit; hostHeavyJobs?: TemporaryLimit | 'auto';
   planner?: PlannerSetting;
   githubCallSharePercent?: number | null;
+  leadSandbox?: 'off' | null;
   accounts?: { profile: string; accounts: string[] }[];
 }
 
@@ -344,6 +345,12 @@ export function masterSettingsFromArgs(args: string[], now = Date.now()): Master
       if (value === 'off') { settings.planner = 'off'; continue; }
       if (value === 'on' || value === '' || value === 'null') { settings.planner = null; continue; }
       throw new Error('planner takes on or off (empty clears it back to on)');
+    }
+    // GY-4899: leadSandbox=off runs the Lead without its sandbox from its next launch; leadSandbox=on (or empty) restores it.
+    if (field === 'leadSandbox') {
+      if (value === 'off') { settings.leadSandbox = 'off'; continue; }
+      if (value === 'on' || value === '' || value === 'null') { settings.leadSandbox = null; continue; }
+      throw new Error('leadSandbox takes on or off');
     }
     if ((temporaryFields as readonly string[]).includes(field)) {
       if (value !== '' && value !== 'null' && !/^[0-9]+$/.test(value)) throw new Error(`${field} takes a whole number`);

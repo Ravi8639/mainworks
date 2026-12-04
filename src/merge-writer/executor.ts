@@ -797,7 +797,7 @@ async function land(ports: MergePorts, item: Work, landing: Landing): Promise<Me
 }
 
 /** Land a completed trial without occupying a trial slot (GY-3644, GY-4170). */
-export async function pushPassedTrial(ports: MergePorts, item: Work): Promise<false | { untrialled: boolean }> {
+export async function pushPassedTrial(ports: MergePorts, item: Work): Promise<false | { untrialled: boolean } | { refused: { head: string; reason: string; cause: MergeRefusalCause } }> {
   const state = item.mergeLedger, head = item.candidate?.sha.toLowerCase(), kept = keptTrialAheadOfReview(item.candidate, state);
   const exact = !!state && !!head && state.head === head && !!state.mergeSha && !!state.baseTip && (state.state === 'intent' || kept)
     && state.trial?.head === head && state.trial.mergeSha === state.mergeSha && state.trial.passedBaseTip === state.baseTip;
@@ -806,7 +806,9 @@ export async function pushPassedTrial(ports: MergePorts, item: Work): Promise<fa
   if ((moved && !kept) || await ports.hold?.(item)) return false;
   if (!exact || moved) {
     const outcome = await mergeOne(ports, item);
-    return outcome.outcome === 'merged' ? { untrialled: !!outcome.untrialled } : outcome.outcome === 'reconciled' && { untrialled: false };
+    return outcome.outcome === 'merged' ? { untrialled: !!outcome.untrialled }
+      : outcome.outcome === 'reconciled' ? { untrialled: false }
+      : outcome.outcome === 'refused' && { refused: { head: head!, reason: outcome.reason, cause: outcome.cause } };
   }
   if (state!.state === 'refused') await recordIntent(ports, item, head!, state!.baseTip!, state!.mergeSha!);
   return (await pushAndReconcile(ports, item, state!.mergeSha!, state!.baseTip!)) !== null && { untrialled: false };

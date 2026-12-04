@@ -200,21 +200,23 @@ const gateRedRecord = (reads: MergeWriterReads) => {
   return record?.lastOutcome?.outcome === 'error' && /naming no failing test/i.test(record.lastOutcome.reason ?? '') ? record : null;
 };
 
+type TipHold = { red: boolean; held: Set<string>; reason: string; tip?: string };
 /** GY-3140, GY-3451, GY-3563, GY-4159: heads held out of trial while a standing base or batch-gate failure holds main's tip. */
-async function tipFailureHolds(reads: MergeWriterReads, due: readonly Work[], exempt: (work: Work) => boolean, check: (tip: string) => Promise<string | null> | string | null): Promise<{ red: boolean; held: Set<string>; reason: string }> {
-  const none = { red: false, held: new Set<string>(), reason: '' };
+async function tipFailureHolds(reads: MergeWriterReads, due: readonly Work[], exempt: (work: Work) => boolean, check: (tip: string) => Promise<string | null> | string | null): Promise<TipHold> {
+  const none: TipHold = { red: false, held: new Set<string>(), reason: '' };
   if (!due.length) return none;
   try {
-    const reason = await check((await reads.fetch()).toLowerCase());
-    return reason === null ? none : { red: true, held: new Set(due.filter(work => !exempt(work)).map(work => work.id)), reason };
+    const tip = (await reads.fetch()).toLowerCase();
+    const reason = await check(tip);
+    return reason === null ? { ...none, tip } : { red: true, held: new Set(due.filter(work => !exempt(work)).map(work => work.id)), reason, tip };
   } catch { return none; }
 }
 /** GY-4779: `answered` names the tips whose base failure a landed revert (or one in flight) already answered; the hold lifts for them. */
-const baseFailureHolds = (reads: MergeWriterReads, ledger: Readonly<Record<string, MergeLedgerState>>, due: readonly Work[], answered: readonly string[] = []) =>
+const baseFailureHolds = (reads: MergeWriterReads, ledger: Readonly<Record<string, MergeLedgerState>>, due: readonly Work[], answered: readonly string[] = []): Promise<TipHold> =>
   reads.git && Object.values(ledger).some(entry => entry.state === 'refused' && entry.refusal?.cause === 'host-fault')
     ? tipFailureHolds(reads, due, work => isHotfix(work) || isBaseRepair(work), async tip => (await standingFailureOn(args => reads.git!(args), ledger, tip, answered))?.reason ?? null)
     : Promise.resolve({ red: false, held: new Set<string>(), reason: '' });
-const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]) => {
+const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]): Promise<TipHold> => {
   const record = due.length ? gateRedRecord(reads) : null;
   return record
     ? tipFailureHolds(reads, due, work => isHotfix(work) || isGateRepair(work) || isBaseRepair(work), tip => gateFailedNamingNoTest(record, tip) ? (record.lastOutcome?.reason ?? 'the batch gate failed naming no failing test') : null)
@@ -521,11 +523,11 @@ export const quietedBaseFailures = (writer: Partial<MergeWriterState> | null | u
 };
 
 /** GY-4779: the base failure standing on main's tip now, with that tip and the tip the ledger named, as the hold reads it; null when none stands. */
-async function standingBaseFailure(cycle: ServeRevertCycle, reads: MergeWriterReads): Promise<{ tip: string; failureTip: string; failure: BaseFailure } | null> {
+async function standingBaseFailure(cycle: ServeRevertCycle, reads: MergeWriterReads, fetchedTip?: string): Promise<{ tip: string; failureTip: string; failure: BaseFailure } | null> {
   const ledger = snapshotLedger(cycle.snapshot.work);
   if (!reads.git || !Object.values(ledger).some(entry => entry.state === 'refused' && entry.refusal?.cause === 'host-fault')) return null;
   try {
-    const tip = (await reads.fetch()).toLowerCase();
+    const tip = fetchedTip ?? (await reads.fetch()).toLowerCase();
     const standing = await standingFailureOn(args => reads.git!(args), ledger, tip, answeredBaseFailures(cycle.state.mergeWriter));
     const parsed = standing ? parseBaseFailureReason(standing.reason) : null;
     if (!parsed) return null;
@@ -543,11 +545,11 @@ async function fileBaseRevertReland(cycle: ServeRevertCycle, reads: MergeWriterR
 }
 
 /** GY-4779: one base-failure revert attempt. The standing failure's landings are bisected and its culprit's revert tried and pushed beside the cycle, merges waiting meanwhile; true when this cycle started one. */
-async function baseRevertAttempt(cycle: ServeRevertCycle, reads: MergeWriterReads): Promise<boolean> {
+async function baseRevertAttempt(cycle: ServeRevertCycle, reads: MergeWriterReads, fetchedTip?: string): Promise<boolean> {
   const { state, snapshot } = cycle, writer = state.mergeWriter, cursor = baseRevertState(state);
   if (writer.inFlight?.revert || flying(state)) return false;
   cursor.searching = null;
-  const standing = await standingBaseFailure(cycle, reads);
+  const standing = await standingBaseFailure(cycle, reads, fetchedTip);
   if (!standing) return false;
   const { tip, failureTip, failure } = standing, named = baseFailureName(failure);
   if (cursor.answered.some(entry => entry.failureTip === failureTip)) return false;
@@ -1116,6 +1118,7 @@ export async function mergeWriterStep(cycle: Cycle) {
       changed = true; settledNow.add(item.key);
     }
   }
+  let fetchedTip: string | undefined;
   if (busySlots < admitSlots && !cpuPressureHeld(state) && !revertHolds) {
     const free = snapshot.work.filter(item => !busy.has(item.key) && !settledNow.has(item.key) && !heldByUnconfirmed(item.key));
     const ledger = snapshotLedger(free);
@@ -1145,6 +1148,7 @@ export async function mergeWriterStep(cycle: Cycle) {
       const held = new Set(reconciled.map(entry => entry.key));
       const queue = mergeQueue(free.filter(item => !held.has(item.key)), ledger, now()), ordered = queue.queue;
       const holding = await baseFailureHolds(reads, ledger, queue.due, answeredBaseFailures(writer)), gateHolding = await gateFailureHolds(reads, queue.due);
+      fetchedTip = holding.tip ?? gateHolding.tip;
       const summary = ordered.slice(0, mergeWriterKeptQueue).map(entry =>
         holding.held.has(entry.id) ? { ...entry, waiting: `a green ${reads.baseBranch}: ${holding.reason}`.slice(0, 500) }
           : gateHolding.held.has(entry.id) ? { ...entry, waiting: `the batch gate on ${reads.baseBranch}: ${gateHolding.reason}`.slice(0, 500) } : entry);
@@ -1168,7 +1172,7 @@ export async function mergeWriterStep(cycle: Cycle) {
     }
   }
   // GY-4779: after the queue, so a cycle first holds what the failure holds and trials what it exempts; the bisect then takes main as it stands.
-  if (await baseRevertAttempt(cycle, reads)) changed = true;
+  if (await baseRevertAttempt(cycle, reads, fetchedTip)) changed = true;
   if (await fileOwedBaseRelands(cycle, reads)) changed = true;
   const pushHold = gatePushHold(state) ?? undefined;
   if (JSON.stringify(pushHold) !== JSON.stringify(writer.pushHold)) { writer.pushHold = pushHold; changed = true; }

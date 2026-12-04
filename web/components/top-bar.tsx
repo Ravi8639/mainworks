@@ -1,3 +1,4 @@
+import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
@@ -20,12 +21,12 @@ const shortSha = (sha: string) => <span className="mono" title={sha}>{sha.slice(
  * them) and today's merges. GY-4762: it rides inside the top bar's one status pill, so it reads
  * compactly. Each number rides a data attribute for readers and tests.
  */
-function ActivityStrip({ work, observedAt, status, onWork }: { work: Work[]; observedAt: number; status?: Dashboard['status']; onWork: boolean }) {
+function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: DashboardCounts; work: Work[]; observedAt: number; status?: Dashboard['status']; onWork: boolean }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const agents = workersView(work, new Date(now)).running.filter(row => !row.stale && row.roleKind !== 'master').length + (status?.setup?.panes?.master ? 1 : 0);
   const checks = typeof status?.checksRunning === 'number' ? status.checksRunning : 0;
   const today = new Date(now).setHours(0, 0, 0, 0);
-  const merged = work.filter(item => item.stage === 'done' && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt) && mergedAt(item) >= today).length;
+  const merged = counts?.mergedToday ?? work.filter(item => item.stage === 'done' && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt) && mergedAt(item) >= today).length;
   const plural = (n: number, word: string) => <><span className="mono">{n}</span> {word}{n === 1 ? '' : 's'}</>;
   return <span className="activity-strip" aria-label="Activity" data-on-shift={agents} data-in-trial={checks} data-shipped-tonight={merged}>
     <span className="beacon" aria-hidden="true"/>{plural(agents, 'agent')}
@@ -39,11 +40,13 @@ function ActivityStrip({ work, observedAt, status, onWork }: { work: Work[]; obs
  * Shipped and going live (GY-3452): the week's merges the live commit contains, and those it does
  * not carry yet. With no live commit known the release line already says so, and the strip stays out of the way.
  */
-function ShippedStrip({ work, observedAt, live }: { work: Work[]; observedAt: number; live?: { commit?: unknown; waiting?: unknown } | null }) {
+function ShippedStrip({ work, counts, observedAt, live }: { counts?: DashboardCounts; work: Work[]; observedAt: number; live?: { commit?: unknown; waiting?: unknown; weeklyWaiting?: number } | null }) {
   if (typeof live?.commit !== 'string') return null;
   const { shipped, waiting } = shippedCounts(work, live, Number.isNaN(observedAt) ? Date.now() : observedAt);
-  return <p className="shipped-strip" aria-label="Shipped" data-shipped={shipped.length} data-waiting={waiting.length}>
-    <span className="mono">{shipped.length}</span> shipped this week · <span className="mono">{waiting.length}</span> going live
+  const waitingCount = counts ? live.weeklyWaiting ?? waiting.length : waiting.length;
+  const shippedCount = counts ? counts.mergedWeek - waitingCount : shipped.length;
+  return <p className="shipped-strip" aria-label="Shipped" data-shipped={shippedCount} data-waiting={waitingCount}>
+    <span className="mono">{shippedCount}</span> shipped this week · <span className="mono">{waitingCount}</span> going live
   </p>;
 }
 
@@ -306,7 +309,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       })}
     </nav>
     <a href={faultHref} className={faults.length > 0 ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={faults[0]?.summary ?? 'Last health pass found no faults'} onClick={event => { event.preventDefault(); openFaults(); }}>
-      {(view !== 'home' || selected) && <><ActivityStrip work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
+      {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
       {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
       {pillText}
     </a>
@@ -353,7 +356,7 @@ export default function PageHeader(dashboard: Dashboard) {
   return <div className="page-header">
     {status && (view !== 'home' || selected) && <HostUpdateLine status={status}/>}
     {status && onWork && <ReleaseLine status={status}/>}
-    {onWork && <ShippedStrip work={work} observedAt={observedAt} live={status?.live}/>}
+    {onWork && <ShippedStrip counts={dashboard.counts} work={work} observedAt={observedAt} live={status?.live}/>}
     {status && onWork && <WeekLine status={status} work={work} open={dashboard.setSelected}/>}
     {!selected && pages.length >= 2 && <nav className="tabs" aria-label="Pages in this section">{tabs.map(tab)}{advanced.length > 0 && <details className="tabs-advanced" open={advanced.some(page => page.id === view) || undefined}><summary className="tab">Advanced</summary>{advanced.map(tab)}</details>}</nav>}
     {status && <VersionLabel status={status}/>}

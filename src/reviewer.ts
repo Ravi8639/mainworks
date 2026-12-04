@@ -3,6 +3,7 @@ import { Refusal } from './model/refusal.js';
 import { atomicPrivateWrite, readCredentialFile } from './private-file.js';
 import { writeFailure } from './disk-space.js';
 import { postDeployReviewSection, singleCaseReviewSection, criteriaVerdictRule, reviewStandard, reviewStandards, type ReviewCriterion } from './review-prompt.js';
+import { pageShotsFor, touchedPages, type PageShots } from './review-page-shots.js';
 export type { ReviewCriterion };
 import { extractChangedAssertions, type ChangedAssertion } from './model/changed-assertions.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -362,7 +363,7 @@ export async function headServeDeclaration(root: string, sha: string, run: Child
 }
 
 /** Control-plane review prompt inputs: head/base SHAs, optional post-merge or product walkthrough context, and headless answer format. */
-export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; previewUrl?: string; servedUrl?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[] }
+export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; previewUrl?: string; servedUrl?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[]; pageShots?: PageShots }
 
 const reviewReadSection = (cliPath: string, head: string) =>
   `Read snapshot paths: git show ${head}:PATH; surrounding code: rg, cat. node ${cliPath} --help lists commands; node ${cliPath} guide review is supported and needs no worker or coordinator credential. No mainworks show command. `;
@@ -387,16 +388,25 @@ function productWalkSection(plane: ControlPlanePrompt) {
   return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
 }
 
+/** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them. */
+function pageShotsSection(shots: PageShots) {
+  const sizes = shots.widths.map((width, at) => at === 0 ? `${width}x800` : `${width} px`).join(' and ');
+  return `Whole-page screenshots of every dashboard page this change touches (${shots.pages.join(', ')}), rendered on a large fixture — 25 not moving, 5 held, 4,000 delivered items, one failing read — full page at ${sizes}: before is the base tip ${shots.baseTip} and after is the head ${shots.head}. `
+    + `Open and read every pair in ${shots.directory} before judging: ${shots.names.join(', ')} (each has its page's visible text beside it, under the same name ending .txt). `
+    + (shots.sideways.length ? `These pages scroll sideways: ${shots.sideways.join('; ')}. ` : '');
+}
+
 export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<Pick<MasterConfig, 'cliPath'>>, binding: Pick<ReviewBinding, 'key' | 'pr' | 'sha' | 'baseSha' | 'policyRevision'>, checkout?: SessionCheckout, _legacy?: unknown, criteria?: ReviewCriterion[], history?: ReviewHistory, files?: readonly string[] | null, projectMemory?: ProjectMemory | null, memory?: ProjectMemory | null, verification?: { maps: readonly VerificationMap[]; paths: readonly string[] } | null, plane?: ControlPlanePrompt | null, scenarioRequirements: Work['scenarioRequirements'] = []) {
   memory ??= projectMemory;
   const cli = config.cliPath ?? launcherPath, head = plane?.head ?? binding.sha, read = reviewReadSection(cli, head);
   const intro = `You are the independent Mainworks ${plane?.product ? 'product ' : ''}reviewer for ${config.repository}. `;
   const standards = !plane || plane.product ? reviewStandards({ key: binding.key, criteria, scenarioRequirements }, head, plane ? undefined : files) : null;
   if (plane?.product) {
-    return `${intro}${productVerdictChoices}Work item ${binding.key} is a user-facing feature: its head ${head} (judged against base ${plane.baseTip}, policy revision ${binding.policyRevision}) was observed by the control plane. `
-      + `Judge the feature as a product, in the whole app's context — not only whether the diff is correct. ${standards!.criteria}${criteriaVerdictRule}`
+    return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing: its head ${head} (judged against base ${plane.baseTip}, policy revision ${binding.policyRevision}) was observed by the control plane. `
+      + `Judge the change as a product, in the whole app's context — not only whether the diff is correct. ${standards!.criteria}${criteriaVerdictRule}`
       + (plane.trialEvidence ?? `No trial evidence recorded for head ${head}. `) + read + productWalkSection(plane)
-      + `Then judge: ${standards!.product}${standards!.ux}Request changes on any violation of this UX standard, with a screenshot of it. `
+      + (plane.pageShots ? pageShotsSection(plane.pageShots) : '')
+      + `Then judge: ${standards!.product}${standards!.ux}${standards!.pages}Request changes on any violation of this UX standard, with a screenshot of it. `
       + (plane.answer ? readOnlySession + plane.answer
         : `Post exactly one verdict, only through Mainworks, with the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF (--event APPROVE, --event REQUEST_CHANGES, --event REJECT, or --event COULD_NOT_RUN). `
           + screenshotRule('Open the body by naming the head you judged, and name each screenshot you captured', 'PATH', ': review post uploads each with your verdict. ')
@@ -694,6 +704,35 @@ export async function launchReview(root: string, work: Work, profileName: string
       };
       const patchRecord = (patch: (record: ReviewRecord) => void) => updateReviewLedger(root, ledger => { const record = ledger.reviews.find(entry => entry.id === id); if (record) patch(record); });
       const ensureWorktree = () => !existsSync(checkout.worktree) ? run('git', ['-C', root, 'worktree', 'add', '--detach', checkout.worktree, binding.sha]) : Promise.resolve();
+      /** One step of a review checkout's install or build; a failure is recorded as the review's environment failing, never the head's. */
+      const runStep = async (worktree: string, labelArgv: string[], command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) => {
+        const startedAt = Date.now();
+        try { await run(command, args, { cwd: worktree, env, timeoutMs }); }
+        catch (error) {
+          const reason = `${labelArgv.join(' ')} failed in the review checkout of ${binding.sha.slice(0, 12)}: ${failedStepTail(error, Date.now() - startedAt)}`;
+          await couldNotRun(reason, { step: 'review', label: labelArgv.join(' '), argv: [command, ...args], cwd: worktree, env, error: reason, sha: binding.sha });
+          throw new Error(reason);
+        }
+      };
+      /**
+       * A detached checkout's own build — the dependencies shared or installed, then its declared
+       * build command — answering the built dashboard's directory (null when it declares no build)
+       * and the environment it ran in, which its serve runs in too. The head's serve and its
+       * whole-page screenshots (GY-4790) run the same build once.
+       */
+      const buildDashboard = async (worktree: string, directory: string): Promise<{ dist: string | null; env: ReturnType<typeof runEnvironment> }> => {
+        const buildEnv = runEnvironment(process.env, { TMPDIR: join(directory, 'tmp'), XDG_CACHE_HOME: join(directory, 'cache'), npm_config_cache: join(directory, 'npm') });
+        await Promise.all([buildEnv.TMPDIR, buildEnv.XDG_CACHE_HOME].map(path => mkdir(path, { recursive: true })));
+        if ((await shareDependencies(root, worktree)).skipped.length && lockfiles.some(name => existsSync(join(worktree, name)))) {
+          const argv = installArgv(packageManager(worktree)), install = containedInstall(worktree, argv);
+          await runStep(worktree, argv, install.command, install.args, npmCiEnvironment(), 600_000);
+        }
+        const build = await reviewBuildArgv(worktree);
+        if (build) await runStep(worktree, build, build[0]!, build.slice(1), buildEnv, 1_200_000);
+        return { dist: build ? join(worktree, 'dist') : null, env: buildEnv };
+      };
+      let built: Promise<{ dist: string | null; env: ReturnType<typeof runEnvironment> }> | null = null;
+      const buildHead = () => (built ??= (async () => { await ensureWorktree(); return buildDashboard(checkout.worktree, checkout.directory); })());
       const on = { current: selected }, delivery: RequestDelivery = 'request';
       const activeAccount = () => on.current.account?.name ?? profileAccount(profile.name);
       const accountFields = () => ({ ...(registrySessionOf(on.current) ? { session: registrySessionOf(on.current) } : {}), ...(on.current.account?.name ? { account: on.current.account.name } : {}) });
@@ -724,25 +763,8 @@ export async function launchReview(root: string, work: Work, profileName: string
             if (!declared) noApp = true;
             else {
               const prepareLocalServe = async () => {
-                await ensureWorktree();
-                const runStep = async (labelArgv: string[], command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) => {
-                  const startedAt = Date.now();
-                  try { await run(command, args, { cwd: checkout.worktree, env, timeoutMs }); }
-                  catch (error) {
-                    const reason = `${labelArgv.join(' ')} failed in the review checkout of ${binding.sha.slice(0, 12)}: ${failedStepTail(error, Date.now() - startedAt)}`;
-                    await couldNotRun(reason, { step: 'review', label: labelArgv.join(' '), argv: [command, ...args], cwd: checkout.worktree, env, error: reason, sha: binding.sha });
-                    throw new Error(reason);
-                  }
-                };
-                const buildEnv = runEnvironment(process.env, { TMPDIR: join(checkout.directory, 'tmp'), XDG_CACHE_HOME: join(checkout.directory, 'cache'), npm_config_cache: join(checkout.directory, 'npm') });
-                await Promise.all([buildEnv.TMPDIR, buildEnv.XDG_CACHE_HOME].map(path => mkdir(path, { recursive: true })));
-                if ((await shareDependencies(root, checkout.worktree)).skipped.length && lockfiles.some(name => existsSync(join(checkout.worktree, name)))) {
-                  const argv = installArgv(packageManager(checkout.worktree)), install = containedInstall(checkout.worktree, argv);
-                  await runStep(argv, install.command, install.args, npmCiEnvironment(), 600_000);
-                }
-                const build = await reviewBuildArgv(checkout.worktree);
-                if (build) await runStep(build, build[0]!, build.slice(1), buildEnv, 1_200_000);
-                return serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, env: buildEnv, refuseTurn: dependencies.refuseServeTurn });
+                const { env } = await buildHead();
+                return serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, env, refuseTurn: dependencies.refuseServeTurn });
               };
               if (host) {
                 const port = String(await freePort()), target = new URL(declared.url);
@@ -756,9 +778,28 @@ export async function launchReview(root: string, work: Work, profileName: string
           GH_CONFIG_DIR: sessionDirectory, GRAPHYARD_REVIEW: `${binding.key}@${binding.sha}`, GRAPHYARD_URL: config.url,
           ...(serving ? { serve: serving.directory } : {}) };
         if (product) await mkdir(headlessContext.screenshots = host ? join(checkout.worktree, '.mainworks-screenshots') : join(checkout.directory, 'screenshots'), { recursive: true });
+        // GY-4790: a change to the dashboard (web/) is judged on whole-page screenshots of every page
+        // it touches, before (the base tip's build) and after (the head's), on the large fixture.
+        let pageShots: PageShots | null = null;
+        const pages = product && work.observation?.candidate.sha === binding.sha ? touchedPages(work.observation.files) : null;
+        if (pages) {
+          const after = (await buildHead()).dist;
+          const baseTip = work.observation!.baseTip ?? binding.baseSha;
+          const base = await allocateManagedCheckout(root, config, 'review', binding.key, baseTip, id, dependencies.filesystem);
+          try {
+            await run('git', ['-C', root, 'worktree', 'add', '--detach', base.worktree, baseTip]);
+            const before = (await buildDashboard(base.worktree, base.directory)).dist;
+            if (!after || !before) throw new Error(`neither the base tip ${baseTip.slice(0, 12)} nor the head ${binding.sha.slice(0, 12)} declares a build command, so the dashboard pages cannot be captured`);
+            pageShots = await pageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), before, after, baseTip, head: binding.sha });
+          } catch (error) {
+            const reason = `the whole-page screenshots of ${pages.join(', ')} could not be captured: ${errorMessage(error)}`;
+            await couldNotRun(reason);
+            throw new Error(reason);
+          } finally { await removeSessionCheckout(root, dirname(base.directory), base.directory, run).catch(() => {}); }
+        }
         const memory = await readProjectMemory(root).catch(() => null);
         const maps = await (dependencies.verificationMaps ?? ((r, b) => readVerificationMaps(r, b, dependencies.run)))(root, config.baseBranch).catch(() => []);
-        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(work.preview?.state === 'running' ? { previewUrl: `${config.url}${work.preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
+        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(work.preview?.state === 'running' ? { previewUrl: `${config.url}${work.preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
         const moveAccount = moveOffLoggedOutAccount(config, profile, work.key, on, dependencies.probe, next => prepareAccountLaunch(next.account));
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
         ({ transcript } = await startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,

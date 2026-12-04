@@ -130,3 +130,38 @@ test('integration:base-failure-clear-requeues — when a base failure clears, it
   assert.ok(!recorded.some(entry => entry.key === 'GY-5' && entry.event.kind === 'refused' && entry.event.cause === 'stale'), 'non-base host-fault item is not cleared as a base failure');
   assert.ok(!trialled.includes('GY-3') && !trialled.includes('GY-4') && !trialled.includes('GY-5'), 'items refused for other causes are not trialled');
 });
+
+test('integration:base-failure-clear-requeues — persisted refusals clear through the record route and both candidates land', { timeout: 90_000 }, async () => {
+  const { pipelineWorld, loopReads, worldLoop, git } = await import('./helpers/pipeline-world.js');
+  const { writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const world = await pipelineWorld('base-clear-records');
+  try {
+    const first = await world.submit('First waiting change', { 'first.txt': 'first\n' });
+    const second = await world.submit('Second waiting change', { 'second.txt': 'second\n' });
+    const reads = loopReads({ ...world, snapshot: world.work }, { gate: false });
+    const reason = baseFailureReason({ tip: world.base, files: ['proof.cjs'], tests: ['unit:base-check'] });
+    for (const work of [first, second]) {
+      const head = work.candidate!.sha;
+      await reads.record(work, { kind: 'intent', head, baseTip: world.base, mergeSha: head, risk: 'normal', at: new Date().toISOString() });
+      await reads.record(work, { kind: 'refused', head, reason, cause: 'host-fault' });
+    }
+    await assert.rejects(reads.record(first, { kind: 'refused', head: world.base, reason, cause: 'stale' }), /submitted head|candidate/);
+    const loop = worldLoop(world, { gate: false, wrapMergeWriter: ports => ({ ...ports, parallel: 2,
+      memory: async () => ({ totalBytes: 16 * 2 ** 30, availableBytes: 16 * 2 ** 30 }) }) });
+    await loop.cycle(); await mergeWriterIdle(loop.state);
+    assert.equal(world.trialLog.length, 0, 'persisted base refusals prevent trials');
+    assert.ok((await world.work()).every(work => work.mergeLedger?.refusal?.cause === 'host-fault'));
+    git(world.checkout, 'checkout', '-q', '--detach', 'origin/main');
+    await writeFile(join(world.checkout, 'proof.cjs'), "const { test } = require('node:test');\ntest('unit:declared', () => {});\n// Repaired base check.\n");
+    git(world.checkout, 'add', 'proof.cjs'); git(world.checkout, 'commit', '-qm', 'Repair base check');
+    git(world.checkout, 'push', '-q', 'origin', 'HEAD:main');
+    await loop.cycle();
+    assert.deepEqual(loop.state.mergeWriter.queue.map(work => work.key), [first.key, second.key]);
+    await mergeWriterIdle(loop.state);
+    assert.ok((await world.work()).every(work => work.mergeLedger?.state === 'reconciled'));
+    assert.equal(git(world.origin, 'show', 'main:first.txt'), 'first');
+    assert.equal(git(world.origin, 'show', 'main:second.txt'), 'second');
+    assert.deepEqual(loop.reworks, []);
+  } finally { await world.close(); }
+});

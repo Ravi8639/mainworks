@@ -48,7 +48,8 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     closing.install = install;
     phase('served-install:ready');
     phase('fixture:start');
-    const directory = await temporaryDirectory('reached-on-tailnet');
+    // Shard TMPDIR can exceed Unix socket path limits; keep this socket fixture's path short.
+    const directory = await temporaryDirectory('reached-on-tailnet', '/tmp');
     const socket = await install.http.serveSocket(join(directory, 'serve.sock'));
     closing.socket = socket;
     phase('fixture:ready');

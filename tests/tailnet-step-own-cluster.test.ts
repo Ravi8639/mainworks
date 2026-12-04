@@ -21,7 +21,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const fast = join(root, 'tests', 'helpers', 'run-fast.mjs'), tailnet = join(root, 'tests', 'install-reached-only-on-its-tailnet.test.ts');
 /** The e2e step's environment: the host basics and the target, as src/e2e/steps.ts stepEnvironment gives a command step. */
 async function stepEnvironment() {
-  const tmp = await temporaryDirectory('tailnet-step-env');
+  // Reproduce the trial shard's long TMPDIR: its serve.sock path exceeded sockaddr_un.
+  const tmp = await temporaryDirectory(`tailnet-step-env-${'x'.repeat(90)}`);
+  assert.ok(Buffer.byteLength(join(tmp, 'graphyard-reached-on-tailnet-XXXXXX', 'serve.sock')) > 107);
   return { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: process.env.LANG ?? 'C.UTF-8', TMPDIR: tmp, TARGET_URL: 'http://127.0.0.1:4310' };
 }
 const at = (lines: readonly string[], pattern: RegExp) => { const index = lines.findIndex(line => pattern.test(line)); assert.ok(index >= 0, `${pattern} is in the step's output; got:\n${lines.join('\n')}`); return index; };

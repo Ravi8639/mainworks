@@ -46,6 +46,8 @@ export const readyHost = (reading: HostReading) => underHeatLimit(reading) && un
 export const hostNotReadyReason = (reading: HostReading) => reading.away ? reading.reason ?? 'away'
   : !underHeatLimit(reading) ? `too hot (${reading.sensor ? `${reading.sensor} ` : ''}${reading.celsius}°C, limit ${reading.limit}°C)` : overloadedHostReason(reading);
 const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(reading);
+// GY-4835: a host's clean is waited on this long at most, so a host that never answers it cannot hold the verdict to the deadline.
+export const remoteCleanMs = 30_000;
 export const heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
 const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;

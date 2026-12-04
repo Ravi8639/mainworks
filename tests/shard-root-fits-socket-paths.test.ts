@@ -21,15 +21,13 @@ const repository = join(import.meta.dirname, '..');
 
 let hosts: ShardHostsFixture;
 let repo: { root: string; sha: string };
-let recordFile: string;
 let restoreEnv: (() => void) | undefined;
 
 before(async () => {
   hosts = await shardHosts('gy-4685-hosts', ['box'], { [image]: `sha256:${'4685'.repeat(16)}` });
-  recordFile = join(hosts.root, 'socket-paths.json');
   const checkScript = `
     import { createServer } from 'node:net';
-    import { mkdirSync, statfsSync, writeFileSync } from 'node:fs';
+    import { mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
     import { dirname, join } from 'node:path';
 
     const checkout = process.cwd();
@@ -52,7 +50,9 @@ before(async () => {
     await listenOnce(tmpSock);
     await listenOnce(homeSock);
 
-    writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+    // Report through the original checkout, which Docker already mounts writable.
+    const original = dirname(dirname(readFileSync(join(checkout, '.git/objects/info/alternates'), 'utf8').trim()));
+    writeFileSync(join(original, 'socket-paths.json'), JSON.stringify({
       checkout,
       tmp: process.env.TMPDIR || '',
       home: process.env.HOME || '',
@@ -105,6 +105,7 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
       : { ...reading, cores: 4, busy: 0, steal: 0, celsius: 45, away: false }),
   });
 
+  let socketReport = '', shardRoot = '';
   try {
     assert.equal(remote.hosts.length, 1, 'stub build machine is ready for e2e');
     const results = await remote.run('gy-compute@box', 0, ['e2e:socket-path']);
@@ -114,11 +115,16 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
       ['e2e:socket-path', 1, 0, null],
       `e2e shard socket check must pass: ${JSON.stringify(results[0])}`,
     );
+    const mount = (await dockerCreates(hosts.state('box'))).at(-1)!.find(value => value.startsWith('type=bind,src=') && value.endsWith(',dst=/mnt'));
+    assert.ok(mount, 'the shard uses its writable /mnt bind');
+    shardRoot = mount.split(',')[1].slice(4);
+    socketReport = await readFile(join(dirname(shardRoot), 'repo', 'socket-paths.json'), 'utf8');
+    assert.equal(existsSync(shardRoot), false, `shard root ${shardRoot} must be removed after the shard finishes`);
   } finally {
     await remote.close();
   }
 
-  const info = JSON.parse(await readFile(recordFile, 'utf8')) as {
+  const info = JSON.parse(socketReport) as {
     checkout: string;
     tmp: string;
     home: string;
@@ -133,17 +139,21 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
   assert.ok(Buffer.byteLength(info.homeSock) <= 107, `home socket path must fit 108-byte limit, got ${Buffer.byteLength(info.homeSock)}: ${info.homeSock}`);
 
   // Container mount: real --read-only Docker containers on build machines must bind-mount the short root writable.
-  const shardRoot = dirname(dirname(info.checkout));
+  assert.equal(dirname(dirname(info.checkout)), '/mnt', 'the child observes the container mount, not its host source');
   const creates = await dockerCreates(hosts.state('box'));
   assert.ok(creates.length >= 1, 'stub build machine created a container for the e2e shard');
+  const shardEnv = creates.at(-1)!.find(value => value.startsWith('MAINWORKS_E2E_ROOT='))!;
+  assert.equal(shardEnv, 'MAINWORKS_E2E_ROOT=/mnt');
+  assert.ok(!/^MAINWORKS_E2E_ROOT=\/(?:tmp|var\/tmp|run|dev)(?:\/|$)/.test(shardEnv), `confinement must retain the shard root: ${shardEnv}`);
   const mounts = creates.at(-1)!.filter((_, index, argv) => argv[index - 1] === '--mount');
+  const shardMount = mounts.find(mount => mount.endsWith(',dst=/mnt'));
+  assert.ok(shardMount, 'the shard bind is writable');
+  assert.ok(shardRoot.startsWith(join(hosts.home('box'), '.graphyard', 'runs') + '/'), 'the shard source belongs to its writable run');
   assert.ok(
-    mounts.includes(`type=bind,src=${shardRoot},dst=${shardRoot}`),
+    mounts.includes(`type=bind,src=${shardRoot},dst=/mnt`),
     `e2e container must bind-mount its short root writable (${shardRoot}): ${JSON.stringify(mounts)}`,
   );
 
-  // Cleanup: the shard's short root directory is removed after the e2e shard ends.
-  assert.equal(existsSync(shardRoot), false, `shard root ${shardRoot} must be removed after the shard finishes`);
 });
 
 test(`${proof} — fallback without MAINWORKS_E2E_ROOT keeps TMPDIR short through a /tmp link whose neighbours stay on durable storage, leaves HOME untouched, and cleans up`, { timeout: 60_000 }, async () => {

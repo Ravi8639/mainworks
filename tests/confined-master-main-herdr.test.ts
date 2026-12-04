@@ -3,7 +3,7 @@ import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { masterCredentialMask, sessionMountNamespaceWorks } from '../src/master/confinement.js';
@@ -57,13 +57,40 @@ const e2eTokens = new Map([[e2eOperator.id, `operator-${'t'.repeat(32)}`], [e2eC
 let e2eStore: Store, e2eUrl = '';
 useTestStore('confined-master-main-herdr', { credentials: [e2eOperator, e2eCoordinator].map(entry => ({ ...entry, token: e2eTokens.get(entry.id)! })) }, ctx => { e2eStore = ctx.store; e2eUrl = ctx.url; });
 
+// Keep HOME visible through confinement's scratch mounts and its Herdr socket within 107 bytes.
+const fixtureHome = (parent: string) => temporaryDirectory('h', parent);
+
+test('GY-4733: the main Herdr fixture socket accepts connections under a trial-depth checkout', async () => {
+  const checkout = await temporaryDirectory('checkout-'.padEnd(58, 'x'), '/tmp');
+  assert.equal(Buffer.byteLength(checkout), 70, 'the failed trial checkout was 70 bytes');
+  const home = await fixtureHome(checkout);
+  const directory = join(home, '.config', 'herdr');
+  mkdirSync(directory, { recursive: true });
+  const socket = join(directory, 'herdr.sock');
+  assert.ok(Buffer.byteLength(socket) <= 107, `Unix socket path fits: ${socket}`);
+  const server = createServer(client => client.end('inventory\n'));
+  try {
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socket, resolve); });
+    const answer = await new Promise<string>((resolve, reject) => {
+      const client = createConnection(socket);
+      let text = '';
+      client.on('data', chunk => { text += chunk; });
+      client.once('error', reject);
+      client.once('end', () => resolve(text));
+    });
+    assert.equal(answer, 'inventory\n');
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test(`e2e:confined-master-main-herdr — a fixture install migrated from its private Herdr to the main one launches a confined master session that runs herdr agent list and master review GY-N against the main server's socket`, { timeout: 600_000 }, async () => {
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
   // The fixture HOME lives in this checkout, not the host's tmpdir: the confinement replaces /tmp
   // with its own scratch, which would hide the main Herdr's socket whatever the grant did. It sits
-  // directly under the checkout so the main server's socket path fits a Unix socket's 107 bytes.
+  // directly under the checkout with a short name: a trial checkout is already 70 bytes.
   mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const home = await temporaryDirectory('herdr-home', checkout);
+  const home = await fixtureHome(checkout);
   const root = await temporaryDirectory('herdr-checkout', checkout);
   const operator = e2eOperator, coordinator = e2eCoordinator, tokens = e2eTokens, store = e2eStore, url = e2eUrl;
 

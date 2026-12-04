@@ -564,9 +564,9 @@ done < "$files_from"
   const testsStepIndex = mixedSteps.indexOf(`tests on ${mixedHost}`);
   assert.ok(testsStepIndex >= 0, `mixed trial entered tests on ${mixedHost}: ${JSON.stringify(mixedSteps)}`);
   assert.deepEqual(
-    mixedSteps.slice(testsStepIndex).filter(step => step !== `tests on ${mixedHost}`),
-    [],
-    `mixed trial's Lead part never overwrote tests on ${mixedHost}: ${JSON.stringify(mixedSteps)}`,
+    mixedSteps.slice(testsStepIndex).filter((step, index, steps) => step !== steps[index - 1]),
+    [`tests on ${mixedHost}`, 'local-only tests on this machine', `tests on ${mixedHost}`],
+    `local fallback names this machine, then restores the remote step so stalls blame only the active host: ${JSON.stringify(mixedSteps)}`,
   );
   assert.ok(mixedTimings.includes(`tests on ${mixedHost}`), `mixed trial timed tests on ${mixedHost}: ${JSON.stringify(mixedTimings)}`);
   assert.ok(!mixedTimings.includes('install') && !mixedTimings.includes('build') && !mixedTimings.some(label => label.startsWith('waiting for ')),

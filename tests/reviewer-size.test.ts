@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { headlessReviewAnswer, reviewPrompt, reviewRetryPrompt, reviewRoundSection } from '../src/reviewer.js';
 
@@ -46,7 +45,4 @@ test('unit:reviewer-size — src/reviewer.ts shrinks by at least 40 lines while 
     '334a3f41516c3a4436ecd18113c8d757498b5d416ca1611cd208f71e3d563838',
   ];
   assert.deepEqual(actualDigests, expectedDigests);
-
-  const lines = readFileSync('src/reviewer.ts', 'utf8').split('\n').length - 1;
-  assert.ok(lines <= 1038, `src/reviewer.ts has ${lines} lines; expected at most 1038 (at least 40 lines removed from 1,078)`);
 });

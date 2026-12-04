@@ -25,7 +25,7 @@ test('integration:private-root-trial-assets — empty HOME reproduces the browse
   await mkdir(home);
   const scratch = await temporaryDirectory('scratch', allocation);
   const postgresHelper = await postgresHarness(allocation, '/mainworks-harness');
-  const outerScratch = await temporaryDirectory('outer-scratch', '/var/tmp');
+  const outerScratch = await temporaryDirectory('outer-scratch');
   await writeFile(join(outerScratch, 'sentinel'), 'outside this boundary');
   // Match the canonical service launch: full inherited environment, host LANG,
   // and no interactive-shell LC_ALL override to hide unsupported image locales.

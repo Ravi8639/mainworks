@@ -263,6 +263,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
       await leadRepairStep(cycle, { background: true });
       await controlPlaneStep(cycle, stalled);
       await leftoversStep(state, clock, effects.leftoverDisk, log);
+      await effects.diagnostics?.(state).catch(error => log(`[mainworks-master] the host diagnostics snapshot was not written: ${message(error)}`));
       await effects.usage?.(state.master.continuity?.current ?? null).catch(error => log(`[mainworks-master] token usage was not reported and is reported again: ${message(error)}`));
     }
   });

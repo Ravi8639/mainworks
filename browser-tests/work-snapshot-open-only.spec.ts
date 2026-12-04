@@ -22,7 +22,8 @@ for (const width of [390, 1280]) test(`e2e:smoke — compact dashboard and lazy 
     }
     return fallback();
   } });
-  await expect(page.locator('[data-row="GY-1"]')).toBeVisible();
+  // The first render after sign-in; a loaded trial host passed 5 s here (12-04: GY-3973, GY-4822).
+  await expect(page.locator('[data-row="GY-1"]')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-row="GY-2"]')).toBeVisible();
   expect(reads.some(path => path === `work/${open.id}` || path === `work/${done.id}`)).toBe(false);
   await page.locator('[data-row="GY-1"] .card-open').click();

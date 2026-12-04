@@ -105,6 +105,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:cc768776d72bf9c28b6dc9c298bea80b85c0959e56a5c92f2ab139d6390619ba',
   // GY-4901: the Release test stage's settings and its pointer and approval log.
   'sha256:ebf7ec9dd8ccae443064d3a2952d66954e1ccd23268a215a8ae938f600af38ea',
+  // GY-4918: the work index stores each done item's board form (closed) and its recent sessions, so the dashboard poll reads no done document.
+  'sha256:48731a248d1897eaf283d34986a63a849a0b7e46a0d803827e9658aaecfa2960',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

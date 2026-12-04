@@ -31,10 +31,10 @@ import { machineName } from '../model/machine-load.js';
 import { benchHost, hostBenchMs } from '../hosts.js';
 import { adoptTrialRun, finishedTrialRun, launchTrialRun, stopTrialRun, trialRunsDirectory, type TrialRunHandle, type TrialRunRequest } from '../merge-writer/trial-run.js';
 import { loadProjectDelivery } from '../model-boundary/project-applications.js';
-import { standingBaseFailure } from '../merge-writer/base-failure-hold.js';
+import { baseFailureStands, standingBaseFailure } from '../merge-writer/base-failure-hold.js';
 import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
-import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
+import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, parseBaseFailureReason, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
 import { mainworksVerifiedRef, publishedVersion } from '../release.js';
 import { message, storeAction, type DaemonActionKind, type DaemonState } from './state.js';
 import { cpuPressureHeld, trialCapNow } from './cpu-pressure.js';
@@ -207,6 +207,40 @@ async function tipFailureHolds(reads: MergeWriterReads, due: readonly Work[], ex
     return reason === null ? none : { red: true, held: new Set(due.filter(work => !exempt(work)).map(work => work.id)), reason };
   } catch { return none; }
 }
+/** GY-4815: re-queues items whose current candidate was refused only for a base failure that main has since cleared. */
+async function requeueClearedBaseFailures(
+  cycle: RetryCycle,
+  reads: MergeWriterReads,
+  record: MergePorts['record'],
+  items: readonly Work[],
+  ledger: Record<string, MergeLedgerState>,
+): Promise<boolean> {
+  if (!reads.git) return false;
+  const candidates = items.flatMap(work => {
+    const head = work.candidate?.sha.toLowerCase(), state = ledger[work.key];
+    if (!head || work.stage === 'done' || !work.submission || work.observation?.source !== 'control-plane' || work.reworkRequested || work.hold || work.observation?.merged) return [];
+    if (!state || state.state !== 'refused' || state.head !== head || state.refusal?.kind !== 'merge' || state.refusal.cause !== 'host-fault') return [];
+    const parsed = parseBaseFailureReason(state.refusal.reason);
+    return parsed ? [{ work, head, state, parsed }] : [];
+  });
+  if (!candidates.length) return false;
+  let tip: string;
+  try { tip = (await reads.fetch()).toLowerCase(); } catch { return false; }
+  const stands = new Map<string, boolean>();
+  let changed = false;
+  for (const { work, head, state, parsed } of candidates) {
+    const key = `${parsed.tip}:${parsed.files.join(',')}`;
+    if (!stands.has(key)) stands.set(key, !!(await baseFailureStands(args => reads.git!(args), parsed, tip)));
+    if (stands.get(key)) continue;
+    const reason = `${reads.baseBranch} moved to ${tip.slice(0, 12)} and cleared the base failure on ${parsed.tip.slice(0, 12)}, so head ${head.slice(0, 12)} is queued again for trial`;
+    try { await record(work, { kind: 'refused', head, reason, cause: 'stale' }); } catch { continue; }
+    ledger[work.key] = { ...state, state: 'refused', head, refusal: { kind: 'merge', reason, cause: 'stale' }, events: state.events + 1 };
+    recordAction(cycle, `merge-writer-base-clear:${work.key}:${head}`, work.key, 'done', `Re-queued ${work.key} head ${head.slice(0, 12)} for trial: ${reads.baseBranch} ${tip.slice(0, 12)} cleared the base failure on ${parsed.tip.slice(0, 12)}`, 1);
+    changed = true;
+  }
+  return changed;
+}
+
 const baseFailureHolds = (reads: MergeWriterReads, ledger: Readonly<Record<string, MergeLedgerState>>, due: readonly Work[]) =>
   reads.git && Object.values(ledger).some(entry => entry.state === 'refused' && entry.refusal?.cause === 'host-fault')
     ? tipFailureHolds(reads, due, work => isHotfix(work) || isBaseRepair(work), async tip => (await standingBaseFailure(args => reads.git!(args), ledger, tip))?.reason ?? null)
@@ -1049,7 +1083,9 @@ export async function mergeWriterStep(cycle: Cycle) {
     const requeued = new Set(reconciled.filter(entry => entry.outcome === 'requeued' && replaced.has(entry.key)).map(entry => entry.key));
     if (reconciled.every(entry => entry.outcome === 'held' || requeued.has(entry.key))) {
       const held = new Set(reconciled.filter(entry => entry.outcome === 'held').map(entry => entry.key)), closed = Object.fromEntries(Object.entries(ledger).filter(([key]) => !requeued.has(key)));
-      const queue = mergeQueue(free.filter(item => !held.has(item.key)), closed, now()), ordered = queue.queue;
+      const eligible = free.filter(item => !held.has(item.key));
+      if (await requeueClearedBaseFailures(cycle, reads, record, eligible, closed)) changed = true;
+      const queue = mergeQueue(eligible, closed, now()), ordered = queue.queue;
       const holding = await baseFailureHolds(reads, closed, queue.due), gateHolding = await gateFailureHolds(reads, queue.due);
       const summary = ordered.slice(0, mergeWriterKeptQueue).map(entry =>
         holding.held.has(entry.id) ? { ...entry, waiting: `a green ${reads.baseBranch}: ${holding.reason}`.slice(0, 500) }

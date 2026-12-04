@@ -105,7 +105,7 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
       : { ...reading, cores: 4, busy: 0, steal: 0, celsius: 45, away: false }),
   });
 
-  let socketReport = '';
+  let socketReport = '', shardRoot = '';
   try {
     assert.equal(remote.hosts.length, 1, 'stub build machine is ready for e2e');
     const results = await remote.run('gy-compute@box', 0, ['e2e:socket-path']);
@@ -117,7 +117,9 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
     );
     const mount = (await dockerCreates(hosts.state('box'))).at(-1)!.find(value => value.startsWith('type=bind,src=') && value.endsWith(',dst=/mnt'));
     assert.ok(mount, 'the shard uses its writable /mnt bind');
-    socketReport = await readFile(join(dirname(mount.split(',')[1].slice(4)), 'socket-paths.json'), 'utf8');
+    shardRoot = mount.split(',')[1].slice(4);
+    socketReport = await readFile(join(dirname(shardRoot), 'socket-paths.json'), 'utf8');
+    assert.equal(existsSync(shardRoot), false, `shard root ${shardRoot} must be removed after the shard finishes`);
   } finally {
     await remote.close();
   }
@@ -146,15 +148,12 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
   const mounts = creates.at(-1)!.filter((_, index, argv) => argv[index - 1] === '--mount');
   const shardMount = mounts.find(mount => mount.endsWith(',dst=/mnt'));
   assert.ok(shardMount, 'the shard bind is writable');
-  const shardRoot = shardMount.split(',').find(part => part.startsWith('src='))!.slice(4);
   assert.ok(shardRoot.startsWith(join(hosts.home('box'), '.graphyard', 'runs') + '/'), 'the shard source belongs to its writable run');
   assert.ok(
     mounts.includes(`type=bind,src=${shardRoot},dst=/mnt`),
     `e2e container must bind-mount its short root writable (${shardRoot}): ${JSON.stringify(mounts)}`,
   );
 
-  // Cleanup: the shard's short root directory is removed after the e2e shard ends.
-  assert.equal(existsSync(shardRoot), false, `shard root ${shardRoot} must be removed after the shard finishes`);
 });
 
 test(`${proof} — fallback without MAINWORKS_E2E_ROOT keeps TMPDIR short through a /tmp link whose neighbours stay on durable storage, leaves HOME untouched, and cleans up`, { timeout: 60_000 }, async () => {

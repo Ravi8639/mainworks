@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the GY-4551 tailnet step's two files load from the compiled launch bundle and the terminal reads a large message in linear time, the tailnet socket works under a 120-byte shard TMPDIR with a socket path under 104 bytes, and the step stays well inside its 120 s on loaded build machines (GY-4733)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/tailnet-step-fixture-cost.test.ts tests/tailnet-step-own-cluster.test.ts",
+  "timeoutSeconds": 60
+}

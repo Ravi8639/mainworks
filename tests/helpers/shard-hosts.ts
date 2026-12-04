@@ -372,21 +372,40 @@ elif command == 'create':
         # GY-4111: the container's /tmp is a tmpfs, as Docker's --tmpfs /tmp makes it, for a host that asks: its temporary directory is one under /dev/shm.
         import tempfile
         env['TMPDIR'] = tempfile.mkdtemp(prefix='standin-tmp-', dir='/dev/shm')
-    mapped_bind = any(flag == '--mount' and len({part.split('=', 1)[1] for part in value.split(',') if part.startswith(('src=', 'dst='))}) > 1 for flag, value in zip(args, args[1:]))
+    deps_dir = s['deps'].get(image_name)
+    mounts = [
+        (dict(part.split('=', 1) for part in value.split(',') if '=' in part), value.endswith(',readonly'))
+        for flag, value in zip(args, args[1:]) if flag == '--mount'
+    ]
+    mapped_mounts = [(m, ro) for m, ro in mounts if m['src'] != m['dst']]
+    identity_mounts = [(m, ro) for m, ro in mounts if m['src'] == m['dst']]
     readonly = '--read-only' in args and os.path.exists(os.path.join(STATE, 'read-only-root'))
-    if mapped_bind or readonly:
+    if mapped_mounts or readonly:
         # Real bind aliases preserve cwd and socket paths; read-only fixtures also enforce Docker's writable boundaries.
         isolate = ['bwrap', '--die-with-parent', '--unshare-pid', '--ro-bind' if readonly else '--bind', '/', '/', '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
         for flag, value in zip(args, args[1:]):
             if flag == '--tmpfs' and readonly:
                 isolate += ['--tmpfs', value.split(':')[0]]
-            if flag == '--mount':
-                mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
-                isolate += ['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']]
+        # Apply mapped binds (e.g. shard_root -> /mnt) before identity binds so an outer run-e2e shard living under /mnt
+        # keeps its own workdir, run directory, stand-in state and node_modules visible inside the nested mount namespace.
+        for m, ro in mapped_mounts:
+            isolate += ['--ro-bind' if ro else '--bind', m['src'], m['dst']]
+        for m, ro in identity_mounts:
+            isolate += ['--ro-bind' if ro else '--bind', m['src'], m['dst']]
+        if mapped_mounts:
+            mapped_dsts = [m['dst'].rstrip('/') for m, _ in mapped_mounts if m['dst'] != '/']
+            already = {m['dst'].rstrip('/') for m, _ in identity_mounts}
+            for candidate in (workdir, STATE, warm_dir, deps_dir, os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES'), ${JSON.stringify(harnessModules)}):
+                if not candidate or not os.path.exists(candidate):
+                    continue
+                for host_path in dict.fromkeys((candidate, os.path.realpath(candidate))):
+                    if any(host_path == dst or host_path.startswith(dst + '/') for dst in mapped_dsts):
+                        if not any(host_path == a or host_path.startswith(a + '/') for a in already):
+                            isolate += ['--ro-bind' if readonly and host_path != workdir else '--bind', host_path, host_path]
+                            already.add(host_path)
         isolate += ['--chdir', workdir, '--']
     cname = args[args.index('--name') + 1]
     cmd_words = isolate + [args[at + 1]] + args[at + 3:]
-    deps_dir = s['deps'].get(image_name)
     s['containers'][cname] = {'workdir': workdir, 'env': env, 'image': image_name, 'deps': deps_dir, 'command': cmd_words}
     cdir = os.path.join(STATE, 'containers')
     os.makedirs(cdir, exist_ok=True)

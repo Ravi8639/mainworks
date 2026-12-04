@@ -207,3 +207,35 @@ test(`${proof} — fallback without MAINWORKS_E2E_ROOT keeps TMPDIR short throug
   assert.ok(Buffer.byteLength(info.tmpSock) <= 107, `fallback tmp socket must fit 108-byte limit, got ${Buffer.byteLength(info.tmpSock)}: ${info.tmpSock}`);
   assert.equal(existsSync(info.tmp), false, `fallback /tmp alias ${info.tmp} must be removed after the shard finishes`);
 });
+
+test(`${proof} — stand-in Docker bind order preserves outer /mnt paths when the test itself runs inside an outer run-e2e shard`, async () => {
+  // Model running inside an outer run-e2e container where MAINWORKS_E2E_ROOT=/mnt puts checkout, TMPDIR,
+  // stand-in Docker state, and the inner shard's run directory under /mnt/s-outer/...
+  const fakeMnt = await temporaryDirectory('gy-4914-mnt-order');
+  const outerRoot = join(fakeMnt, 's-outer');
+  const innerRun = join(outerRoot, 't', 'runs', 'trial-1');
+  const innerRepo = join(innerRun, 'repo');
+  const innerShardRoot = join(innerRun, 'g-inner');
+  const outerModules = join(outerRoot, 'c', 'node_modules');
+  mkdirSync(innerRepo, { recursive: true });
+  mkdirSync(innerShardRoot, { recursive: true });
+  mkdirSync(outerModules, { recursive: true });
+
+  const docker = join(hosts.bin, 'docker');
+  const containerName = 'gy-4914-nested-mnt-check';
+  execFileSync(docker, [
+    'create', '--name', containerName, '--workdir', innerRepo,
+    '--mount', `type=bind,src=${innerRun},dst=${innerRun}`,
+    '--mount', `type=bind,src=${innerShardRoot},dst=${fakeMnt}`,
+    '--entrypoint', '/bin/sh', image, '-c', 'true',
+  ], { env: { ...process.env, GRAPHYARD_STANDIN_NODE_MODULES: outerModules }, stdio: 'pipe' });
+
+  const script = await readFile(join(hosts.localState, 'containers', `${containerName}.sh`), 'utf8');
+  const mappedIndex = script.indexOf(`'--bind' '${innerShardRoot}' '${fakeMnt}'`);
+  const identityIndex = script.indexOf(`'--bind' '${innerRun}' '${innerRun}'`);
+  const modulesIndex = script.indexOf(`'--bind' '${outerModules}' '${outerModules}'`);
+  assert.ok(mappedIndex >= 0, `expected mapped bind for ${fakeMnt} in ${script}`);
+  assert.ok(identityIndex >= 0, `expected identity bind for ${innerRun} in ${script}`);
+  assert.ok(mappedIndex < identityIndex, `mapped bind onto ${fakeMnt} must precede identity bind ${innerRun} so it does not shadow workdir:\n${script}`);
+  assert.ok(modulesIndex > mappedIndex, `stand-in node_modules under ${fakeMnt} must be re-bound after the mapped bind:\n${script}`);
+});

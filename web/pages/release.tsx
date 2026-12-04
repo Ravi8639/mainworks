@@ -25,7 +25,8 @@ export function ReleasePage({ api, observedAt }: Pick<Dashboard, 'api' | 'observ
   const [line, setLine] = useState<{ text: string; ok: boolean } | null>(null);
   const [form, setForm] = useState<{ enabled: boolean; testUrl: string; liveUrl: string; approvers: string } | null>(null);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const show = (next: ReleaseStageView) => { setView(next); setForm(current => current ?? { ...next.settings, approvers: next.settings.approvers.join(', ') }); };
+  // A plane without the Release record (an older release) answers no settings: the page says so instead of failing.
+  const show = (next: ReleaseStageView) => { if (!next?.settings) { setLine({ text: 'The control plane has no Release settings yet; update Mainworks.', ok: false }); return; } setView(next); setForm(current => current ?? { ...next.settings, approvers: next.settings.approvers.join(', ') }); };
   useEffect(() => {
     const load = () => api('release-stage').then(show, (error: Error) => setLine({ text: error.message, ok: false }));
     void load(); const timer = setInterval(() => void load(), 5_000); return () => clearInterval(timer);

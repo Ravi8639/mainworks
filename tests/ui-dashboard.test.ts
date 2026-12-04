@@ -172,7 +172,7 @@ test('unit:ui-item-first-screen — an item page says on its first screen what s
   assert.match(firstScreen(itemPage('GY-20')), /Waiting on your decision about spending money or opening third-party accounts/);
   assert.match(firstScreen(itemPage('GY-17')), /A fault blocks it; the master agent clears it/);
   // GY-3987: the state word sits beside the title and Now carries what it waits on, each once.
-  assert.match(firstScreen(itemPage('GY-22')), /<strong>In review<\/strong>[\s\S]*Now:<\/span> <span class="status-sentence[^"]*">1 of 2 checks done\./);
+  assert.match(firstScreen(itemPage('GY-22')), /Waiting for review<\/span>[\s\S]*Now:<\/span> <span class="status-sentence[^"]*">1 of 2 checks done\./);
   // GY-22 waits on CI and on review: both fold into Checking (GY-1979), so what is left lists every
   // Checking requirement at once, the checks first, each with who clears it.
   const left = /aria-label="What is left"[\s\S]*?<\/section>/.exec(itemPage('GY-22'))?.[0] ?? '';

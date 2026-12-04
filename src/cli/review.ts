@@ -17,12 +17,24 @@ const selfGit = (...args: string[]) => {
 };
 
 /**
+ * GY-4837: what `review self` adds for a Builder whose own diff changes web/. Of the five 'UI
+ * defect' review refusals in the 24 h to 2026-12-04 09:42Z, four changed web/ and each passed its
+ * bound browser spec while the defect was plain in a screenshot: GY-4732, GY-4652 and GY-4761
+ * showed a fact twice, GY-4761's Re-login changed nothing on screen, and GY-4762's bar wrapped at
+ * 1024 px, a width its proof never opened (the fifth, GY-4806, changed no web/ file: a browser
+ * test's clock seam). The launch brief cannot see the diff and is at its 450-word budget (GY-3489),
+ * so the rule reaches the Builder here, on the real diff, before complete: the UX standard's rule
+ * in one sentence, with the page read as the product reviewer reads it.
+ */
+const webChangeLesson = 'Your diff changes web/, which is judged on the page as it renders, not on a passing spec: show nothing twice on it, and before complete open each changed page as your own head serves it at 390 px, 1280 px and the narrowest width a criterion names, with every disclosure expanded and every action you added clicked, fixing anything clipped, overflowing or unchanged after a click.';
+
+/**
  * `review self` (GY-1987): the worker judges its own diff by the standard the independent reviewer
  * will apply, before it submits. It reads the item through the worker's connection, as `status`
  * does (criteria, documentation obligation, base branch), takes head as this
  * worktree's HEAD and base as the merge-base with origin/BASE, and prints reviewStandard for that
- * diff. It runs no model, posts nothing and records nothing: both reads are GETs, and the command
- * always exits 0.
+ * diff, followed by the web/ lesson (GY-4837) when the diff changes web/. It runs no model, posts
+ * nothing and records nothing: both reads are GETs, and the command always exits 0.
  */
 async function reviewSelf({ api, args }: CliContext) {
   const [{ defaultChildRun }, { reviewStandard }, { extractChangedAssertions }, { readVerificationMaps }, { resolveWork }] = await Promise.all([
@@ -35,9 +47,11 @@ async function reviewSelf({ api, args }: CliContext) {
   const base = selfGit('merge-base', 'HEAD', `refs/remotes/origin/${baseBranch}`);
   const maps = await readVerificationMaps(process.cwd(), baseBranch, defaultChildRun).catch(() => []);
   const changedAssertions = extractChangedAssertions(selfGit('diff', '--no-color', '--no-ext-diff', base, head));
-  const standard = reviewStandard({ key: work.key, head, base }, work.criteria, null, { maps, paths: selfGit('diff', '--name-only', base, head).split('\n').filter(Boolean) }, { changedAssertions });
+  const files = selfGit('diff', '--name-only', base, head).split('\n').filter(Boolean);
+  const standard = reviewStandard({ key: work.key, head, base }, work.criteria, null, { maps, paths: files }, { changedAssertions });
   console.log('Judge your own diff exactly as the independent reviewer will; fix every finding you would mark BLOCKING before you run complete.');
   console.log(standard);
+  if (files.some(file => file.startsWith('web/'))) console.log(webChangeLesson);
 }
 
 /**

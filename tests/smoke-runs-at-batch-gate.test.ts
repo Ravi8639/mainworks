@@ -9,7 +9,7 @@ import { deployRecordPath, readDeployRecord } from '../src/deploy-watch.js';
 import { noRelease } from '../src/model/release.js';
 import { plainStage } from '../src/model/plain-stage.js';
 import type { Principal, Work } from '../src/model.js';
-import { adminToken, cycleUntil, deployPass, git, pipelineWorld, repository, worldLoop, type World } from './helpers/pipeline-world.js';
+import { adminToken, commandCase, cycleUntil, deployPass, git, pipelineWorld, repository, worldLoop, type World } from './helpers/pipeline-world.js';
 import { apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -175,5 +175,25 @@ test('integration:smoke-runs-at-batch-gate — a merge that adds a smoke step ru
     const passing = await world.submit('A change that adds a passing smoke step', { 'e2e/cases/smoke.d/GY-2.json': JSON.stringify({ kind: 'command', name: 'added-passing-step', run: 'true' }) }, { proofs: ['e2e:smoke'] });
     await cycles(loop, 'the head whose added smoke step passes lands', async () => (await world.work()).find(item => item.id === passing.id)?.stage === 'done');
     assert.deepEqual((await world.work()).find(item => item.id === passing.id)!.mergeLedger!.trial!.proofs['e2e:smoke'], { executed: 1, failed: 0 }, 'smoke ran in the item\'s own trial');
+  } finally { await world.close(); }
+});
+
+test('integration:smoke-runs-at-batch-gate — with smoke left to the gate, a failing bound case and a failing affected test still refuse the item at its trial', { timeout: 280_000 }, async () => {
+  const world = await pipelineWorld('smoke-other-refusals', { 'e2e/cases/flaky-case.json': commandCase('flaky-case', 'test ! -e case-broken') });
+  const loop = worldLoop(world, { gate: false });
+  try {
+    const refused = async (item: Work, what: string) => {
+      await cycles(loop, what, async () => (await world.work()).find(entry => entry.id === item.id)?.mergeLedger?.state === 'refused');
+      const current = (await world.work()).find(entry => entry.id === item.id)!;
+      assert.equal(current.stage !== 'done', true, `${item.key} did not land`);
+      return current.mergeLedger!.refusal!.reason;
+    };
+    // AC-1: the other case the item binds still runs in its trial, and its failure refuses the item.
+    const boundCase = await world.submit('A change whose bound case fails', { 'case-broken': 'yes\n' }, { proofs: ['e2e:smoke', 'e2e:flaky-case'] });
+    assert.match(await refused(boundCase, 'the trial refuses the head whose bound case fails'), /^trial failed: e2e case flaky-case: step 1 flaky-case/);
+    // AC-1: the affected tests still run in its trial, and their failure refuses the item.
+    const affected = await world.submit('A change whose affected test fails', { 'proof.cjs': "const { test } = require('node:test');\ntest('unit:declared', () => { throw new Error('declared proof fails'); });\n" }, { proofs: ['e2e:smoke'] });
+    assert.match(await refused(affected, 'the trial refuses the head whose affected test fails'), /^trial failed: /);
+    assert.deepEqual(await world.work().then(items => items.filter(item => item.stage === 'done').map(item => item.key)), [], 'nothing landed');
   } finally { await world.close(); }
 });

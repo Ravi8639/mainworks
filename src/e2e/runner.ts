@@ -275,7 +275,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       } catch (error) {
         const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
         if (record) steps.push({ index, name: name(step), ...record });
-        failingStep = { index, name: name(step), reason: redactedMessage(error, secrets) }; hostFailure = error instanceof E2eHostError; break;
+        failingStep = { index, name: name(step), reason: record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets) }; hostFailure = error instanceof E2eHostError; break;
       }
     }
   } finally {
@@ -380,7 +380,7 @@ const recordScenarioRun = (
   api: Api, report: E2eReport, id: string, revision: number, runId: string,
   attempt: Pick<AttemptResult, 'durationMs' | 'outcome' | 'executed' | 'failingStep'>, pending?: boolean,
 ) => {
-  const failingStep = attempt.failingStep && pending ? { ...attempt.failingStep, reason: `${attempt.failingStep.reason}${pendingNote}`.slice(0, 1000) } : attempt.failingStep;
+  const failingStep = attempt.failingStep && pending ? { ...attempt.failingStep, reason: `${attempt.failingStep.reason}${pendingNote}`.slice(0, 2500) } : attempt.failingStep;
   return api(`scenarios/${encodeURIComponent(id)}/runs`, { revision, runId, baseUrl: report.url, sha: report.sha, environment: report.environment,
     durationMs: attempt.durationMs, outcome: attempt.outcome, executed: attempt.executed, failingStep }, `e2e-run:${runId}:${id}`);
 };

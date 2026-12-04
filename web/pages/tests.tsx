@@ -155,11 +155,6 @@ const ProofTable = ({ proofs, label, openItem }: { proofs: JudgedProof[]; label:
     <tbody>{proofs.map(proof => <tr key={`${proof.link.key} ${proof.proof}`} data-proof={proof.proof}><th scope="row"><span className="mono">{proof.proof}</span></th><td><Link link={proof.link} openItem={openItem}/></td><td><ProofState proof={proof}/></td></tr>)}</tbody></table>;
 const folded = (count: number) => `${count} ${count === 1 ? 'proof' : 'proofs'} of items not built yet`;
 
-/**
- * The environment matrix (GY-3278 AC-3), the page's default view: each E2E case by category, and
- * its latest result in each place it runs, in delivery order. A place with no record of the case
- * reads '—', neutrally; a place where no case ran is not shown, nor is grouping when one category exists (GY-3485).
- */
 type TestsViewMode = 'matrix' | 'cases';
 export interface MatrixFilter { failing: boolean; category: string; column: MatrixColumn | 'all'; required?: 'all' | 'required' | 'optional' }
 const allPlaces: MatrixFilter = { failing: false, category: 'all', column: 'all', required: 'all' };
@@ -205,40 +200,69 @@ function CoverageGrid({ cases, categories, columns, filter, setFilter }: { cases
     })}</tr>)}</tbody></table>;
 }
 
-export function MatrixView({ cases, filter, setFilter, collapsed, toggle, openItem, showHistory, viewChips }: { cases: TrackedCase[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void; collapsed: ReadonlySet<string>; toggle(category: string): void; openItem: OpenItem; showHistory?(id: string): void; viewChips?: React.ReactNode }) {
+/** How many never-run cases are listed above the groups; the rest wait behind one line (GY-4829). */
+const neverListed = 10;
+/** The line that unfolds those rest, under the groups' own toggle: never a category, which is one word. */
+const restKey = 'more not run yet';
+const inState = (members: TrackedCase[], state: ReturnType<typeof caseState>, columns: readonly MatrixColumn[]) => members.filter(entry => caseState(entry, columns) === state).length;
+/** A group's line: its passing and failing cases, and its never-run ones when it has any. */
+const groupCounts = (members: TrackedCase[], columns: readonly MatrixColumn[]) =>
+  [`${inState(members, 'pass', columns)} passing`, `${inState(members, 'fail', columns)} failing`, ...inState(members, 'none', columns) ? [`${inState(members, 'none', columns)} not run`] : []].join(' · ');
+/** One line that unfolds what follows it: a group, or the never-run cases past the first few. */
+const Fold = ({ name, label, counts, width, open, toggle }: { name: string; label: string; counts?: string; width: number; open: boolean; toggle(name: string): void }) =>
+  <tr className="matrix-group"><th scope="rowgroup" colSpan={width}><button type="button" className="text-button" aria-expanded={open} onClick={() => toggle(name)}>{open ? '▾' : '▸'} {label}</button>{counts ? <> <span className="muted">{counts}</span></> : null}</th></tr>;
+
+/**
+ * The environment matrix (GY-3278 AC-3), the page's default view: each E2E case by category, and
+ * its latest result in each place it runs, in delivery order. A place with no record of the case
+ * reads '—', neutrally, and a place where no case ran is not shown (GY-3485).
+ * GY-4829: the list fits one screen. The failing cases, then the never-run ones, are listed first;
+ * every group is one collapsed line with its counts that expands on click, and the search box
+ * narrows the list to the cases whose name matches, folded or not.
+ */
+export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded, toggle, openItem, showHistory, viewChips }: { cases: TrackedCase[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void;
+  query: string; setQuery(query: string): void; expanded: ReadonlySet<string>; toggle(name: string): void; openItem: OpenItem; showHistory?(id: string): void; viewChips?: React.ReactNode }) {
   const ran = matrixColumns.filter(column => cases.some(entry => entry.matrix?.[column]));
   const columns = filter.column === 'all' ? ran : [filter.column];
   const required = filter.required ?? 'all';
   const kept = cases.filter(entry => required === 'all' || (required === 'required') === !!entry.e2e?.required);
   const categories = [...new Set(cases.map(categoryOf))].sort(), grouped = categories.length > 1;
   const inCategory = kept.filter(entry => filter.category === 'all' || categoryOf(entry) === filter.category);
-  const rows = inCategory.filter(entry => !filter.failing || caseState(entry, columns) === 'fail');
-  const groups = [...new Set(rows.map(categoryOf))].sort();
   const states = inCategory.map(entry => caseState(entry, columns));
+  const search = query.trim().toLowerCase();
+  const state = (entry: TrackedCase) => caseState(entry, columns);
+  const rows = inCategory.filter(entry => (!filter.failing || state(entry) === 'fail') && (!search || `${entry.id} ${entry.title ?? ''}`.toLowerCase().includes(search)));
+  const failing = rows.filter(entry => state(entry) === 'fail'), never = rows.filter(entry => state(entry) === 'none'), passing = rows.filter(entry => state(entry) === 'pass');
+  const rest = never.slice(neverListed);
+  const groups = [...new Set(passing.map(categoryOf))].sort();
+  const row = (entry: TrackedCase) => <tr key={entry.id} data-case={entry.id}><th scope="row"><span className="mono">{entry.id}</span>{entry.title ? <small>{entry.title}</small> : null}</th>
+    {columns.map(column => <Cell key={column} id={entry.id} column={column} cell={entry.matrix?.[column]} openItem={openItem} showHistory={showHistory}/>)}</tr>;
+  // A search, or a category picked from the coverage grid, is a request for those cases: they show open. Everything else is one line until clicked.
+  const open = (name: string) => !!search || filter.category !== 'all' || expanded.has(name);
   return <>
     <p className="matrix-summary" data-summary="">{inCategory.length} {inCategory.length === 1 ? 'case' : 'cases'} · {inCategory.filter(entry => entry.e2e?.required).length} required · {states.filter(state => state === 'pass').length} passing · {states.filter(state => state === 'fail').length} failing · {states.filter(state => state === 'none').length} not run{filter.column === 'all' ? '' : ` in ${places[filter.column].label}`}</p>
-    {grouped && <CoverageGrid cases={kept} categories={categories} columns={ran} filter={filter} setFilter={setFilter}/>}
-    <details className="matrix-help"><summary>How this works</summary><p>Trial is the merge trial, which runs an item's bound cases against its candidate merged onto main before it lands. Main is the batch gate, which runs the merged batch's cases on main's tip before anything serves it, and Served is a <code>mainworks e2e run</code> against the release this install serves. Nightly is the daily full run of every case on the last verified commit, which never blocks a merge.</p></details>
     <div className="case-filters" role="group" aria-label="Filter the matrix">{viewChips}
       <Chip on={filter.failing} onClick={() => setFilter({ ...filter, failing: !filter.failing })}>Only failing</Chip>
       {(['required', 'optional'] as const).map(value => <Chip key={value} on={required === value} onClick={() => setFilter({ ...filter, required: required === value ? 'all' : value })}>{value === 'required' ? 'Required' : 'Optional'}</Chip>)}
-      {(filter.category !== 'all' || filter.column !== 'all') && <Chip on onClick={() => setFilter({ ...filter, category: 'all', column: 'all' })}>{filter.category === 'all' ? 'Every category' : filter.category} in {filter.column === 'all' ? 'every place' : places[filter.column].label} ×</Chip>}</div>
-    {rows.length ? <table className="sessions-table test-matrix" aria-label="Where each case runs">
+      {(filter.category !== 'all' || filter.column !== 'all') && <Chip on onClick={() => setFilter({ ...filter, category: 'all', column: 'all' })}>{filter.category === 'all' ? 'Every category' : filter.category} in {filter.column === 'all' ? 'every place' : places[filter.column].label} ×</Chip>}
+      <input type="search" aria-label="Search cases" placeholder="Search cases" value={query} onChange={event => setQuery(event.target.value)}/></div>
+    {rows.length ? <table className="sessions-table compact-table test-matrix" aria-label="Where each case runs">
       <thead><tr><th scope="col">Case</th>{columns.map(column => <th key={column} scope="col" title={places[column].place}>{places[column].label}</th>)}</tr>
         <tr className="matrix-totals"><th scope="row">All cases</th>{columns.map(column => <td key={column} data-column={column}>{tally(rows.map(entry => entry.matrix?.[column]))}</td>)}</tr></thead>
-      {groups.map(category => { const members = rows.filter(entry => categoryOf(entry) === category), open = !grouped || !collapsed.has(category), state = members.map(entry => caseState(entry, columns));
-        return <tbody key={category} data-category={category}>
-          {grouped && <tr className="matrix-group"><th scope="rowgroup" colSpan={columns.length + 1}><button type="button" className="text-button" aria-expanded={open} onClick={() => toggle(category)}>{open ? '▾' : '▸'} {category}</button> <span className="muted">{state.filter(s => s === 'pass').length} passing · {state.filter(s => s === 'fail').length} failing</span></th></tr>}
-          {open && members.map(entry => <tr key={entry.id} data-case={entry.id}><th scope="row"><span className="mono">{entry.id}</span>{entry.title ? <><br/><small>{entry.title}</small></> : null}</th>
-            {columns.map(column => <Cell key={column} id={entry.id} column={column} cell={entry.matrix?.[column]} openItem={openItem} showHistory={showHistory}/>)}</tr>)}
-        </tbody>; })}
-    </table> : <p className="muted">No test case matches this filter.</p>}</>;
+      {(failing.length > 0 || never.length > 0) && <tbody className="matrix-attention">{[...failing, ...never.slice(0, neverListed)].map(row)}</tbody>}
+      {rest.length > 0 && <tbody className="matrix-rest"><Fold name={restKey} label={`${rest.length} more not run yet`} open={open(restKey)} toggle={toggle} width={columns.length + 1}/>{open(restKey) && rest.map(row)}</tbody>}
+      {groups.map(category => <tbody key={category} data-category={category}><Fold name={category} label={category} counts={groupCounts(rows.filter(entry => categoryOf(entry) === category), columns)} open={open(category)} toggle={toggle} width={columns.length + 1}/>
+        {open(category) && passing.filter(entry => categoryOf(entry) === category).map(row)}</tbody>)}
+    </table> : <p className="muted">No test case matches this filter.</p>}
+    {grouped && <CoverageGrid cases={kept} categories={categories} columns={ran} filter={filter} setFilter={setFilter}/>}
+    <details className="matrix-help"><summary>How this works</summary><p>Trial is the merge trial, which runs an item's bound cases against its candidate merged onto main before it lands. Main is the batch gate, which runs the merged batch's cases on main's tip before anything serves it, and Served is a <code>mainworks e2e run</code> against the release this install serves. Nightly is the daily full run of every case on the last verified commit, which never blocks a merge.</p></details>
+  </>;
 }
-function Matrix(props: Omit<Parameters<typeof MatrixView>[0], 'collapsed' | 'toggle'>) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  return <MatrixView {...props} collapsed={collapsed} toggle={category => setCollapsed(current => { const next = new Set(current); if (!next.delete(category)) next.add(category); return next; })}/>;
+function Matrix(props: Omit<Parameters<typeof MatrixView>[0], 'expanded' | 'toggle' | 'query' | 'setQuery'>) {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [query, setQuery] = useState('');
+  return <MatrixView {...props} query={query} setQuery={setQuery} expanded={expanded} toggle={name => setExpanded(current => { const next = new Set(current); if (!next.delete(name)) next.add(name); return next; })}/>;
 }
-
 /** The page as rendered from one read, so it can be drawn and tested without the network. */
 export function TestsView({ data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, retry, api, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
   view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; retry(): void; api: (path: string) => Promise<any>; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {

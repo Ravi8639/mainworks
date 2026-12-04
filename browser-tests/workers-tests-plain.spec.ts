@@ -100,7 +100,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await expect(main.getByText('claude-a: 1 session not metered by stub')).toBeHidden();
     await plain(page);
 
-    // Tests: only the place a case ran, no grouping of one category, an empty cell a dash; the rest in titles and folds.
+    // Tests: only the place a case ran, one line for the one category (GY-4829) holding its passing case, the failing and never-run cases above it; an empty cell a dash; the rest in titles and folds.
     await go(page, 'Tests');
     await expect(main.getByRole('heading', { name: 'Tests', level: 1 })).toBeVisible();
     const matrix = main.getByRole('table', { name: 'Where each case runs' });
@@ -110,7 +110,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await expect(main.getByRole('region', { name: 'Where tests run' })).toBeHidden();
     await expect(matrix.locator('thead tr').first().locator('th')).toHaveText(['Case', 'Trial']);
     await expect(matrix.locator('thead th[title="the latest merge trial that ran it"]')).toHaveCount(1);
-    await expect(matrix.locator('.matrix-group')).toHaveCount(0);
+    await expect(matrix.locator('.matrix-group')).toHaveText(/dashboard 1 passing · 0 failing · 1 not run/);
     await expect(matrix.locator('tr[data-case="board-sorts"] td[data-column="trial"]')).toHaveText('—');
     await plain(page);
 

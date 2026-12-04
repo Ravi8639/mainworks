@@ -7,7 +7,7 @@
 //   server did and not only what the store saw;
 // - its teardown closes the store and stops that cluster, on every exit of the test;
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -22,14 +22,28 @@ const fast = join(root, 'tests', 'helpers', 'run-fast.mjs'), tailnet = join(root
 /** The e2e step's environment: the host basics and the target, as src/e2e/steps.ts stepEnvironment gives a command step. */
 async function stepEnvironment() {
   // Reproduce the trial shard's long TMPDIR: its serve.sock path exceeded sockaddr_un.
-  const tmp = await temporaryDirectory(`tailnet-step-env-${'x'.repeat(90)}`);
+  const tmp = await temporaryDirectory('tailnet-step-env-'.padEnd(108, 'x'), '/tmp');
+  assert.equal(Buffer.byteLength(tmp), 120, 'the trial has a 120-byte TMPDIR');
   assert.ok(Buffer.byteLength(join(tmp, 'graphyard-reached-on-tailnet-XXXXXX', 'serve.sock')) > 107);
   return { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: process.env.LANG ?? 'C.UTF-8', TMPDIR: tmp, TARGET_URL: 'http://127.0.0.1:4310' };
 }
 const at = (lines: readonly string[], pattern: RegExp) => { const index = lines.findIndex(line => pattern.test(line)); assert.ok(index >= 0, `${pattern} is in the step's output; got:\n${lines.join('\n')}`); return index; };
 
 test('unit:tailnet-step-own-cluster — the step\'s Postgres is its own: it starts after served-install:start, is ready before served-install:ready, and shuts down inside the test\'s teardown, its lines in the step\'s output', async () => {
-  const run = await promisify(execFile)(process.execPath, [fast, tailnet], { cwd: root, timeout: 90_000, env: await stepEnvironment(), maxBuffer: 16 << 20 });
+  const probe = await temporaryDirectory('tailnet-socket-path');
+  const socketRecord = join(probe, 'socket-path.txt');
+  const preload = join(probe, 'record-socket.mjs');
+  await writeFile(preload, `import { Server } from 'node:net';
+import { writeFileSync } from 'node:fs';
+const listen = Server.prototype.listen;
+Server.prototype.listen = function (...args) {
+  if (typeof args[0] === 'string' && args[0].endsWith('/serve.sock')) writeFileSync(${JSON.stringify(socketRecord)}, args[0]);
+  return listen.apply(this, args);
+};
+`);
+  const run = await promisify(execFile)(process.execPath, ['--import', preload, fast, tailnet], { cwd: root, timeout: 90_000, env: await stepEnvironment(), maxBuffer: 16 << 20 });
+  const socketPath = await readFile(socketRecord, 'utf8');
+  assert.ok(Buffer.byteLength(socketPath) < 104, `socket path stays under 104 bytes with a 120-byte TMPDIR: ${socketPath}`);
   const lines = `${run.stdout}\n${run.stderr}`.split('\n');
   const started = at(lines, /tailnet-phase .*served-install:start$/);
   const ready = at(lines, /\[postgres\] .*database system is ready to accept connections/);

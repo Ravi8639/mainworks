@@ -372,24 +372,18 @@ elif command == 'create':
         # GY-4111: the container's /tmp is a tmpfs, as Docker's --tmpfs /tmp makes it, for a host that asks: its temporary directory is one under /dev/shm.
         import tempfile
         env['TMPDIR'] = tempfile.mkdtemp(prefix='standin-tmp-', dir='/dev/shm')
-    if '--read-only' in args and os.path.exists(os.path.join(STATE, 'read-only-root')):
-        # Docker's --read-only, for a host that asks: only the container's tmpfs and bind mounts are writable.
-        isolate = ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
+    mapped_bind = any(flag == '--mount' and len({part.split('=', 1)[1] for part in value.split(',') if part.startswith(('src=', 'dst='))}) > 1 for flag, value in zip(args, args[1:]))
+    readonly = '--read-only' in args and os.path.exists(os.path.join(STATE, 'read-only-root'))
+    if mapped_bind or readonly:
+        # Real bind aliases preserve cwd and socket paths; read-only fixtures also enforce Docker's writable boundaries.
+        isolate = ['bwrap', '--ro-bind' if readonly else '--bind', '/', '/', '--dev', '/dev', '--proc', '/proc'] + (['--unshare-net'] if isolate else [])
         for flag, value in zip(args, args[1:]):
-            if flag == '--tmpfs':
+            if flag == '--tmpfs' and readonly:
                 isolate += ['--tmpfs', value.split(':')[0]]
             if flag == '--mount':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
                 isolate += ['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']]
         isolate += ['--chdir', workdir, '--']
-    else:
-        # Without mount namespaces, translate container paths back to the real bind source.
-        for flag, value in zip(args, args[1:]):
-            if flag != '--mount': continue
-            mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
-            src, dst = mount['src'], mount['dst']
-            if src == dst: continue
-            env = {key: src + val[len(dst):] if val == dst or val.startswith(dst + '/') else val for key, val in env.items()}
     cname = args[args.index('--name') + 1]
     cmd_words = isolate + [args[at + 1]] + args[at + 3:]
     deps_dir = s['deps'].get(image_name)

@@ -26,7 +26,6 @@ import { configHome } from '../install/secrets.js';
 import { mergeGateSchema } from '../model-boundary/delivery-policy.js';
 import type { GateCheck } from '../model/delivery-policy.js';
 import { containerTrialE2e, trialContainerBoundary, trialContainerDependencies, trialImage } from './trial-container.js';
-import { keepGoingVariable } from '../e2e/runner.js';
 import { cachedPasses, commitDependencies, dependencyKey, recordPasses, testResultKeys, testResultKeysFromGit, warmDependencies } from './trial-caches.js';
 import { shellQuote } from '../shell-quote.js';
 import { recordTestSelection, selectionCounts } from './test-selection.js';
@@ -666,9 +665,7 @@ export interface RunTrialInput {
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
   localSlot?: string;
   onMetrics?: (metrics: TrialRunMetrics) => void;
-  /** GY-4908: a Builder's `check trial`: every check and every e2e step runs and each failure is reported, none stopping the rest;
-   * a local part takes this machine's slot only while one is free and no job waits for one. */
-  keepGoing?: boolean;
+  keepGoing?: boolean; // GY-4908 check trial: every check and e2e step runs and reports; a local part takes only an idle slot.
 }
 const tailLength = 4000;
 /**
@@ -975,10 +972,10 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   // GY-4176: acquire a Lead heavy-job slot only for local-only parts or host-drop fallbacks of a remote trial.
   const withLocalFallbackSlot = async <T>(step: string, part: () => Promise<T>): Promise<T> => {
     if (!input.trialHost) return part();
+    const slots = await import('../master/verification-slots.js');
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
       localFallbackPreviousStep = stepLabel; enterStep(`${step} on this machine`);
-      const slots = await import('../master/verification-slots.js');
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
         let waited = false;
@@ -991,9 +988,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       }
       localFallbackSlotDepth++;
     });
-    // The held slot covers the part: a nested heavy job (onThisMachine) takes no second one.
-    const { heldVariable } = await import('../master/verification-slots.js');
-    try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [heldVariable]: '1' }, part) : part()); }
+    try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); } // a nested heavy job takes no second slot
     finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
@@ -1455,7 +1450,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']);
       const cpuBefore = cpu.sample();
       const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
-        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, [keepGoingVariable]: '1' } : env, wrapper, origins: input.e2eOrigins,
+        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, GRAPHYARD_E2E_KEEP_GOING: '1' } : env, wrapper, origins: input.e2eOrigins,
         networkWrapper: boundary, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
@@ -1495,9 +1490,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     }
     enter('tests');
     const failed: string[] = [], groups: TrialGroup[] = [], checkResults: Record<string, 'pass' | 'fail'> = {};
-    let passed = 0, files = 0, runnerExit: number | null = 0;
-    let detail: { failingCase?: string | null; timedOut?: boolean } | undefined, slowest: { file: string; durationMs: number } | undefined;
-    const failingOutputs: string[] = [];
+    let passed = 0, files = 0, runnerExit: number | null = 0, detail: { failingCase?: string | null; timedOut?: boolean } | undefined, slowest: { file: string; durationMs: number } | undefined, failingOutputs: string[] = [];
     const requestedChecks = new Set((input.checkProofs ?? []).map(proof => proof.slice('check:'.length))), boundFiles = input.files ?? input.changedFiles;
     const withMeta = (verdict: TrialRun): TrialRun => ({ ...verdict, ...(slowest ? { slowest } : {}), ...(Object.keys(checkResults).length ? { checks: checkResults } : {}) });
     const covers = (check: RepositoryTrialCheck) => !!check.selection && boundFiles.some(file => new RegExp(check.selection!.pattern).test(file));
@@ -1514,8 +1507,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         runnerExit = selected.runnerExit ?? null;
         if (selected.slowest && selected.slowest.durationMs > (slowest?.durationMs ?? -1)) slowest = selected.slowest;
         checkResults[check.check] = selected.tests.failed.length ? 'fail' : 'pass';
-        if (selected.tests.failed.length && !input.keepGoing) return withMeta(await finishTests('pass', { passed, failed, files }, runnerExit, groups, selected.logTail));
-        if (selected.tests.failed.length) failingOutputs.push(selected.logTail);
+        if (selected.tests.failed.length) { if (!input.keepGoing) return withMeta(await finishTests('pass', { passed, failed, files }, runnerExit, groups, selected.logTail)); failingOutputs.push(selected.logTail); }
         continue;
       }
       files++;
@@ -1532,8 +1524,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         failed.push(...(parsed.files.length ? parsed.files : [check.check]));
         detail ??= { failingCase: parsed.firstCase, timedOut: parsed.timedOut };
         failingOutputs.push(log.at(-1)!); runnerExit = exitCode(ran);
-        if (!input.keepGoing) break;
-        continue;
+        if (!input.keepGoing) break; else continue;
       }
       checkResults[check.check] = 'pass'; passed++;
     }

@@ -216,6 +216,6 @@ test('integration:builder-trial-check — with no build machine added, check tri
 
 test('integration:builder-trial-check — the Builder brief names check trial in one line as the step before complete for tests, fixtures or trial code', () => {
   const brief = workerPrompt({ cliPath: '/bin/graphyard.mjs', kind: 'claude' }, { key: 'GY-4908', title: 'Example', type: 'feature' }, { principal: 'graphyard-worker-1' }, 1);
-  assert.match(brief, /5\. For any change to tests, fixtures or trial code, run node \/bin\/graphyard\.mjs check trial GY-4908 just before complete: it runs your head as the merge trial does and lists every failure\. /);
+  assert.match(brief, /5\. Changed tests, fixtures or trial code\? Run node \/bin\/graphyard\.mjs check trial GY-4908\. /);
   assert.ok(brief.indexOf('check trial GY-4908') < brief.indexOf('You decide and act on your own; end with complete'));
 });

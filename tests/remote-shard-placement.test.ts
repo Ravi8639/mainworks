@@ -87,7 +87,7 @@ test(`${proof} — the shim's probe reads a host's cores, load, steal and hottes
   };
   const [here, box, gone] = await readShardHosts(['gy-compute@box', 'gy-compute@gone'], run, 8);
   assert.deepEqual({ ...here!, name: 'here' }, { name: 'here', cores: 8, busy: 0, steal: 0, celsius: null, limit: trialHotCelsius, away: false });
-  assert.deepEqual(box, { name: 'gy-compute@box', cores: 16, busy: 3.5, steal: 0.1, celsius: 71, limit: trialHotCelsius, away: false });
+  assert.deepEqual(box, { name: 'gy-compute@box', cores: 16, busy: 3.5, steal: 0.1, celsius: 71, limit: trialHotCelsius, away: false, shim: hostShimDigest });
   assert.equal(gone!.away, true);
   assert.match(gone!.reason!, /Connection refused/);
 });

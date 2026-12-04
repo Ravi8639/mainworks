@@ -210,6 +210,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
       // Whatever started is closed whatever happened while it came up: `served` holds it first.
       served = { origin: '', close: serving.close, ended: serving.ended };
       served.origin = await serving.ready;
+      input.log(`[e2e] served ${target.id} at ${served.origin}`);
     }
     // Every present case loads before any runs; one that does not parse fails as a failing step would.
     const loaded: { proof: string; caseFile: CaseFile }[] = [];
@@ -235,6 +236,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         // GY-3246: the budget above bounds the run; a release run's shared wait budget would leave a case late in a
         // whole catalog (the batch gate's diagnostics) seconds to wait for what it waits a minute for alone.
         waitUntil: Infinity,
+        onProgress: input.log,
         report: value => { report = value; },
       });
       try { await suite.run(served.origin, null); } finally { await steps.close().catch(() => {}); }

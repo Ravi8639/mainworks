@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -33,7 +33,8 @@ const runPaths = (args: string[], options: { cwd: string; home: string; env?: Re
       (error: any) => ({ code: Number(error.code ?? 1), stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') }));
 
 test('integration:paths-prints-real-install-paths — prints every real path for a ~/.config/mainworks install and a ~/.config/graphyard install, guides point to it, and handles scratch HOME from a checkout', async () => {
-  const base = await temporaryDirectory('paths-real-install');
+  // The real path: paths prints resolved release and checkout paths, and an e2e shard's TMPDIR is a /tmp link (GY-4685).
+  const base = await realpath(await temporaryDirectory('paths-real-install'));
   const home = join(base, 'home');
   const outside = join(base, 'outside');
   await mkdir(home, { recursive: true });

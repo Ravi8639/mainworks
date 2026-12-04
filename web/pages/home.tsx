@@ -127,7 +127,7 @@ export default function HomePage(dashboard: Dashboard) {
       </li>)}</ul>
     </section>}
 
-    <HomeStatus work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>
+    <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>
 
     <PageHeader title="Home" fact={fact} actions={admin && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>New task</button>}/>
     {stall && <PageSection title="Stall alarm" className="work-group group-blocked" actions={<button type="button" className="text-button" onClick={() => setView('lead')}>Open Lead →</button>}>

@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
+import { dashboardCounts } from '../src/model/dashboard-snapshot';
+import { statusLine } from '../src/model/incidents';
 
 // e2e:factory-console-declutter — GY-4763 (AC-1, AC-2, AC-3):
 // Verifies Home, Work and Lead as an engineer-first factory console at 1440x900 and 390x844.
@@ -173,8 +175,12 @@ function asPullRequests(items: ReturnType<typeof factoryWorkload>) {
   });
 }
 
-async function openConsole(page: Page, hash: string, { withOwnerAsk = true, viewport = { width: 1440, height: 900 }, pullRequests = false } = {}) {
+/** `openOnly` serves GY-4787's wire shape: the dashboard snapshot holds open items only beside the server's counts over every item, and closed rows load on demand. */
+async function openConsole(page: Page, hash: string, { withOwnerAsk = true, viewport = { width: 1440, height: 900 }, pullRequests = false, openOnly = false } = {}) {
   const work = pullRequests ? asPullRequests(factoryWorkload({ withOwnerAsk })) : factoryWorkload({ withOwnerAsk });
+  // Three merges today keep the Throughput rate above zero in every timezone, whatever the clock reads locally.
+  const every = openOnly ? [...work, ...[514, 515].map(n => makeItem(n, `Shipped baseline ${n}`, { goal: 'Bet 1', stage: 'done', stageEnteredAt: at(-40 * minute), delivery: { mergedAt: at(-40 * minute), mergeSha: sha(String((n + 3) % 10)), authorizationRevision: 1 } }))] : work;
+  const counts = openOnly ? dashboardCounts(every as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0)) : undefined;
   await page.setViewportSize(viewport);
   await page.clock.setFixedTime(NOW);
   await serveXterm(page);
@@ -198,8 +204,12 @@ async function openConsole(page: Page, hash: string, { withOwnerAsk = true, view
     now: NOW_ISO,
     status: statusFixture,
     hash,
-    onRoute: (route, path, _url, fallback) => {
+    onRoute: (route, path, url, fallback) => {
       if (path === 'flow') return route.fulfill({ json: flowFixture });
+      if (openOnly && path === 'work-snapshot') {
+        const closed = url.searchParams.get('view') === 'closed';
+        return route.fulfill({ json: { work: closed ? every.filter(item => item.stage === 'done') : every.filter(item => item.stage !== 'done'), counts, now: NOW_ISO, jobs: [] } });
+      }
       if (path === 'not-moving') return route.fulfill({ json: { notMoving, held } });
       if (path === 'home-visit') return route.fulfill({ json: { since: at(-3 * hour) } });
       if (path === 'typed-input') return route.fulfill({ json: { typed: [{ who: 'operator', text: 'Prioritize runner-2 recovery', at: at(-10 * minute) }] } });
@@ -209,6 +219,7 @@ async function openConsole(page: Page, hash: string, { withOwnerAsk = true, view
       return fallback();
     },
   });
+  return { counts };
 }
 
 const noSideScroll = async (page: Page) =>
@@ -274,6 +285,15 @@ test('e2e:factory-console-declutter — AC-1 inverse: Home omits Needs You strip
   await expect(page.locator('[data-needs-you-strip]')).toHaveCount(0);
   await expect(page.locator('[data-kpi="throughput"]')).toBeVisible();
   await noSideScroll(page);
+});
+
+test('e2e:factory-console-declutter — AC-1 over the open-only snapshot (GY-4787): Home opens past first run and Throughput counts today\'s merges from the server counts, not the rows on screen', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { counts } = await openConsole(page, '#home', { withOwnerAsk: false, openOnly: true });
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  // The snapshot carries no shipped row, so only the counts can carry today's three merges into the tile.
+  expect(counts?.mergedToday).toBe(3);
+  await expect(page.locator('[data-kpi="throughput"] .kpi-value')).toHaveText(statusLine({}, [], [], NOW, counts).mergesPerHour.toFixed(1));
 });
 
 test('e2e:factory-console-declutter — AC-2: Work omits PR column in control-plane mode, renders Bets as compact tags/filters, and shows >= 6 rows above the fold at 1440x900', async ({ page }) => {

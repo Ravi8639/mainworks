@@ -1,4 +1,5 @@
 import type { Work } from './work.js';
+import type { DashboardCounts } from './dashboard-snapshot.js';
 import { trialRefusalHeld } from './merge-queue.js';
 import { isBaseMovedRework } from './rework-ground.js';
 
@@ -277,11 +278,12 @@ const formatCodeSize = (codeSize: StatusSnapshot['codeSize']): string | null => 
 };
 
 /** Home's first line: state, Builders working of allowed, test machines ready of configured, time since the last change went live, merges an hour today, and code base size. */
-export function statusLine(status: StatusSnapshot, work: Work[], incidents: Incident[], now: number) {
+export function statusLine(status: StatusSnapshot, work: Work[], incidents: Incident[], now: number, counts?: DashboardCounts) {
   const builders = status.fleet?.roles?.find(role => role.role === 'worker');
   const hosts = status.hosts ?? [];
   const today = new Date(now).setHours(0, 0, 0, 0);
-  const mergesToday = work.filter(w => merged(w) && mergedAt(w) >= today).length;
+  // GY-4787: Home's snapshot holds open items only, so today's merges come from the server's counts; the rows are the fallback.
+  const mergesToday = counts?.mergedToday ?? work.filter(w => merged(w) && mergedAt(w) >= today).length;
   const deployed = status.app?.deployedAt ? Date.parse(status.app.deployedAt) : null;
   const working = builders?.live ?? inFlight(work, now).length;
   return {

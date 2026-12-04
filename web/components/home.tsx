@@ -1,5 +1,6 @@
 import type { Work } from '../../src/model';
 import { incidentsFromStatus, statusLine, type Incident } from '../../src/model/incidents';
+import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { percent } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
 
@@ -7,7 +8,7 @@ import type { FlowReport } from '../../src/server/flow';
  * Home (GY-3601, GY-4763) answers "is it OK": 4 scannable KPI tiles (Throughput, First-Pass Yield,
  * Release check, Fleet/Compute) and compact incident cards, without LOC vanity prose or full-width CTA bars.
  */
-interface HomeStatusProps { work: Work[]; status: any; now: number; flow?: FlowReport | null; setView(view: string): void; setSelected(id: string): void }
+interface HomeStatusProps { counts?: DashboardCounts; work: Work[]; status: any; now: number; flow?: FlowReport | null; setView(view: string): void; setSelected(id: string): void }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -27,9 +28,9 @@ function HomeIncidents({ incidents, setView, setSelected }: { incidents: Inciden
 }
 
 /** The 4 factory health KPI tiles and compact incident cards under them. */
-export function HomeStatus({ work, status, now, flow, setView, setSelected }: HomeStatusProps) {
+export function HomeStatus({ work, counts, status, now, flow, setView, setSelected }: HomeStatusProps) {
   const incidents = incidentsFromStatus(status ?? {}, work, now);
-  const line = statusLine(status ?? {}, work, incidents, now);
+  const line = statusLine(status ?? {}, work, incidents, now, counts);
   const day = flow?.['24h'] ?? null;
   const waitingLive = Array.isArray(status?.live?.waiting) ? status.live.waiting.length : 0;
   const releaseHeadline = status?.releaseCheck?.since ? 'Checking' : waitingLive > 0 ? `${waitingLive} waiting` : 'Clear';

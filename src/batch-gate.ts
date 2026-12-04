@@ -26,7 +26,7 @@ import { TrialTimeoutError } from './merge-writer/trial.js';
 import { stateDirectory } from './install/layout.js';
 import { timeoutHold } from './batch-gate-status.js';
 
-export { diagnosticsAttention, gateHoldAttention, timeoutHold } from './batch-gate-status.js';
+export { diagnosticsAttention, gateHoldAttention } from './batch-gate-status.js';
 
 export const gateLimitMs = 45 * 60_000;
 export const gateNoTestRetryMs = 15 * 60_000;

@@ -248,7 +248,7 @@ export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded
       <input type="search" aria-label="Search cases" placeholder="Search cases" value={query} onChange={event => setQuery(event.target.value)}/></div>
     {rows.length ? <table className="sessions-table compact-table test-matrix" aria-label="Where each case runs">
       <thead><tr><th scope="col">Case</th>{columns.map(column => <th key={column} scope="col" title={places[column].place}>{places[column].label}</th>)}</tr>
-        <tr className="matrix-totals"><th scope="row">All cases</th>{columns.map(column => <td key={column} data-column={column}>{tally(rows.map(entry => entry.matrix?.[column]))}</td>)}</tr></thead>
+        <tr className="matrix-totals"><th scope="row">{rows.length === inCategory.length ? 'All cases' : 'Shown cases'}</th>{columns.map(column => <td key={column} data-column={column}>{tally(rows.map(entry => entry.matrix?.[column]))}</td>)}</tr></thead>
       {(failing.length > 0 || never.length > 0) && <tbody className="matrix-attention">{[...failing, ...never.slice(0, neverListed)].map(row)}</tbody>}
       {rest.length > 0 && <tbody className="matrix-rest"><Fold name={restKey} label={`${rest.length} more not run yet`} open={open(restKey)} toggle={toggle} width={columns.length + 1}/>{open(restKey) && rest.map(row)}</tbody>}
       {groups.map(category => <tbody key={category} data-category={category}><Fold name={category} label={category} counts={groupCounts(rows.filter(entry => categoryOf(entry) === category), columns)} open={open(category)} toggle={toggle} width={columns.length + 1}/>

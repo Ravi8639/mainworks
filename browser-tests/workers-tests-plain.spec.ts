@@ -110,7 +110,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await expect(main.getByRole('region', { name: 'Where tests run' })).toBeHidden();
     await expect(matrix.locator('thead tr').first().locator('th')).toHaveText(['Case', 'Trial']);
     await expect(matrix.locator('thead th[title="the latest merge trial that ran it"]')).toHaveCount(1);
-    await expect(matrix.locator('.matrix-group')).toHaveText(/dashboard 1 passing · 0 failing · 1 not run/);
+    await expect(matrix.locator('.matrix-group')).toHaveText(/dashboard 1 passing · 1 failing · 1 not run/);
     await expect(matrix.locator('tr[data-case="board-sorts"] td[data-column="trial"]')).toHaveText('—');
     await plain(page);
 

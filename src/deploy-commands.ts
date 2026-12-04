@@ -109,6 +109,9 @@ export async function deployProject(root: string, installDirectory: string, comm
   return attempt;
 }
 
+/** Approved commits whose production deploy failed in this loop process: tried once, not every pass. */
+const failedLive = new Set<string>();
+
 /**
  * GY-4901: the loop's pass for the Release test stage: once a named approver approved the commit on
  * test, deploy.production runs for that same commit, the live pointer moves to it and what live runs
@@ -116,10 +119,11 @@ export async function deployProject(root: string, installDirectory: string, comm
  */
 export async function promoteApproved(root: string, installDirectory: string, release: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt | null> {
   const view = await release('release-stage/loop', {}), approval = view.waiting?.approval;
-  if (!view.settings.enabled || !approval) return null;
+  if (!view.settings.enabled || !approval || failedLive.has(approval.commit)) return null;
   const declared = JSON.parse(readFileSync(join(root, 'graphyard.json'), 'utf8')).delivery?.deploy;
   const attempt = await runDeployCommands({ deploy: declared, commit: approval.commit, root, envFile: deployEnvFile(installDirectory), stages: ['production'], uatCases: async () => null });
-  if (attempt.runs[0]?.exitCode === 0) {
+  if (attempt.runs[0]?.exitCode !== 0) failedLive.add(approval.commit);
+  else {
     await release('release-stage/move', { stage: 'live', commit: approval.commit, why: `Approved by ${approval.by} after it ran on the test stage` });
     await checkRunning(release, 'live', approval.commit, view.settings.liveUrl, fetcher);
   }

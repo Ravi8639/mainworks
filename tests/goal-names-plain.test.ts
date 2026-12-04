@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { apiOk } from './helpers/api.js';
 import { adminToken, coordinatorToken, pipelineWorld } from './helpers/pipeline-world.js';
 import { runPlanner } from '../src/master/planner.js';
+import { save, StaleWrite } from '../src/store.js';
 import type { Work } from '../src/model.js';
 
 // GY-4828: the brief's `Current bets` is a numbered list, and the word "bet" is the heading's alone.
@@ -46,12 +48,14 @@ test(`${proof} — the startup migration and the planner each turn Bet N and Bet
       await create('Answer the owner from the item page', 'Onboarding'),
     ];
     const goals = async () => Object.fromEntries((await world.work()).map(item => [item.key, item.goal]));
+    const byKey = Object.fromEntries(seeded.map(item => [item.title, item.key]));
     assert.deepEqual(await goals(), Object.fromEntries(seeded.map(item => [item.key, item.goal])), 'the board holds what was filed');
+    const stored = await world.work(), at = (key: string) => stored.find(item => item.key === key)!;
+    const before = at(byKey['Cut the trial fixtures']), untouched = at(byKey['Keep planner drafts small']);
 
     // A database this release has not migrated: the real startup migration runs, as a deploy runs it.
     await world.store.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
     await world.store.init();
-    const byKey = Object.fromEntries(seeded.map(item => [item.title, item.key]));
     assert.deepEqual(await goals(), {
       [byKey['Cut the trial fixtures']]: 'Shrink the code base',
       [byKey['Delete the unused export helpers']]: 'Shrink the code base',
@@ -60,8 +64,22 @@ test(`${proof} — the startup migration and the planner each turn Bet N and Bet
       [byKey['Answer the owner from the item page']]: 'Onboarding',
     }, 'the migration renames each Bet N goal to its entry\'s plain title and leaves a plain goal alone');
     const migrated = await world.work();
+    assert.equal(migrated.find(item => item.id === before.id)!.revision, before.revision + 1, 'a renamed document\'s revision advances, as every save advances it');
+    assert.equal(migrated.find(item => item.key === untouched.key)!.revision, untouched.revision, 'an untouched document keeps its revision');
     await world.store.init();
     assert.deepEqual(await world.work(), migrated, 'a second startup leaves every document unchanged');
+
+    // A write that read the document before the migration (a heartbeat over the old goal) is refused as stale
+    // when it saves after, so it never writes the old goal back; the renamed item still takes its next write.
+    const writer = await world.store.pool.connect();
+    try {
+      await writer.query('BEGIN');
+      await assert.rejects(save(writer, { ...before }, 'coordinator', 'heartbeat', new Date()), StaleWrite);
+      await writer.query('ROLLBACK');
+    } finally { writer.release(); }
+    const moved = await world.engine.execute({ id: 'operator', role: 'admin' }, 'priority', before.id, { priority: 1, reason: 'Ship the shrink first' }, randomUUID());
+    assert.equal(moved.goal, 'Shrink the code base', 'the renamed goal survives the item\'s next write');
+    assert.equal(moved.revision, before.revision + 2);
 
     // The planner files its drafts through the operator agent it files with in production.
     const operatorAgentToken = `goal-names-operator-agent-${'z'.repeat(32)}`;

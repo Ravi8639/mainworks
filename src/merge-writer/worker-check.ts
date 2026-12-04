@@ -38,7 +38,7 @@ const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'>;
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
-  if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs on a build machine and none is added: add one with mainworks host add');
+  if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs only on a build machine, and this install has none');
   const deadline = Date.now() + workerVerificationTimeoutMs;
   // A free build machine slot only, taken after every waiting merge trial: the Builder's run never delays one.
   let held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable));

@@ -149,7 +149,7 @@ test('integration:builder-trial-check — with no build machine added, check tri
   const slots = await temporaryDirectory('no-build-machine', process.cwd());
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }]);
   await assert.rejects(runBuilderTrial({ root: slots, base: slots, baseBranch: 'main', head: '0'.repeat(40), work: { key: 'GY-1', criteria: [] }, slots }),
-    /check trial runs on a build machine and none is added: add one with mainworks host add/);
+    /check trial runs only on a build machine, and this install has none/);
 });
 
 test('integration:builder-trial-check — the Builder brief names check trial in one line as the step before complete for tests, fixtures or trial code', () => {

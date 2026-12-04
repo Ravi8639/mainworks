@@ -2,8 +2,7 @@
 // in the private trial container before anything serves it. Passing commits are recorded in
 // .graphyard/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
 // exempt without rerun), known-red checks are probed on the verified commit, and confirmed failures
-// bisect by halving prefixes and revert the culprit (preferring a forward fix on newest main, GY-4337).
-// GY-4900: smoke is judged by its failing step against the verified commit and is never excused as flaky.
+// bisect by halving prefixes and revert the culprit (preferring a forward fix on newest main, GY-4337; GY-4900: smoke is judged by its failing step against the verified commit and never excused as flaky).
 // A loop restart adopts the in-flight batch as cut (GY-3135). Daily diagnostics run on the verified
 // commit and file items without blocking.
 import { createHash } from 'node:crypto';
@@ -15,7 +14,7 @@ import { trialAssertionBound } from './model/merge-ledger.js';
 import { smokeProof } from './model/proof.js';
 import { basename, dirname, join } from 'node:path';
 import { EnvironmentFault } from './app-environments.js';
-import { formatAge } from './model/duration.js';
+import { failingStepName, judgeSmoke, type SmokeFailure } from './model/smoke-failure.js';
 import type { Work } from './model.js';
 import { baseStillFails, type ServeLanding } from './merge-writer/serve-revert.js';
 import type { ReleaseSweep } from './merge-writer/test-selection.js';
@@ -25,6 +24,9 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial.js';
 import { stateDirectory } from './install/layout.js';
+import { timeoutHold } from './batch-gate-status.js';
+
+export { diagnosticsAttention, gateHoldAttention, timeoutHold } from './batch-gate-status.js';
 
 export const gateLimitMs = 45 * 60_000;
 export const gateNoTestRetryMs = 15 * 60_000;
@@ -313,15 +315,6 @@ function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fa
   return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed.includes(check) ? 'fail' : 'pass']));
 }
 
-/**
- * GY-4900: the step a trial's failing-case detail names (`step N NAME: reason`), else the whole
- * detail. The batch gate reads smoke's failure by it: a step that already fails on the verified
- * commit is a known red, and any other failing step is one the batch introduced.
- */
-export const failingStepName = (detail: string | null | undefined): string => /^step \d+ (.+?)(?:: |$)/.exec(detail ?? '')?.[1] ?? detail ?? '';
-/** The 1-based position of the step a trial's failing-case detail names, or null when it names none. */
-export const failingStepIndex = (detail: string | null | undefined): number | null => { const index = /^step (\d+) /.exec(detail ?? '')?.[1]; return index ? Number(index) : null; };
-
 /** Runs one gate from the last verified commit to main's tip (or adopts an in-flight batch), updating `record` in place. */
 export async function runGate(ports: GatePorts, record: GateRecord): Promise<GateOutcome> {
   let keepInFlight = false;
@@ -418,12 +411,11 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       for (const check of needed) (record.results[verified] ??= {})[check] = failsThere.includes(check);
       await ports.checkpoint?.();
     };
-    // GY-4900: smoke is judged against the verified commit by its failing step. A step that fails there too is a known red: it reverts nothing and is filed once. Any other failing step is one the batch introduced.
+    // GY-4900: smoke is judged against the verified commit by its failing step: one that fails there too is a known red that reverts nothing and is filed once; any other is the batch's.
     const stepAt = (commit: string, check: string) => ports.seen?.steps?.[`${commit} ${check}`];
-    const knownSmokeSteps = new Map<string, number>();
-    let smokeMasked = false;
+    let smoke: SmokeFailure | null = null;
     if (failed.length) {
-      // GY-4900: smoke is never excused by an open flaky item. It gets its one re-run like every check; a smoke that fails again is judged against the verified commit below.
+      // GY-4900: smoke is never excused by an open flaky item: it gets its one re-run, and a smoke that fails again is judged below.
       const rerun = failed.filter(check => check === smokeProof || !noteFlaky(check, ports.flaky?.(check)));
       if (rerun.length) await step(`re-running ${rerun.join(', ')}`);
       // GY-3620: test files rerun in a step of their own, so a hanging one never takes other checks' results with it.
@@ -447,19 +439,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         const failsThere = await inStep(`probing ${smokeProof} on the verified commit`, () => run(verified, [smokeProof], true));
         (record.results[verified] ??= {})[smokeProof] = failsThere.includes(smokeProof);
         await ports.checkpoint?.();
-        if (failsThere.includes(smokeProof)) { const there = stepAt(verified, smokeProof); knownSmokeSteps.set(failingStepName(there), failingStepIndex(there) ?? Infinity); }
+        smoke = judgeSmoke(failsThere.includes(smokeProof) ? stepAt(verified, smokeProof) : null, stepAt(tip, smokeProof));
       }
-      const smokeKnown = knownSmokeSteps.has(failingStepName(stepAt(tip, smokeProof)));
-      // Smoke stops at its first failing step, so on every prefix the known step hides any step after it: a new failure behind it cannot be bisected to its merge.
-      smokeMasked = again.includes(smokeProof) && !smokeKnown
-        && [...knownSmokeSteps.values()].some(index => (failingStepIndex(stepAt(tip, smokeProof)) ?? -1) >= index);
       const probed: string[] = [];
-      for (const check of again) if (check !== smokeProof && (check === 'e2e:graphyard-feature-map' || check.startsWith('test:') || (check.startsWith('e2e:') && !(await mustPass()).has(check)))) probed.push(check);
+      for (const check of again) if (check === 'e2e:graphyard-feature-map' || check.startsWith('test:') || (check.startsWith('e2e:') && !(await mustPass()).has(check))) probed.push(check);
       await probe(probed);
-      for (const check of again) {
-        const red = check === smokeProof ? smokeKnown : probed.includes(check) && !!record.results[verified]![check];
-        (red ? knownRed : confirmed).push(check);
-      }
+      for (const check of again) ((check === smokeProof ? !!smoke?.known : probed.includes(check) && !!record.results[verified]![check]) ? knownRed : confirmed).push(check);
       if (knownRed.includes('e2e:graphyard-feature-map')) return hold(`Master fault: ${record.repository}'s real application feature check already fails on the verified commit; repair its serve and feature map before verifying this batch.`);
       await fileWithHostCauses(ports, record, at, knownRed, seenAssertion, `The batch gate on ${short(tip)} and verified commit ${short(verified)}`, rest =>
         rest.map(check => checkFailure('known-red', check, `${check.startsWith('test:') ? `The test ${check.slice(5)}` : `The E2E case ${check.slice(4)}`} fails on the verified commit ${short(verified)} and on ${short(tip)}. The batch gate exempts it until it is fixed.`)));
@@ -487,9 +472,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     for (const check of confirmed) {
       const reverted = revertedShas(record), withItem = landings.filter((landing): landing is OwnedLanding => !!landing.item);
       const alreadyReverted = withItem.filter(landing => reverted.has(landing.sha)), owned = withItem.filter(landing => !reverted.has(landing.sha));
-      // GY-4900: a smoke the batch newly fails is held — never kept as flaky — when nothing is left to revert for it or its culprit cannot be shown.
+      // GY-4900: a smoke the batch newly fails is never kept as flaky: with nothing left to revert for it, or behind its known step, the gate holds.
       const smokeHold = (why: string) => hold(`${short(tip)} fails ${smokeProof} at a step that passes on ${short(verified)}${why}; ${short(verified)} stays served until a merge moves main off this batch`);
-      // A confirmed smoke is new by its step (above), so a recut batch is bisected again rather than held on the step that already fails on the verified commit.
       if (check !== smokeProof && record.attempt.recuts >= 1 && !(await verifiedPasses(check))) return hold(`the recut batch ${short(tip)} still fails ${check}; ${short(verified)} stays served`);
       if (!owned.length) {
         if (!(record.attempt.recuts >= 1)) return hold(`${short(tip)} fails ${check} and no merged item in the batch is left to revert`);
@@ -497,14 +481,14 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         await exemptFlaky(check, `The batch gate's check ${check} passes on ${short(verified)} and still fails on ${short(tip)} with every culprit reverted. The batch gate exempts it; make it deterministic.`);
         continue;
       }
-      if (smokeMasked) return smokeHold(` behind ${[...knownSmokeSteps.keys()][0]}, which already fails on ${short(verified)}, and no re-run of smoke on the batch's prefixes can show which merge introduced it`);
+      if (smoke?.masked) return smokeHold(` behind ${smoke.knownStep!.name}, which already fails on ${short(verified)}, and no re-run of smoke on the batch's prefixes can show which merge introduced it`);
       // GY-3409: start bisect at the landing that introduced a new e2e case, and use it as revert fallback.
       const id = check.startsWith('e2e:') ? check.slice(4) : null;
       let introduced: OwnedLanding | undefined;
       if (id && !(await ports.catalog(verified)).includes(id))
         for (const landing of owned) if ((await ports.catalog(landing.sha)).includes(id)) { introduced = landing; break; }
       // GY-4900: a smoke step that already fails on the verified commit fails every prefix, so it is not the failure bisected.
-      const failsHere = async (commit: string) => (await run(commit, [check])).includes(check) && !knownSmokeSteps.has(failingStepName(stepAt(commit, check)));
+      const failsHere = async (commit: string) => (await run(commit, [check])).includes(check) && (check !== smokeProof || smoke?.knownStep?.name !== failingStepName(stepAt(commit, check)));
       const bisect = async (candidates: readonly OwnedLanding[], priorReverts: readonly OwnedLanding[], tipCommit: string, testLast: boolean): Promise<OwnedLanding | null> => {
         if (!candidates.length) return null;
         await step(`bisecting ${check} over the batch's prefixes`);
@@ -652,32 +636,6 @@ export function gateCauses(record: GateRecord | null): { key: string; detail: st
     ...(record.held ? [{ key: 'batch-gate', detail: `Batch gate held: ${record.held.reason}` }] : []),
     ...(rate.rate > revertRateLimit ? [{ key: 'revert-rate', detail: `Revert rate ${rate.reverted}/${rate.merges} over the last ${revertRateWindow} merges is above 1 in 5` }] : []),
   ];
-}
-
-/** Diagnostics that last completed over 30 hours ago are one master status attention line. */
-export function diagnosticsAttention(record: Pick<GateRecord, 'diagnosticsAt' | 'diagnosticsRun'> | null, now: number): { subject: string; text: string; next: string }[] {
-  if (!record?.diagnosticsAt || now - Date.parse(record.diagnosticsAt) <= 30 * 60 * 60_000) return [];
-  const run = record.diagnosticsRun;
-  return [{
-    subject: 'the daily diagnostics',
-    text: `Daily diagnostics last completed ${formatAge(record.diagnosticsAt, now)} ago${run ? `; the last run ${formatAge(run.at, now)} ago ${run.outcome}${run.reason ? `: ${run.reason}` : ''}` : ''}`,
-    next: 'The loop retries each cycle: fix what the last run names',
-  }];
-}
-
-export const timeoutHold = (held: GateRecord['held']): boolean => !!held && /timed out twice/.test(held.reason);
-
-/** Any held gate is one master status attention line naming the hold, reason, and what clears it. */
-export function gateHoldAttention(record: Pick<GateRecord, 'held'> | null, now: number): { subject: string; text: string; next: string }[] {
-  const held = record?.held;
-  if (!held) return [];
-  return [{
-    subject: 'the batch gate',
-    text: `The batch gate is held on ${short(held.tip)} (for ${formatAge(held.at, now)}): ${held.reason}`,
-    next: timeoutHold(held)
-      ? 'A timeout is the host, not the change: the gate retries on the newest main within one cycle'
-      : 'The hold clears when a merge moves main off the held tip: repair what the reason names',
-  }];
 }
 
 /** The commit the deploy watch serves for `owner`: the verified one, or null when no gate record matches. */

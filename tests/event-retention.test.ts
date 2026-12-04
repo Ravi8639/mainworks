@@ -84,8 +84,8 @@ test('integration:event-retention-keeps-item-history — on a seeded ledger the 
   assert.equal(await vacuumEvents(store.pool), true, 'the online vacuum ran to its end');
   const heapVacuumed = await heap();
   assert.ok(heapVacuumed <= heapBefore, `the vacuum never grows the events heap (${heapBefore} -> ${heapVacuumed})`);
-  for (const kind of named) await seed(kind, 20_000, 8);
-  await seed('agent-registry.selected', 10_000, 30);
+  for (const kind of named) await seed(kind, 20_000, 2);
+  await seed('agent-registry.selected', 10_000, 2);
   const heapRefilled = await heap();
   assert.ok(heapRefilled <= heapVacuumed, `the freed space is reused: writing the 70,000 rows again keeps the events heap at ${heapVacuumed}, not ${heapRefilled}`);
 

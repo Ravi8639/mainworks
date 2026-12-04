@@ -43,6 +43,7 @@ const samplePercents = [1, 0.2] as const;
  */
 export const sampledAboveRows = 100_000;
 
+/** Whether `events` holds more rows than `sampledAboveRows`, by the planner's count. */
 const largeLedger = async (pool: pg.Pool) => {
   const db = await pool.connect();
   try { return Number((await db.query(`SELECT GREATEST(reltuples, 0)::bigint AS rows FROM pg_class WHERE oid = 'events'::regclass`)).rows[0].rows) > sampledAboveRows; }
@@ -101,16 +102,14 @@ export async function measureLargestEventKinds(
 ): Promise<LargestEventKindsReport> {
   const timeoutMs = Math.max(1, Math.floor(options.statementTimeoutMs ?? compactionStatementTimeoutMs));
   const at = new Date(options.now ?? Date.now()).toISOString();
-  const attempts: [sql: string, sampled: boolean][] = await largeLedger(pool)
-    ? samplePercents.map(percent => [sampledSql(percent), true] as [string, boolean])
-    : [[exactSql, false] as [string, boolean], ...samplePercents.map(percent => [sampledSql(percent), true] as [string, boolean])];
-  for (let i = 0; i < attempts.length; i++) {
+  // A large ledger samples directly (GY-4918); a small one reads exactly first and samples if that times out.
+  const percents = ((await largeLedger(pool)) ? samplePercents : [null, ...samplePercents]) as (number | null)[];
+  for (const percent of percents) {
     try {
-      const [sql, sampled] = attempts[i]!;
-      lastReport = { at, sampled, kinds: await runBoundedRead(pool, sql, timeoutMs) };
+      lastReport = { at, sampled: percent !== null, kinds: await runBoundedRead(pool, percent === null ? exactSql : sampledSql(percent), timeoutMs) };
       return lastReport;
     } catch (error) {
-      if ((error as { code?: string }).code !== '57014' || i === attempts.length - 1) throw error;
+      if ((error as { code?: string }).code !== '57014' || percent === percents.at(-1)) throw error;
     }
   }
   throw new Error('Unreachable');

@@ -64,7 +64,7 @@ useTestStore('post-merge-review-launch', { repository, credentials, storeOptions
   ({ store, url } = ctx);
   // The loop's own checkout, with one reviewer profile.
   const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: coordinator.id, role: coordinator.role }, repository, baseBranch: 'main', githubAppId: 1234 }));
-  ({ root } = await installedMaster('post-merge-launch-master', { input: { url, token: tokenOf(coordinator), herdrWorkspace: 'workspace-mainworks', run: { worktreeRoot: await temporaryDirectory('post-merge-launch-checkouts', '/var/tmp') } }, fetcher: coordinatorStatus as typeof fetch }));
+  ({ root } = await installedMaster('post-merge-launch-master', { input: { url, token: tokenOf(coordinator), herdrWorkspace: 'workspace-mainworks', run: { worktreeRoot: await temporaryDirectory('post-merge-launch-checkouts', process.cwd()) } }, fetcher: coordinatorStatus as typeof fetch }));
   await saveReviewerProfile(root, { name: 'reviewer-claude', agentName: 'review-claude-1', kind: 'claude', concurrency: 4 });
   config = await loadMasterConfig(root);
   // GY-3030: the registry is the only authority for a reviewer's slot; each item reviewed here takes one.

@@ -138,8 +138,8 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
   assert.ok(creates.length >= 1, 'stub build machine created a container for the e2e shard');
   const mounts = creates.at(-1)!.filter((_, index, argv) => argv[index - 1] === '--mount');
   assert.ok(
-    mounts.includes(`type=bind,src=${shardRoot},dst=${shardRoot}`),
-    `e2e container must bind-mount its short root writable (${shardRoot}): ${JSON.stringify(mounts)}`,
+    mounts.includes(`type=bind,src=${shardRoot},dst=/mnt`),
+    `e2e container must bind-mount its short root writable at /mnt (${shardRoot}): ${JSON.stringify(mounts)}`,
   );
 
   // Cleanup: the shard's short root directory is removed after the e2e shard ends.

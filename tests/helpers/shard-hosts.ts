@@ -382,6 +382,12 @@ elif command == 'create':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
                 isolate += ['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']]
         isolate += ['--chdir', workdir, '--']
+    else:
+        for flag, value in zip(args, args[1:]):
+            if flag == '--mount':
+                mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
+                if mount.get('src') and mount.get('dst') and mount['src'] != mount['dst'] and env.get('MAINWORKS_E2E_ROOT') == mount['dst']:
+                    env['MAINWORKS_E2E_ROOT'] = mount['src']
     cname = args[args.index('--name') + 1]
     cmd_words = isolate + [args[at + 1]] + args[at + 3:]
     deps_dir = s['deps'].get(image_name)

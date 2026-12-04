@@ -659,7 +659,7 @@ export interface RunTrialInput {
   services?: typeof startCheckServices;
   reporter?: { args: readonly string[]; output: (out: string) => void };
   only?: string;
-  remote?: { hosts: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
+  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
   trialHost?: string;
   slotsDirectory?: string;
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
@@ -1420,7 +1420,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     try {
       const readHosts = readHostsFor(transport);
       const readings = await rereadHot(readHosts, (await readHosts(hosts)).slice(1), reading => Boolean(reading.compose));
-      session = openRemoteSession(transport, readings);
+      session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
       const host = readings.filter(reading => readyHost(reading) && reading.compose)
         .sort((a, b) => Number(supportsCheckImages(b.verbs)) - Number(supportsCheckImages(a.verbs)) || realFreeCores(b) - realFreeCores(a))[0];
       if (!host) {
@@ -1458,7 +1458,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
         if (!hostable.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
-          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal })
+          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
           here(stay),
         ]);

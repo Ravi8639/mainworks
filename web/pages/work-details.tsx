@@ -49,9 +49,9 @@ const oneLine = (text: string) => { const first = text.split(/(?<=[.;:])\s/)[0];
 const previewWords: Record<ItemPreviewState, string> = { starting: 'Starting', running: 'Running', failed: 'Failed', cleaned: 'Cleaned up' };
 const productWords: Record<string, string> = { approved: 'Approved', 'changes-requested': 'Changes requested', rejected: 'Rejected', 'could-not-run': 'Could not run' };
 /**
- * The product review (GY-2989, GY-4790): a user-facing feature or any change to the dashboard is
- * judged in the whole app's context before it merges. The panel shows the standing verdict, the
- * reviewer's findings and every screenshot the verdict named, bound to the exact head it judged.
+ * The product review (GY-2989): a user-facing feature is judged in the whole app's context before
+ * it merges. The panel shows the standing verdict, the reviewer's findings and every screenshot the
+ * verdict named, bound to the exact head it judged.
  */
 export function ProductReviewPanel({ item, token }: { item: Work; token: string }) {
   const review = item.productReview;
@@ -62,7 +62,7 @@ export function ProductReviewPanel({ item, token }: { item: Work; token: string 
       <p data-review-line>{friendlyName(review.reviewer) ?? 'The reviewer'} reviewed {bindsHead ? 'this version' : item.candidate ? 'an earlier version; the current one is reviewed again unless only non-UI files changed' : 'it'}, {formatAge(review.at, Date.now())} ago.</p>
       <details className="product-findings-fold"><summary>Reviewer's notes</summary>{review.findings && <p className="product-findings" style={{ whiteSpace: 'pre-wrap' }}>{review.findings}</p>}<p className="muted">Reviewed version <span className="mono">{review.sha.slice(0, 8)}</span></p></details>
       {review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(shot => <ProductScreenshot key={`${review.sha}:${review.at}:${shot}`} item={item} name={shot} token={token}/>)}</div>}
-    </> : <p className="muted">A change to the dashboard is product-reviewed before it merges: a reviewer walks the head's preview — or the served app against the head's diff where no preview runs — and approves it, asks for changes, or rejects it.</p>}
+    </> : <p className="muted">A user-facing feature is product-reviewed before it merges: a reviewer walks the head's preview — or the served app against the head's diff where no preview runs — and approves it, asks for changes, or rejects it.</p>}
   </section>;
 }
 /** The item's real-world checks (GY-2986): each proof, the commit it binds and the person's answer. */

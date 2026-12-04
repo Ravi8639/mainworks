@@ -129,8 +129,8 @@ export interface AcquireOptions {
   onWait?: (line: string) => void;
   signal?: AbortSignal;
   pollMs?: number; firstSlot?: number; files?: number;
-  /** Wait while drained (`master drain`, GY-3304); deploy path (`reserved`, GY-3450) takes gateSlot first. */
-  drainable?: boolean; reserved?: boolean;
+  /** Wait while drained (`master drain`, GY-3304); deploy path (`reserved`, GY-3450) takes gateSlot first; a deploy (GY-4834) goes before the batch gate. */
+  drainable?: boolean; reserved?: boolean | 'deploy';
   /** Sensors for strict-cap heat wait (GY-3446); `preferHost` tries build machines first (GY-4176). */
   hwmon?: string; preferHost?: boolean;
   /** Test seam before reading the live queue (GY-4286). */
@@ -409,10 +409,10 @@ export const testMergeLabel = (key: string) => `test merge ${key}`;
 /** The same wait as a test merge's step, which the control plane bounds at 100 characters. */
 export const waitStep = (directory: string) => `waiting for a host heavy-job slot, held by ${localSlots(directory).map(holderText).join(', ')}`.slice(0, 100);
 
-/** GY-3460 / GY-3487: shared FIFO/fair queue of kernel-locked tickets in `queue/` (deploy tier `0-`, ordinary `1-`). */
+/** GY-3460 / GY-3487: shared FIFO/fair queue of kernel-locked tickets in `queue/` (deploy path tier `0-`, ordinary `1-`; a deploy's ends `-deploy`, GY-4834). */
 const queueDirectory = (directory: string) => join(directory, 'queue');
 async function enqueue(directory: string, options: AcquireOptions) {
-  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.drainable ? '-drainable' : ''}`;
+  const name = `${options.reserved ? 0 : 1}-${String(Date.now()).padStart(15, '0')}-${randomUUID()}${options.drainable ? '-drainable' : ''}${options.reserved === 'deploy' ? '-deploy' : ''}`;
   const pending = join(directory, `.ticket-${name}`), path = join(queueDirectory(directory), name);
   mkdirSync(queueDirectory(directory), { recursive: true });
   const fd = await placeLocked(pending, pending, path, options.project ?? '', 'heavy-job ticket');
@@ -431,14 +431,15 @@ async function liveWaiters(directory: string, drained: boolean) {
 /** The projects queued now, oldest first, read without locking: only for the line a waiting job prints. */
 const queuedProjects = (directory: string) =>
   readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
-/** GY-3487, GY-3803: reserved deploy-path waiters (`0-`) go first; within each tier, oldest waiter whose project holds none, else oldest. */
+const isDeploy = (name: string) => name.endsWith('-deploy');
+/** GY-3487, GY-3803, GY-4834: deploys go first, then other deploy-path waiters (`0-`); within each tier, oldest waiter whose project holds none, else oldest. */
 function admitted(waiters: { name: string; project: string }[], holders: string[], free: number) {
   const holding = new Map<string, number>();
   for (const project of holders) holding.set(project, (holding.get(project) ?? 0) + 1);
   const queue = [...waiters], chosen: string[] = [];
   for (let slot = 0; slot < free && queue.length; slot++) {
-    const reserved = queue.some(waiter => waiter.name.startsWith('0-'));
-    const eligible = (waiter: { name: string }) => !reserved || waiter.name.startsWith('0-');
+    const tier = (name: string) => isDeploy(name) ? 0 : name.startsWith('0-') ? 1 : 2, first = Math.min(...queue.map(waiter => tier(waiter.name)));
+    const eligible = (waiter: { name: string }) => tier(waiter.name) === first;
     const fair = queue.findIndex(waiter => eligible(waiter) && !holding.get(waiter.project));
     const [next] = queue.splice(fair >= 0 ? fair : Math.max(0, queue.findIndex(eligible)), 1);
     chosen.push(next.name);
@@ -480,7 +481,9 @@ export async function acquireVerificationSlot(options: AcquireOptions): Promise<
         notify('heat', `mainworks: ${options.label} waits: the host's strict heavy-job cap (until ${strict!.until}) starts nothing while the CPU ${heat.mean === null ? 'reads' : 'averages'} ${heat.celsius}C, ${trialHotCelsius}C or more`);
         await sleep(pollMs); continue;
       }
-      const reserved = options.reserved && !strict ? await tryTake(options.directory, 1, owner, gateSlot) : null;
+      // GY-4834: the batch gate leaves the reserved slot to a waiting deploy.
+      const deployWaits = options.reserved && options.reserved !== 'deploy' && (await liveWaiters(options.directory, false)).some(waiter => isDeploy(waiter.name));
+      const reserved = options.reserved && !strict && !deployWaits ? await tryTake(options.directory, 1, owner, gateSlot) : null;
       if (reserved) return reserved;
       const limit = options.slots ?? heavyJobLimit(options.directory);
       let holders = await running(options.directory), free = limit - holders.length, waiters: { name: string; project: string }[] = [];
@@ -533,7 +536,7 @@ export async function sessionVerificationSlot(label: string, environment: NodeJS
 export const heldJobEnvironment = (): Record<string, string> =>
   setting(slotsDirectoryVariable) ? { [slotsDirectoryVariable]: setting(slotsDirectoryVariable)!, [heldVariable]: '1' } : {};
 
-type HeavyJobOptions = { onWait?: (line: string) => void; signal?: AbortSignal; until?: AbortSignal; reserved?: boolean; /** GY-3446: a job that takes a slot only under a strict cap. */ strictOnly?: boolean; directory?: string; step?: string };
+type HeavyJobOptions = { onWait?: (line: string) => void; signal?: AbortSignal; until?: AbortSignal; reserved?: boolean | 'deploy'; /** GY-3446: a job that takes a slot only under a strict cap. */ strictOnly?: boolean; directory?: string; step?: string };
 const heldTrialHost = new AsyncLocalStorage<string | undefined>();
 
 async function runWithHeavySlot<T>(label: string, job: (host?: string) => Promise<T>, options: HeavyJobOptions, preferHost: boolean): Promise<T> {

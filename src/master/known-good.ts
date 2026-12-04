@@ -67,7 +67,7 @@ export async function pinKnownGood(git: KnownGoodGit, sha: string, run: ChildRun
       const realTarget = (() => { try { return realpathSync(target); } catch { return target; } })();
       await run('npm', ['ci'], { cwd: realTarget, timeoutMs: 20 * 60_000 });
       await run('npm', ['run', 'build'], { cwd: realTarget, timeoutMs: 20 * 60_000 });
-    }, { reserved: true, step: 'deploy build' });
+    }, { reserved: 'deploy', step: 'deploy build' });
     if (!existsSync(join(target, 'dist', 'cli.js'))) { mkdirSync(join(target, 'dist'), { recursive: true }); writeFileSync(join(target, 'dist', 'cli.js'), launcher); }
   } catch (error) {
     await worktree('remove', '--force', target).catch(() => rmSync(target, { recursive: true, force: true }));

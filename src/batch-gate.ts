@@ -353,9 +353,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const measure = (ms: number) => { if (whole) record.gateRuns = pushBounded(record.gateRuns, [{ ms, at: at() }], gateRunsWindow); };
   const noteFlake = (file: string) => { if (!record.flakes?.some(flake => flake.file === file && flake.tip === tip))
     record.flakes = pushBounded(record.flakes, [{ file, tip, at: at(), assertion: ports.seen?.assertions[file] ?? null }], 200); };
-  const run = async (commit: string, runChecks: readonly string[], perFile = false) => {
+  // GY-4900: smoke is judged by its failing step at each commit, which a batch adopted after a restart did not keep; such a cached smoke failure runs again, the whole batch run aside.
+  const stepAt = (commit: string, check: string) => ports.seen?.steps?.[`${commit} ${check}`];
+  const stepless = (commit: string, failed: readonly string[]) => !!ports.seen?.steps && failed.includes(smokeProof) && stepAt(commit, smokeProof) === undefined;
+  const run = async (commit: string, runChecks: readonly string[], perFile = false, batchRun = false) => {
     const key = stepKey(commit, runChecks);
-    if (key in finished) return finished[key]!;
+    if (key in finished && (batchRun || !stepless(commit, finished[key]!))) return finished[key]!;
     const left = deadline() - ports.now();
     if (left <= 0) throw new GateTimeout();
     let last = ports.now(), saved = last, timer: NodeJS.Timeout | undefined, testsAt: number | null = null;
@@ -393,7 +396,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const inStep = async <T>(label: string, action: () => Promise<T>) => { await step(label); return action(); };
   const hold = (reason: string): GateOutcome => { record.held = { tip, reason, at: at() }; return { outcome: 'held', tip, reason }; };
   try {
-    const failed = await inStep(`running ${checks.length} check(s) on ${short(tip)}`, () => run(tip, checks));
+    const failed = await inStep(`running ${checks.length} check(s) on ${short(tip)}`, () => run(tip, checks, false, true));
     if (!mainCached) measure(ports.now() - mainStarted);
     const confirmed: string[] = [], knownRed: string[] = [], knownFlaky: { check: string; item: string }[] = [];
     let flakes: string[] = [];
@@ -412,7 +415,6 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       await ports.checkpoint?.();
     };
     // GY-4900: smoke is judged against the verified commit by its failing step: one that fails there too is a known red that reverts nothing and is filed once; any other is the batch's.
-    const stepAt = (commit: string, check: string) => ports.seen?.steps?.[`${commit} ${check}`];
     let smoke: SmokeFailure | null = null;
     if (failed.length) {
       // GY-4900: smoke is never excused by an open flaky item: it gets its one re-run, and a smoke that fails again is judged below.
@@ -434,8 +436,6 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       let outright: Set<string> | null = null;
       const mustPass = async () => outright ??= new Set([smokeProof, ...(await ports.core(tip)).map(id => `e2e:${id}`), ...boundCases(record, landings).map(bound => `e2e:${bound.id}`)]);
       if (again.includes(smokeProof)) {
-        // A verdict adopted from before a restart kept its result and not its step, so the verified commit runs again.
-        if (stepAt(verified, smokeProof) === undefined) delete finished[stepKey(verified, [smokeProof])];
         const failsThere = await inStep(`probing ${smokeProof} on the verified commit`, () => run(verified, [smokeProof], true));
         (record.results[verified] ??= {})[smokeProof] = failsThere.includes(smokeProof);
         await ports.checkpoint?.();

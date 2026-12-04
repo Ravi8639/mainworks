@@ -4,7 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { bootstrapGate, gateRecordPath, readGateRecord, servedVerified, writeGateRecord } from '../src/batch-gate.js';
+import { bootstrapGate, gateRecordPath, readGateRecord, runGate, servedVerified, writeGateRecord } from '../src/batch-gate.js';
+import type { ServeLanding } from '../src/merge-writer/serve-revert.js';
+import { gatePortsFixture } from './helpers/gate-world.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { loadCase } from '../src/e2e/case.js';
 import { deployRecordPath, readDeployRecord } from '../src/deploy-watch.js';
 import { noRelease } from '../src/model/release.js';
@@ -197,6 +200,34 @@ test('integration:smoke-runs-at-batch-gate — with smoke left to the gate, a fa
     assert.match(await refused(affected, 'the trial refuses the head whose affected test fails'), /^trial failed: /);
     assert.deepEqual(await world.work().then(items => items.filter(item => item.stage === 'done').map(item => item.key)), [], 'nothing landed');
   } finally { await world.close(); }
+});
+
+test('integration:smoke-runs-at-batch-gate — a batch adopted across a restart keeps smoke\'s results and not their steps, so a cached smoke failure runs again before it is judged', async () => {
+  // The daemon restarted mid-batch: the adopted record holds smoke failing on the tip, its re-run, the verified commit and a prefix, with no failing step kept.
+  const [verified, prefix, tip] = ['a', 'b', 'c'].map(letter => letter.repeat(40)) as [string, string, string];
+  const checks = ['e2e:other', 'e2e:smoke'], key = (commit: string, run: readonly string[]) => `${commit} ${[...run].sort().join(' ')}`;
+  const landing = (sha: string, before: string, itemKey: string): ServeLanding => ({ sha, before, subject: `Merge ${itemKey}`, item: workFixture({ id: itemKey, key: itemKey, title: itemKey }) });
+  const gateAfterRestart = async (steps: Record<string, string | null>) => {
+    const record = { ...bootstrapGate(repository, verified), inFlight: { tip, startedAt: new Date().toISOString(), files: ['src/a.ts'], checks, whole: false, results: {
+      [key(tip, checks)]: ['e2e:smoke'], [key(tip, ['e2e:smoke'])]: ['e2e:smoke'], [key(verified, ['e2e:smoke'])]: ['e2e:smoke'], [key(prefix, ['e2e:smoke'])]: ['e2e:smoke'],
+    } } };
+    const seen = { assertions: {}, flaked: new Set<string>(), steps: {} as Record<string, string | null> }, ran: string[] = [], reverted: string[] = [];
+    const outcome = await runGate(gatePortsFixture({
+      seen, fetch: async () => tip, catalog: async () => ['other', 'smoke'], landings: async () => [landing(prefix, verified, 'GY-1'), landing(tip, prefix, 'GY-2')],
+      run: async (commit, run) => { ran.push(key(commit, run)); for (const check of run) seen.steps[`${commit} ${check}`] = check === 'e2e:smoke' ? steps[commit]! : null; return run.filter(check => check === 'e2e:smoke' && steps[commit]); },
+      revert: async target => { reverted.push(target.item.key); return { revertSha: 'd'.repeat(40) }; },
+    }), record);
+    assert.ok(!ran.includes(key(tip, checks)), 'the whole batch run is not repeated');
+    return { outcome, reverted };
+  };
+  // Every commit fails the step already failing on the verified commit: a known red, nothing is reverted.
+  const known = await gateAfterRestart({ [verified]: 'step 2 smoke-second: exit 1', [prefix]: 'step 2 smoke-second: exit 1', [tip]: 'step 2 smoke-second: exit 1' });
+  assert.equal(known.outcome.outcome, 'verified');
+  assert.deepEqual(known.reverted, [], 'a known red step reverts nothing after a restart');
+  // The tip's merge newly breaks the first step; the prefix fails only the known step, so its merge is not the culprit.
+  const broken = await gateAfterRestart({ [verified]: 'step 2 smoke-second: exit 1', [prefix]: 'step 2 smoke-second: exit 1', [tip]: 'step 1 smoke-health: exit 1' });
+  assert.equal(broken.outcome.outcome, 'reverted');
+  assert.deepEqual(broken.reverted, ['GY-2'], 'the bisect reverts the merge that broke the new step');
 });
 
 test('integration:smoke-runs-at-batch-gate — the create-work-item case carries a step that runs this proof against the candidate', async () => {

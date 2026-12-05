@@ -5,8 +5,8 @@ import { copyFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitRepo } from './helpers/git-repo.js';
 
-// GY-4961: every trial spent 2-4 min in selection before a test ran: the dependency map walked each
-// test's import graph from scratch. On a stand-in of 1000 source files and 1000 test files, the real
+// GY-4961: every trial spent 2-4 min in selection before a test ran: one thread parsed every file and
+// walked every test's imports. On a stand-in of 1000 source files and 1000 test files, the real
 // entrypoint selects the same tests as before in under 5 s.
 
 const sources = 1000, tests = 1000;
@@ -16,9 +16,12 @@ function standIn() {
   // Source i imports its two parents, so the graph is deep and shared, like src/.
   for (let i = 0; i < sources; i++) {
     const parents = i ? [...new Set([i - 1, Math.floor(i / 2)])] : [];
+    // A chain of helpers per module, the last calling the parents, so each walk passes many declarations.
+    const helpers = Array.from({ length: 16 }, (_, k) => `function h${i}x${k}(n: number): number { return ${k < 15 ? `h${i}x${k + 1}(n) + n.valueOf()` : parents.length ? parents.map(p => `f${p}(n)`).join(' + ') : 'n'}; }`);
     files[`src/m${i}.ts`] = [
       ...parents.map(p => `import { f${p} } from './m${p}.js';`),
-      `export function f${i}(n: number): number { const local = n + ${i}; return ${parents.length ? parents.map(p => `f${p}(local)`).join(' + ') : 'local'}; }`,
+      ...helpers,
+      `export function f${i}(n: number): number { const local = n + ${i}; return h${i}x0(local); }`,
       `export class C${i} { used() { return f${i}(1); } other() { return ${i}; } }`,
       `export const unused${i} = ${i};`,
       '',

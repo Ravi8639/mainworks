@@ -47,7 +47,7 @@ async function baseFailureScope(git: Git, tip: string, tests: readonly string[])
   const files = new Set(tracked), directories = new Map<string, string[]>();
   for (const file of tracked) {
     const parts = file.split('/');
-    for (let at = 1; at < parts.length; at++) { const directory = parts.slice(0, at).join('/'); directories.set(directory, [...(directories.get(directory) ?? []), file]); }
+    for (let at = 1; at < parts.length; at++) { const directory = parts.slice(0, at).join('/'); if (!directories.has(directory)) directories.set(directory, []); directories.get(directory)!.push(file); }
   }
   const seen = new Set(tests.filter(test => files.has(test))), queue = [...seen];
   // The selection script lives outside src (as units.ts names scripts/graphyard-executor.mjs), so it is loaded by its URL.

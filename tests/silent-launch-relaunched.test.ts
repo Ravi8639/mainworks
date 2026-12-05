@@ -118,6 +118,12 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
     await runCycle(config, state, effects, () => now, undefined, () => {});
   };
   const item = async () => (await snapshot()).work.find(entry => entry.id === work.id)!;
+  // The launch bounds count from the session's own start, so the clock follows that, not this test's start: a slow
+  // first cycle must not decide whether the launch looks silent.
+  const startedAt = async (epoch: number) => {
+    const session = (await item()).sessions?.find(entry => entry.kind === 'implementation' && entry.id.endsWith(`:${epoch}`));
+    return Date.parse(session?.runtimeStartedAt ?? session?.startedAt ?? '');
+  };
 
   // Dispatch epoch 1 onto silent-rt (which never writes a run log line).
   for (let i = 0; i < 4 && !(await item()).lease; i++) await cycle();
@@ -128,7 +134,7 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
   const silentPid = Number((await readFile(join(homes.get('silent-rt')!, 'started'), 'utf8')).trim());
 
   // At 4 minutes (inside the 5-minute bound), the session is still running.
-  now += 4 * minute;
+  now = await startedAt(1) + 4 * minute;
   await cycle();
   const atFour = await item();
   assert.equal(atFour.epoch, 1);
@@ -136,7 +142,7 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
   assert.equal(atFour.sessions?.find(entry => entry.kind === 'implementation')?.state, 'running');
 
   // Past 5 minutes with no run log line, the session is ended as a failed launch naming the silence.
-  now += minute + 5_000;
+  now = await startedAt(1) + 5 * minute + 5_000;
   await cycle();
   const afterBound = await item();
   assert.equal(afterBound.lease, null, 'the silent session lease is released after 5 minutes');
@@ -157,7 +163,7 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
   await until(async () => (await readFile(join(homes.get('logged-rt')!, 'started'), 'utf8').catch(() => '')).trim().length > 0, 'logged-rt stub process started', 30_000, 50);
 
   // Past another 6 minutes, the session that logged a line is unaffected.
-  now += 6 * minute;
+  now = await startedAt(2) + 6 * minute;
   await cycle();
   const stillRunning = await item();
   assert.equal(stillRunning.epoch, 2, 'logged session stays on epoch 2');

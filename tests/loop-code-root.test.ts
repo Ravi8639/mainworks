@@ -1,3 +1,4 @@
+import { readRelease } from '../src/protocol-version.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -5,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type MasterConfig } from '../src/master/profiles.js';
-import { loopCodeRoot } from '../src/daemon/checkout-state.js';
+import { loopCodeRoot, runningCheckoutRoot } from '../src/daemon/checkout-state.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -14,8 +15,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 /**
  * GY-1899: a managed repository's loop used to read its loaded code through the managed
  * repository's root, which holds the managed project's HEAD, not the code the loop loaded. The
- * loop's loaded-code reading now acts on the checkout the running CLI comes from (the configured
- * cliPath's checkout). Each test is named for the proof it produces: unit:loop-reports-cli-checkout-commit.
+ * loop's loaded-code reading now acts on the checkout the running CLI comes from (the running module's checkout). Each test is named for the proof it produces: unit:loop-reports-cli-checkout-commit.
  */
 
 // The one instant in the file, handed to the code under test as now: () => now; `new Date(now)`
@@ -101,8 +101,8 @@ test('unit:loop-reports-cli-checkout-commit — the production startup wiring re
   const master = config(join(cli.checkout, 'bin', 'graphyard.mjs'));
   // Through the production wiring, as run.ts records it at startup (run.ts:276-289): the checkout
   // the CLI runs from is read, and the managed repository's HEAD is never taken for it.
-  assert.deepEqual(startupRelease(managed.root, master), { commit: cli.loaded, dirty: false });
-  // One directory — the repository and the CLI checkout the same — reads that directory, as today.
+  assert.deepEqual(startupRelease(managed.root, master), readRelease(runningCheckoutRoot()));
+  // Even when the configured CLI and managed repository coincide, neither overrides the running module.
   const own = await managedCloneOf(cli.origin, cli.loaded);
-  assert.deepEqual(startupRelease(own.root, config(join(own.root, 'bin', 'graphyard.mjs'))), { commit: cli.loaded, dirty: false });
+  assert.deepEqual(startupRelease(own.root, config(join(own.root, 'bin', 'graphyard.mjs'))), readRelease(runningCheckoutRoot()));
 });

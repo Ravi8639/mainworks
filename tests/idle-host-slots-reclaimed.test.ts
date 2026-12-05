@@ -201,7 +201,7 @@ test('integration:idle-host-slots-reclaimed — loop names idle capacity, waitin
 
 test('integration:idle-host-slots-reclaimed — a detached runner updates its project reservation instead of waiting for a second slot', async () => {
   const slots = await temporaryDirectory('idle-host-detached');
-  const { tryTakeHostTrialSlot, heldJobEnvironment, projectVariable } = await import('../src/master/verification-slots.js');
+  const { tryTakeHostTrialSlot, heldJobEnvironment, projectVariable, currentSlotHolders } = await import('../src/master/verification-slots.js');
   const { runEnvironment } = await import('../src/runner/pi.js');
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: 'host-a', away: false, cores: 6, busy: 0, celsius: 40 }]);
   const original = await tryTakeHostTrialSlot(slots, 'test merge GY-1', 'acme/app');
@@ -220,6 +220,6 @@ test('integration:idle-host-slots-reclaimed — a detached runner updates its pr
     `;
     await defaultChildRun(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { env: runEnvironment(process.env, heldJobEnvironment()), timeoutMs: 10_000 });
     assert.equal(await readFile(join(slots, 'detached-write'), 'utf8'), 'ran');
-    assert.equal(slotHolders(slots)[0]?.step, 'detached host step');
+    assert.equal(currentSlotHolders(slots)[0]?.step, 'detached host step');
   } finally { restore(); original.release(); }
 });

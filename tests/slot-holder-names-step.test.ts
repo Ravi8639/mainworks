@@ -180,7 +180,7 @@ done < "$files_from"
       assert.ok(typeof localHolder.stepSince === 'string' && !Number.isNaN(Date.parse(localHolder.stepSince)), `local holder records when the step started: ${JSON.stringify(localHolder)}`);
 
       assert.ok(remoteHolder, `master status heavyJobs.holders still includes the build-machine trial holder: ${JSON.stringify(holders)}`);
-      assert.equal(remoteHolder.step, 'local-only tests on this machine', `remote trial holder names its step: ${JSON.stringify(remoteHolder)}`);
+      assert.equal(remoteHolder.step, 'merge trial', `remote trial holder names its step: ${JSON.stringify(remoteHolder)}`);
       assert.ok(typeof remoteHolder.stepSince === 'string' && !Number.isNaN(Date.parse(remoteHolder.stepSince)), `remote holder records when the step started: ${JSON.stringify(remoteHolder)}`);
     } finally {
       blocker.release();

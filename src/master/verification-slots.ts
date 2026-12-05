@@ -214,8 +214,6 @@ const detachSlot = (path: string, tag: string) => { const tomb = `${path}.${tag}
 const readOwner = (path: string): SlotOwner | null => {
   const owner = readJson<SlotOwner>(join(path, 'owner.json'));
   if (!owner) return null;
-  const progress = readJson<{ ownerAt: string; label: string; step: string; stepSince: string }>(join(path, 'step.json'));
-  if (progress?.ownerAt === owner.at && progress.label === owner.label) Object.assign(owner, { step: progress.step, stepSince: progress.stepSince });
   const files = readJson<unknown>(join(path, 'files.json'));
   return Number.isInteger(files) && (files as number) >= 1 ? { ...owner, files: files as number } : owner;
 };
@@ -349,7 +347,7 @@ type HostActivity = { ownerAt: string; label: string; active: number; lastHostAt
 const activityFile = (path: string) => join(path, 'activity.json');
 const readHostActivity = (path: string, owner: SlotOwner) => {
   const activity = readJson<HostActivity>(activityFile(path));
-  return activity?.ownerAt === owner.at && activity.label === owner.label ? activity : null;
+  return activity && activity.ownerAt === owner.at && activity.label === owner.label ? activity : null;
 };
 // Both reclamation and step admission change the same reservation, including across detached runners.
 async function withHostAccounting<T>(directory: string, body: () => Promise<T>): Promise<T> {
@@ -365,7 +363,7 @@ export async function reclaimIdleHostSlots(directory: string, now = Date.now()):
     for (const entry of heldSlots(directory)) {
       if (entry.slot < hostTrialSlot || entry.slot >= hostSlot || !entry.owner) continue;
       const path = slotPath(directory, entry.slot), activity = readHostActivity(path, entry.owner);
-      if (activity?.active || now - Date.parse(activity?.lastHostAt ?? entry.owner.at) < idleHostSlotMs) continue;
+      if (activity?.active || !(now - Date.parse(activity?.lastHostAt ?? entry.owner.at) >= idleHostSlotMs)) continue;
       // Stop counting the reservation; its live owner still closes its own lock directory.
       // A concurrent release/replacement cannot reclaim the replacement's capacity.
       try { writeJsonAtomic(activityFile(path), { ownerAt: entry.owner.at, label: entry.owner.label, active: 0, lastHostAt: activity?.lastHostAt ?? entry.owner.at, reclaimed: true }, false); }
@@ -377,9 +375,10 @@ export async function reclaimIdleHostSlots(directory: string, now = Date.now()):
 /** The real host-step boundary: a reclaimed trial retakes capacity before it sends work. */
 export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal, onStep?: (step: string) => void) {
   const retaken: HeldSlot[] = [];
+  const managed = !!directory && !!host && heldSlots(directory, true).some(entry => entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? ''));
   const matching = () => directory && host ? heldSlots(directory).find(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? '')) : undefined;
   const setStep = (step: string) => {
-    if (!directory) return;
+    if (!directory || !managed) return;
     const entry = matching();
     if (entry?.owner) {
       try { writeJsonAtomic(join(slotPath(directory, entry.slot), 'step.json'), { ownerAt: entry.owner.at, label, step, stepSince: new Date().toISOString() }, false); }
@@ -389,7 +388,7 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
   return {
     setStep,
     async run<T>(target: string, step: string, body: () => Promise<T>): Promise<T> {
-      if (!directory || target !== host) return body();
+      if (!directory || !managed || target !== host) return body();
       let path: string | undefined, ownerAt: string | undefined, waited = false;
       while (!path) {
         signal?.throwIfAborted();
@@ -810,6 +809,13 @@ export const slotHolders = (directory: string, held = heldSlots(directory)) => h
   .map(entry => entry.owner
     ? { label: entry.owner.label, project: entry.owner.project ?? null, host: entry.owner.host ? machineName(entry.owner.host) : 'this machine', step: entry.owner.step || inferSlotStep(entry.owner.label), stepSince: entry.owner.stepSince ?? entry.owner.at, pid: entry.owner.pid, since: entry.owner.at }
     : { label: `slot-${entry.slot}`, project: null, host: 'this machine', step: `slot-${entry.slot}`, stepSince: null, pid: null, since: null });
+
+/** Current steps for the stall alarm; the ordinary holder list retains its reservation step. */
+export const currentSlotHolders = (directory: string) => slotHolders(directory, heldSlots(directory).map(entry => {
+  const progress = readJson<{ ownerAt: string; label: string; step: string; stepSince: string }>(join(slotPath(directory, entry.slot), 'step.json'));
+  return entry.owner && progress && progress.ownerAt === entry.owner.at && progress.label === entry.owner.label
+    ? { ...entry, owner: { ...entry.owner, step: progress.step, stepSince: progress.stepSince } } : entry;
+}));
 
 /** GY-4176: one line per running merge trial naming where it runs (`test merge GY-N on host` or `on this machine`). */
 export const trialPlacementLines = (directory: string, held = heldSlots(directory)) =>

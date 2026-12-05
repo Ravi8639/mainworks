@@ -223,3 +223,48 @@ test('integration:idle-host-slots-reclaimed — a detached runner updates its pr
     assert.equal(currentSlotHolders(slots)[0]?.step, 'detached host step');
   } finally { restore(); original.release(); }
 });
+
+test('integration:idle-host-slots-reclaimed — Builder retaking respects its host share and yields the retaken reservation', { timeout: 20_000 }, async t => {
+  const { runBuilderTrial } = await import('../src/merge-writer/worker-check.js');
+  const { hostTrialSteps, reclaimIdleHostSlots } = await import('../src/master/verification-slots.js');
+  const { gitRepo } = await import('./helpers/git-repo.js');
+  const repo = await gitRepo({ label: 'idle-builder-retake', files: { 'README.md': 'fixture\n' } });
+  const slots = await temporaryDirectory('idle-builder-retake');
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: 'host-a', away: false, cores: 12, busy: 0, celsius: 40 }]);
+  let begin!: () => void, finishOther!: () => void, entered = false, wrote = false;
+  const beginSteps = new Promise<void>(resolve => { begin = resolve; });
+  const otherDone = new Promise<void>(resolve => { finishOther = resolve; });
+  const trial = (async (input: Parameters<typeof import('../src/merge-writer/executor.js').runMergeTrial>[0]) => {
+    if (input.key === 'GY-2') { entered = true; await otherDone; }
+    else {
+      const steps = hostTrialSteps(input.slotsDirectory, input.localSlot!, input.trialHost, undefined, input.signal, input.onStep, input.yieldHost!.retake);
+      try {
+        await beginSteps;
+        await Promise.all([1, 2].map(n => steps.run('host-a', 'host write', async () => { wrote = true; await writeFile(join(slots, `write-${n}`), 'done'); })));
+        input.yieldHost!.release('waiting for local capacity');
+        assert.equal(slotHolders(slots).length, 0, 'yield returns the actual retaken reservation');
+        await input.yieldHost!.retake();
+      } finally { steps.close(); }
+    }
+    return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, logTail: 'done', files: [], proofs: {}, durationMs: 0 };
+  }) as NonNullable<Parameters<typeof runBuilderTrial>[0]['trial']>;
+  const run = (key: string) => runBuilderTrial({ root: repo.root, base: slots, baseBranch: 'main', head: repo.head, work: { key, criteria: [] }, slots, pollMs: 10, trial });
+  const first = run('GY-1');
+  first.catch(() => {}); // Keep the early failure for the final awaited result.
+  let second: ReturnType<typeof run> | undefined;
+  try {
+    await until(() => slotHolders(slots).length === 1, 'first Builder acquired its reservation');
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.mock.timers.tick(360_000);
+    await reclaimIdleHostSlots(slots);
+    second = run('GY-2');
+    await until(() => entered, 'second Builder takes the reclaimed capacity');
+    begin();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(wrote, false, 'the returning Builder must wait for the half-host share even with a free host slot');
+    finishOther(); await second; await first;
+    assert.equal(await readFile(join(slots, 'write-1'), 'utf8'), 'done');
+    assert.equal(await readFile(join(slots, 'write-2'), 'utf8'), 'done');
+    assert.deepEqual(slotHolders(slots), [], 'completion releases the final Builder reservation');
+  } finally { begin(); finishOther(); await Promise.allSettled([first, ...(second ? [second] : [])]); t.mock.timers.reset(); }
+});

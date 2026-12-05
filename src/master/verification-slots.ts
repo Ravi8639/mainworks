@@ -374,8 +374,9 @@ export async function reclaimIdleHostSlots(directory: string, now = Date.now()):
 }
 
 /** The real host-step boundary: a reclaimed trial retakes capacity before it sends work. */
-export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal, onStep?: (step: string) => void) {
+export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal, onStep?: (step: string) => void, retake?: () => Promise<void>) {
   const retaken: HeldSlot[] = [];
+  let retaking: Promise<void> | null = null;
   const managed = !!directory && !!host && heldSlots(directory, true).some(entry => entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? ''));
   const matching = () => directory && host ? heldSlots(directory).find(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? '')) : undefined;
   const setStep = (step: string) => {
@@ -394,9 +395,11 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
       while (!path) {
         signal?.throwIfAborted();
         await reclaimIdleHostSlots(directory);
+        if (!matching() && retake) await (retaking ??= retake().finally(() => { retaking = null; }));
         path = await withHostAccounting(directory, async () => {
           let entry = matching();
           if (!entry) {
+            if (retake) return undefined;
             const candidate = readyTrialHosts(directory).find(candidate => candidate.name === host && candidate.freeSlots > 0);
             if (!candidate) return undefined;
             const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host, project, step }), hostTrialSlot, () => trialsOnHost(directory, host!) <= candidate.slots);

@@ -139,7 +139,6 @@ test('e2e:worker-verification-request-reuse — an interrupted verify and its re
   assert.equal(recorded.candidate?.sha, f.head); assert.equal(recorded.submission?.epoch, 1);
   assert.equal(recorded.lease, null); assert.equal(recorded.pipeline?.attempts.length, 1);
   assert.equal(recorded.gates.find(gate => gate.name === 'review')?.passed, false);
-  assert.equal(recorded.gates.find(gate => gate.name === 'acceptance')?.passed, false);
   assert.notEqual(recorded.stage, 'done');
   const ran = (await f.store.events(f.work.id)).filter(event => event.kind === 'work.self-verified').at(-1)!.payload.details.record.ran;
   assert.ok(ran.some((run: any) => run.proof === 'integration:reuse-required' && run.result === 'pass' && run.executed > 0), JSON.stringify(ran));

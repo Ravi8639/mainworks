@@ -78,6 +78,8 @@ export const caseSchema = z.object({
   id: caseId,
   title: z.string().min(1).max(200),
   description: z.string().min(1).max(2000).optional(),
+  /** Optional featureMap name this case explicitly covers (GY-4771). */
+  feature: z.string().trim().min(1).max(100).optional(),
   tags: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'a tag is lower-case letters, digits and -').max(40)).max(20).default([]),
   target: z.enum(['uat', 'any']),
   /** Whether a failure of this case can block a release; an optional case still runs and is recorded. */
@@ -243,7 +245,7 @@ export async function syncCases(api: Api, cases: readonly CaseFile[]): Promise<S
  * ledger tag segment (`rc-hold/OUTCOME/…`), so it follows the case id rule. A case may prove several
  * outcomes; the contract binds only required cases, so nothing optional ever holds a release.
  */
-const contractSchema = z.object({
+export const contractSchema = z.object({
   outcomes: z.array(z.object({
     id: caseId, title: z.string().min(1).max(200),
     criteria: z.array(text).max(20).default([]),

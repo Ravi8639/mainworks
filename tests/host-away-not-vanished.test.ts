@@ -55,7 +55,12 @@ test('integration:host-away-not-vanished — real probes remain visible when rep
   assert.equal(partial.find(h => h.host === 'gy-compute@other')?.away, false, 'the reporting machine stays ready');
   const old = new Date(Date.now() - 11 * 60_000).toISOString();
   await report(failed.map(h => ({ ...h, at: old })));
-  const stale = (await status()).find(h => h.host === 'gy-compute@box')!;
+  const aged = await status();
+  const stale = aged.find(h => h.host === 'gy-compute@box')!;
+  const previouslyReady = aged.find(h => h.host === 'gy-compute@other')!;
+  assert.equal(previouslyReady.away, true, 'a formerly ready host is away when its report becomes stale');
+  assert.ok(previouslyReady.reason?.includes(old));
+  assert.match(previouslyReady.reason!, /last probe error: none recorded/);
   assert.equal(stale.away, true);
   assert.ok(stale.reason?.includes(old));
   assert.ok(stale.reason?.includes(lastError));

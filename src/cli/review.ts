@@ -28,7 +28,9 @@ const selfGit = (...args: string[]) => {
  * Builder here, on the real diff, before complete: the UX standard's rule in one sentence, with
  * the page read as the product reviewer reads it.
  */
-const webChangeLesson = 'Your diff changes web/, which is judged on the page as it renders, not on a passing spec: show nothing twice on it, and before complete open each changed page as your own head serves it at 390 px, 1280 px and the narrowest width a criterion names, with every disclosure expanded and every action you added clicked, fixing anything clipped, overflowing or unchanged after a click.';
+// GY-4689: GY-4652 missed old label assertions; GY-4653 missed the copy button in the Tab path.
+// Make the existing consumer-tracing instruction concrete here, without changing review or trial rules.
+const webChangeLesson = 'Your diff changes web/, which is judged on the page as it renders, not on a passing spec: show nothing twice on it, and before complete open each changed page as your own head serves it at 390 px, 1280 px and the narrowest width a criterion names, with every disclosure expanded and every action you added clicked, fixing anything clipped, overflowing or unchanged after a click; trace changed labels and keyboard focus through every browser-tests/ consumer, preserving each assertion\'s meaning.';
 
 /**
  * `review self` (GY-1987): the worker judges its own diff by the standard the independent reviewer

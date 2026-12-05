@@ -77,11 +77,12 @@ for (const width of [390, 1280]) {
 
     // AC-2: the headline's failing count is the matrix summary's, and there is one row of chips.
     await goTo(page, 'tests');
+    await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
     const summary = page.locator('.matrix-summary');
     await expect(summary).toBeVisible();
     const failing = Number(/(\d+) failing/.exec(await summary.innerText())![1]);
     expect(failing).toBe(1);
-    await expect(page.locator('.page-fact').first()).toContainText(`${failing} failing`);
+    await expect(page.locator('summary').filter({ hasText: 'Latest test runs' })).toContainText(`${failing} failing`);
     await expect(page.locator('.tests-page .case-filters')).toHaveCount(1);
     const tops = await page.locator('.tests-page .case-filters > *').evaluateAll(chips => [...new Set(chips.map(chip => Math.round(chip.getBoundingClientRect().top)))]);
     expect(tops.length, 'every chip sits on one row').toBe(1);
@@ -90,6 +91,7 @@ for (const width of [390, 1280]) {
 
     // AC-3: Test cases shows each step as one plain line, the JSON only inside a closed Raw fold.
     await goTo(page, 'scenarios');
+    await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
     const steps = page.locator('.scenario-card ol li');
     await expect(steps).toHaveText(['Build the shop', 'GET /healthz', 'click button Pay']);
     const lines = await steps.evaluateAll(items => items.map(item => { const range = document.createRange(); range.selectNodeContents(item); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; }));

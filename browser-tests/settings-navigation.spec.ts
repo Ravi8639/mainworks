@@ -50,6 +50,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await heading(page, 'Costs');
     await entry(page, 'Delivery');
     await tabs(page).getByRole('button', { name: 'Test cases', exact: true }).click();
+    await heading(page, 'Delivery');
+    await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
     await heading(page, 'Test-case library');
 
     // The configuration area by keyboard alone: Enter opens the Settings place, Tab along its tabs, open Advanced.

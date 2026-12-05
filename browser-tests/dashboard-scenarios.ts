@@ -58,6 +58,7 @@ async function defaultOpenPage(page: Page, section: 'Work' | 'Tests' | 'Settings
   const btn = tabs.getByRole('button', { name: tab, exact: true });
   if (!(await btn.isVisible()) && (await advanced.count())) await advanced.locator('summary').click();
   await btn.click();
+  if (tab === 'Test cases') await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
 }
 
 async function delayScenarioRoute(tag: string, options: DashboardScenarioOptions) {
@@ -80,6 +81,7 @@ async function openTestCases(page: Page, options: DashboardScenarioOptions) {
   const read = page.waitForRequest(req => isScenarioApi(req.url()) && req.method() === 'GET');
   await btn.click();
   await (await read).response();
+  await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
 }
 
 async function publishCase(page: Page, id: string) {

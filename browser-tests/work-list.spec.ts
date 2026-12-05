@@ -104,13 +104,11 @@ for (const width of [1280, 390]) {
     // The header line: merges an hour over 6 hours, median review-to-live; the counts are the filter chips', shown once (GY-3987).
     await expect(page.locator('[data-work-header]')).toHaveText('0.2 merges/hour (6h) · 1h 40m median review to live');
 
-    // Needs you sits above the filters: the question, how long it waited, one verb-and-object button.
-    const needs = page.getByRole('region', { name: 'Needs you' });
-    await expect(needs.locator('[data-need]')).toHaveCount(1);
-    await expect(needs.locator('[data-need]')).toContainText(seats);
-    await expect(needs.locator('[data-need]')).toContainText('waiting 2h');
+    // GY-4955: a request is its own row reading Needs you; Human requests below the list counts it and opens the inbox.
+    await expect(page.locator('[data-row="GY-105"] [data-col="state"]')).toHaveText('Needs you');
+    await expect(page.getByRole('button', { name: /^Human requests/ })).toContainText('1 waiting');
     const filters = page.getByRole('group', { name: 'Filter work' });
-    expect((await needs.boundingBox())!.y).toBeLessThan((await filters.boundingBox())!.y);
+    await expect(filters).toBeVisible();
 
     // Each filter with its count.
     for (const [filter, count] of [['In flight', 5], ['Blocked', 1], ['Up next', 1], ['Shipped today', 1]] as const)
@@ -197,15 +195,14 @@ for (const width of [1280, 390]) {
     await noSideScroll(page);
 
     // The Needs you button opens the decision.
-    await needs.getByRole('button', { name: 'Review request' }).click();
+    await page.locator('[data-row="GY-105"] .card-open').click();
     await expect(page.getByRole('button', { name: '← Back' })).toBeVisible();
   });
 
   test(`e2e:work-list — at ${width}px with no open request the Needs you strip is absent`, async ({ page }) => {
     await open(page, width, { request: false });
     await expect(page.locator('[data-row="GY-105"]')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
-    await expect(page.locator('[data-need]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Human requests/ })).toContainText('Inbox and history');
     await expect(page.locator('[data-work-header]')).toHaveText('0.2 merges/hour (6h) · 1h 40m median review to live');
     await expect(page.getByRole('group', { name: 'Filter work' }).getByRole('button', { name: 'In flight 4', exact: true })).toBeVisible();
     await noSideScroll(page);

@@ -7,7 +7,7 @@ import { formatDuration } from '../../src/model/duration';
 import { CandidatePr } from '../candidate';
 import TaskKey from '../components/task-key';
 import { stepHeld } from '../../src/model/pr-steps';
-import { Agent, failedTrial } from '../fun';
+import { Agent, BuildLine, failedTrial } from '../fun';
 import Term from '../components/term';
 import { workState } from '../work-state';
 import { EmptyState } from '../components/page-layout';
@@ -214,7 +214,7 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
 
   const admin = status?.actor?.role === 'admin';
   return <div className="work-console">
-    <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p></div>
+    <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p><BuildLine/></div>
       <div className="page-actions"><button type="button" className="compact-btn" disabled={!admin} title={admin ? undefined : 'Only the owner can create work'} onClick={() => setCreating(true)}>＋ New work item</button></div></div>
     <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={filter === name ? 'chip active' : 'chip'} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
       {filterLabel[name]} <span className="count">{counts[name]}</span>

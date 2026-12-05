@@ -133,6 +133,7 @@ export function nextActor(work: Work, group: Group | null, now: number, release:
   if (group === 'needs-you') return { who: 'You', does: work.humanRequest ? shortShas(humanAsk(work.humanRequest)) : 'Answer the decision it is waiting on' };
   if (work.hold && work.ready) return { who: 'Nobody yet', does: `On hold by ${/master/.test(work.heldBy ?? '') ? 'the master' : 'you'}: ${(work.holdReason ?? 'held').split(/(?<=[.!?])\s/)[0]}` };
   if (group === 'backlog') {
+    if (work.horizon && work.horizon !== 'now') return { who: 'Nobody yet', does: `Filed for ${work.horizon}; it starts once moved to now` };
     const dependency = work.gates.find(gate => gate.name === 'ready')?.reasons.find(reason => reason.startsWith('Dependency '));
     return dependency && work.ready ? { who: 'Nobody yet', does: plainReason(dependency, 'ready', now).text } : { who: 'Master agent', does: 'Release it for work when it is a priority' };
   }

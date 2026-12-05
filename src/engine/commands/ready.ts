@@ -10,6 +10,7 @@ export function screen({ work, actor }: Ctx) {
   // GY-2605: nor is an owner-held item, unless the owner's own human admin session asks or the owner answered on the item (GY-2606).
   const owned = loopOwnedRefusal(work) ?? ownerHoldRefusal(work, actor) ?? hostCauseRefusal(work);
   demand(!owned, owned!, 409);
+  demand((work.horizon ?? 'now') === 'now', `${work.key} is on the ${work.horizon} horizon; lead horizon ${work.key} now REASON first`, 409);
 }
 
 export function operator({ work, data }: Ctx) {

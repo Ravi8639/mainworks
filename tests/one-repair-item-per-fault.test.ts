@@ -127,7 +127,8 @@ test('unit:one-repair-item-per-fault — flaky-check fault files no second item 
   const verified = sha(1);
 
   const fileOnce = async (tip: string) => {
-    const record = bootstrapGate(mainworksRepository, verified);
+    // A batch cut with its affected tests before they left the verdict, adopted after a restart.
+    const record = { ...bootstrapGate(mainworksRepository, verified), inFlight: { tip, startedAt: new Date(clock).toISOString(), checks: ['build', 'affected'] } };
     let runs = 0;
     const reads = mergeWriterReadsFixture({ now: () => clock,
       fetch: async () => tip,

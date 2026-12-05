@@ -29,15 +29,15 @@ test(`${proof} — planner prompt lists planner drafts closed in the last 7 days
   assert.ok(direct.includes(closeReason), 'prompt includes close reason');
 
   // Full cycle -> plannerStep -> runPlanner check: includes <= 7d closed planner drafts,
-  // excludes > 7d closed planner drafts and non-planner closed items.
+  // excludes > 7d closed planner drafts and includes all closures within 24 hours.
   const work: Work[] = [
     makeWork('GY-3912', { title: 'Keep worker leases warm', stage: 'backlog', ready: false }),
     makeWork('GY-3899', {
       title: closedTitle,
       origin: 'planner',
       stage: 'done',
-      stageEnteredAt: new Date(now - 2 * hour).toISOString(),
-      closure: { kind: 'obsolete', reason: closeReason, ref: null, at: new Date(now - 2 * hour).toISOString(), by: 'lead', from: 'backlog' },
+      stageEnteredAt: new Date(now - 2 * day).toISOString(),
+      closure: { kind: 'obsolete', reason: closeReason, ref: null, at: new Date(now - 2 * day).toISOString(), by: 'lead', from: 'backlog' },
     }),
     makeWork('GY-3701', {
       title: 'Old closed planner draft past seven days',
@@ -74,5 +74,5 @@ test(`${proof} — planner prompt lists planner drafts closed in the last 7 days
   assert.ok(prompt.includes(`GY-3899: ${closedTitle}`), 'cycle prompt lists recently closed planner draft');
   assert.ok(prompt.includes(closeReason), 'cycle prompt includes close reason');
   assert.ok(!prompt.includes('GY-3701'), 'cycle prompt excludes planner drafts closed more than 7 days ago');
-  assert.ok(!prompt.includes('GY-3901'), 'cycle prompt excludes non-planner closed items');
+  assert.ok(prompt.includes('GY-3901'), 'cycle prompt includes non-planner items closed within 24 hours');
 });

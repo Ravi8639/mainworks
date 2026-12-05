@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { heavyTrial } from '../src/daemon/cycle-merge-writer.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
@@ -24,6 +25,8 @@ type Check = { call: number; commit: string; stopped: boolean };
 /** A gate on main's one merge whose rerun of a failing test file never ends, with one host slot a merge trial holds throughout. */
 async function gateWithHangingFile(t: TestContext) {
   const yard = await gateWorld('gate-moves-after-file-timeout-', { start, slots: { t, limit: 1 } }), { slots, coordinator, verified, tip } = yard;
+  // A batch cut with its affected tests before they left the verdict, adopted after a restart.
+  await writeGateRecord(yard.file, { ...yard.record(), inFlight: { tip, startedAt: new Date(start).toISOString(), checks: ['build', 'affected'] } });
   const checks: Check[] = [];
   // The main check fails f1.ts; its rerun reaches its test runner and never ends; the probe on the verified commit fails it too.
   const answer = (entry: Check, step?: (line: string) => void, signal?: AbortSignal): Promise<MergeTrialRun> => {

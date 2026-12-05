@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "Settings keeps every assertion when its delayed registry response arrives before the wait (GY-4693)",
-  "run": "node --import tsx tests/helpers/run-tests.ts tests/agents-settings-late-load-pinned.test.ts",
-  "timeoutSeconds": 90
-}

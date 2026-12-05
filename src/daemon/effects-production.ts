@@ -53,7 +53,7 @@ import { ensureTrialImage } from '../install/trial-image.js';
 import { controlPlaneRecordPath, deployOnce, readControlPlaneRecord, updateNowPath } from '../deploy-watch.js';
 import { watchPorts } from '../cli/upgrade.js';
 import { loopCodeRoot, runningCheckoutRoot } from './checkout-state.js';
-import { loadedRelease } from '../protocol-version.js';
+import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
@@ -83,7 +83,7 @@ import { deployProject } from '../deploy-commands.js';
  * the process. Its commit is one `rev-parse`; whether tracked files differ is a full status of that checkout, which
  * the loop owes once at its startup, not once per construction of these effects. A read that finds no commit is not held.
  */
-let runningRelease: ReturnType<typeof loadedRelease> | undefined;
+let runningRelease: ReturnType<typeof readRelease> | undefined;
 
 /** Effects bound to the real coordinator process; `config` may be a live source the loop reloads. */
 export function daemonEffects(root: string, source: MasterConfig | (() => MasterConfig), deps: {
@@ -433,7 +433,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     get release() { return current().operatorAgent ? release : undefined; },
     // The release this process loaded: the checkout its code comes from, read when first asked and held for the process.
     get loadedRelease() {
-      if (!runningRelease?.commit) runningRelease = loadedRelease(runningCheckoutRoot());
+      if (!runningRelease?.commit) runningRelease = readRelease(runningCheckoutRoot());
       return runningRelease;
     },
     notify: async state => { await run('systemd-notify', state === 'ready' ? ['--ready'] : ['WATCHDOG=1']); },

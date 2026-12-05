@@ -58,20 +58,13 @@ function trackedFilesDiffer(root: string, run: SyncRun): boolean | null {
 }
 
 /**
- * The release a process loads from `root`, read once at its startup: the commit, and whether tracked
- * files differ from it (a dirty checkout runs code no commit names). AGENTS.md differing only inside
- * its managed block is Mainworks's own writing, never loaded code, so it is not dirty (GY-3271).
+ * The release a process loads from `root`: the commit, and whether tracked files differ from it (a dirty checkout
+ * runs code no commit names), read the first time `dirty` is asked and then held. The commit is one `rev-parse`; the
+ * status walks every tracked file of `root`, which a loop owes once at its startup and never for constructing its
+ * effects (GY-4830). AGENTS.md differing only inside its managed block is Mainworks's own writing, never loaded
+ * code, so it is not dirty (GY-3271).
  */
 export function readRelease(root: string, run: SyncRun = syncRun): { commit: string | null; dirty: boolean | null } {
-  const commit = cliCommit(root, run);
-  return commit ? { commit, dirty: trackedFilesDiffer(root, run) } : { commit: null, dirty: null };
-}
-/**
- * `readRelease` for the code a process is running: the commit now, and whether tracked files differ from it the
- * first time `dirty` is read, then held. The commit is one `rev-parse`; the status walks every tracked file of
- * `root`, which a loop owes once at its startup and never for constructing its effects (GY-4830).
- */
-export function loadedRelease(root: string, run: SyncRun = syncRun): { commit: string | null; dirty: boolean | null } {
   const commit = cliCommit(root, run);
   if (!commit) return { commit: null, dirty: null };
   let dirty: boolean | null | undefined;

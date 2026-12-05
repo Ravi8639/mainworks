@@ -209,7 +209,8 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
     let cycling = true;
     const effects = boundedPersist(namedEffects(markedEffects(raw, () => progress())));
     acquireDaemonLock(state, options.identity, now(), interval());
-    state.release = carryUndeclared(state.release, raw.loadedRelease ?? null);
+    // GY-4830: the running release's tracked-file status is read here, once, as the loop starts; the cursor holds a plain copy of it.
+    state.release = carryUndeclared(state.release, (raw.loadedRelease && { ...raw.loadedRelease }) ?? null);
     if (state.releaseRestart) {
       if (state.releaseRestart.loaded === state.release?.commit
         && state.releaseRestart.cliPath === config.cliPath

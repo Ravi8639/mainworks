@@ -10,7 +10,7 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import { daemonSummary, runDaemon } from '../src/daemon/run.js';
 import { loopRestartRequestPath, readDaemonState, writeDaemonState } from '../src/daemon/state.js';
-import { loadedRelease, readRelease } from '../src/protocol-version.js';
+import { readRelease } from '../src/protocol-version.js';
 import { loopFixture } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -27,15 +27,15 @@ const api = async (path: string, headers: Record<string, string> = {}) => {
   return response.json();
 };
 
-test('unit:loaded-release-reads-the-status-once — the commit is one rev-parse up front, and the tracked-file status, a full walk of the checkout, is read once when dirty is first asked', () => {
+test('unit:read-release-reads-the-status-once — the commit is one rev-parse up front, and the tracked-file status, a full walk of the checkout, is read once when dirty is first asked', () => {
   const commands: string[] = [];
-  const release = loadedRelease(process.cwd(), (_command, args) => { commands.push(args[2]!); return args.includes('rev-parse') ? `${'a'.repeat(40)}\n` : ''; });
+  const release = readRelease(process.cwd(), (_command, args) => { commands.push(args[2]!); return args.includes('rev-parse') ? `${'a'.repeat(40)}\n` : ''; });
   assert.deepEqual(commands, ['rev-parse'], 'the commit alone is read up front');
   assert.equal(release.commit, 'a'.repeat(40));
   assert.equal(release.dirty, false);
   assert.equal(release.dirty, false);
   assert.deepEqual(commands, ['rev-parse', 'status'], 'the status is read once, when dirty is first asked, and held');
-  assert.equal(loadedRelease(process.cwd(), () => { throw new Error('no git'); }).commit, null, 'a checkout that names no commit reads no status');
+  assert.equal(readRelease(process.cwd(), () => { throw new Error('no git'); }).commit, null, 'a checkout that names no commit reads no status');
 });
 
 test('integration:pinned-clipath-restarts-once — actual loaded code wins over cliPath; an unchanged mismatch survives two starts without another restart and appears once on Home', async () => {

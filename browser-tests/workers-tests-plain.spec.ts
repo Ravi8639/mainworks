@@ -35,9 +35,9 @@ async function open(page: Page, role = 'admin') {
   await openSignedIn(page, { board: role, routes: { status: status(role), costs, tests, scenarios: [] } });
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
-// GY-3598's four places: Workers and Costs sit under Settings, Tests and Test cases (Advanced) under Work.
+// Workers and Costs sit under Settings, Tests and Test cases under Delivery (GY-4953).
 async function go(page: Page, tab: 'Workers' | 'Costs' | 'Tests' | 'Test cases') {
-  const place = tab === 'Workers' || tab === 'Costs' ? 'Settings' : 'Work';
+  const place = tab === 'Workers' || tab === 'Costs' ? 'Settings' : 'Delivery';
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
   const button = tabs.getByRole('button', { name: tab, exact: true });

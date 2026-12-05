@@ -59,7 +59,7 @@ async function check(page: Page, where: string) {
   expect.soft(read.offsetLeft, `${where}: the view stays at the left edge after a sideways scroll`).toBe(0);
   expect.soft(read.scrollX, `${where}: the page does not scroll sideways`).toBe(0);
   expect.soft(read.first.left, `${where}: the first nav label starts inside the window`).toBeGreaterThanOrEqual(0);
-  expect.soft(read.first.text, `${where}: the first nav label reads in full`).toBe('Home');
+  expect.soft(read.first.text, `${where}: the first nav label reads in full`).toBe('Overview');
   expect.soft(read.lead.left, `${where}: the Lead label starts inside the window`).toBeGreaterThanOrEqual(0);
   expect.soft(read.lead.text, `${where}: the Lead label reads in full`).toMatch(/^Lead/);
   expect.soft(read.label, `${where}: the version shows`).toBe(true);

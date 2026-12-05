@@ -28,7 +28,7 @@ test('e2e:one-mode-no-fun-toggle — no Fun control on any page, a stored Fun pr
   };
   await noFun();
   const menu = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-  await expect(menu).toHaveText(['Home', 'Work', /^Lead/, 'Settings']);
+  await expect(menu).toHaveText(['Overview', 'Work', 'Goals', 'Delivery', /^Lead/, 'Settings']);
 
   // GY-3598: the master lives under Lead, and Workers is a tab under Settings.
   await menu.nth(2).click();

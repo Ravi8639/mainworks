@@ -81,12 +81,12 @@ const workHeading = (page: Page) => page.getByRole('heading', { name: 'Work', ex
 async function sidebarEntry(page: Page, entry: string) {
   const mainNav = page.getByRole('navigation', { name: 'Main' });
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  if (['Home', 'Work', 'Lead', 'Settings'].includes(entry)) {
+  if (['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
     await mainNav.getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
   } else if (entry === 'Master') {
     await mainNav.getByRole('link', { name: /^Lead/ }).click();
   } else if (entry === 'Tests') {
-    await mainNav.getByRole('link', { name: 'Work', exact: true }).click();
+    await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
   } else if (entry === 'Workers') {
     await mainNav.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -94,7 +94,7 @@ async function sidebarEntry(page: Page, entry: string) {
   }
 }
 async function openPage(page: Page, section: 'Work' | 'Tests' | 'Settings', tab: string) {
-  await sidebarEntry(page, section === 'Settings' ? 'Settings' : 'Work');
+  await sidebarEntry(page, section === 'Settings' ? 'Settings' : section === 'Tests' || ['Tests', 'Releases', 'Test cases'].includes(tab) ? 'Delivery' : 'Work');
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
   await expect(tabs).toBeVisible();
   const advanced = tabs.locator('details.tabs-advanced');
@@ -325,7 +325,7 @@ test('reader has no creation controls; graph filters and search still work', asy
   await page.getByLabel('Search work').fill('GY-1');
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toBeVisible();
   // GY-3485: an empty test-case library is no tab for a reader, so there is nothing to create from.
-  await sidebarEntry(page, 'Work');
+  await sidebarEntry(page, 'Delivery');
   await expect(page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Test cases', exact: true, includeHidden: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '＋ New test case' })).toHaveCount(0);
 });

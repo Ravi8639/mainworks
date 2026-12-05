@@ -82,7 +82,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   await fits(page, 'Setup');
 
   // Delivery: no loading line above the settings it shows, and the owner is named here, not by a terminal command.
-  await openTab(page, 'Settings', 'Delivery', 'Delivery');
+  await openTab(page, 'Settings', 'Environments', 'Environments');
   await expect(main).toContainText('Delivery settings show here once the control plane reports them.');
   await expect(main).not.toContainText('Reading the delivery settings…');
   const identity = main.getByRole('region', { name: 'Identity' });

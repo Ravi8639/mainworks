@@ -23,7 +23,7 @@ async function loopRead(url: string, alarm: string | null) {
   expect(read.status).toBe(200);
 }
 
-async function assertTopBar(page: Page, expectedActive: 'Home' | 'Work' | 'Lead' | 'Settings', width: number) {
+async function assertTopBar(page: Page, expectedActive: 'Overview' | 'Work' | 'Goals' | 'Delivery' | 'Lead' | 'Settings', width: number) {
   const header = page.locator('header.main-top-bar');
   await expect(header).toHaveCount(1);
   await expect(header).toBeVisible();
@@ -32,20 +32,20 @@ async function assertTopBar(page: Page, expectedActive: 'Home' | 'Work' | 'Lead'
   await expect(header.locator('.brand-name')).toContainText(/mainworks/i);
   // Pause team button.
   await expect(header.getByRole('button', { name: /Pause team|Resume team/i })).toBeVisible();
-  // Exactly four navigation links with the current one marked.
+  // Exactly six destinations (GY-4953) with the current one marked.
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav).toHaveCount(1);
   const links = nav.getByRole('link');
-  await expect(links).toHaveCount(4);
+  await expect(links).toHaveCount(6);
   const labels = (await links.allTextContents()).map(t => t.replace(/\s+\d+$/, '').trim());
-  expect(labels).toEqual(['Home', 'Work', 'Lead', 'Settings']);
+  expect(labels).toEqual(['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
   await expect(nav.getByRole('link', { name: new RegExp(`^${expectedActive}(\\s+\\d+)?$`) })).toHaveAttribute('aria-current', 'page');
 
   // No horizontal scroll.
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(sideways, `${expectedActive} at ${width}px must not scroll horizontally`).toBeLessThanOrEqual(0);
 
-  // At 390 px, the four links are a bottom tab bar.
+  // At 390 px, the six links are a bottom tab bar.
   if (width <= 390) {
     const box = await nav.boundingBox();
     const viewport = page.viewportSize()!;
@@ -75,9 +75,9 @@ for (const width of [1280, 390]) {
       await expect(pill).toContainText(/Caretaker ✓ \d+ min ago/);
       await expect(pill).toHaveAttribute('data-caretaker-faults', '0');
 
-      // Open each of the four places via the navigation links.
+      // Open each destination via the navigation links.
       const nav = page.getByRole('navigation', { name: 'Main' });
-      for (const place of ['Home', 'Work', 'Lead', 'Settings'] as const) {
+      for (const place of ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'] as const) {
         await nav.getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
         await assertTopBar(page, place, width);
       }
@@ -86,7 +86,7 @@ for (const width of [1280, 390]) {
       await nav.getByRole('link', { name: /^Lead(\s+\d+)?$/ }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lead');
 
-      // A page two clicks below a place fits too: Work → Advanced → Test cases, with a long case on it.
+      // A page one tab below a destination fits too: Delivery → Test cases, with a long case on it.
       const scenario = await fetch(`${url}/api/scenarios`, {
         method: 'POST',
         headers: { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json', 'Idempotency-Key': `four-places-case-${width}` },
@@ -99,14 +99,13 @@ for (const width of [1280, 390]) {
         }),
       });
       expect(scenario.status, await scenario.clone().text()).toBe(200);
-      await nav.getByRole('link', { name: /^Work(\s+\d+)?$/ }).click();
+      await nav.getByRole('link', { name: /^Delivery(\s+\d+)?$/ }).click();
       const sectionTabs = page.getByRole('navigation', { name: 'Pages in this section' });
-      await sectionTabs.getByText('Advanced', { exact: true }).click();
       await sectionTabs.getByRole('button', { name: 'Test cases', exact: true }).click();
       await expect(page.locator('.scenario-card')).toHaveCount(1, { timeout: 15_000 });
       // Its text wraps inside the card rather than running past the right edge.
       expect(await page.locator('.scenario-card').evaluate(card => card.scrollWidth - card.clientWidth), 'the test case fits its card').toBeLessThanOrEqual(0);
-      await assertTopBar(page, 'Work', width);
+      await assertTopBar(page, 'Delivery', width);
 
       // Follow three old hash routes and assert they land on the right place.
       const oldRoutes: [string, 'Work' | 'Lead' | 'Settings'][] = [

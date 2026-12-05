@@ -161,8 +161,8 @@ for (const width of [1280, 390]) {
       await page.getByRole('button', { name: /Switch theme/ }).click();
       expect(await page.evaluate(() => document.documentElement.dataset.theme ?? '')).not.toBe(before);
 
-      // Sign out returns to the sign-in page.
-      await page.getByLabel('Account menu').click();
+      // Sign out returns to the sign-in page (the menu stays open after a theme switch).
+      if (await page.locator('details.account-menu').getAttribute('open') === null) await page.getByLabel('Account menu').click();
       await page.getByRole('button', { name: 'Sign out' }).click();
       await expect(page.locator('header.main-top-bar')).toHaveCount(0, { timeout: 15_000 });
 

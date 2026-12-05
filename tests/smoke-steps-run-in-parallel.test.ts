@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadCase, parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
 import { answerLaneRequest, defaultStepLanes, keepGoingVariable, laneRequest, relayLane, runCases, serialStepsVariable, type LaneAnswer, type StepLane } from '../src/e2e/runner.js';
@@ -204,10 +204,39 @@ test('integration:smoke-steps-run-in-parallel — defaultStepLanes gives a step 
   assert.equal(seenWorkers, '4');
 });
 
-test('integration:smoke-steps-run-in-parallel — the smoke case keeps every step, and only http steps hold their place', async () => {
-  const smoke = await loadCase(root, 'e2e/cases/smoke.json');
-  assert.ok(smoke.definition.steps.length >= 90);
+test('integration:smoke-steps-run-in-parallel — a smoke catalog of 90+ command steps across smoke.json and smoke.d/ runs side by side on both lanes, every step once', async () => {
+  const directory = await temporaryDirectory('smoke-catalog'), log = join(directory, 'steps.log'), target = await serve();
+  const fast = (name: string): E2eStep => ({ kind: 'command', name, timeoutSeconds: 30, run: `echo "start ${name} $(date +%s%3N) \${STEP_LANE:-here}" >> ${log}; sleep 0.05; echo "end ${name} $(date +%s%3N)" >> ${log}` });
+  const names = Array.from({ length: 96 }, (_, index) => `s${index}`);
+  await mkdir(join(directory, 'e2e/cases/smoke.d'), { recursive: true });
+  await writeFile(join(directory, 'e2e/cases/smoke.json'), JSON.stringify({ id: 'smoke', title: 'Smoke', tags: ['api'], target: 'any', steps: names.slice(0, 48).map(fast) }));
+  for (const name of names.slice(48)) await writeFile(join(directory, `e2e/cases/smoke.d/${name}.json`), JSON.stringify(fast(name)));
+  const smoke = await loadCase(directory, 'e2e/cases/smoke.json');
   const commandSteps = smoke.definition.steps.filter(step => step.kind === 'command');
   assert.ok(commandSteps.length >= 90 && commandSteps.every(step => step.timeoutSeconds > 0));
+  const lane = (name: string): StepLane => ({ name, slots: 4, run: (cmd, args, opts) => runProcess(cmd, args, { ...opts, env: { ...opts.env, STEP_LANE: name } }) });
+  try {
+    const report = await runCases([smoke], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), hostEnvironment: { PATH: process.env.PATH ?? '' }, lanes: [lane('here'), lane('build')] });
+    assert.equal(report.cases[0]!.verdict, 'passed');
+    assert.equal(report.cases[0]!.executed, names.length);
+    const lines = (await readFile(log, 'utf8')).trim().split('\n').map(line => line.split(' '));
+    const ran: Ran[] = lines.filter(words => words[0] === 'start').map(([, name, start, lane]) => ({ name: name!, start: Number(start), lane: lane!, command: '', end: Number(lines.find(words => words[0] === 'end' && words[1] === name)![2]) }));
+    assert.deepEqual(ran.map(step => step.name).sort(), [...names].sort(), 'every step ran once');
+    assert.deepEqual([...new Set(ran.map(step => step.lane))].sort(), ['build', 'here'], 'steps run on this machine and the build machine');
+    assert.ok(ran.some((step, at) => ran.slice(at + 1).some(other => overlaps(step, other))), 'independent steps run at once');
+  } finally { await target.close(); }
+});
+
+test('integration:smoke-steps-run-in-parallel — the real smoke catalog loads, only http steps hold their place, and every command step is placed on a lane once', async () => {
+  const smoke = await loadCase(root, 'e2e/cases/smoke.json');
+  const commandSteps = smoke.definition.steps.filter(step => step.kind === 'command');
+  assert.ok(commandSteps.length > 0 && commandSteps.every(step => step.timeoutSeconds > 0));
   assert.ok(smoke.definition.steps.filter(step => step.kind !== 'command').every(step => step.kind === 'http'));
+  const directory = await temporaryDirectory('smoke-real-catalog'), target = await serve();
+  const placed: string[] = [];
+  const lane = (name: string): StepLane => ({ name, slots: 4, run: async command => { placed.push(command); return { code: 0, output: '', timedOut: false }; } });
+  try {
+    await runCases([smoke], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), hostEnvironment: { PATH: process.env.PATH ?? '', [keepGoingVariable]: '1' }, lanes: [lane('here'), lane('build')] });
+  } finally { await target.close(); }
+  assert.deepEqual(placed.sort(), commandSteps.map(step => (step as Extract<E2eStep, { kind: 'command' }>).run).sort());
 });

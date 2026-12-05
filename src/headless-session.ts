@@ -12,6 +12,7 @@ import { withAutonomyContract } from './autonomy.js';
 import { assertLaunchable, launchRecipe, type RegisteredLaunch } from './harness.js';
 import { sessionConfinement } from './master/launch.js';
 import { detectHeadlessExhaustion } from './master/runtime-prompt.js';
+import { runtimeAdapter } from './master/runtimes.js';
 import { detectLoggedOut } from './master/logged-out.js';
 import type { ExhaustionSignal } from './model/capacity.js';
 import type { CredentialMask } from './master/confinement.js';
@@ -487,6 +488,8 @@ export const liveSessionHosts = (root: string) => [...liveWorkerHosts(root), ...
 /** Whether a worker run this installation holds has written at least one run log line; null if unknown (GY-4719). */
 export function runHasLog(root: string, id: string): boolean | null {
   if (!z.string().uuid().safeParse(id).success || !existsSync(join(workerRunsDirectory(root), id))) return null;
+  // `pi -p` prints nothing until its task is done: a working pi Builder is silent for its whole run.
+  if (runtimeAdapter(readWorkerRecord(join(workerRunsDirectory(root), id))?.kind)?.headless?.quiet) return null;
   const log = readRunLog(root, id, 0);
   return log ? log.lines.length > 0 : false;
 }

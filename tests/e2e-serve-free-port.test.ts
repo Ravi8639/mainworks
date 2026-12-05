@@ -17,8 +17,7 @@ import { listen } from './helpers/http-server.js';
 test('integration:e2e-serve-free-port — concurrent e2e and product-review serves get distinct free ports and clean up independently', { timeout: 300_000 }, async t => {
   const checkout = process.cwd(), root = await temporaryDirectory('e2e-serve-free-port');
   const declared = checkoutRepositoryPolicy(checkout).e2e.serve!;
-  const serve = { ...declared, url: 'http://127.0.0.1:{port}/healthz?ready',
-    command: `test '{port}' = "$GRAPHYARD_E2E_SERVE_PORT" && ${declared.command}` };
+  const serve = { ...declared, command: `test '{port}' = "$GRAPHYARD_E2E_SERVE_PORT" && ${declared.command}` };
   const occupied = await listen((_request, response) => response.end('another application'), t);
   const env = { ...trialEnvironment(process.env), GRAPHYARD_E2E_SERVE_PORT: String(occupied.port), PORT: String(occupied.port), MAINWORKS_SERVE_PORT: String(occupied.port), GRAPHYARD_E2E_TOKEN: 'free-port-proof-token-at-least-32-characters' };
   const trial = serveHead(checkout, commandApplication(serve), { sha: 'a'.repeat(40), env, scratch: root, budgetMs: 240_000 });
@@ -49,6 +48,13 @@ test('integration:e2e-serve-free-port — concurrent e2e and product-review serv
   const failed = serveHead(checkout, commandApplication({ ...serve, command: 'echo deliberate-serve-failure >&2; exit 7' }), { sha: 'a'.repeat(40), env, scratch: root, budgetMs: 10_000 });
   await assert.rejects(failed.ready, /deliberate-serve-failure/);
   await failed.close();
+});
+
+// GY-4890: this repository's own serve takes a free port per launch, so an orphan on 4391 blocks nothing.
+test('integration:e2e-serve-free-port — graphyard.json e2e.serve names its port only with the {port} placeholder', async () => {
+  const { e2e: { serve } } = JSON.parse(await readFile(join(process.cwd(), 'graphyard.json'), 'utf8'));
+  assert.equal(new URL(serve.url.replaceAll('{port}', '1')).port, '1', 'the URL port is the placeholder');
+  assert.doesNotMatch(`${serve.url} ${serve.command}`.replaceAll('{port}', ''), /:\d+|\b\d{4,5}\b/, 'no fixed port number remains');
 });
 
 // The remote review launcher executes this same shell prefix on the selected host.

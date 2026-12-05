@@ -16,8 +16,8 @@ async function workerRun(root: string, kind: string) {
   return id;
 }
 
-test('unit:quiet-runtime-not-silent-launch — an empty run log is silence for a streaming runtime and unknown for pi, whose one-task form prints only at the end', async () => {
+test('unit:quiet-runtime-not-silent-launch — an empty run log is silence for a streaming runtime and unknown for pi, agy and cursor, whose one-task forms print only at the end', async () => {
   const root = await temporaryDirectory('quiet-runtime');
   assert.equal(runHasLog(root, await workerRun(root, 'opencode')), false, 'an opencode run with no log line is silent');
-  assert.equal(runHasLog(root, await workerRun(root, 'pi')), null, 'a pi run with no log line is not judged silent');
+  for (const kind of ['pi', 'agy', 'cursor']) assert.equal(runHasLog(root, await workerRun(root, kind)), null, `a ${kind} run with no log line is not judged silent`);
 });

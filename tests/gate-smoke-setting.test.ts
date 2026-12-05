@@ -82,7 +82,7 @@ async function leadInstall(world: World) {
   return { write, stored, config, status };
 }
 
-test(`${proof} — gateSmoke=off through lead config leaves smoke out of the batch gate's case list, which says so in its outcome; unset or on, the gate runs smoke as before; the setting changes only by an operator identity, is recorded with who and when, and lead status shows it under batchGate`, { timeout: 280_000 }, async () => {
+test(`${proof} — gateSmoke=off through lead config leaves smoke out of the batch gate's case list, which says so in its outcome; unset or on, the gate runs smoke as before; the setting changes only by an operator identity, each change stays in its history with who and when, and lead status shows it under batchGate`, { timeout: 280_000 }, async () => {
   // The base commit already fails smoke's first step, as main does while the owner waits for a fix.
   const world = await pipelineWorld('gate-smoke-setting', { [`e2e/cases/${smoke}.json`]: smokeCase, broken: 'yes\n' });
   const gateFile = gateRecordPath(world.checkout), gate: Gate = () => readGateRecord(gateFile)!;
@@ -135,12 +135,13 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     const otherCases = Object.fromEntries(Object.entries(casesOf(unset.record)).filter(([id]) => id !== smoke));
     assert.ok(Object.keys(otherCases).length > 0, `the gate's other cases: ${Object.keys(otherCases).join(', ')}`);
 
-    // AC-2: the operator-agent identity turns it off; the setting records who and when, and lead status shows it in the gate section.
+    // AC-2: the operator-agent identity turns it off; the change is recorded with who and when, and lead status shows it in the gate section.
     assert.deepEqual((await lead.config(['gateSmoke=off'])).changed, ['gateSmoke']);
     config = await lead.stored();
-    assert.deepEqual({ enabled: config.run.gateSmoke?.enabled, by: config.run.gateSmoke?.by }, { enabled: false, by: operator }, 'the change is recorded with who');
-    assert.ok(Math.abs(Date.now() - Date.parse(config.run.gateSmoke!.at)) < 60_000, 'and with when');
-    assert.deepEqual((await lead.status()).batchGate?.smoke, { on: false, by: operator, at: config.run.gateSmoke!.at }, 'lead status shows smoke off, with who set it and when');
+    const turnedOff = config.run.gateSmoke!;
+    assert.deepEqual({ enabled: turnedOff.enabled, by: turnedOff.by }, { enabled: false, by: operator }, 'the change is recorded with who');
+    assert.ok(Math.abs(Date.now() - Date.parse(turnedOff.at)) < 60_000, 'and with when');
+    assert.deepEqual((await lead.status()).batchGate?.smoke, { on: false, by: operator, at: turnedOff.at }, 'lead status shows smoke off, with who set it and when');
 
     // AC-1 (off): the gate leaves e2e:smoke out of its case list, runs every other case as before, and its outcome says so.
     const off = await gated('A clean change under gateSmoke=off', 'off.txt');
@@ -176,11 +177,13 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     assert.deepEqual((await item(passing.id)).mergeLedger!.trial!.proofs[smokeProof], { executed: 1, failed: 0 }, "smoke ran in the item's own trial");
     assert.equal(gate().lastOutcome!.reason, skipped, 'the gate still leaves smoke out');
 
-    // AC-2: the same identity turns it back on, recorded the same way.
+    // AC-2: the same identity turns it back on, recorded the same way; the change that stood before it stays in history.
     await lead.config(['gateSmoke=on']);
     config = await lead.stored();
-    assert.deepEqual({ enabled: config.run.gateSmoke?.enabled, by: config.run.gateSmoke?.by }, { enabled: true, by: operator });
-    assert.deepEqual((await lead.status()).batchGate?.smoke, { on: true, by: operator, at: config.run.gateSmoke!.at }, 'lead status shows smoke on again, with who set it and when');
+    const turnedOn = config.run.gateSmoke!;
+    assert.deepEqual({ enabled: turnedOn.enabled, by: turnedOn.by }, { enabled: true, by: operator });
+    assert.deepEqual(turnedOn.history, [{ enabled: false, by: operator, at: turnedOff.at }], 'history keeps the earlier change with who and when');
+    assert.deepEqual((await lead.status()).batchGate?.smoke, { on: true, by: operator, at: turnedOn.at, history: [{ enabled: false, by: operator, at: turnedOff.at }] }, 'lead status shows smoke on again, with who set it, when, and the history');
 
     // AC-1 (on): the gate runs smoke again, as before the setting existed.
     const on = await gated('A clean change under gateSmoke=on', 'on.txt');

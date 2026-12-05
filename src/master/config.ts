@@ -12,7 +12,7 @@ import { serverOrigin, loadConnection, managedInstructions } from '../repository
 import { launchPlan } from '../harness.js';
 import { type LoopSupervisorHost, type LoopSupervisorInstallation, installLoopSupervisor, loopUnitOf, unsupervisedInstruction, loopSupervisionAttention } from '../install/loop-unit.js';
 import { type FilesystemProbe, worktreeRoot, verifyWorktreeRoot, worktreeRootMinFreeBytes } from '../install/worktree-root.js';
-import { APP_PENDING, type AgentEnvironment, type Supervision, type MasterConfig, MAX_WORKER_PROFILES, masterConfigSchema, type MasterRun, type ProducerProfile, producerProfileSchema, type WorkerProfile, workerProfileSchema, withRoleDefaults } from './profiles.js';
+import { APP_PENDING, type AgentEnvironment, type Supervision, type MasterConfig, MAX_WORKER_PROFILES, masterConfigSchema, type MasterRun, type ProducerProfile, producerProfileSchema, type WorkerProfile, workerProfileSchema, withRoleDefaults, gateSmokeHistory } from './profiles.js';
 import { withoutMasterInstructions } from './instructions.js';
 import { herdrWorkspaceRefused, liveHerdrWorkspace, scopeHerdr, targetHerdr } from './herdr.js';
 import { agentEnvironmentRoot, agentLaunchPlan, checkAgentEnvironment, discoverAgentEnvironments, type EnvironmentProbe, inspectProfileAccounts, type LaunchRole } from './environments.js';
@@ -317,8 +317,9 @@ const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionE
 const temporaryFields = ['trialCap', 'launchHotCelsius', 'hostHeavyJobs'] as const;
 type TemporaryLimit = { value: number; until: string } | null;
 type PlannerSetting = { enabled: false; by: string; at: string } | 'off' | null;
-/** GY-4960: what `lead config gateSmoke=off|on` asks for, or the recorded change `saveMasterSettings` writes. */
-export type GateSmokeSetting = { enabled: boolean; by: string; at: string } | 'off' | 'on';
+/** GY-4960: the recorded change `lead config gateSmoke=off|on` writes through `saveMasterSettings`, which adds the earlier ones. */
+export type GateSmokeChange = { enabled: boolean; by: string; at: string };
+type GateSmokeSetting = GateSmokeChange | 'off' | 'on';
 export interface MasterOwnedSettings {
   intervalSeconds?: number | null; proofWorkflow?: string | null; smokeWorkflow?: string | null;
   productionEnvironment?: string | null; reviewerProfile?: string | null; producerTimeoutMinutes?: number | null; acknowledgementSeconds?: number | null; inactivityMinutes?: number | null; quotaCeilingPercent?: number | null;
@@ -397,6 +398,11 @@ export async function saveMasterSettings(root: string, changes: MasterOwnedSetti
       delete run[field];
     } else run[field] = value;
     changed.push(field);
+  }
+  // GY-4960: a change of the gate's smoke keeps the one that stood before it, with who and when, newest first.
+  if (typeof changes.gateSmoke === 'object' && config.run.gateSmoke) {
+    const stood = config.run.gateSmoke, { enabled, by, at } = stood;
+    run.gateSmoke = { ...changes.gateSmoke, history: [{ enabled, by, at }, ...(stood.history ?? [])].slice(0, gateSmokeHistory) };
   }
   // GY-3446: a temporary limit only tightens: at most the merge writer's own trial count, at most the default heat limit (the schema's).
   const trials = config.run.mergeWriter?.parallel ?? defaultMergeWriterParallel;

@@ -612,12 +612,12 @@ export function revertRate(record: Pick<GateRecord, 'merges'> | null) {
   return { reverted, merges: merges.length, rate: merges.length ? reverted / merges.length : 0 };
 }
 
-/** What master status shows of the gate; GY-4960: `gateSmoke` is the install's setting, shown with who last changed it and when. */
-export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: boolean; by: string; at: string }) {
+/** What master status shows of the gate; GY-4960: `gateSmoke` is the install's setting, shown with who last changed it and when, and the earlier changes. */
+export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: boolean; by: string; at: string; history?: { enabled: boolean; by: string; at: string }[] }) {
   if (!record) return null;
   const rate = revertRate(record);
   return {
-    smoke: { on: gateSmoke?.enabled !== false, ...(gateSmoke ? { by: gateSmoke.by, at: gateSmoke.at } : {}) },
+    smoke: { on: gateSmoke?.enabled !== false, ...(gateSmoke ? { by: gateSmoke.by, at: gateSmoke.at, ...(gateSmoke.history?.length ? { history: gateSmoke.history } : {}) } : {}) },
     verified: record.verified ? short(record.verified) : null, verifiedAt: record.verifiedAt,
     inFlight: gateInFlightSummary(record.inFlight),
     lastOutcome: record.lastOutcome ? { ...record.lastOutcome, tip: record.lastOutcome.tip ? short(record.lastOutcome.tip) : null } : null,

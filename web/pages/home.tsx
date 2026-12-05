@@ -83,6 +83,7 @@ export default function HomePage(dashboard: Dashboard) {
     void api('flow').then(value => { if (active) setFlow(value); }, () => {});
     return () => { active = false; };
   }, [detail, api]);
+  const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
   const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal === detail.slice(5) && !isClosed(item)) : lists[detail as State];
   const itemRows = (items: Work[]) => <ul className="overview-items">{items.map(item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>)}</ul>;
   return <div className="overview-console">
@@ -101,7 +102,7 @@ export default function HomePage(dashboard: Dashboard) {
     </div></details>
     {detail && <section className="panel overview-details" aria-label="Details"><h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}<button type="button" className="text-button push" onClick={() => setDetail(null)}>Close details</button></h2>
       {detail === 'Recovery' && bottleneck && <><dl><dt>Recovery owner</dt><dd>{bottleneck.owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd></dl>{status?.setup?.stallAlarm && <p>{status.setup.stallAlarm}</p>}<button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></>}
-      {rows && <>{loading ? <p role="status">Loading work…</p> : failed ? <p role="status">Could not load work. Close details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
+      {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>}
       {detail === 'Work' && <><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button>{itemRows(open)}</>}
       {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}

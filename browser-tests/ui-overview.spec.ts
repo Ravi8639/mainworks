@@ -13,6 +13,13 @@ test('e2e:ui-overview — real Overview opens state details and unfinished onboa
       await page.getByRole('button', { name: new RegExp(`^0 ${label}$`) }).click();
       await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText(label);
     }
+    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    await page.route('**/api/work-snapshot?view=closed', route => route.fulfill({ status: 503, json: { error: 'History unavailable' } }));
+    await page.getByRole('button', { name: '0 Awaiting release', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Could not load work.');
+    await page.getByRole('button', { name: '0 Held', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('No changes.');
+    await page.unroute('**/api/work-snapshot?view=closed');
     await page.locator('.overview-more summary').click();
     await page.getByText('Onboarding', { exact: true }).click();
     await expect(page.locator('[data-first-run-step]')).toBeVisible();
@@ -168,6 +175,7 @@ import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/rep
 
 test('e2e:ui-overview — a real human decision opens for both roles and only the operator answers', async ({ page, context }) => {
   test.setTimeout(120_000);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   page.setDefaultTimeout(15_000);
   setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   const plane = await openLivePlane(context, 'overview-human', { principals: [
@@ -182,6 +190,9 @@ test('e2e:ui-overview — a real human decision opens for both roles and only th
       await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
       await page.getByRole('region', { name: 'Human decisions', exact: true }).getByRole('button', { name: /Upgrade the error-tracking account/ }).click();
       await expect(page.getByRole('heading', { name: 'Connect error tracking', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: `Copy ${item.key}`, exact: true }).first().click();
+      await expect(page.getByRole('button', { name: `Copied ${item.key}`, exact: true })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(item.key);
       if (token === 'test-viewer') {
         await expect(page.getByRole('button', { name: /Approve the paid plan$/ })).toHaveCount(0);
         expect((await api(plane.url, token, `work/${item.id}/answer`, { body: { request: parked.humanRequest!.id, choice: 'upgrade' } })).status).toBe(403);
@@ -293,5 +304,17 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
       await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '4');
       expect((await plane.store.list()).some(item => item.title === 'Correct the footer spelling' && item.stage !== 'done')).toBe(true);
     }
+    const active = (await plane.store.list()).find(item => item.stage !== 'done') ?? await lifecycle(plane.engine, operator, { type: 'chore', title: 'Watch the first build', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+    const builder = { id: 'builder', role: 'worker' as const };
+    const claimed = await plane.engine.execute(builder, 'claim', active.id, {}, randomUUID());
+    await plane.engine.execute(builder, 'session', active.id, { id: `builder:${claimed.epoch}`, kind: 'implementation', epoch: claimed.epoch, runtime: 'claude', host: 'build-host', transcript: `run:${randomUUID()}`, subject: active.key, state: 'running' }, randomUUID());
+    await page.reload();
+    await onboarding();
+    await expect(page.locator('.first-run-body .steps-bar')).toBeVisible();
+    await expect(page.locator('.first-run-body')).toContainText('session on build-host, read-only.');
+    await page.locator('[data-terminal-equivalent] summary').click();
+    await expect(page.locator('[data-terminal-equivalent]')).toContainText(`mainworks status ${active.key}`);
+    await page.getByRole('button', { name: 'Open the task', exact: true }).click();
+    await expect(page.getByRole('heading', { name: active.title, exact: true })).toBeVisible();
   } finally { await plane.close(); }
 });

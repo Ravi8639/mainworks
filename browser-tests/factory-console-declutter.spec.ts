@@ -305,6 +305,10 @@ test('e2e:factory-console-declutter — AC-1: Overview keeps human decisions com
   await page.getByRole('button', { name: /^7 Held$/ }).click();
   const details = page.getByRole('region', { name: 'Details', exact: true });
   await expect(details.locator('.overview-items > li')).toHaveCount(7);
+  await expect(details).toContainText('Verify shard cache mount on remote host');
+  await expect(details).toContainText('Rotate staging webhook signing secret');
+  await expect(details.locator('.overview-row > span:last-child').first()).toContainText('Blocked');
+  await expect(page.locator('[data-building-now]')).toHaveCount(0);
   await expect(details).not.toContainText('Docker daemon unreachable');
   await page.getByRole('button', { name: 'Work lists', exact: true }).click();
   for (const title of ['Stream live build logs into task view', 'Compact merge queue latency breakdown', 'Deduplicate trial artifact uploads']) {

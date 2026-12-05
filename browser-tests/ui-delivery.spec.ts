@@ -1,0 +1,354 @@
+import { test, expect } from '@playwright/test';
+import { openLivePlane, signInWithLink, signIn, answered } from './signed-in';
+
+test('e2e:ui-delivery — Delivery defaults to Releases with three independent facts', async ({ page, context }) => {
+  const plane = await openLivePlane(context, 'ui_delivery');
+  try {
+    await signInWithLink(page, plane.url, 'delivery');
+    await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
+    for (const label of ['Merged on main', 'Observed serving', 'Verified live']) {
+      await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+    }
+  } finally { await plane.close(); }
+});
+
+// All writes use the same API that the retained controls use. No table is hand-seeded.
+import { api, apiOk } from '../tests/helpers/api';
+import { gitRepo } from '../tests/helpers/git-repo';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
+import { gitRunnerFor } from '../src/merge-writer/local-observation';
+import { createServer } from 'node:http';
+import { listen } from '../tests/helpers/http-server';
+import { bootstrapGate, runGate, writeGateRecord, gateRecordPath } from '../src/batch-gate';
+import { gatePortsFixture } from '../tests/helpers/gate-world';
+import { observedServing } from '../src/deploy-watch';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const operatorToken = 'test-human-operator';
+const caseDefinition = {
+  id: 'delivery-check', title: 'Delivery check', purpose: 'Observe delivery', setup: [],
+  steps: [JSON.stringify({ kind: 'http', method: 'GET', path: '/api/status' })], expected: ['Serving and verification are separate'],
+  environment: 'local', runner: 'graphyard-e2e', testPath: 'e2e/cases/delivery-check.json', expectedRevision: 0,
+};
+const openFold = async (page: import('@playwright/test').Page, text: string) => {
+  const summary = page.locator('summary').filter({ hasText: text }).first();
+  if (await summary.evaluate(node => !(node.parentElement as HTMLDetailsElement).open)) await summary.click();
+};
+const go = async (page: import('@playwright/test').Page, route: string) => { await page.evaluate(hash => { location.hash = hash; }, route); };
+
+test('e2e:ui-delivery — health observation, passed release check, failed candidate and stale health stay distinct', async ({ page, context }, info) => {
+  test.setTimeout(120_000); page.setDefaultTimeout(10_000);
+  let serving = '', healthy = true;
+  const app = await listen(createServer((_req, res) => { res.writeHead(healthy ? 200 : 503, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ commit: serving })); }));
+  const repo = await gitRepo({ label: 'ui-delivery-health', origin: true, files: {
+    'graphyard.json': JSON.stringify({ app: { healthUrl: app.url, url: app.url } }),
+    'check.mjs': 'process.exit(0);\n',
+  } });
+  serving = repo.head;
+  const restore = pointRepositoryRoot(repo.root);
+  const plane = await openLivePlane(context, 'ui_delivery_health', { repository: 'owner/project', gitRunner: gitRunnerFor(repo.root) });
+  const gate = bootstrapGate('owner/project', repo.head);
+  const writeCheck = async (source: string) => {
+    await writeFile(join(repo.root, 'check.mjs'), source);
+    repo.git('add', 'check.mjs'); repo.git('commit', '-qm', 'Change release check'); repo.git('push', '-q', 'origin', 'main');
+    return repo.git('rev-parse', 'HEAD');
+  };
+  const pass = await writeCheck('process.exit(0); // checked\n');
+  const check = async (tip: string) => {
+    const ports = gatePortsFixture({ fetch: async () => tip, catalog: async () => ['test:check.mjs'], core: async () => ['test:check.mjs'],
+      run: async commit => { try { execFileSync(process.execPath, ['--input-type=module', '-e', repo.git('show', `${commit}:check.mjs`)]); return []; } catch { return ['test:check.mjs']; } },
+      checkpoint: () => writeGateRecord(gateRecordPath(repo.root), gate),
+      revert: async () => { repo.git('revert', '--no-edit', tip); repo.git('push', '-q', 'origin', 'main'); return { revertSha: repo.git('rev-parse', 'HEAD') }; },
+    });
+    await runGate(ports, gate); await writeGateRecord(gateRecordPath(repo.root), gate);
+  };
+  try {
+    await signInWithLink(page, plane.url, 'delivery');
+    await expect(page.getByLabel('Merged on main', { exact: true })).toContainText(pass.slice(0, 8));
+    await expect(page.getByLabel('Merged on main', { exact: true })).toContainText('1 awaiting release');
+    await expect(page.getByLabel('Observed serving', { exact: true })).toContainText(repo.head.slice(0, 8));
+    await expect(page.getByLabel('Verified live', { exact: true })).toContainText('Not verified');
+    await check(pass);
+    serving = pass;
+    await observedServing(repo.root, Date.now() + 61_000);
+    await expect.poll(async () => (await apiOk(plane.url, operatorToken, 'status')).deliveryStatus.verified?.commit).toBe(pass);
+    await go(page, 'releases');
+    await expect(page.getByLabel('Verified live', { exact: true })).toContainText(pass.slice(0, 8), { timeout: 20_000 });
+    const failed = await writeCheck('process.exit(1);\n');
+    await check(failed);
+    await go(page, 'releases');
+    await openFold(page, 'Release check');
+    await expect(page.locator('.delivery-row').first()).toContainText(/Failed|Held/, { timeout: 20_000 });
+    await expect(page.getByLabel('Verified live', { exact: true })).toContainText(pass.slice(0, 8));
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`delivery-failed-${width}.png`), fullPage: true });
+    }
+    healthy = false;
+    await observedServing(repo.root, Date.now() + 123_000);
+    await expect.poll(async () => (await apiOk(plane.url, operatorToken, 'status')).deliveryStatus.observed?.stale).toBe(true);
+    await go(page, 'releases');
+    await expect(page.getByLabel('Observed serving', { exact: true })).toContainText('Stale', { timeout: 20_000 });
+    await expect(page.getByLabel('Verified live', { exact: true })).toContainText('Not verified');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`delivery-stale-${width}.png`), fullPage: true });
+    }
+  } finally { await plane.close(); restore(); await app.close(); }
+});
+
+for (const role of ['admin', 'reader'] as const) {
+  test(`e2e:ui-delivery — retained controls and API authorization as ${role}`, async ({ page, context }, info) => {
+    test.setTimeout(120_000); page.setDefaultTimeout(10_000);
+    const repo = await gitRepo({ label: `ui-delivery-controls-${role}`, origin: true, files: {
+      'graphyard.json': JSON.stringify({ featureMap: [{ name: 'Delivery', url: '/api/tests', traps: [] }], e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 }, environments: { preview: { up: 'echo preview', down: 'echo down', list: 'echo []' } } } }),
+      'e2e/cases/delivery-check.json': JSON.stringify({ id: 'delivery-check', title: 'Delivery check', target: 'any', required: false, tags: ['delivery'], steps: [{ kind: 'http', method: 'GET', path: '/api/tests', status: 200 }] }),
+      'e2e/contract.json': JSON.stringify({ outcomes: [{ id: 'delivery', title: 'Delivery evidence', criteria: ['Visible'], cases: ['delivery-check'] }] }),
+    } });
+    const restore = pointRepositoryRoot(repo.root);
+    const plane = await openLivePlane(context, `ui_delivery_controls_${role}`, { gitRunner: gitRunnerFor(repo.root), principals: [
+      { id: 'operator', role: 'admin', sessionKind: 'human', token: operatorToken },
+      { id: 'viewer', role: 'reader', sessionKind: 'human', token: 'test-viewer' },
+      { id: 'release-builder', role: 'producer', token: 'test-release-builder' },
+      { id: 'release-observer', role: 'producer', token: 'test-release-observer' },
+    ] });
+    try {
+      await releaseFixture(plane.url, repo.head);
+      await apiOk(plane.url, operatorToken, 'scenarios', { body: caseDefinition });
+      await plane.engine.execute({ id: 'operator', role: 'admin' }, 'create', null, { type: 'chore', title: 'Judge Delivery layout', criteria: [{ id: 'AC-1', text: 'Owner can read the release', proofs: ['manual:delivery-layout', 'check:delivery-judgement', 'e2e:delivery-check'] }], closedQuestions: [{ criterion: 'AC-1', proof: 'check:delivery-judgement', question: 'Is delivery readable?', criteria: ['yes', 'no'], pass: 'yes', state: [{ kind: 'criterion' }] }] }, randomUUID());
+      // More than a page: both passing and failed runs, with real step evidence.
+      for (let index = 0; index < 25; index++) await apiOk(plane.url, operatorToken, 'scenarios/delivery-check/runs', { body: {
+        revision: 1, runId: `delivery-run-${index}`, baseUrl: plane.url, sha: repo.head, environment: 'local', durationMs: 10,
+        outcome: index % 2 ? 'fail' : 'pass', executed: 1,
+        failingStep: index % 2 ? { index: 0, name: 'Open Delivery', reason: 'Expected failed run' } : null,
+        steps: [{ index: 0, name: 'Open Delivery', kind: 'http', outcome: index % 2 ? 'fail' : 'pass', output: ['Delivery response inspected'] }],
+      } });
+      if (role === 'admin') await signInWithLink(page, plane.url, 'delivery');
+      else await signIn(page, '#delivery', 'test-viewer');
+      await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
+      await apiOk(plane.url, operatorToken, 'scenarios/delivery-check/runs', { body: {
+        revision: 1, runId: 'delivery-screenshot', baseUrl: plane.url, sha: repo.head, environment: 'local', durationMs: 10,
+        outcome: 'pass', executed: 1, failingStep: null,
+        steps: [{ index: 0, name: 'Open Delivery', kind: 'browser', outcome: 'pass', output: ['Delivery response inspected'] }],
+        screenshots: [{ name: 'delivery.png', data: (await page.screenshot()).toString('base64'), stepIndex: 0 }],
+      } });
+      await openFold(page, 'Release check');
+      await expect(page.getByRole('button', { name: 'Release settings', exact: true })).toHaveCount(role === 'admin' ? 1 : 0);
+      if (role === 'admin') {
+        await page.getByRole('button', { name: 'Release settings', exact: true }).click();
+        await expect(page.getByLabel('Test stage before production')).toBeVisible();
+        await go(page, 'releases');
+      }
+      await openFold(page, 'Candidate evidence');
+      await page.getByRole('button', { name: 'Open test evidence' }).click();
+      await openFold(page, 'Latest test runs');
+      await expect(page.getByRole('region', { name: 'Coverage overview' })).toBeVisible();
+      const feature = page.locator('[data-feature="Delivery"]');
+      await feature.click(); await expect(feature).toHaveAttribute('aria-pressed', 'true'); await feature.click();
+      for (const label of ['Only failing', 'Required', 'Optional']) {
+        const chip = page.getByRole('button', { name: label, exact: true });
+        await chip.click(); await chip.click();
+      }
+      await page.getByRole('searchbox', { name: 'Search cases' }).fill('delivery-check');
+      await page.getByRole('searchbox', { name: 'Search cases' }).fill('');
+      await openFold(page, 'How this works');
+      await page.getByRole('button', { name: 'By item and criterion', exact: true }).click();
+      for (const filter of ['Failing', 'Flaky', 'Never run', 'All']) await page.getByRole('button', { name: new RegExp(`^${filter} `) }).click();
+      await page.getByRole('searchbox', { name: 'Filter by item' }).fill('no match');
+      await expect(page.getByText('No test case matches this filter.')).toBeVisible();
+      await page.getByRole('searchbox', { name: 'Filter by item' }).fill('');
+      await openFold(page, 'History');
+      await openFold(page, 'Evidence & Screenshots');
+      await expect(page.getByText('Delivery response inspected').first()).toBeVisible();
+      await expect(page.getByRole('img', { name: 'Screenshot delivery.png' })).toBeVisible();
+      expect(await page.getByRole('img', { name: 'Screenshot delivery.png' }).evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      await page.getByRole('button', { name: 'Show older runs' }).click();
+      await openFold(page, 'Where tests run');
+      await openFold(page, 'Lifecycle, waits and cleanup');
+      await openFold(page, 'Manual and judged proofs');
+      await expect(page.locator('[data-proof="manual:delivery-layout"]')).toBeVisible();
+      await expect(page.locator('[data-proof="check:delivery-judgement"]')).toBeVisible();
+      await page.locator('[data-proof="manual:delivery-layout"]').getByRole('link').click();
+      await expect(page.getByRole('article', { name: 'Judge Delivery layout' })).toBeVisible();
+      await page.getByRole('button', { name: '← Back' }).click();
+      await openFold(page, 'Latest test runs');
+      await expect(page.getByRole('button', { name: 'Define test cases' })).toHaveCount(role === 'admin' ? 1 : 0);
+      if (role === 'admin') await page.getByRole('button', { name: 'Define test cases' }).click();
+      await go(page, 'scenarios'); await openFold(page, 'Case definitions');
+      await expect(page.locator('summary').filter({ hasText: 'Case definitions' })).toContainText('1 definition');
+      await openFold(page, 'Version history');
+      await openFold(page, 'Raw');
+      await expect(page.getByRole('button', { name: '＋ New test case' })).toHaveCount(role === 'admin' ? 1 : 0);
+      if (role === 'admin') {
+        await page.getByRole('button', { name: '＋ New test case' }).click();
+        await page.getByRole('button', { name: 'Close form' }).click();
+        await page.getByRole('button', { name: 'Publish a new version' }).click();
+        await page.locator('textarea[name=purpose]').fill('Updated through Delivery');
+        await page.getByRole('button', { name: 'Publish test case', exact: true }).click();
+        await expect(page.getByText('Updated through Delivery').first()).toBeVisible();
+        expect((await apiOk(plane.url, operatorToken, 'scenarios')).filter((row: any) => row.id === 'delivery-check')).toHaveLength(2);
+      } else {
+        expect((await api(plane.url, 'test-viewer', 'scenarios', { body: { ...caseDefinition, expectedRevision: 1 } })).status).toBe(403);
+        expect((await api(plane.url, 'test-viewer', 'release-stage/settings', { body: { enabled: false, testUrl: '', liveUrl: '', approvers: [] } })).status).toBe(403);
+        expect((await api(plane.url, 'test-viewer', 'release-stage/approve', { body: { commit: repo.head } })).status).toBe(403);
+      }
+      await page.getByRole('button', { name: 'View case runs' }).click();
+      await openFold(page, 'Latest test runs');
+      await go(page, 'releases'); await openFold(page, 'Release history and reverts');
+      await expect(page.getByRole('heading', { name: 'Releases', exact: true })).toBeVisible();
+      for (const fold of ['Membership', 'Rollbacks', 'Incidents', 'Selection history']) await openFold(page, fold);
+      await expect(page.getByText(/Last provider notification/)).toBeVisible();
+      await expect(page.getByText(/release-two/).first()).toBeVisible();
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`delivery-controls-${role}-${width}.png`), fullPage: true });
+      }
+      for (const [path, tab, fold, retry] of [
+        ['delivery', 'releases', 'Release history and reverts', 'Retry loading releases'],
+        ['tests', 'tests', null, 'Retry loading tests'],
+        ['scenarios', 'scenarios', 'Case definitions', 'Retry loading test cases'],
+      ] as const) {
+        await go(page, 'work');
+        await page.route(`**/api/${path}`, route => route.abort('connectionrefused'));
+        await go(page, tab);
+        if (fold) await openFold(page, fold);
+        const button = page.getByRole('button', { name: retry });
+        await expect(button).toBeVisible();
+        await expect(page.getByRole('alert')).toHaveCount(1);
+        await page.unroute(`**/api/${path}`);
+        await button.click();
+        await expect(button).toHaveCount(0);
+      }
+    } finally { await plane.close(); restore(); }
+  });
+}
+
+import { lifecycle } from '../tests/helpers/work-lifecycle';
+import { itemObservation } from '../tests/helpers/observation-fixture';
+import { deliverThroughLedger } from '../tests/helpers/ledger-delivery';
+import { randomUUID } from 'node:crypto';
+import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { deriveNotMoving } from '../src/daemon/stall-alarm';
+
+// The full workload is written through lifecycle commands and the merge writer's ledger,
+// rather than cloning a completed work document into Postgres.
+test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop and phone sizes', async ({ page, context }, info) => {
+  test.setTimeout(3_400_000);
+  let serving = '', healthy = true;
+  const app = await listen(createServer((_req, res) => { res.writeHead(healthy ? 200 : 503, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ commit: serving })); }));
+  const repo = await gitRepo({ label: 'ui-delivery-workload', origin: true, files: {
+    'check.mjs': 'process.exit(0);\n',
+    'graphyard.json': JSON.stringify({ app: { healthUrl: app.url, url: app.url }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }),
+  } });
+  serving = repo.head;
+  const restore = pointRepositoryRoot(repo.root);
+  const plane = await openLivePlane(context, 'ui_delivery_workload', { gitRunner: gitRunnerFor(repo.root) });
+  const owner = { id: 'operator', role: 'admin' as const };
+  const worker = { id: 'builder', role: 'worker' as const };
+  const scratch = await temporaryDirectory('ui-delivery-workspaces');
+  try {
+    for (let index = 0; index < 4030; index++) {
+      let item = await lifecycle(plane.engine, owner, {
+        type: 'chore', title: `Delivery workload ${index + 1}`,
+        criteria: [{ id: 'AC-1', text: 'Delivery fixture', proofs: ['e2e:fixture'] }],
+      }, index < 4000 ? { claim: worker, workspace: { path: await temporaryDirectory(`item-${index}`, scratch) }, submit: { pr: index + 1 } } : {});
+      if (index < 4000) {
+        item = await plane.engine.observe(item.id, item.revision, itemObservation(item, repo.head, repo.head, { reviews: [{ reviewer: 'reviewer', sha: repo.head, state: 'APPROVED' }], files: [] }));
+        item = await deliverThroughLedger(plane.engine, item.id, repo.head);
+        expect(item.stage).toBe('done');
+      } else if (index < 4005) {
+        await plane.engine.execute(owner, 'hold', item.id, { reason: 'Waiting for another change' }, randomUUID());
+      } else {
+        // Record an actual blocker on a claimed item; no timestamp or stage is patched.
+        item = await plane.engine.execute(worker, 'claim', item.id, {}, randomUUID());
+        await plane.engine.execute(worker, 'blocked', item.id, { epoch: item.epoch, reason: 'Test dependency unavailable' }, randomUUID());
+      }
+      if (index % 500 === 0) console.log(`Delivery workload: ${index + 1} real lifecycle writes`);
+    }
+    const fleet = await plane.engine.store.fleet();
+    expect(fleet.filter(item => item.stage === 'done')).toHaveLength(4000);
+    expect(fleet.filter(item => item.hold)).toHaveLength(5);
+    expect(fleet.filter(item => item.blocker)).toHaveLength(25);
+    // Advance the read clock, not the stored history, to inspect this persisted workload after the stall threshold.
+    const later = Date.now() + 31 * 60_000;
+    expect(deriveNotMoving(fleet, later).notMoving).toHaveLength(25);
+    await writeFile(join(repo.root, 'check.mjs'), 'process.exit(1);\n');
+    repo.git('add', 'check.mjs'); repo.git('commit', '-qm', 'Failed release candidate'); repo.git('push', '-q', 'origin', 'main');
+    const gate = bootstrapGate('fixture/shop', repo.head);
+    await runGate(gatePortsFixture({ fetch: async () => repo.git('rev-parse', 'HEAD'), catalog: async () => ['test:check.mjs'], core: async () => ['test:check.mjs'],
+      run: async commit => { try { execFileSync(process.execPath, ['--input-type=module', '-e', repo.git('show', `${commit}:check.mjs`)]); return []; } catch { return ['test:check.mjs']; } },
+      checkpoint: () => writeGateRecord(gateRecordPath(repo.root), gate),
+    }), gate);
+    await writeGateRecord(gateRecordPath(repo.root), gate);
+    await signInWithLink(page, plane.url, 'delivery');
+    await expect(page.getByLabel('Merged on main', { exact: true })).toContainText(repo.git('rev-parse', 'HEAD').slice(0, 8));
+    await expect(page.locator('.delivery-row').first()).toContainText(/Failed|Held/);
+    for (const state of ['failed', 'stale']) {
+      if (state === 'stale') {
+        healthy = false;
+        await observedServing(repo.root, Date.now() + 61_000);
+        await expect.poll(async () => (await apiOk(plane.url, operatorToken, 'status')).deliveryStatus.observed?.stale).toBe(true);
+        await go(page, 'releases');
+        await expect(page.getByLabel('Observed serving', { exact: true })).toContainText('Stale', { timeout: 20_000 });
+      }
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+      for (const tab of ['releases', 'tests', 'scenarios']) {
+        const loaded = answered(page, tab === 'releases' ? 'delivery' : tab);
+        await go(page, tab);
+        await loaded;
+        await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
+        if (tab === 'tests') {
+          await expect(page.locator('summary').filter({ hasText: 'Latest test runs' })).not.toContainText(/Loading|Unavailable/);
+          await expect(page.locator('summary').filter({ hasText: 'Where tests run' })).toBeVisible();
+        } else {
+          await expect(page.locator('.delivery-row .page-fact')).toContainText(tab === 'releases' ? 'No environment expects a release yet.' : '0 test cases defined.');
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        const bottom = await page.locator('.delivery-page').evaluate(node => node.getBoundingClientRect().bottom);
+        expect(bottom).toBeLessThan(width === 1280 ? 800 : 844);
+        await page.screenshot({ path: info.outputPath(`delivery-workload-${state}-${tab}-${width}.png`), fullPage: true });
+      }
+    }
+    }
+  } finally { await plane.close(); restore(); await app.close(); }
+});
+
+/** A release, failed successor and requested inverse action, all through authenticated routes. */
+async function releaseFixture(url: string, head: string) {
+  const post = (path: string, body: unknown, token = operatorToken) => apiOk(url, token, path, { body });
+  const environment = { id: 'production', revision: 1 };
+  await post('validation/define', { kind: 'environment', id: environment.id, expectedRevision: 0, repository: 'fixture/shop', url: 'https://production.example.test', instance: 'production', immutable: true, services: ['web'], resources: ['production-account'], delivery: { freshnessSeconds: 300, approvalRequired: true } });
+  for (const role of ['builder', 'observer']) await post('validation/define', { kind: 'registration', id: `release-${role}`, expectedRevision: 0, principalId: `release-${role}`, role, environment, adapterVersion: 'fixture-v1', proofs: [], enabled: true, ...(role === 'observer' ? { services: ['web'] } : {}) });
+  const registration = { id: 'release-observer', revision: 1 };
+  const lease = await post('delivery/lease', { registration }, 'test-release-observer');
+  for (const [index, id] of ['release-one', 'release-two'].entries()) {
+    const digest = `sha256:${String(index + 1).repeat(64)}`;
+    const build = await post('delivery/build', { registration: { id: 'release-builder', revision: 1 }, sourceSha: head, buildInputsDigest: `sha256:${'d'.repeat(64)}`, artifacts: [{ service: 'web', digest }], provenanceUrl: 'https://ci.example.test/build' }, 'test-release-builder');
+    await post('delivery/release', { id, expectedRevision: 0, environment, sourceSha: head, buildId: build.id, manifest: build.artifacts, members: [] });
+    const release = { id, revision: 1 };
+    const approval = await post('delivery/approve', { release, environment });
+    await post('delivery/select', { environment, release, expectedGeneration: index, approvalId: approval.id });
+    const at = new Date().toISOString();
+    await post('delivery/observe', { registration, epoch: lease.epoch, environment, expectedGeneration: index + 1, snapshotId: id, observedAt: at, validFrom: at, validTo: at,
+      services: [{ service: 'web', complete: true, instances: [{ instance: 'web-1', digest, measurement: 'provider', healthy: true }], deployment: { id, status: 'success', deployedAt: at } }],
+    }, 'test-release-observer');
+    await post('delivery/sweep', {});
+  }
+  const at = new Date().toISOString();
+  await post('delivery/observe', { registration, epoch: lease.epoch, environment, expectedGeneration: 2, snapshotId: 'successor-failed', observedAt: at, validFrom: at, validTo: at,
+    services: [{ service: 'web', complete: true, instances: [{ instance: 'web-1', digest: `sha256:${'2'.repeat(64)}`, measurement: 'provider', healthy: false }], deployment: { id: 'release-two', status: 'failed', deployedAt: at } }],
+  }, 'test-release-observer');
+  await post('delivery/sweep', {});
+  await post('delivery/rollback', { environment, target: { id: 'release-one', revision: 1 }, expectedGeneration: 2, reason: 'Restore the last verified release' });
+  await post('delivery/notify', { environment: 'production', provider: 'railway', payload: { status: 'FAILED' } }, 'test-viewer');
+  // The inverse selection remains visible until its target is independently verified.
+  const state = await apiOk(url, operatorToken, 'delivery');
+  expect(state.environments[0].history).toHaveLength(3);
+  expect(state.environments[0].incidents.length).toBeGreaterThan(0);
+}

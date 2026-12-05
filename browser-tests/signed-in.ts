@@ -37,6 +37,7 @@ export async function installApiFixture(page: Page, options: ApiFixtureOptions =
         const json = boardApi(url.pathname.slice(1) + url.search, boardRole) as any;
         return route.fulfill({ json: path === 'status' && options.status ? { ...json, ...valueOf(options.status) } : json });
       }
+      if (path === 'delivery') return route.fulfill({ json: { environments: [], releases: [], rollbacks: [] } });
       if (path === 'status') return route.fulfill({ json: { ...DEFAULT_STATUS, ...(options.status ? valueOf(options.status) : {}) } });
       const work = valueOf(options.work ?? []), rawNow = valueOf(options.now ?? FIXTURE_NOW);
       const iso = typeof rawNow === 'number' ? new Date(rawNow).toISOString() : rawNow;

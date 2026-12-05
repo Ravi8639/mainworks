@@ -229,6 +229,10 @@ const temporaryLimit = <T extends z.ZodTypeAny>(value: T) => z.object({ value, u
 /** The value of a temporary limit standing at `now`, or undefined once it expired or was never set. */
 export const standingLimit = (limit: { value: number; until: string } | undefined, now = Date.now()) => limit && Date.parse(limit.until) > now ? limit.value : undefined;
 
+/** GY-4960: one change of the gate's smoke setting (`lead config gateSmoke=off|on`), and how many earlier changes the setting keeps. */
+const gateSmokeChange = z.object({ enabled: z.boolean(), by: z.string().trim().min(1).max(200), at: z.string().datetime() }).strict();
+export const gateSmokeHistory = 20;
+
 // Durable-loop settings. The daemon adds no credential of its own: a proof or smoke workflow is
 // requested from the provider, which holds the trusted producer secret, and a deployment probe only reads.
 export const masterRunSchema = z.object({
@@ -304,6 +308,8 @@ export const masterRunSchema = z.object({
   githubCallSharePercent: z.number().int().min(1).max(100).optional(),
   // GY-3890: on by default (absent); `master config planner=off` turns the planner off with the operator-agent identity, and `planner=on` (or `planner=`) clears it.
   planner: z.object({ enabled: z.literal(false), by: z.string().trim().min(1).max(200), at: z.string().datetime() }).strict().optional(),
+  // GY-4960: absent is on (default). `lead config gateSmoke=off|on` records the operator-agent identity that changed it and when, and keeps every earlier change in `history`, newest first; off leaves the shared smoke out of the batch gate's case list.
+  gateSmoke: gateSmokeChange.extend({ history: z.array(gateSmokeChange).max(gateSmokeHistory).optional() }).strict().optional(),
   // GY-4899: `off` launches the Lead session without the bwrap or Seatbelt wrapper, for hosts that are already a sandbox; absent, it is confined. Every other session stays confined.
   leadSandbox: z.literal('off').optional(),
   // GY-4916: maximum total open items before the planner skips filing new drafts (default 25).

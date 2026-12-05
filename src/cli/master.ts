@@ -50,6 +50,8 @@ export const masterCommands = defineCommands([
       '  lead config FIELD=VALUE…      Tune owned run settings and profile accounts',
       '                                (accounts:PROFILE=a,b); credential paths stay operator-only.',
       '                                planner=off|on turns the planner off or back on;',
+      '                                gateSmoke=off|on leaves the shared smoke case out of the release check,',
+      '                                or runs it again; the daily run covers smoke either way;',
       '                                leadSandbox=off|on runs the Lead unconfined from its next launch (host shell only);',
       '                                trialCap=N launchHotCelsius=C hostHeavyJobs=N until=TIME (hostHeavyJobs=auto removes the limit file):',
       '                                temporary limits that revert on their own at TIME',

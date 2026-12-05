@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { NOW } from './ui-board';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // GY-3850: Settings shows who every commit is authored by — the owner's name and email in its
 // Identity section — and, with none named, the form that names them (GY-3995). Nothing scrolls sideways.
@@ -10,7 +11,7 @@ async function open(page: Page, owner: { name: string; email: string } | null) {
   await openSignedIn(page, { board: true, hash: '', status: { owner } });
   await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Environments', exact: true }).click();
+  await openSetting(page, 'access');
   return page.getByRole('main').getByRole('region', { name: 'Identity' });
 }
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

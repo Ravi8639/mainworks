@@ -4,6 +4,7 @@ import { withDatabase } from '../tests/helpers/postgres';
 import { Engine } from '../src/engine';
 import { server } from '../src/server';
 import { proposedRuntimes } from '../src/model/registry';
+import { openSetting } from './settings-row';
 
 // e2e:account-availability-one-authority — GY-3555: on a served dashboard, the Workers page lists
 // each account as its own last live request decided it, one line each: available, held until the
@@ -70,7 +71,7 @@ async function openWorkers(page: Page, url: string) {
   await page.goto(`/#sign-in=${code}&work`);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 

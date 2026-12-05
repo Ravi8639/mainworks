@@ -151,7 +151,8 @@ The detail the [getting-started guide](setup.md) leaves out.
 - `unknown` lists what cannot be read statically, with the reason: a catch-all route, an app under `apps/` that nothing starts, a deploy command that starts no module.
 - `mainworks architecture layout [--doc FILE | --repo DIR --rev REV] [--anchors FILE] [--seed SEED] [--tidy] [--out FILE]` computes a deterministic layout from an architecture document and persisted anchors.
 - Districts are placed on a fixed square spiral by first appearance (`external` for third-party packages, top-level directory for internal components, `root` for root modules). Each district reserves at least 50% free slots for growth.
-- Existing components keep their exact persisted placement across revisions (including renames, which show the new name at the same slot). New components are placed by a seeded force layout with neighbours fixed into the free slot in their district nearest their strongest neighbour.
+- Existing components keep their exact persisted placement across revisions (including renames, which show the new name at the same slot).
+- New components are placed by a seeded force layout with neighbours fixed into the free slot in their district nearest their strongest neighbour.
 - Campus style transitions by internal component count: `workshop` (0–3), `courtyard` (4–7), `campus` (8–14), `districts` (15+).
 - Building size classes come from module counts and are explained with module and line counts in panel data: `shed` (0–2), `house` (3–7), `hall` (8–19), `tower` (20+).
 - Removed and merged components become vacant lots at their former slot for 10 revisions (merged lots name the component they merged into) and their slot is not reused until the lot expires. `--tidy` clears vacant lots and compacts active placements.

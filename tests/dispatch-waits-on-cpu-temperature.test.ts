@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runCycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
-import { cpuCelsius, trialHalfCelsius } from '../src/daemon/cpu-pressure.js';
+import { cpuCelsius } from '../src/daemon/cpu-pressure.js';
 import type { HerdrAgent } from '../src/master/herdr.js';
 import { cpuDispatchHarness, pressureText, statText } from './helpers/dispatch-fixture.js';
 import { hwmonFixture } from './helpers/heat-hold.js';
@@ -54,7 +54,7 @@ test(`${proof} — at 99C a ready item launches and its head lands, no waiting l
   assert.equal(report.cpuPressure?.avg60, 20);
   assert.equal(report.cpuPressure?.waiting, null, 'master status shows no waiting line for heat');
 
-  sensors = await hwmon(trialHalfCelsius - 1);
+  sensors = await hwmon(79);
   clock += 61_000;
   await runCycle(config, state, daemon, () => clock);
   await mergeWriterIdle(state);
@@ -62,7 +62,7 @@ test(`${proof} — at 99C a ready item launches and its head lands, no waiting l
   running = (await harness.reload(runningItem.id)).sessions ?? [];
   assert.equal(running.at(-1)?.state, 'running', 'the session already running is untouched once cool too');
   report = await harness.status(config, state);
-  assert.equal(report.cpuPressure?.celsius, trialHalfCelsius - 1);
+  assert.equal(report.cpuPressure?.celsius, 79);
   assert.equal(report.cpuPressure?.waiting, null, 'no waiting line stands');
 });
 

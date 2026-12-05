@@ -28,7 +28,7 @@ import { sendImagePipe, sendInTurn } from './image-send.js';
 export interface RemoteCheckEnd { out: string; status: number; steps: { step: string; ms: number }[] }
 export interface RemoteShardEnd { ok: boolean; out: string; status: number | null; records: string; verdictError?: string }
 export interface RemoteStepEnd { ok: boolean; out: string; status: number | null; verdictError?: string }
-export interface RemoteShardRun { label?: string; at: string; wallMs: number; shards: number; remote: number; e2e?: { cases: number; remote: number }; queuedWhileIdle: number; host: string; celsius: number | null; hosts: { name: string; away: boolean; reason?: string; celsius: number | null; limit?: number; freeCores: number }[] }
+export interface RemoteShardRun { label?: string; at: string; wallMs: number; shards: number; remote: number; /** GY-4964: shards the Lead machine ran because no build machine was ready. */ lead?: number; e2e?: { cases: number; remote: number }; queuedWhileIdle: number; host: string; celsius: number | null; hosts: { name: string; away: boolean; reason?: string; celsius: number | null; limit?: number; freeCores: number }[] }
 export interface HeatFallbackRecord { kind: 'check' | 'shard'; count: number; at: string; hosts: string[] }
 
 export const shardHosts = async () => (await readHosts().catch(() => [])).map(host => host.target);
@@ -524,7 +524,7 @@ export function remoteShardSummary(runs: readonly RemoteShardRun[], probes?: rea
   return { trials: runs.length, shardsRemote: `${shards ? Math.round(remote / shards * 100) : 0}%`,
     trialWallSeconds: latest ? { median: Math.round(walls[Math.floor((walls.length - 1) / 2)]! / 1000), latest: Math.round(latest.wallMs / 1000) } : { median: 0, latest: 0 }, queuedWhileHostIdle: runs.reduce((sum, run) => sum + run.queuedWhileIdle, 0),
     peakCelsius: latest ? { host: latest.host, celsius: peaks.length ? Math.max(...peaks) : null } : { host: '', celsius: null }, hosts: [...byMachine.values()],
-    latest: latest ? { run: latest.label ?? 'merge trial', shards: latest.shards, remote: latest.remote } : { run: 'none', shards: 0, remote: 0 } };
+    latest: latest ? { run: latest.label ?? 'merge trial', shards: latest.shards, remote: latest.remote, ...(latest.lead ? { lead: `The Lead machine ran ${latest.lead} shard${latest.lead === 1 ? '' : 's'}: no build machine was ready` } : {}) } : { run: 'none', shards: 0, remote: 0 } };
 }
 
 export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login' | 'sliceCpuWeight' | 'local'>[], listed?: ReadonlySet<string>) => {

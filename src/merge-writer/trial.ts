@@ -1716,13 +1716,14 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return { name: host, remote: host, reading, room: Math.min(byShare, hostShare(host)) };
       })];
       const placement = await (async () => {
-        if (!wholeRemote) return runShardsOnHosts({ count: shards.length, hosts: placed, breadth, pinned, load, browser, stopped: () => stopped !== null, run: (host, index) => shard(index, host.remote) });
+        const weights = shards.map(group => group.reduce((sum, file) => sum + (durations[file] ?? 0), 0));
+        if (!wholeRemote) return runShardsOnHosts({ count: shards.length, hosts: placed, breadth, pinned, load, browser, weights, stopped: () => stopped !== null, run: (host, index) => shard(index, host.remote) });
         const remoteIndices = shards.map((_, index) => index).filter(index => !pinned[index]);
         const localIndices = shards.map((_, index) => index).filter(index => pinned[index]);
         const ran: string[] = [], droppedHosts = new Set<string>();
         let queuedWhileIdle = 0;
         const runSubset = (indices: number[], subsetHosts: PlacedHost<string>[], useRemote: boolean) =>
-          runShardsOnHosts({ count: indices.length, hosts: subsetHosts, breadth, load: indices.map(index => load[index]!), browser: indices.map(index => browser[index]!), stopped: () => stopped !== null, run: (host, pos) => shard(indices[pos]!, useRemote ? host.remote : undefined) });
+          runShardsOnHosts({ count: indices.length, hosts: subsetHosts, breadth, load: indices.map(index => load[index]!), browser: indices.map(index => browser[index]!), weights: indices.map(index => weights[index]!), stopped: () => stopped !== null, run: (host, pos) => shard(indices[pos]!, useRemote ? host.remote : undefined) });
         const runLocalSubset = async (indices: number[], build: boolean, step: string) => {
           if (!indices.length) return;
           await runLocalFallback(build, step, async () => {
@@ -1765,11 +1766,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       if (hosts.length) { await joined; // GY-4881: the run's record is written once the lane beside it ended, so its wall time and e2e share are the trial's
         const hotHosts = [...readings.slice(1).filter(reading => !reading.away && !underHeatLimit(reading)).map(reading => reading.name),
           ...[...dropped.entries()].filter(([, error]) => /CPU sensor|too hot/i.test(error.reason)).map(([name]) => name)];
-        if (hotHosts.length) {
-          const fallbackShards = placement.ran.filter((name, index) => name === local.name && !pinned[index]).length;
-          if (fallbackShards > 0) await recordHeat('shard', fallbackShards, [...new Set(hotHosts)]);
-        }
-        await recordRemoteShardRun(input.root, { ...(input.localSlot ? { label: input.localSlot } : {}), at: new Date().toISOString(), wallMs: Math.max(0, now() - startedAt), shards: placement.ran.length, remote: placement.ran.filter(name => name !== local.name).length, ...(e2eShare ? { e2e: e2eShare } : {}),
+        const fallbackShards = placement.ran.filter((name, index) => name === local.name && !pinned[index]).length;
+        if (hotHosts.length && fallbackShards > 0) await recordHeat('shard', fallbackShards, [...new Set(hotHosts)]);
+        await recordRemoteShardRun(input.root, { ...(input.localSlot ? { label: input.localSlot } : {}), at: new Date().toISOString(), wallMs: Math.max(0, now() - startedAt), shards: placement.ran.length, remote: placement.ran.filter(name => name !== local.name).length, ...(fallbackShards ? { lead: fallbackShards } : {}), ...(e2eShare ? { e2e: e2eShare } : {}),
           queuedWhileIdle: placement.queuedWhileIdle, host: local.name, celsius: local.reading.celsius,
           hosts: readings.map(reading => ({ name: reading.name, away: reading.away || placement.dropped.includes(reading.name), reason: dropped.get(reading.name)?.reason ?? reading.reason, celsius: reading.celsius, freeCores: Math.round(realFreeCores(reading) * 10) / 10 })) }).catch(() => {});
       }

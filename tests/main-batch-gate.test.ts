@@ -936,6 +936,24 @@ test('e2e:diagnostic-failure-details — a scheduled diagnostic through batchGat
   assert.deepEqual(gateSummary(readGateRecord(file))!.diagnosticFailures, []);
 });
 
+test('unit:gate-flake-filing-names-failure — a gate case that fails, then passes its re-run, files a flaky item naming the failing step and the tail of its output, as the trial reported them', async () => {
+  const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');
+  const filed: { key: string; description: string }[] = [];
+  let calls = 0;
+  const base = mergeWriterReadsFixture({
+    git: async () => '',
+    trial: async (_commit, _files, trialItem) => mergeTrialRunFixture({ e2e: trialItem.criteria.flatMap(criterion => criterion.proofs).map(proof => calls++ === 0
+      ? { proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: 'step 14 sign-in reads compact open work: the command did not finish within 120 s', output: ['Running 15 tests', '✘ work-list.spec.ts:68:1 › Timeout 30000ms exceeded'] }
+      : { proof, case: proof.slice(4), executed: 1, failed: 0 }) } as unknown as MergeTrialRun),
+    createWork: async (input, key) => { filed.push({ key, description: input.description }); return { key: `GY-${5012 + filed.length}` }; } });
+  const tip = sha(2);
+  const ports = { ...batchGatePorts(base, []), now: () => 0, fetch: async () => tip, landings: async () => [], files: async () => [], core: async () => ['flaky-core'] };
+  assert.equal((await runGate(ports, bootstrapGate(repository, sha(1)))).outcome, 'verified');
+  const flake = filed.find(entry => entry.key === 'flake:e2e:flaky-core')!;
+  assert.match(flake.description, /passed on its re-run\. Make it deterministic\. The failing run reported: step 14 sign-in reads compact open work: the command did not finish within 120 s\./);
+  assert.match(flake.description, /The last lines of its output:\n\n```\nRunning 15 tests\n✘ work-list\.spec\.ts:68:1 › Timeout 30000ms exceeded\n```/);
+});
+
 // A project that was never onboarded needs a repair, not a revert of an unrelated merge.
 test('integration:real-app-onboarding — a pre-existing feature-map fault holds; a new regression reverts', async () => {
   const verified = sha(1), check = 'e2e:graphyard-feature-map';

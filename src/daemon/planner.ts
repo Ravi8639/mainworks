@@ -144,7 +144,7 @@ export function plannerPrompt(context: PlannerPromptContext): string {
   return [
     'You are a headless planner session. Ready work is low or empty while builder slots are free.',
     `Draft at most ${limit} small, high-leverage work items from the product brief's current bets and open questions, growing source files, latest daily-diagnostics failures, 6-hour and 24-hour flow numbers, rework causes and trial critical-path test files for the Lead to sharpen and release.`,
-    'Draft at most one test-speed or flake item per pass; tie every other draft to a current bet, an open question or a growing source file by naming that bet, question or file in its "why", never in its title.',
+    'Draft at most one test-speed or flake item per pass (a flake fix injects the late condition through a test seam, never loads the host or lengthens a timeout); tie every other draft to a current bet, an open question or a growing source file by naming that bet, question or file in its "why", never in its title.',
     `Respond with ONLY a JSON array of 0 to ${limit} objects. When there is no buildable work to propose, answer [] (an empty array) instead of a placeholder draft. Each object must have:`,
     '- "title": short imperative title that describes only the change (max 200 chars), with no "(Bet N)" or similar tag',
     '- "why": one sentence on how it helps users (max 300 chars)',

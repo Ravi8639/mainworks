@@ -1,17 +1,19 @@
 // GY-3874: one shard of the daily e2e catalog on a test machine. The host shim runs it in the trial
 // image over the commit's checkout: it reads the case files the shard holds from LIST, runs them as a
 // trial runs its bound cases, and writes one JSON line per case to RECORDS for the coordinator.
-// Usage: node --import tsx scripts/e2e-shard.mjs LIST RECORDS BUDGET_MS [screenshots]
+// Usage: node --import tsx scripts/e2e-shard.mjs LIST RECORDS BUDGET_MS [screenshots|none] [keep-going]
 // GY-4002: a merge trial's shard passes `screenshots` to keep each case's last screenshot; a shard that
 // cannot make its worktree or build marks its cases host failures, so a trial runs them on the coordinator.
+// GY-4908: a Builder's `check trial` passes `keep-going`, so each case runs every step and names each failing one.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { runTrialE2eCases } from '../src/merge-writer/e2e-trial.ts';
+import { keepGoingVariable } from '../src/e2e/runner.ts';
 import { npmCiEnvironment } from '../src/cli/test-isolation.ts';
 import { buildArgv, buildStepFailure, declaredBuildArgv, installArgv, packageManager } from '../src/package-manager.ts';
 
-const [list, records, budget, keep] = process.argv.slice(2), written = resolve(records);
+const [list, records, budget, keep, going] = process.argv.slice(2), written = resolve(records);
 const proofs = readFileSync(resolve(list), 'utf8').split('\n').map(line => line.match(/^e2e\/cases\/(.+)\.json$/)?.[1]).filter(Boolean).map(id => `e2e:${id}`);
 const mergeSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 writeFileSync(written, '');
@@ -21,7 +23,8 @@ writeFileSync(written, '');
 // GY-4114: a repository borrowing the clone's objects, not a worktree: git lists the clone's worktrees while it
 // adds one, so two shards adding at once failed reading the other's half-written .git/worktrees entry.
 // GY-4105, GY-4111: the checkout sits on durable disk (never tmpfs /tmp, where Mainworks refuses a managed worktree root, GY-88).
-// GY-4685: build machines mount a short durable directory in MAINWORKS_E2E_ROOT so Unix sockets under the checkout stay within 108 bytes.
+// GY-4685, GY-4882: build machines mount durable storage at /mnt via MAINWORKS_E2E_ROOT.
+// Its short path fits Unix sockets and survives nested confinement replacing /tmp and /var/tmp.
 const checkout = process.cwd(), root = process.env.MAINWORKS_E2E_ROOT || dirname(checkout), scratch = mkdtempSync(join(root, 's-')), worktree = join(scratch, 'c');
 chmodSync(scratch, 0o2770);
 const git = args => execFileSync('git', args, { stdio: 'pipe' });
@@ -81,6 +84,7 @@ const env = {
   ...process.env,
   HOME: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, TURBO_CACHE_DIR: join(tmp, 'turbo'), npm_config_cache: join(home, '.npm'),
   XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state'),
+  ...(going === 'keep-going' ? { [keepGoingVariable]: '1' } : {}),
 };
 const cases = await runTrialE2eCases({ worktree, mergeSha, proofs, env, scratch,
   budgetMs: Number(budget), holds: async path => existsSync(join(worktree, path)), log: line => console.log(line) });

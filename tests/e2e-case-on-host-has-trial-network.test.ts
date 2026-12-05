@@ -49,10 +49,13 @@ test(`${proof} — an e2e case on a host fetches over the network and passes; a 
     assert.ok((older.latest?.remote ?? 0) > 0, `${name} still takes the test shard`);
   }
 
+  // GY-4812: the trial brought `modern` (update-shim:2) up to this release's helper before its test shard, so status names only
+  // `oldest`, whose helper cannot take the update; readiness never depends on it.
   const file = join(fixture.hosts.root, 'hosts.json');
   await writeFile(file, JSON.stringify(['current', 'modern', 'oldest'].map(name => ({ target: `gy-compute@${name}`, login: `gy-compute@${name}`, addedAt: 'x' }))));
   const readings = (await readHostReadings([], { file })).slice(1);
   const lines = outdatedShimAttention(readings).filter(line => /e2e cases run on this machine/.test(line.text));
-  assert.deepEqual(lines.map(line => line.subject).sort(), ['host gy-compute@modern', 'host gy-compute@oldest'], `status says so in one line for each older helper's host: ${JSON.stringify(outdatedShimAttention(readings))}`);
+  assert.deepEqual(lines.map(line => line.subject), ['host gy-compute@oldest'], `status says so in one line for the helper that could not take the update: ${JSON.stringify(outdatedShimAttention(readings))}`);
+  assert.equal(readings.find(reading => reading.host === 'gy-compute@modern')?.older, undefined, "the trial brought modern up to this release's helper");
   assert.equal(readings.find(reading => reading.host === 'gy-compute@modern')?.away, false, 'readiness never depends on it');
 });

@@ -1,4 +1,5 @@
 import type { Work } from './work.js';
+import type { DashboardCounts } from './dashboard-snapshot.js';
 import { trialRefusalHeld } from './merge-queue.js';
 import { isBaseMovedRework } from './rework-ground.js';
 
@@ -21,8 +22,8 @@ interface StatusAccount {
 }
 
 export interface StatusSnapshot {
-  /** The release check on main: when it began trying without a pass (batch gate), null while it is not trying. */
-  releaseCheck?: { since: string } | null;
+  /** The release check on main: when it began trying without a pass (batch gate) and any bisect-ended notice, null while neither applies. */
+  releaseCheck?: { since?: string; note?: string } | null;
   /** Merged items the live commit does not carry yet, by key. */
   live?: { commit?: unknown; waiting?: unknown } | null;
   /** The fleet as the registry holds it: each account's roles, health and quota, each role's live sessions and limit. */
@@ -199,7 +200,7 @@ export function incidentsFromStatus(status: StatusSnapshot, work: Work[], now: n
   const trying = status.releaseCheck?.since ? now - Date.parse(status.releaseCheck.since) : 0;
   if (trying >= 30 * minute) incidents.push({ kind: 'release-check', broke: `The release check has not passed in ${span(trying)}.`,
     impact: waiting ? `${plural(waiting, 'finished change')} ${waiting === 1 ? 'waits' : 'wait'} to go live.` : 'Nothing new can go live.',
-    doing: 'The loop keeps retrying the same check.', action: { label: 'Ask the Lead', open: 'lead' } });
+    doing: status.releaseCheck?.note ?? 'The loop keeps retrying the same check.', action: { label: 'Ask the Lead', open: 'lead' } });
 
   // 2. A finished, approved head not pushed in 30 minutes.
   for (const w of work.filter(item => item.stage === 'merge' && now - Date.parse(item.stageEnteredAt) >= 30 * minute))
@@ -277,11 +278,12 @@ const formatCodeSize = (codeSize: StatusSnapshot['codeSize']): string | null => 
 };
 
 /** Home's first line: state, Builders working of allowed, test machines ready of configured, time since the last change went live, merges an hour today, and code base size. */
-export function statusLine(status: StatusSnapshot, work: Work[], incidents: Incident[], now: number) {
+export function statusLine(status: StatusSnapshot, work: Work[], incidents: Incident[], now: number, counts?: DashboardCounts) {
   const builders = status.fleet?.roles?.find(role => role.role === 'worker');
   const hosts = status.hosts ?? [];
   const today = new Date(now).setHours(0, 0, 0, 0);
-  const mergesToday = work.filter(w => merged(w) && mergedAt(w) >= today).length;
+  // GY-4787: Home's snapshot holds open items only, so today's merges come from the server's counts; the rows are the fallback.
+  const mergesToday = counts?.mergedToday ?? work.filter(w => merged(w) && mergedAt(w) >= today).length;
   const deployed = status.app?.deployedAt ? Date.parse(status.app.deployedAt) : null;
   const working = builders?.live ?? inFlight(work, now).length;
   return {

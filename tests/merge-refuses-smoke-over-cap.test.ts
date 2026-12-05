@@ -35,7 +35,7 @@ test('unit:merge-refuses-smoke-over-cap — a head whose merge takes e2e:smoke o
   const refused = await land(over);
   assert.equal(refused.outcome.outcome, 'refused');
   assert.equal(refused.outcome.outcome === 'refused' && refused.outcome.cause, 'trial-failed', 'the refusal grounds a rework');
-  assert.match(refused.outcome.outcome === 'refused' ? refused.outcome.reason : '', /e2e:smoke would have 27 steps on main after this merge, over its cap of 25 .*fold your smoke step into an existing related one/);
+  assert.match(refused.outcome.outcome === 'refused' ? refused.outcome.reason : '', /e2e:smoke would have 27 steps on main after this merge, over its cap of 25 .*pin your test instead with e2e\/cases\/smoke\.d\/GY-N\.json/);
   assert.deepEqual(refused.pushed, [], 'nothing is pushed');
   assert.equal((await land(atCap)).outcome.outcome, 'merged', 'a merge that stays at the cap lands');
 });

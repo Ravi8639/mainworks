@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { until } from './helpers/until.js';
+import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
+import { acquireVerificationSlot, heldSlots, hostSlot, hostTrialSlot, testMergeLabel, writeMachines, type HeldSlot } from '../src/master/verification-slots.js';
+import type { runMergeTrial } from '../src/merge-writer/executor.js';
+
+const build = 'gy-compute@build-a';
+
+test('integration:builder-check-slots-yield — on a 4-slot build machine, 5 Builder checks hold at most 2 host slots, none while reporting waiting, merge trials start there at once, and every check still reports its result', { timeout: 60_000 }, async () => {
+  const root = await temporaryDirectory('builder-check-slots-yield', process.cwd());
+  const slots = await temporaryDirectory('slots', root);
+  writeMachines(slots, [
+    { name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 },
+    { name: build, away: false, cores: 24, busy: 0, celsius: 40 },
+  ]);
+  const onHost = () => heldSlots(slots).filter(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === build);
+  const builderLabels = () => onHost().filter(entry => entry.owner?.label.startsWith('builder trial check ')).map(entry => entry.owner!.label);
+  const lastLine = new Map<string, string>(), violations: string[] = [];
+  const sample = () => {
+    const held = builderLabels();
+    if (held.length > 2) violations.push(`${held.length} host slots held by Builder checks: ${held.join(', ')}`);
+    for (const label of held) if (/^waiting/.test(lastLine.get(label) ?? '')) violations.push(`${label} holds a host slot while it reports "${lastLine.get(label)}"`);
+  };
+  const sampler = setInterval(sample, 5);
+
+  // The Lead is full: a Builder check's local part (its image build) waits here, and must not keep the build machine meanwhile.
+  const leadBusy: HeldSlot[] = [await acquireVerificationSlot({ directory: slots, label: 'session suite A', pollMs: 10 }), await acquireVerificationSlot({ directory: slots, label: 'session suite B', pollMs: 10 })];
+  const finish = new Map<string, () => void>();
+  const trial = (async input => {
+    const label = `builder trial check ${input.key}`;
+    if (input.key === 'GY-1') {
+      // The real trial's local fallback: it yields the host slot while it waits for this machine, and takes it back after.
+      input.yieldHost!.release('waiting for a free trial slot: merge trials go first');
+      await until(() => leadBusy.length === 0, 'the Lead frees', 20_000);
+      await input.yieldHost!.retake();
+    }
+    assert.ok(onHost().some(entry => entry.owner?.label === label), `${label} runs holding its host slot`);
+    await new Promise<void>(done => finish.set(input.key!, done));
+    return { build: 'pass', tests: { passed: ['a.test.ts'], failed: input.key === 'GY-3' ? ['b.test.ts'] : [], files: 2 }, logTail: `log ${input.key}` };
+  }) as unknown as typeof runMergeTrial;
+
+  const keys = ['GY-1', 'GY-2', 'GY-3', 'GY-4', 'GY-5'];
+  const results = keys.map(key => runBuilderTrial({
+    root: process.cwd(), base: root, baseBranch: 'main', head: 'HEAD', work: { key, criteria: [] }, trial, slots, pollMs: 10,
+    onWait: line => { lastLine.set(`builder trial check ${key}`, line); sample(); },
+  }));
+  await until(() => builderLabels().length >= 2, 'Builder checks start');
+  await new Promise(done => setTimeout(done, 100));
+  assert.equal(builderLabels().length, 2, 'Builder checks hold half the build machine');
+
+  // Three merge trials arrive: two start on the build machine within one cycle, the third on this machine.
+  const merges = await Promise.all(['GY-M1', 'GY-M2', 'GY-M3'].map((key, index) => {
+    if (index === 2) leadBusy.splice(0).forEach(held => held.release());
+    return acquireVerificationSlot({ directory: slots, label: testMergeLabel(key), step: 'merge trial', preferHost: true, pollMs: 10, signal: AbortSignal.timeout(2_000) });
+  }));
+  assert.equal(merges.filter(held => held.host === build).length, 2, 'two merge trials run on the build machine beside the Builder checks');
+
+  // Every check runs to completion and reports its result to its Builder.
+  const done = new Set<string>();
+  while (done.size < keys.length) {
+    await until(() => [...finish.keys()].some(key => !done.has(key)), 'the next check runs', 20_000);
+    for (const [key, end] of finish) if (!done.has(key)) { done.add(key); end(); }
+  }
+  const reported = await Promise.all(results);
+  clearInterval(sampler);
+  merges.forEach(held => held.release());
+  assert.deepEqual(violations, []);
+  assert.deepEqual(reported.map(result => [result.passed, result.host, result.output]), keys.map(key => [key !== 'GY-3', build, `log ${key}`]));
+  assert.match(reported[2]!.failures.join('\n'), /test b\.test\.ts/);
+  assert.equal(heldSlots(slots).length, 0, 'no slot outlives its check');
+});

@@ -666,6 +666,8 @@ export interface RunTrialInput {
   localSlot?: string;
   onMetrics?: (metrics: TrialRunMetrics) => void;
   keepGoing?: boolean; // GY-4908 check trial: every check and e2e step runs and reports; a local part takes only an idle slot.
+  /** GY-4969: a check trial's build-machine slot, given up while a local part waits for this machine and taken back before the run goes on. */
+  yieldHost?: { release: (line: string) => void; retake: () => Promise<void> };
 }
 const tailLength = 4000;
 /**
@@ -907,7 +909,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let localPrepared = false, localDepsReady = false, localBuilt = false;
   const makeGate = () => { let wait: Promise<void> | null = null; return async (fn: () => Promise<void>) => { while (wait) await wait; let done!: () => void; wait = new Promise<void>(resolve => { done = resolve; }); try { await fn(); } finally { wait = null; done(); } }; };
   const slotGate = makeGate(), readyGate = makeGate();
-  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel;
+  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel, hostYielded = false;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
   const firstRemoteStepIndex = 9001;
   let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname());
@@ -979,7 +981,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
         let waited = false;
-        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal) : await slots.acquireVerificationSlot({
+        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal, undefined,
+          { onWait: line => { if (!hostYielded && input.yieldHost) { hostYielded = true; input.yieldHost.release(line); } } }) : await slots.acquireVerificationSlot({
           directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
           onWait: () => { const reason = slots.waitStep(directory); if (remoteTrial) log.push(`[remote] local part waiting: ${reason}`); else { waited = true; input.onStep?.(reason); } },
           signal: input.signal, drainable: true,
@@ -989,7 +992,12 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       localFallbackSlotDepth++;
     });
     try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); } // a nested heavy job takes no second slot
-    finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
+    finally {
+      if (--localFallbackSlotDepth === 0) {
+        localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep);
+        if (hostYielded) { hostYielded = false; await input.yieldHost!.retake(); }
+      }
+    }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
     withLocalFallbackSlot(step, async () => { await ensureLocalReady({ build }); return part(); });

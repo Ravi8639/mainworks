@@ -153,7 +153,9 @@ export async function createContext(command: string, id: string | undefined, arg
     if (!token) throw new Error('Set GRAPHYARD_TOKEN to your individual credential');
     const url = `${base}/api/${path}`;
     const request = { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': requestId }, body: data === undefined ? undefined : JSON.stringify(data) };
-    const deadline = Date.now() + 60_000;
+    // The 60 s reconnect window opens at the first failed connection, not when the request was sent:
+    // a host trial the server dropped 18 minutes in (a redeploy) is resent, never given up unretried.
+    let deadline = 0;
     let response: Response;
     let retrying = false;
     const longRunning = path.endsWith('/worker-verification') || path.endsWith('/ask');
@@ -170,6 +172,7 @@ export async function createContext(command: string, id: string | undefined, arg
           if (retrying && Date.now() >= deadline && !longRunning) throw new Error(`Control plane unreachable at ${url} after 60 seconds`, { cause: error });
           throw error;
         }
+        deadline ||= Date.now() + 60_000;
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw new Error(`Control plane unreachable at ${url} after 60 seconds`, { cause: error });
         await delay(Math.min(1_000, remaining));

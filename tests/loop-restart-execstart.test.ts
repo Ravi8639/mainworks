@@ -40,10 +40,8 @@ function systemd(root: string, path: string, argv: string, state: { mainPid: num
   return { calls, systemctl };
 }
 
-const launchedText = async (file: string) => {
-  await until(() => existsSync(file), `${file} is written by detached launch`, 5_000, 100);
-  return readFile(file, 'utf8');
-};
+// Wait on the content, not the file: the child creates the file before it writes to it (GY-4716).
+const launchedText = (file: string) => until(async () => existsSync(file) && await readFile(file, 'utf8'), `${file} is written by detached launch`, 5_000, 100);
 
 test('unit:loop-restart-execstart — a unit whose effective ExecStart names another CLI or a non-node executable is not restarted; the mismatch is reported and the detached restart taken', async () => {
   const { root, home, launched, cliPath, config, host } = await install();
@@ -99,4 +97,14 @@ test('unit:loop-restart-execstart — once a known-good pin is promoted, a unit 
   assert.equal(await supervisingUnit(root, config, { systemctl: other.systemctl, host, platform: 'linux' }), null);
   await new Promise(done => setTimeout(done, 300));
   assert.equal(existsSync(launched), false, 'no detached master run beside the pinned unit');
+});
+
+test('unit:loop-restart-execstart-pinned — the detached launch is read once its content is written, not as soon as the file exists (GY-4716)', async () => {
+  const { root, launched, config, host } = await install();
+  // Seam: the file the wait watches already exists, empty — what a reader sees between the child's open and its write.
+  await writeFile(launched, '');
+  const manager = systemd(root, '/bin/echo', '/bin/echo master run', { mainPid: 4242, next: 5151 });
+  const restarted = await restartMasterLoop(root, config, null, { systemctl: manager.systemctl, host, platform: 'linux' });
+  assert.equal(restarted.supervisor, null);
+  assert.equal(await launchedText(launched), 'master run');
 });

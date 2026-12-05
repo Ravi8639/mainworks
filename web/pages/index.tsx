@@ -3,23 +3,13 @@ import type { Dashboard } from './dashboard';
 import HomePage from './home';
 import WorkPage, { workFilters, type WorkFilter } from './work';
 import HumanRequestsPage from './human-requests';
-import GuidePage from './guide';
-import AutomationPage from './automation';
-import FleetPage from './fleet';
-import SetupPage from './setup';
-import WorkersPage from './workers';
 import MasterPage from './master';
-import CostsPage from './costs';
 import ScenarioLibrary from '../scenarios';
 import ReleasesView from '../releases';
 import TestsPage from './tests';
 import GoalsPage from './goals';
 import ArchitecturePage from './architecture';
-import { DeliveryDefaults } from '../components/delivery-slices';
-import { WhereItRuns } from '../components/where-it-runs';
-import { CheckInOwner } from '../components/check-in-owner';
-import { SlackPage } from './slack';
-import { ReleasePage } from './release';
+import SettingsPage, { settingRows } from './settings';
 import { requestedView } from '../../src/model/setup-checklist';
 
 /**
@@ -39,7 +29,6 @@ export type Section = typeof sections[number]['id'];
 /** Old hash routes that redirect to a canonical view id. */
 export const oldRouteRedirects: Record<string, string> = {
   master: 'lead',
-  settings: 'agents',
   start: 'home',
   overview: 'home',
   delivery: 'tests',
@@ -53,8 +42,6 @@ export interface View {
   /** The destination it lives under. */
   section?: Section;
   adminOnly?: boolean;
-  /** Rarely needed: listed under the section's Advanced fold instead of as a tab. */
-  advanced?: boolean;
   /** Reached from an inline strip rather than the section's tab bar. */
   inlineOnly?: boolean;
   /** Hides the page for some sessions, or while nothing is configured for it. */
@@ -80,33 +67,17 @@ export const views: readonly View[] = [
   { id: 'lead', icon: '▶', label: 'Lead', section: 'lead', render: dashboard => <MasterPage {...dashboard}/> },
   // GY-4958: the old Product page is the Lead's Product tab; #product opens it there.
   { id: 'product', icon: '◎', label: 'Product', section: 'lead', inlineOnly: true, render: dashboard => <MasterPage {...dashboard}/> },
-  { id: 'agents', icon: '⛭', label: 'Agents', section: 'settings', visible: dashboard => ['admin', 'coordinator', 'reader', 'slice-lead'].includes(role(dashboard)), render: dashboard => <FleetPage api={dashboard.api} status={dashboard.status} observedAt={dashboard.observedAt}/> },
-  { id: 'workers', icon: '⚙', label: 'Workers', section: 'settings', render: dashboard => <WorkersPage {...dashboard}/> },
-  { id: 'costs', icon: '$', label: 'Costs', section: 'settings', render: dashboard => <CostsPage api={dashboard.api} observedAt={dashboard.observedAt}/> },
-  // GY-4073: connect the factory's Slack app, step by step.
-  { id: 'slack', icon: '#', label: 'Slack', section: 'settings', adminOnly: true, render: dashboard => <SlackPage api={dashboard.api} observedAt={dashboard.observedAt}/> },
-  // GY-4901: a test stage before production, with who may approve.
-  { id: 'release', icon: '⇡', label: 'Release', section: 'settings', adminOnly: true, render: dashboard => <ReleasePage api={dashboard.api} observedAt={dashboard.observedAt}/> },
-  { id: 'setup', icon: '✔', label: 'Setup', section: 'settings', adminOnly: true, render: dashboard => <SetupPage status={dashboard.status} api={dashboard.api} setView={dashboard.setView}/> },
-  // The project's effective delivery defaults and declared applications (GY-1901), with where the app runs (GY-3434).
-  { id: 'environments', icon: '⇉', label: 'Environments', section: 'settings', visible: dashboard => ['admin', 'coordinator', 'reader', 'slice-lead'].includes(role(dashboard)), render: dashboard => <><DeliveryDefaults status={dashboard.status}/><CheckInOwner api={dashboard.api} status={dashboard.status}/><WhereItRuns status={dashboard.status} now={Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt}/></> },
-  // Help (GY-3295) can bring back the day-one checklist (GY-4066), so it opens Home itself.
-  { id: 'guide', icon: '?', label: 'Help', section: 'settings', render: dashboard => <GuidePage setView={dashboard.setView}/> },
-  { id: 'automation', icon: '◇', label: 'Operator automation', section: 'settings', advanced: true, adminOnly: true, visible: dashboard => configured(dashboard.features.automation), render: dashboard => <AutomationPage operatorAgents={dashboard.operatorAgents} operatorAgentsError={dashboard.operatorAgentsError}/> },
+  // GY-4959: Settings is one page with five tabs; each old Settings page's route opens its row there.
+  { id: 'settings', icon: '⛭', label: 'Settings', section: 'settings', render: dashboard => <SettingsPage {...dashboard}/> },
+  ...settingRows.map(row => ({ id: row.id, icon: '⛭', label: row.label, section: 'settings' as const, inlineOnly: true, render: (dashboard: Dashboard) => <SettingsPage {...dashboard}/> })),
 ];
 
 /** Every valid route id, including old hash aliases that redirect to their new place. */
 export const allRouteIds: readonly string[] = [...views.map(page => page.id), ...Object.keys(oldRouteRedirects)];
 
 /** Resolve an old or place route id to a concrete view id. */
-export function resolveViewId(id: string, dashboard?: Dashboard): string {
+export function resolveViewId(id: string): string {
   const mapped = oldRouteRedirects[id] ?? id;
-  if (dashboard && mapped === 'agents') {
-    const visible = visibleViews(dashboard);
-    if (!visible.some(page => page.id === 'agents')) {
-      return visible.find(page => page.section === 'settings')?.id ?? 'workers';
-    }
-  }
   return views.some(view => view.id === mapped) ? mapped : 'work';
 }
 
@@ -115,7 +86,7 @@ export const visibleViews = (dashboard: Dashboard) => views.filter(view => (!vie
 
 /** The first visible view of a destination. */
 export function firstViewOfSection(dashboard: Dashboard, section: Section): View {
-  return visibleViews(dashboard).find(page => page.section === section && !page.advanced)
+  return visibleViews(dashboard).find(page => page.section === section && !page.inlineOnly)
     ?? views.find(page => page.section === section)
     ?? views[1];
 }
@@ -123,7 +94,7 @@ export function firstViewOfSection(dashboard: Dashboard, section: Section): View
 /** The primary entry a page stands for: its place, when it is the first visible page of that place. */
 export function primaryEntry(dashboard: Dashboard, view: View) {
   if (!view.section) return null;
-  const first = visibleViews(dashboard).find(page => page.section === view.section && !page.advanced);
+  const first = visibleViews(dashboard).find(page => page.section === view.section && !page.inlineOnly);
   return first === view ? { ...sections.find(section => section.id === view.section)!, view } : null;
 }
 

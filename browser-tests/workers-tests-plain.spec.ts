@@ -3,6 +3,7 @@ import { boardStatus } from './ui-board';
 import { openSignedIn } from './signed-in';
 import { costSummary, type UsageRow } from '../src/model/token-costs';
 import { emptyRegistry, type AgentRegistry } from '../src/model/registry';
+import { openSetting } from './settings-row';
 
 // e2e:workers-tests-plain — GY-3485: Workers, Costs and Tests keep one fact line and their main
 // table; machine internals, model breakdowns, price sheets and where tests run fold into Details.
@@ -40,8 +41,9 @@ async function go(page: Page, tab: 'Workers' | 'Costs' | 'Tests' | 'Test cases')
   const place = tab === 'Workers' || tab === 'Costs' ? 'Settings' : 'Delivery';
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  // Tests opens with its destination; a lone page draws no tab row.
-  if (tab !== 'Tests') await tabs.getByRole('button', { name: tab, exact: true }).click();
+  // Tests opens with its destination; Workers and Costs are Settings rows (GY-4959).
+  if (place === 'Settings') await openSetting(page, tab === 'Workers' ? 'workers' : 'costs');
+  else if (tab !== 'Tests') await tabs.getByRole('button', { name: tab, exact: true }).click();
 }
 
 /** The text a person sees in the main pane: rendered, and outside the body of a closed fold. Titles are attributes, never text. */
@@ -76,7 +78,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await expect(page.locator('.host-cpu')).toHaveText('Machine: 8% busy · 79°C');
     await expect(main).not.toContainText('Building means an agent is writing the change');
     await expect(main).not.toContainText('Merge trials send test shards to added hosts too');
-    const machine = main.locator('details', { has: page.locator('summary', { hasText: 'Machine details' }) });
+    const machine = main.locator('details:not(.settings-row)', { has: page.locator('summary', { hasText: 'Machine details' }) });
     await expect(machine).toHaveCount(1);
     await expect(machine).not.toHaveAttribute('open', /.*/);
     await expect(machine.getByRole('table', { name: 'Session usage', includeHidden: true })).toBeHidden();

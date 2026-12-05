@@ -1,11 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import { NOW, boardApi } from './ui-board';
 import { openSignedIn } from './signed-in';
+import { openSetting, settingOf } from './settings-row';
 
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' });
 async function openTab(page: Page, place: string, tab: string, heading: string) {
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
-  await tabs(page).getByRole('button', { name: tab, exact: true }).click();
+  if (place === 'Settings') await openSetting(page, settingOf[tab]!);
+  else await tabs(page).getByRole('button', { name: tab, exact: true }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: heading, level: 1 })).toBeVisible();
 }
 async function fits(page: Page, label: string) {
@@ -57,13 +59,13 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   const releaseAgents = await openSparse(page);
   const main = page.getByRole('main');
 
-  // Agents: while the read is out, one line says so, not 'Reading the agents…' and 'Loading the agents…' at once.
+  // Accounts: while the read is out, one line says so, not 'Reading the accounts…' and 'Loading the accounts…' at once.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
-  await tabs(page).getByRole('button', { name: 'Agents', exact: true }).click();
-  await expect(main).toContainText('Reading the agents…');
-  expect((await main.innerText()).match(/(?:Reading|Loading) the agents…/g)).toHaveLength(1);
+  await openSetting(page, 'agents');
+  await expect(main).toContainText('Reading the accounts…');
+  expect((await main.innerText()).match(/(?:Reading|Loading) the accounts…/g)).toHaveLength(1);
   releaseAgents();
-  await expect(main).not.toContainText('Reading the agents…', { timeout: 10_000 });
+  await expect(main).not.toContainText('Reading the accounts…', { timeout: 10_000 });
   await fits(page, 'Agents');
 
   // Workers: each session row names its task by title, with no task key above it.
@@ -85,10 +87,11 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   await expect(main.locator('[data-alerts]')).not.toContainText('not known yet');
   await fits(page, 'Setup');
 
-  // Delivery: no loading line above the settings it shows, and the owner is named here, not by a terminal command.
+  // Delivery: no loading line above the settings it shows; the owner is named under More › Access for people, not by a terminal command.
   await openTab(page, 'Settings', 'Environments', 'Environments');
   await expect(main).toContainText('Delivery settings show here once the control plane reports them.');
   await expect(main).not.toContainText('Reading the delivery settings…');
+  await openSetting(page, 'access');
   const identity = main.getByRole('region', { name: 'Identity' });
   await expect(identity).toContainText('Commits are authored Mainworks: name the owner below.');
   await expect(identity.getByRole('form', { name: 'Name the owner' }).getByRole('button', { name: 'Name the owner' })).toBeVisible();

@@ -12,6 +12,8 @@ import { isolatedTestEnvironment, npmCiEnvironment } from '../cli/test-isolation
 import { affectedPackages, affectedPackagesFrom, buildArgv, buildStepFailure, declaredBuildArgvFromText, installArgv, packageManager, packageManagerFrom, pnpm, testArgv, type PackageManager } from '../package-manager.js';
 import { pinnedNodePath } from '../node-pin.js';
 import { readTempOwner, tempOwnerGone, tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
+import { clearTrialCheckout, keptBuildPlacePrefix, keptPlaceEntry, reclaimTrialCheckouts, trialCheckoutPrefix } from './trial-checkouts.js';
+export { clearTrialCheckout, reclaimTrialCheckouts, trialCheckoutPrefix, unownedCheckoutAgeMs } from './trial-checkouts.js';
 import { gitleaksIgnorePath, runSecretScan, secretScanArgv, secretScanCacheDirectory, type SecretScanInput, type SecretScanResult } from './secret-scan.js';
 import { machineName } from '../model/machine-load.js';
 import { reproductionCommit, type TrialE2eCase } from './e2e-trial.js';
@@ -262,27 +264,9 @@ export async function trialCheckoutRoot(roots: readonly string[], minFreeBytes: 
   }
   return null;
 }
-const abandonedTrialCheckouts = new Set<string>();
-export async function reclaimTrialCheckouts(root: string, prefixes: readonly string[] = [trialCheckoutPrefix]): Promise<string[]> {
-  const removed: string[] = [];
-  const names = await readdir(root).catch(() => [] as string[]);
-  for (const name of names) {
-    if (!prefixes.some(prefix => name.startsWith(prefix)) || name.endsWith('.owner')) continue;
-    const directory = join(root, name), owner = await readTempOwner(directory).catch(() => null);
-    if (!owner || !(abandonedTrialCheckouts.has(directory) || tempOwnerGone(owner))) continue;
-    try { await removeTree(directory); await rm(tempOwnerMarker(directory), { force: true }); abandonedTrialCheckouts.delete(directory); removed.push(directory); } catch { /* the next */ }
-  }
-  return removed;
-}
-export async function clearTrialCheckout(directory: string, remove: (path: string) => Promise<void> = removeTree): Promise<void> {
-  try { await remove(directory); } catch (error) { abandonedTrialCheckouts.add(directory); throw error; }
-  await rm(tempOwnerMarker(directory), { force: true }).catch(() => {});
-}
 export const trialTemporaryPrefix = 'gy-t';
-export const trialCheckoutPrefix = 'gy-c';
 /** GY-3589/GY-3640: commit-keyed kept built tree under the trial worktree root, reused across passes. */
 const keptBaseBuildPrefix = 'mainworks-base-build-';
-const keptBuildPlacePrefix = 'gy-b';
 export const keptBuildLimit = 4;
 export const keptBaseBuild = (base: string, sha: string) => join(base, `${keptBaseBuildPrefix}${sha.toLowerCase()}`);
 export const keptBaseBuildMarker = (directory: string) => `${directory}.built`;
@@ -341,6 +325,7 @@ async function acquireKeptBaseBuild(options: {
     const tree = await readlink(target).catch(() => target);
     try { await gitRoot(['worktree', 'remove', '--force', tree]); } catch { /* not registered or gone */ }
     await removeTree(tree === target ? tree : dirname(tree)).catch(() => {});
+    if (tree !== target) await rm(keptPlaceEntry(dirname(tree)), { force: true }).catch(() => {});
     await rm(target, { recursive: true, force: true }).catch(() => {});
   };
   const shas = new Set((await readdir(base).catch(() => [] as string[])).flatMap(name => { const found = keptBaseBuildSha(name); return found && found !== sha ? [found] : []; }));
@@ -385,6 +370,7 @@ async function acquireKeptBaseBuild(options: {
       onWait?.(); await waitKeptLock(entry, signal);
     }
     const tree = await realpath(entry);
+    if (basename(dirname(tree)).startsWith(keptBuildPlacePrefix)) await writeFile(keptPlaceEntry(dirname(tree)), entry).catch(() => {});
     if (reused) { const at = new Date(); await utimes(keptBaseBuildMarker(entry), at, at).catch(() => {}); }
     return { tree, reused, releaseLock, releaseUse };
   } catch (error) { await releaseLock(); await releaseUse(); throw error; }

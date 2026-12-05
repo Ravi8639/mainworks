@@ -2,7 +2,7 @@
 // signalling, lease renewal through control-plane restarts, the headless run log and surrender.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -340,6 +340,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
     let stopping = false, pending = false, prelaunchInterrupted = false, finished = false, scopeSeen = false, restarting = false;
     const supervisedPids = new Map<number, string>();
     let expiry: unknown, timer: unknown, ending: Promise<void> | undefined;
+    // How far the run log has been read for a fatal runtime error (GY-4702).
+    let scanned = 0;
 
     const finish = (error: unknown, code?: number) => {
       if (finished) return;
@@ -450,7 +452,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
         let fresh = options.log ? freshCommand(options.log) : null;
         const launch = (file: string, words: string[]) => {
           const started = file === containment?.command ? [file, ...words] : [...reservedCpuPrefix(), ...(platform === 'linux' ? ['nice', '-n', String(sessionNice)] : []), file, ...words];
-          const logStart = options.log ? fileSize(options.log) : 0;
+          const logStart = scanned = options.log ? fileSize(options.log) : 0;
           child = spawn(started[0]!, started.slice(1), { stdio: options.log ? ['inherit', 'pipe', 'pipe'] : 'inherit', detached, env });
           if (options.log) for (const stream of ['stdout', 'stderr'] as const) runLogLines(child[stream]!, stream, options.log);
           child.on('error', error => { console.error(error.message); stop(1); });
@@ -482,6 +484,16 @@ export async function supervise(command: string, args: string[], epoch: number, 
           try {
             const cause = orphaned();
             if (cause) { await surrenderOrphaned(cause); return; }
+            // GY-4702: a runtime that logged a fatal error and stopped working ends now, not after the idle limit.
+            const fatal = options.log && !restarting ? fatalRuntimeError(options.log, scanned) : null;
+            if (fatal) {
+              scanned = fatal.end;
+              if (fatal.line) {
+                appendRunLogLine(options.log!, 'stderr', `mainworks: the runtime reported a fatal error: ${fatal.line}; ending the session`);
+                await surrenderOrphaned(`the runtime reported a fatal error: ${fatal.line}`);
+                return;
+              }
+            }
             if (active) {
               if (active()) activeAt = clock.now();
               else if (clock.now() - activeAt >= sessionIdleMs) { await surrenderOrphaned(`the session wrote no output, used no CPU and changed no file for ${Math.round(sessionIdleMs / 60_000)} minutes`); return; }
@@ -500,12 +512,24 @@ export async function supervise(command: string, args: string[], epoch: number, 
   });
 }
 
-const unresumable = (output: string) => /no rollout found for thread id|no conversation found/i.test(output);
+const resumeFailure = /thread\/resume failed|no rollout found for thread id|no conversation found/i;
+const unresumable = (output: string) => resumeFailure.test(output);
+/** The first fatal runtime error the run log's stderr reports after byte FROM, and where the log ends. */
+function fatalRuntimeError(log: string, from: number): { line: string | null; end: number } {
+  const end = fileSize(log);
+  const line = end > from ? stderrSince(log, from).split('\n').find(text => resumeFailure.test(text)) : undefined;
+  return { line: line?.trim().slice(0, 500) ?? null, end };
+}
 function freshCommand(log: string): string[] | null {
   try { const words = JSON.parse(readFileSync(join(dirname(log), 'fresh.json'), 'utf8')); return Array.isArray(words) && words.length && words.every(word => typeof word === 'string') ? words : null; }
   catch { return null; }
 }
-const stderrSince = (log: string, from: number) => readFileSync(log).subarray(from).toString('utf8').split('\n').flatMap(line => {
+const logSince = (log: string, from: number) => {
+  const fd = openSync(log, 'r');
+  try { const buffer = Buffer.alloc(Math.max(0, fstatSync(fd).size - from)); return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, from)).toString('utf8'); }
+  finally { closeSync(fd); }
+};
+const stderrSince = (log: string, from: number) => logSince(log, from).split('\n').flatMap(line => {
   try { const entry = JSON.parse(line); return entry.stream === 'stderr' ? [String(entry.text)] : []; } catch { return []; }
 }).join('\n');
 const appendRunLogLine = (file: string, stream: 'stdout' | 'stderr', text: string) => { try { appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), stream, text: maskSecrets(text) })}\n`, { mode: 0o600 }); } catch { /* a full disk never stops the agent */ } };

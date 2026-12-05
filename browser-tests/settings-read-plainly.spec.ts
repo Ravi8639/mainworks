@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { NOW, boardApi } from './ui-board';
 import { openSignedIn } from './signed-in';
+import { openSetting, settingOf } from './settings-row';
 
 // GY-3560: Settings and the Product brief read plainly: no config instructions, no
 // highlighter badges, rendered Markdown, and nothing scrolls sideways at 1280px or 390px.
@@ -22,7 +23,8 @@ async function open(page: Page) {
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' });
 async function openTab(page: Page, place: string, tab: string, heading: string) {
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
-  await tabs(page).getByRole('button', { name: tab, exact: true }).click();
+  if (place === 'Settings') await openSetting(page, settingOf[tab]!);
+  else await tabs(page).getByRole('button', { name: tab, exact: true }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: heading, level: 1 })).toBeVisible();
 }
 async function fits(page: Page, label: string) {
@@ -37,7 +39,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   const main = page.getByRole('main');
 
   // AC-3: Agents has one fold named Advanced and no link to the first-run checklist.
-  await openTab(page, 'Settings', 'Agents', 'Agents');
+  await openTab(page, 'Settings', 'Agents', 'Accounts');
   await expect(main.locator('summary').filter({ hasText: /^Advanced$/ })).toHaveCount(1);
   await expect(main.getByText('Open the first-run Setup checklist')).toHaveCount(0);
   await fits(page, 'Agents');
@@ -64,8 +66,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   await fits(page, 'Delivery');
 
   for (const tab of ['Workers', 'Costs', 'Help']) {
-    await tabs(page).getByRole('button', { name: tab, exact: true }).click();
-    await expect(tabs(page).getByRole('button', { name: tab, exact: true })).toHaveAttribute('aria-current', 'page');
+    await openSetting(page, settingOf[tab]!);
     await fits(page, tab);
   }
 

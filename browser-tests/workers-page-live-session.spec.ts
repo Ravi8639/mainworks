@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
 import { serveXterm } from './xterm';
+import { openSetting } from './settings-row';
 
 const settled = { timeout: 15_000 };
 
@@ -28,7 +29,7 @@ test('e2e:workers-page-live-session — one compact row per agent; opening it sh
     await serveXterm(page);
     await page.goto(`${url}/#sign-in=${await signIn()}&work`);
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-    await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+    await openSetting(page, 'workers');
     const table = page.getByRole('table', { name: 'Agent sessions' });
     const rows = table.locator('tr[data-session]');
     await expect(rows).toHaveCount(9, settled);
@@ -95,7 +96,7 @@ test('e2e:workers-page-live-session — one compact row per agent; opening it sh
     await serveXterm(phone);
     await phone.goto(`${url}/#sign-in=${await signIn()}&work`);
     await phone.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-    await phone.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+    await openSetting(phone, 'workers');
     const cards = phone.locator('tr[data-session]');
     await expect(cards).toHaveCount(9, settled);
     const phoneLayout = await phone.evaluate(() => ({

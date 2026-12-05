@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservations, proposedRuntimes, type AgentRegistry } from '../src/model/registry';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 const LOGIN_HOME = 'login-host-a';
 const OTHER_HOST = 'lead-host-b';
@@ -90,9 +91,9 @@ async function openAgents(page: Page, reachable: boolean) {
     page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry/connect/host-key'),
   ]);
   await settingsLink.click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await openSetting(page, 'agents');
   await agentsLoaded;
-  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Accounts', level: 1 })).toBeVisible();
   return { posted };
 }
 

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { LINES, friendlyName } from '../web/fun';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // This spec proves motion, so it asks for it over the suite's reduced-motion default.
 test.use({ reducedMotion: 'no-preference' });
@@ -59,7 +60,7 @@ test('e2e:dashboard-fun — named agents on every page, a rotating line, and a t
 
   // The Workers page: the same name for the same account, the master as the Master.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   const sessions = page.getByRole('table', { name: 'Agent sessions' });
   await expect(sessions.locator(`[data-agent="${builder}"]`).first()).toHaveText(name);
   await expect(sessions.locator(`[data-agent="${master}"]`).first()).toHaveText('the Master');

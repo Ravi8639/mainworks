@@ -7,6 +7,7 @@ import { defaultChildRun } from '../src/child-runner';
 import { encodeLoopHosts, loopHostsHeader, loopPresenceHeader, loopSupervisionHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:workers-host-list — GY-3407: on a served dashboard whose loop names its hosts on its
 // coordination read exactly as `master run` sends them (X-Graphyard-Loop-Hosts), the Workers page
@@ -40,7 +41,7 @@ async function openWorkers(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 

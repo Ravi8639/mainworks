@@ -120,6 +120,9 @@ test(`${proof} — a Docker that answers info but hangs on ps is reported down b
 const fixtureProcesses = (tag: string) => readdirSync('/proc').filter(pid => /^\d+$/.test(pid)).filter(pid => {
   try { return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`HUNG_DOCKER_FIXTURE=${tag}`); } catch { return false; }
 });
+const procCmdline = (pid: string) => {
+  try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { return ''; }
+};
 
 test(`${proof} — a helper process exits when its ssh session ends, leaving no helper or Docker process behind`, { timeout: 60_000, skip: spawnSync('sh', ['-c', 'command -v sshd || test -x /usr/sbin/sshd']).status !== 0 && 'no sshd here' }, async () => {
   const tag = `t${process.pid}`, bin = join(hosts.root, 'sshd-bin');
@@ -133,7 +136,7 @@ test(`${proof} — a helper process exits when its ssh session ends, leaving no 
     const client = spawn(join(bin, 'ssh'), ['-o', 'BatchMode=yes', `${server.user}@127.0.0.1`, checkReceive], { stdio: ['ignore', 'pipe', 'pipe'] });
     let said = '';
     client.stdout.on('data', chunk => { said += chunk; }); client.stderr.on('data', chunk => { said += chunk; });
-    await until(() => fixtureProcesses(tag).some(pid => readFileSync(`/proc/${pid}/cmdline`, 'utf8').startsWith('sleep')) || (said && assert.fail(said)), 'the helper waits on a hung Docker call', 20_000);
+    await until(() => fixtureProcesses(tag).some(pid => procCmdline(pid).startsWith('sleep')) || (said && assert.fail(said)), 'the helper waits on a hung Docker call', 20_000);
     assert.ok(fixtureProcesses(tag).length >= 2, 'the helper and its Docker call are running');
     client.kill('SIGKILL');
     await until(() => fixtureProcesses(tag).length === 0, 'no helper process remains after its session closed', 15_000);

@@ -277,7 +277,8 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
   const reach = test => {
     // Each module with the names asked of it so far (`null`: all); only newly asked names are queued.
     const asked = new Map([[test, null]]), modules = [[test, null, true]], statements = [], done = new Map(), read = new Set(), listed = new Set(), used = new Map(), props = new Set();
-    let methods = [];
+    // Methods reached but not yet needed, by name; a method is taken once reached code reads its name.
+    const pending = new Map(), ready = [];
     const ask = (file, names) => {
       const had = asked.has(file);
       if (!had) { asked.set(file, names === null ? null : new Set(names)); modules.push([file, names, true]); return; }
@@ -306,8 +307,14 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
       for (const name of part.declares) { let set = used.get(file); if (!set) { set = new Set(); used.set(file, set); } set.add(name); }
       for (const { target, name } of part.loads) ask(target, name);
       for (const target of part.data ?? []) (part.listed.has(target) ? listed : read).add(target);
-      for (const name of part.props) props.add(name);
-      for (const ref of part.refs) if (shape.bindings.has(ref)) askBinding(shape.bindings.get(ref)); else for (const at of shape.declaring.get(ref) ?? []) want(file, at);
+      for (const name of part.props) if (!props.has(name)) { props.add(name); const waiting = pending.get(name); if (waiting) { ready.push(...waiting); pending.delete(name); } }
+      // What the part's references resolve to, once per part: most name no import and no declaration.
+      if (!part.resolved) {
+        part.resolved = { bindings: [], ats: [] };
+        for (const ref of part.refs) if (shape.bindings.has(ref)) part.resolved.bindings.push(shape.bindings.get(ref)); else part.resolved.ats.push(...shape.declaring.get(ref) ?? []);
+      }
+      for (const binding of part.resolved.bindings) askBinding(binding);
+      for (const at of part.resolved.ats) want(file, at);
     };
     for (;;) {
       if (modules.length) {
@@ -338,14 +345,11 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
       } else if (statements.length) {
         const [file, at] = statements.pop(), { shape } = edgesOf(file), statement = shape.statements[at];
         take(file, shape, statement);
-        for (const member of statement.members) methods.push([file, shape, member]);
-      } else {
-        const ready = [], remaining = [];
-        for (const entry of methods) (props.has(entry[2].name) ? ready : remaining).push(entry);
-        if (!ready.length) break;
-        methods = remaining;
-        for (const [file, shape, member] of ready) take(file, shape, member);
-      }
+        for (const member of statement.members) if (props.has(member.name)) ready.push([file, shape, member]); else { let waiting = pending.get(member.name); if (!waiting) pending.set(member.name, waiting = []); waiting.push([file, shape, member]); }
+      } else if (ready.length) {
+        const [file, shape, member] = ready.pop();
+        take(file, shape, member);
+      } else break;
     }
     const files = new Set([...asked.keys(), ...read]);
     return { files, read, used, listed: [...listed].filter(file => !files.has(file)) };

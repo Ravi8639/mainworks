@@ -625,6 +625,8 @@ export interface MergePorts {
   push(mergeSha: string, baseTip: string): Promise<'pushed' | 'rejected'>;
   /** Whether the base branch's first-parent history holds `sha`, as last fetched. */
   holds(sha: string): Promise<boolean>;
+  /** The smoke case's step count at `commit` (`smokeStepCount`), null without one. */
+  smokeSteps?(commit: string): Promise<number | null>;
   /** Fresh authoritative candidate/policy/rework/ownership check at landing: the build, review and acceptance gates as the control plane serves them now. */
   hold?(item: Work): Promise<MergeHold | null>;
   /** Records one step on the coordinator (`POST /api/work/:id/merge-record`), idempotent under `mergeRecordKey`, under the attempt `item` names (GY-1852). */
@@ -655,6 +657,26 @@ async function recordLanded(ports: MergePorts, item: Work, mergeSha: string, rec
   return tip;
 }
 
+/** GY-4784: the smoke case's cap, smoke.json's steps and its smoke.d/ step files' together. */
+export const smokeStepCap = 25;
+/** The smoke case's step count at `commit`, read through git: smoke.json's steps plus each smoke.d/ file's (one step or an array); null when the commit has no readable smoke case. */
+export async function smokeStepCount(git: (...args: string[]) => Promise<string>, commit: string): Promise<number | null> {
+  try {
+    const names = (await git('ls-tree', '--name-only', `${commit}:e2e/cases/smoke.d`).catch(() => '')).split('\n').filter(name => name.endsWith('.json'));
+    let count = (JSON.parse(await git('show', `${commit}:e2e/cases/smoke.json`)).steps as unknown[]).length;
+    for (const name of names) { const steps = JSON.parse(await git('show', `${commit}:e2e/cases/smoke.d/${name}`)); count += Array.isArray(steps) ? steps.length : 1; }
+    return count;
+  } catch { return null; }
+}
+/** With per-head trials gone, two heads each at the cap merge into one over it: the head whose merge takes smoke over the cap is refused before its push. */
+async function smokeCapRefusal(ports: MergePorts, files: readonly string[], mergeSha: string, baseTip: string): Promise<string | null> {
+  if (!ports.smokeSteps || !files?.some(file => /^e2e\/cases\/smoke/.test(file))) return null;
+  const [after, before] = await Promise.all([ports.smokeSteps(mergeSha), ports.smokeSteps(baseTip)]);
+  return after !== null && after > smokeStepCap && (before ?? 0) <= smokeStepCap
+    ? `e2e:smoke would have ${after} steps on ${ports.baseBranch} after this merge, over its cap of ${smokeStepCap} (tests/lean-smoke-and-no-line-count-gates.test.ts): fold your smoke step into an existing related one, keeping its checks`
+    : null;
+}
+
 /**
  * One merge, idempotent against the ledger: fetch → merge onto main's tip → intent → leased push → pushed → fetch → reconciled. No trial runs: the batch gate tests main's tip after the
  * merge and reverts a head that breaks it. A head that no longer merges cleanly is refused naming the conflicting paths; a push rejected because main moved is merged again onto the new tip.
@@ -674,6 +696,8 @@ export async function mergeOne(ports: MergePorts, item: Work): Promise<MergeOutc
     if (hold) { const { reason, cause } = normalizeHold(hold); return refuse(ports, item, head, reason, cause, pushes); }
     const merged = await ports.merge(head, baseTip, item);
     if ('conflict' in merged) return refuseConflict(ports, item, head, merged.conflict);
+    const overCap = await smokeCapRefusal(ports, merged.files, merged.mergeSha, baseTip);
+    if (overCap) return refuse(ports, item, head, overCap, 'trial-failed');
     await recordIntent(ports, item, head, baseTip, merged.mergeSha);
     pushes += 1;
     if (await ports.push(merged.mergeSha, baseTip) === 'pushed') return { outcome: 'merged', mergeSha: merged.mergeSha, baseTip, observedTip: await recordLanded(ports, item, merged.mergeSha, true), pushes };

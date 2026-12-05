@@ -14,6 +14,7 @@ import { mainworksRepository } from '../scenarios.js';
 import type { MasterConfig } from '../master/profiles.js';
 import { actionLine, message, storeAction } from './state.js';
 import type { Cycle } from './cycle.js';
+import { repairedProof } from '../model/unproduced-attestation.js';
 
 /** How long a failed upstream filing waits before the loop asks again. */
 const upstreamRetryMs = 3_600_000;
@@ -194,9 +195,6 @@ export async function controlPlaneStep(cycle: FaultCycle, stalledSteps: readonly
 /** The pinning-test proof a gate filing binds, named from its check: `known-red:test:tests/a-b.test.ts` → `unit:a-b-pinned`. */
 export const pinningProof = (key: string) =>
   `unit:${key.slice(key.indexOf(':') + 1).toLowerCase().replace(/^test:tests\//, '').replace(/\.test\.ts$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}-pinned`;
-
-/** The proof a gate filing owes once the batch gate passes again; the loop records it itself (GY-3443). */
-export const repairedProof = 'manual:batch-gate-repaired';
 
 /** GY-3837: what proofs a managed repository can actually execute in its merge trial. */
 export interface ProjectProofCapabilities {

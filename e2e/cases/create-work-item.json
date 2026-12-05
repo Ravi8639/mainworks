@@ -6,6 +6,7 @@
   "target": "uat",
   "required": true,
   "steps": [
+    {"kind": "command", "name": "idle host slots return after five minutes and the stall alarm names waiting trials and holders (GY-4983)", "run": "node --import tsx tests/helpers/run-tests.ts tests/idle-host-slots-reclaimed.test.ts", "timeoutSeconds": 300},
     {"kind": "command", "name": "trial shards keep their fixture root visible to confinement and their Unix sockets short (GY-4882)", "run": "test ! -e tests/shard-root-fits-socket-paths.test.ts || node --import tsx tests/helpers/run-tests.ts tests/shard-root-fits-socket-paths.test.ts", "timeoutSeconds": 120},
     {"kind": "command", "name": "pane-change workload waits for a delayed reconnect hello (GY-4583)", "run": "test ! -e tests/master-page-ux-pane-change-under-load-pinned.test.ts || node --import tsx tests/helpers/run-tests.ts tests/master-page-ux-pane-change-under-load-pinned.test.ts", "timeoutSeconds": 300},
     {

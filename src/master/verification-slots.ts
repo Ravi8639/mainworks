@@ -214,6 +214,7 @@ const detachSlot = (path: string, tag: string) => { const tomb = `${path}.${tag}
 const readOwner = (path: string): SlotOwner | null => {
   const owner = readJson<SlotOwner>(join(path, 'owner.json'));
   if (!owner) return null;
+  Object.assign(owner, readJson<Pick<SlotOwner, 'step' | 'stepSince'>>(join(path, 'step.json')) ?? {});
   const files = readJson<unknown>(join(path, 'files.json'));
   return Number.isInteger(files) && (files as number) >= 1 ? { ...owner, files: files as number } : owner;
 };
@@ -336,6 +337,76 @@ export const trialsOnHost = (directory: string, host: string) => countHostSlots(
 /** The shards every install on this machine has placed on `host` now. */
 export const shardsOnHost = (directory: string, host: string) => countHostSlots(directory, host, hostSlot);
 
+/** A reservation may wait between host steps for five minutes; running steps keep it. */
+const idleHostSlotMs = 5 * 60_000;
+type HostActivity = { active: number; lastHostAt: string };
+const activityFile = (path: string) => join(path, 'activity.json');
+// Both reclamation and step admission change the same reservation, including across detached runners.
+async function withHostAccounting<T>(directory: string, body: () => Promise<T>): Promise<T> {
+  mkdirSync(directory, { recursive: true });
+  const fd = openSync(join(directory, 'host-accounting.lock'), 'a+');
+  try {
+    await runChild(...flockCommand(30), { extraFds: [fd] });
+    return await body();
+  } finally { closeSync(fd); }
+}
+export async function reclaimIdleHostSlots(directory: string, now = Date.now()): Promise<void> {
+  await withHostAccounting(directory, async () => {
+    for (const entry of heldSlots(directory)) {
+      if (entry.slot < hostTrialSlot || entry.slot >= hostSlot || !entry.owner) continue;
+      const path = slotPath(directory, entry.slot), activity = readJson<HostActivity>(activityFile(path));
+      if (activity?.active || now - Date.parse(activity?.lastHostAt ?? entry.owner.at) < idleHostSlotMs) continue;
+      detachSlot(path, `idle-${randomUUID()}`);
+    }
+  });
+}
+
+/** The real host-step boundary: a reclaimed trial retakes capacity before it sends work. */
+export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal) {
+  const retaken: HeldSlot[] = [];
+  const matching = () => directory && host ? heldSlots(directory).find(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? '')) : undefined;
+  const setStep = (step: string) => {
+    if (!directory) return;
+    const entry = matching();
+    if (entry) writeJsonAtomic(join(slotPath(directory, entry.slot), 'step.json'), { step, stepSince: new Date().toISOString() }, false);
+  };
+  return {
+    setStep,
+    async run<T>(target: string, step: string, body: () => Promise<T>): Promise<T> {
+      if (!directory || target !== host) return body();
+      let path: string | undefined;
+      while (!path) {
+        signal?.throwIfAborted();
+        await reclaimIdleHostSlots(directory);
+        path = await withHostAccounting(directory, async () => {
+          let entry = matching();
+          if (!entry) {
+            const candidate = readyTrialHosts(directory).find(candidate => candidate.name === host && candidate.freeSlots > 0);
+            if (!candidate) return undefined;
+            const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host, project, step }), hostTrialSlot, () => trialsOnHost(directory, host!) <= candidate.slots);
+            if (!held) return undefined;
+            retaken.push(held);
+            entry = { slot: held.slot, owner: readOwner(held.path) };
+          }
+          const path = slotPath(directory, entry.slot), activity = readJson<HostActivity>(activityFile(path));
+          writeJsonAtomic(activityFile(path), { active: (activity?.active ?? 0) + 1, lastHostAt: new Date().toISOString() }, false);
+          setStep(step);
+          return path;
+        });
+        if (!path) await sleep(envPollMs() ?? 1000);
+      }
+      try { return await body(); }
+      finally {
+        await withHostAccounting(directory, async () => {
+          const activity = readJson<HostActivity>(activityFile(path!));
+          if (activity) writeJsonAtomic(activityFile(path!), { active: activity.active - 1, lastHostAt: new Date().toISOString() }, false);
+        });
+      }
+    },
+    close() { for (const held of retaken) held.release(); },
+  };
+}
+
 /**
  * GY-4176 / GY-4536: ready, cool build machines with free cores and their heavy-job trial slots.
  * Only whole trials spend a host's trial slots; shards yield to whole trials (hostShardRoom).
@@ -356,6 +427,7 @@ export const remoteTrialSlots = (directory: string) => readyTrialHosts(directory
 export const totalTrialBudget = (directory: string) => heavyJobLimit(directory) + remoteTrialSlots(directory);
 /** GY-4176: take one heavy-job slot on a ready, cool build machine with room (most free slots, then most free cores); returns null when none has room. */
 export async function tryTakeHostTrialSlot(directory: string, label: string, project?: string, step?: string): Promise<(HeldSlot & { host: string }) | null> {
+  await reclaimIdleHostSlots(directory);
   await reclaimStaleSlots(directory, entry => entry.slot >= hostTrialSlot);
   for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
     const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host: candidate.name, project, step }), hostTrialSlot, () => trialsOnHost(directory, candidate.name) <= candidate.slots);
@@ -473,6 +545,7 @@ export async function tryTakeIdleHostTrialSlot(directory: string, label: string,
     options?.onReason?.(waiters.some(waiter => waiter.name.startsWith('0-')) ? 'gate' : 'busy');
     return null;
   }
+  await reclaimIdleHostSlots(directory);
   const live = await reclaimStaleSlots(directory);
   const cap = options?.trialCap ?? null;
   if (cap !== null) {

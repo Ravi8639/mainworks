@@ -1,0 +1,193 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { heavyTrial } from '../src/daemon/cycle-merge-writer.js';
+import { slotHolders, slotsDirectoryVariable, writeMachines } from '../src/master/verification-slots.js';
+import { runTrial } from '../src/merge-writer/trial.js';
+import { readShardHosts } from '../src/merge-writer/remote-shards.js';
+import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { patchEnv } from './helpers/env.js';
+import { plannerCycleFixture, plannerMasterStatus } from './helpers/planner-fixture.js';
+import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { until } from './helpers/until.js';
+
+test('integration:idle-host-slots-reclaimed — local-only holders yield both host slots after five minutes, waiting trials run, holders retake, and lead alarm clears', { timeout: 180_000 }, async t => {
+  const image = 'mainworks-trial:idle-slots', host = 'gy-compute@host-a';
+  const hosts = await shardHosts('idle-slots', ['host-a'], { [image]: `sha256:${'abcd'.repeat(16)}` });
+  const slots = join(hosts.root, 'slots'), events = join(hosts.root, 'events'), localGo = join(hosts.root, 'local-go'), remoteGo = join(hosts.root, 'remote-go');
+  await mkdir(slots);
+  const machines = [
+    { name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 },
+    { name: host, away: false, cores: 12, busy: 0, celsius: 40 },
+  ];
+  writeMachines(slots, machines);
+  const npm = join(hosts.root, 'hosts/host-a/bin/npm');
+  await writeFile(npm, '#!/bin/sh\nif [ "$1" = run ] && [ "$2" = build ]; then exec sh scripts/build.mjs; fi\nexit 0\n'); await chmod(npm, 0o755);
+  const run: ChildRun = async (command, args, options) => {
+    const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' };
+    if (command === 'npm') return args[1] === 'build' ? defaultChildRun('sh', ['scripts/build.mjs'], { ...options, env, wrapper: undefined }) : '';
+    return defaultChildRun(command, args, { ...options, env, ...(command === 'sh' && args[0]?.startsWith('scripts/') ? { wrapper: undefined } : {}) });
+  };
+  const read = async (names: readonly string[]) => (await readShardHosts(names, run, 12)).map(r => ({ ...r, cores: 12, busy: 0, steal: 0, celsius: 40, away: false }));
+  const repos = await Promise.all(['GY-1', 'GY-2', 'GY-3', 'GY-4'].map(async (key, index) => {
+    const checks = index < 2 ? [
+      { check: 'test', command: 'sh scripts/tests.mjs', selection: { command: 'sh scripts/select.mjs' } },
+      { check: 'after', command: 'sh scripts/after.mjs' },
+    ] : [{ check: 'after', command: 'sh scripts/after.mjs' }];
+    return shardRepository(`idle-${key}`, [], {
+      'package.json': JSON.stringify({ name: `idle-${key}`, scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' } }),
+      'package-lock.json': JSON.stringify({ name: `idle-${key}`, lockfileVersion: 3, packages: {} }),
+      'graphyard.json': mergeGateConfigFixture(checks),
+      'scripts/build.mjs': 'printf built > built.marker\n',
+      'scripts/select.mjs': 'printf "tests/local-docker.test.ts\\n"\n',
+      'tests/local-docker.test.ts': '// docker: local-only workload\n',
+      'scripts/tests.mjs': `while [ $# -gt 0 ]; do case "$1" in --durations) records="$2"; shift 2;; *) shift;; esac; done\nprintf '${key} local\\n' >> '${events}'\nwhile [ ! -e '${localGo}' ]; do sleep 0.02; done\nprintf '{"file":"tests/local-docker.test.ts","passed":true,"durationMs":1}\\n' > "$records"\n`,
+      'scripts/after.mjs': `test -f built.marker || exit 9\nprintf '${key} remote\\n' >> '${events}'\nwhile [ ! -e '${remoteGo}' ]; do sleep 0.02; done\nprintf done > '${join(hosts.root, `${key}-done`)}'\n`,
+    });
+  }));
+  const base = await temporaryDirectory('idle-slots-base');
+  const f = await plannerCycleFixture({ label: 'idle-slots-loop', start: Date.now(), workers: 0, withPlanner: false });
+  f.state.hosts = machines.map(m => ({ host: m.name, local: m.local, away: false, cores: m.cores, busy: 0, runs: 0, celsius: 40, steal: 0 }));
+  const restore = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_VERIFICATION_POLL_MS: '1000' });
+  const flights = f.state.mergeWriter.inFlights = [] as NonNullable<typeof f.state.mergeWriter.inFlights>;
+  const jobs: Promise<Awaited<ReturnType<typeof runTrial>>>[] = [];
+  const launch = (index: number) => {
+    const key = `GY-${index + 1}`, repo = repos[index]!;
+    const flight = { key, id: key, head: repo.sha, startedAt: new Date().toISOString(), step: 'starting', stepStartedAt: new Date().toISOString() };
+    flights.push(flight);
+    const step = (value: string) => { flight.step = value; flight.stepStartedAt = new Date().toISOString(); };
+    const job = heavyTrial(key, step, undefined, trialHost => runTrial({ root: repo.root, base, mergeSha: repo.sha, key, changedFiles: ['src/index.ts'], timeoutMs: 55 * 60_000, run, cores: 12, secretScan: false, trialHost, slotsDirectory: slots, onStep: step, remote: { hosts: [host], read } }));
+    job.catch(() => {}); jobs.push(job); return job;
+  };
+  const lines = async () => existsSync(events) ? (await readFile(events, 'utf8')).split('\n') : [];
+  try {
+    launch(0); launch(1);
+    let early: Awaited<ReturnType<typeof runTrial>> | Error | undefined;
+    for (const job of jobs) void job.then(result => { early = result; }, error => { early = error; });
+    await until(async () => { if (early) throw early instanceof Error ? early : new Error('trial ended before local step: ' + early.logTail); return (await lines()).filter(line => line.endsWith(' local')).length === 2; }, 'two real trials are running local-only steps', 90_000, 30);
+    launch(2); launch(3);
+    await until(() => flights.slice(2).every(flight => flight.step.includes('waiting for a host heavy-job slot')), 'two trials wait for the occupied host', 10_000, 20);
+    await f.cycle();
+    assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.mock.timers.tick(6 * 60_000); f.advance(6);
+    await f.cycle();
+    const report = await plannerMasterStatus(f.config, f.state, []);
+    assert.match(report.stallAlarm ?? '', /host-a/, 'idle host is a stall alarm');
+    for (const key of ['GY-1', 'GY-2', 'GY-3', 'GY-4']) assert.ok(report.stallAlarm?.includes(key), `alarm names ${key}`);
+    assert.match(report.stallAlarm!, /local-only/);
+    await until(async () => { const written = await lines(); return ['GY-3 remote', 'GY-4 remote'].every(line => written.includes(line)); }, 'waiting trials start within the cycle', 10_000, 20);
+    f.state.hosts[1]!.runs = 1;
+    await f.cycle();
+    assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null, 'first cycle with a host shard clears the alarm');
+    await writeFile(localGo, '');
+    await writeFile(remoteGo, '');
+    const results = await Promise.all(jobs);
+    for (const result of results) { assert.equal(result.build, 'pass', result.logTail); assert.deepEqual(result.tests.failed, [], result.logTail); }
+    for (const key of ['GY-1', 'GY-2', 'GY-3', 'GY-4']) assert.ok(existsSync(join(hosts.root, `${key}-done`)), `${key} completed its host step`);
+    assert.deepEqual(slotHolders(slots), []);
+  } finally {
+    t.mock.timers.reset();
+    await writeFile(localGo, ''); await writeFile(remoteGo, '');
+    await Promise.allSettled(jobs); restore();
+  }
+});
+
+test('integration:idle-host-slots-reclaimed — live reservations with no host activity expire at five minutes', async t => {
+  const slots = await temporaryDirectory('idle-host-accounting');
+  const { tryTakeHostTrialSlot } = await import('../src/master/verification-slots.js');
+  writeMachines(slots, [
+    { name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 },
+    { name: 'host-a', away: false, cores: 12, busy: 0, celsius: 40 },
+  ]);
+  const holders = await Promise.all(['GY-1', 'GY-2'].map(key => tryTakeHostTrialSlot(slots, `test merge ${key}`, undefined, 'local-only tests')));
+  try {
+    assert.ok(holders.every(Boolean));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.mock.timers.tick(299_000);
+    assert.equal(await tryTakeHostTrialSlot(slots, 'test merge GY-3'), null, 'not reclaimed before five minutes');
+    t.mock.timers.tick(61_000);
+    const next = await tryTakeHostTrialSlot(slots, 'test merge GY-3');
+    assert.ok(next, 'a live holder with no host step for six minutes returns its host slot');
+    const other = await tryTakeHostTrialSlot(slots, 'test merge GY-4');
+    assert.ok(other, 'both slots are reclaimed within one acquisition cycle');
+    next.release(); other.release();
+  } finally { t.mock.timers.reset(); for (const held of holders) held?.release(); }
+});
+
+test('integration:idle-host-slots-reclaimed — reclaimed holders retake a slot, running steps retain it, and failures return it', async t => {
+  const slots = await temporaryDirectory('idle-host-retake');
+  const { tryTakeHostTrialSlot, hostTrialSteps, reclaimIdleHostSlots } = await import('../src/master/verification-slots.js');
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: 'host-a', away: false, cores: 12, busy: 0, celsius: 40 }]);
+  const original = await tryTakeHostTrialSlot(slots, 'test merge GY-1');
+  assert.ok(original);
+  const steps = hostTrialSteps(slots, 'test merge GY-1', 'host-a');
+  try {
+    steps.setStep('local-only tests');
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.mock.timers.tick(360_000);
+    await reclaimIdleHostSlots(slots);
+    assert.deepEqual(slotHolders(slots), []);
+    const waiting = await Promise.all(['GY-2', 'GY-3'].map(key => tryTakeHostTrialSlot(slots, `test merge ${key}`)));
+    assert.ok(waiting.every(Boolean));
+    let ran = false;
+    const next = steps.run('host-a', 'after local tests', async () => {
+      ran = true;
+      assert.ok(slotHolders(slots).some(holder => holder.label === 'test merge GY-1'), 'capacity retaken before host writes');
+      await writeFile(join(slots, 'host-write'), 'ran');
+      t.mock.timers.tick(360_000);
+      await reclaimIdleHostSlots(slots);
+      assert.ok(slotHolders(slots).some(holder => holder.label === 'test merge GY-1'), 'a running host step stays admitted beyond five minutes');
+      throw new Error('host step failed');
+    });
+    const failed = assert.rejects(next, /host step failed/);
+    await new Promise(done => setTimeout(done, 100));
+    assert.equal(ran, false, 'original holder waits while both host slots are occupied');
+    waiting.forEach(held => held?.release());
+    await failed;
+    assert.equal(await readFile(join(slots, 'host-write'), 'utf8'), 'ran');
+  } finally { steps.close(); original.release(); t.mock.timers.reset(); }
+  assert.deepEqual(slotHolders(slots), [], 'failure cleanup returns the retaken slot');
+});
+
+test('integration:idle-host-slots-reclaimed — loop names idle capacity, waiting trials and current holder steps, then clears on a shard', async () => {
+  const slots = await temporaryDirectory('idle-host-alarm');
+  const { tryTakeHostTrialSlot, hostTrialSteps } = await import('../src/master/verification-slots.js');
+  const f = await plannerCycleFixture({ label: 'idle-host-alarm', workers: 0, withPlanner: false, start: Date.now() });
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: 'host-a', away: false, cores: 12, busy: 0, celsius: 40 }]);
+  const held = await Promise.all(['GY-1', 'GY-2'].map(key => tryTakeHostTrialSlot(slots, `test merge ${key}`)));
+  const steps = ['GY-1', 'GY-2'].map(key => hostTrialSteps(slots, `test merge ${key}`, 'host-a'));
+  steps.forEach((holder, index) => holder.setStep(`local-only check ${index + 1}`));
+  const restore = patchEnv({ [slotsDirectoryVariable]: slots });
+  const abort = new AbortController();
+  const local = await (await import('../src/master/verification-slots.js')).acquireVerificationSlot({ directory: slots, label: 'local-only workload' });
+  const waiting: Promise<unknown>[] = [];
+  try {
+    f.state.hosts = [{ host: 'host-a', away: false, cores: 12, busy: 2, runs: 0, celsius: 40, steal: 0 }];
+    f.state.mergeWriter.inFlights = [];
+    for (const key of ['GY-3', 'GY-4']) {
+      const flight = { key, id: key, head: 'a'.repeat(40), startedAt: new Date().toISOString(), step: 'starting', stepStartedAt: new Date().toISOString() };
+      f.state.mergeWriter.inFlights.push(flight);
+      const job = heavyTrial(key, step => { flight.step = step; }, abort.signal, async () => {});
+      job.catch(() => {}); waiting.push(job);
+    }
+    await until(() => f.state.mergeWriter.inFlights!.every(flight => flight.step.includes('waiting for a host heavy-job slot')), 'real trial waits are recorded');
+    await f.cycle(); f.advance(4); await f.cycle();
+    assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null);
+    f.advance(1); await f.cycle();
+    const alarm = (await plannerMasterStatus(f.config, f.state, [])).stallAlarm;
+    assert.match(alarm ?? '', /host-a.*0 shards.*2 of 12 cores/);
+    for (const text of ['GY-1 (local-only check 1)', 'GY-2 (local-only check 2)', 'GY-3', 'GY-4']) assert.ok(alarm?.includes(text), `${text} is named`);
+    // The production boundary admits a real host write; its next host reading reports the running shard.
+    await steps[0]!.run('host-a', 'test shard', async () => {
+      await writeFile(join(slots, 'shard-started'), 'running');
+      f.state.hosts[0]!.runs = existsSync(join(slots, 'shard-started')) ? 1 : 0;
+      await f.cycle();
+      assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null);
+    });
+  } finally { abort.abort(new Error('finished')); await Promise.allSettled(waiting); local.release(); held.forEach(slot => slot?.release()); steps.forEach(step => step.close()); restore(); }
+});

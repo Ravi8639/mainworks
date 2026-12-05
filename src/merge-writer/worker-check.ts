@@ -63,7 +63,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
       root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.timeout(timeoutMs), key: work.key, retries: 0, secretScan: false,
-      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: held.host, keepGoing: true, attribute: false,
+      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: held.host, slotsDirectory: directory, keepGoing: true, attribute: false,
       proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });

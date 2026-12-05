@@ -45,7 +45,7 @@ import { type DaemonEffects, record } from './effects.js';
 import { mergeWriterStep, quietedBaseFailures, snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
-import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain } from '../master/verification-slots.js';
+import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain, reclaimIdleHostSlots, slotHolders } from '../master/verification-slots.js';
 import { batchGateStep } from './cycle-batch-gate.js';
 import { benchStep } from '../bench.js';
 import { lessonsToCode } from './lessons-to-code.js';
@@ -802,7 +802,10 @@ async function dispatchStep(cycle: Cycle) {
     const repeating = repeatingItems(state.failureRuns), unheld = (item: Work) => !repeating.has(item.key) && !reworkCapHeld(item);
     const releasable = releasableBacklog(snapshot.work, identity).filter(item => (item.owner ?? null) === null);
     const alarm = stallAlarm({ now: clock, open: open.filter(unheld), ready: claimable.filter(unheld), releasable,
-      released: open.filter(item => item.ready && item.stage !== 'done').length, freeSlots, state });
+      released: open.filter(item => item.ready && item.stage !== 'done').length, freeSlots, state,
+      hosts: state.hosts, holders: slotHolders(heavyJobsDirectory()),
+      waitingTrials: (state.mergeWriter.inFlights ?? []).filter(trial => trial.step.includes('waiting for a host heavy-job slot')) });
+    await reclaimIdleHostSlots(heavyJobsDirectory());
     if (recordStallAlarm(state, alarm, clock)) { cycle.log(`[mainworks-master] cycle ${state.cycle}: ${alarm ?? 'the stall alarm cleared'}`); await effects.persist(state); }
     recordSupplyReading(state, { inFlight: snapshot.work.filter(isReleasedInFlight).length, ready: snapshot.work.filter(item => isReadyOrReleasedUnclaimed(item, clock)).length, freeSlots: Math.max(0, freeSlots) }, clock);
     plannerStep(cycle, { freeSlots, releasableCount: releasable.length });

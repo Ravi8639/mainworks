@@ -223,6 +223,10 @@ async function gateSmokeSettingScenario(seam: ScenarioSeam = {}) {
     assert.match(reference, /lead config gateSmoke=on` runs smoke in the release check again/);
   } finally {
     if (loop) await seam.beforeClose?.(loop);
+    // Verification can finish before its post-verify sweep. Keep the plane alive until both
+    // flights finish their trials and writes, just as we do before restarting the loop above.
+    const flights = loop && batchGateFlights.get(loop.state);
+    await Promise.all([flights?.gate, flights?.diagnostics]);
     if (loop && seam.close) await seam.close(loop, () => world.close());
     else await world.close();
   }

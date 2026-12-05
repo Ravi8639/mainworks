@@ -1456,15 +1456,20 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
       const hereOnLanes = async (proofs: readonly string[], hosts: readonly string[]) => {
-        const transport = input.remote?.transport ?? shardSshSession(run), readings = (await readHostsFor(transport)(hosts)).slice(1).filter(reading => readyHost(reading) && realFreeCores(reading) >= 4);
-        const session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
-        let index = firstStepLaneIndex;
+        const ownTransport = !input.remote?.transport, transport = input.remote?.transport ?? shardSshSession(run);
+        let session: ReturnType<typeof remoteShardSession> | null = null, index = firstStepLaneIndex;
         try {
-          return await here(proofs, readings.map(reading => ({ name: reading.name, slots: Math.floor(realFreeCores(reading) / 4), step: async (command: string, timeoutMs: number) => {
-            const ended = await session.step(reading.name, index++, ['sh', '-c', `VITEST_MAX_WORKERS=4 timeout -k 5 ${Math.max(1, Math.ceil(timeoutMs / 1000))} sh -c ${shellQuote(command)}`], 4);
-            return { code: ended.status, output: ended.out, timedOut: ended.status === 124 };
+          // A machine that cannot be read or prepared gets no lane; smoke runs here all the same.
+          const readings = (await readHostsFor(transport)(hosts).catch(error => { log.push(`[remote] smoke steps stay on this machine: ${errorMessage(error)}`); return []; }))
+            .slice(1).filter(reading => readyHost(reading) && realFreeCores(reading) >= 4);
+          session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
+          const opened = session;
+          const prepared = (await Promise.all(readings.map(reading => opened.ready(reading.name).then(() => reading, error => { log.push(`[remote] ${reading.name} takes no smoke steps: ${errorMessage(error)}`); return null; })))).filter(reading => reading !== null);
+          return await here(proofs, prepared.map(reading => ({ name: reading.name, slots: Math.floor(realFreeCores(reading) / 4), step: async (command: string, timeoutMs: number) => {
+            const ended = await opened.step(reading.name, index++, ['sh', '-c', `VITEST_MAX_WORKERS=4 timeout -s KILL ${Math.max(1, Math.ceil(timeoutMs / 1000))} sh -c ${shellQuote(command)}`], 4);
+            return { code: ended.status, output: ended.out, timedOut: ended.status === 124 || ended.status === 137 };
           } })));
-        } finally { await session.close().catch(() => {}); }
+        } finally { await (session ? session.close() : ownTransport ? transport.close() : Promise.resolve()).catch(() => {}); }
       };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const hosts = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());

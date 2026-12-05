@@ -32,7 +32,9 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
 }
 `;
   const durations = Object.fromEntries(files.map(file => [file, file === longest ? 90_000 : 1_000]));
-  const { root, sha } = await shardRepository('gate-off-lead-repo', files, { 'scripts/tests.mjs': runner, 'durations.json': JSON.stringify({ files: durations }),
+  const { root, sha } = await shardRepository('gate-off-lead-repo', files, { 'scripts/tests.mjs': runner,
+    // A whole-remote trial runs the selection on the build machine, so the script itself names the files.
+    'scripts/select.mjs': `console.log(${JSON.stringify(files.join('\n'))});\n`, 'durations.json': JSON.stringify({ files: durations }),
     'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$', durations: 'durations.json' } }] } } }) });
   const run: ChildRun = async (command, args, options) => {
     if (command === 'npm') return '';
@@ -52,7 +54,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     assert.deepEqual({ passed: ready.tests.passed, failed: ready.tests.failed }, { passed: 20, failed: [] }, ready.logTail);
     const lines = answered();
     assert.equal(lines.length, 20, JSON.stringify(lines));
-    assert.deepEqual(lines.filter(line => line.where !== 'box'), [], 'no shard ran on the Lead machine while a build machine was ready');
+    assert.deepEqual(lines.filter(line => line.where !== 'box'), [], `no shard ran on the Lead machine while a build machine was ready: ${ready.logTail}`);
     assert.equal(lines[0]!.file, longest, `the longest recorded shard started first: ${lines.map(line => line.file).join(' ')}`);
     assert.equal(remoteShardSummary(readRemoteShardRuns(root))!.latest.lead, undefined, 'status names no Lead machine fallback');
 

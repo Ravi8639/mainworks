@@ -44,7 +44,7 @@ export const architectureOverlayRoutes = defineRoutes('architecture-overlays', [
           const lobby = overlay?.components.length ? null
             : overlay?.paths.length ? 'Its changes touch no mapped component yet'
             : overlay ? 'Its worktree has no changes yet'
-            : space ? `No files observed: its worktree is on ${space.host}, which no loop reads`
+            : space ? `No files observed: no loop has read its worktree on ${space.host}`
             : 'No files observed: it has not registered a worktree yet';
           return { key: item.key, title: item.title, host: overlay?.host ?? space?.host ?? null, components: overlay?.components ?? [], paths: overlay?.paths ?? [], observedAt: overlay?.at ?? null, lobby };
         }),

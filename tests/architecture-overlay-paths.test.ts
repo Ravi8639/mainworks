@@ -70,7 +70,7 @@ test('integration:architecture-overlay-paths — a live worktree\'s uncommitted 
   assert.equal(placed.host, 'machine-a');
   const lobby = read.items.find((entry: { key: string }) => entry.key === remote.key);
   assert.deepEqual({ components: lobby.components, paths: lobby.paths, lobby: lobby.lobby },
-    { components: [], paths: [], lobby: 'No files observed: its worktree is on remote-b, which no loop reads' });
+    { components: [], paths: [], lobby: 'No files observed: no loop has read its worktree on remote-b' });
 
   // The worktree's edits are discarded: the next cycle's post clears its placement.
   git(space, 'checkout', '-q', '--', '.'); git(space, 'reset', '-q', '--hard', 'main');

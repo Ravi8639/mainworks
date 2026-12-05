@@ -53,6 +53,16 @@ export async function installApiFixture(page: Page, options: ApiFixtureOptions =
   });
 }
 
+/**
+ * Resolves once the page's read of /api/PATH whose query passes `query` has been answered in full: a real signal,
+ * bounded by the test's own timeout, so a locator wait after it covers only the render (GY-4922).
+ */
+export const answered = (page: Page, path: string, query: (search: URLSearchParams) => boolean = () => true) =>
+  page.waitForResponse(response => { const url = new URL(response.url()); return url.pathname === `/api/${path}` && query(url.searchParams); }).then(response => response.finished());
+
+/** The dashboard's first load after sign-in: its open-work snapshot and its board, both answered. */
+export const firstDashboardLoad = (page: Page) => Promise.all([answered(page, 'work-snapshot', query => !query.has('view') && !query.has('since')), answered(page, 'board')]);
+
 /** Opens the sign-in screen (unless hash is null), fills the token and submits 'Open control plane'. */
 export async function signIn(page: Page, hash: string | null = '#work', token = FIXTURE_TOKEN) {
   if (hash !== null) await page.goto(`/?sign-in${hash}`);

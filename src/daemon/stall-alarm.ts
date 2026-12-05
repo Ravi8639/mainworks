@@ -1,6 +1,6 @@
 // Concern: one alarm for any open change that has stopped moving (GY-4000) — judged by time since
 // its last moving event against 3x the median of the last 50 finished items in that stage (30m..4h;
-// 30m regardless when nobody owns the next step), plus the empty-board alarm (GY-3778).
+// 30m regardless when nobody owns the next step), plus the empty-board alarm (GY-3778) and manual holds older than 24h (GY-4917).
 import { isClosed, type Work } from '../model.js';
 import { formatDuration } from '../model/duration.js';
 import { parkedOnHuman } from '../model/human-request.js';
@@ -274,7 +274,12 @@ function p0ChainSummary(lead: WorkWithRounds, allWork: readonly Work[], state: S
   return parts.join('; ');
 }
 
-/** GY-3778, GY-4783: raises a structured stallAlarm on zero-merge throughput stalls, looping P0 repairs (attempt >= 3), or an empty board. */
+const staleHoldMs = 24 * 3_600_000;
+/** GY-4917: held items with no release condition, held for over 24 hours (an older hold without `heldAt` counts from its stage entry). */
+export const staleHolds = (open: readonly Work[], now: number) =>
+  open.filter(item => item.hold && !item.holdUntil && item.stage !== 'done' && now - Date.parse(item.heldAt ?? item.stageEnteredAt) > staleHoldMs);
+
+/** GY-3778, GY-4783, GY-4917: raises a structured stallAlarm on zero-merge throughput stalls, looping P0 repairs (attempt >= 3), an empty board, or stale manual holds. */
 export function stallAlarm(readings: StallReadings): string | null {
   const { now, open, ready, freeSlots, state } = readings;
   const allWork = readings.work ?? open;
@@ -310,6 +315,8 @@ export function stallAlarm(readings: StallReadings): string | null {
   const lastStart = lastBuilderStartAt(state, open);
   if (!hasWork && freeSlots >= emptyBoardMinFreeSlots && lastStart !== null && now - lastStart >= emptyBoardIdleMs)
     return `Stall: ${freeSlots} free builder slot(s) and no ready, released or releasable work since ${iso(lastStart)}. Cause: ${emptyBoardCauseMarker} (${freeSlots} free builder slot(s)).`;
+  const stale = staleHolds(open, now);
+  if (stale.length) return `Stall: ${stale.length} held item(s) with no release condition for over 24h: ${stale.slice(0, 5).map(item => item.key).join(', ')}${stale.length > 5 ? ` +${stale.length - 5} more` : ''}. Cause: a manual hold; release it, or hold it with --until-item, --until-deployed or --until so the loop releases it.`;
   return null;
 }
 

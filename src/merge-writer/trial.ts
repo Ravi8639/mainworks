@@ -6,7 +6,7 @@ import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath
 import { availableParallelism, constants, homedir, hostname, tmpdir } from 'node:os';
 import { benchHost, localBenchKey } from '../hosts.js';
 import { basename, delimiter, dirname, join, matchesGlob, relative, isAbsolute, resolve } from 'node:path';
-import { defaultChildRun, type ChildRun } from '../child-runner.js';
+import { defaultChildRun, inheritedVariables, type ChildRun } from '../child-runner.js';
 import { allocateSessionCheckout, defaultWorktreeRootMinFreeGb, removeSessionCheckout, removeTree, verifyWorktreeRoot, volatileFilesystem, type FilesystemProbe } from '../install/worktree-root.js';
 import { isolatedTestEnvironment, npmCiEnvironment } from '../cli/test-isolation.js';
 import { affectedPackages, affectedPackagesFrom, buildArgv, buildStepFailure, declaredBuildArgvFromText, installArgv, packageManager, packageManagerFrom, pnpm, testArgv, type PackageManager } from '../package-manager.js';
@@ -31,7 +31,7 @@ import { shellQuote } from '../shell-quote.js';
 import { recordTestSelection, selectionCounts } from './test-selection.js';
 import { supportsCheckImages, supportsNetworkedE2e } from '../host-shim.js';
 import type { HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, readShardHosts, recordHeatFallback, rereadHotHosts, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, hostNotReadyReason, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, readShardHosts, recordHeatFallback, rereadHotHosts, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, hostNotReadyReason, type HostReading, type PlacedHost } from './remote-shards.js';
 import { repositoryTrialImage, trialDockerfile, TrialRepositoryImageError } from './repository-trial-image.js';
 import { addressPoolsSpent, checkServiceVariables, dockerEnvironment, previewNetworkCount, startCheckServices, tcpAcceptProbe, type CheckServices } from '../compose-preview.js';
 import { diskFloorBytes, gateTrialKey, trialFileTimeoutMs, heatWaitSeconds, TrialHeatError, trialContainerFault, missingImageFault, trialLoad, trialShardLanes, trialStartOwner } from './trial-load.js';
@@ -659,12 +659,13 @@ export interface RunTrialInput {
   services?: typeof startCheckServices;
   reporter?: { args: readonly string[]; output: (out: string) => void };
   only?: string;
-  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
+  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; selectionTimeoutMs?: number; hostsFile?: string };
   trialHost?: string;
   slotsDirectory?: string;
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
   localSlot?: string;
   onMetrics?: (metrics: TrialRunMetrics) => void;
+  keepGoing?: boolean; // GY-4908 check trial: every check and e2e step runs and reports; a local part takes only an idle slot.
 }
 const tailLength = 4000;
 /**
@@ -893,7 +894,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const timeoutError = (targetPhase: TrialPhase = phase, detail = tail()) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail);
   // GY-2963: report step starts and log each step's duration.
   let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false;
-  const closeStep = () => { if (!stepClosed) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
+  const closeStep = () => { if (!stepClosed && !stepLabel.startsWith('waiting for ')) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
   const stepSeconds = (ms: number) => `${Math.round(ms / 100) / 10}s`;
   input.onStep?.(stepLabel);
   const imageWait = (reason: string | null) => { if (reason) log.push(`[remote] ${reason}`); input.onStep?.(reason ?? stepLabel); };
@@ -971,23 +972,22 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   // GY-4176: acquire a Lead heavy-job slot only for local-only parts or host-drop fallbacks of a remote trial.
   const withLocalFallbackSlot = async <T>(step: string, part: () => Promise<T>): Promise<T> => {
     if (!input.trialHost) return part();
+    const slots = await import('../master/verification-slots.js');
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
-      localFallbackPreviousStep = stepLabel; enterStep(`${step} on this machine`);
-      const slots = await import('../master/verification-slots.js');
+      localFallbackPreviousStep = stepLabel;
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
-        let waited = false;
-        localFallbackSlot = await slots.acquireVerificationSlot({
+        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal) : await slots.acquireVerificationSlot({
           directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
-          onWait: () => { const reason = slots.waitStep(directory); if (remoteTrial) log.push(`[remote] local part waiting: ${reason}`); else { waited = true; input.onStep?.(reason); } },
+          onWait: () => enterStep(slots.waitStep(directory)),
           signal: input.signal, drainable: true,
         });
-        if (waited) input.onStep?.(stepLabel);
       }
+      enterStep(`${step} on this machine`);
       localFallbackSlotDepth++;
     });
-    try { return await part(); }
+    try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); } // a nested heavy job takes no second slot
     finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
@@ -1136,7 +1136,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     return listing.split('\n').some(line => line.trim() === path);
   };
   const remoteEnded = (ended: { ok: boolean; out: string; status: number | null }): Ended => ({ ok: ended.ok, out: ended.out, status: ended.status, signal: null, cause: undefined });
-  const remoteStep = async (stepPhase: TrialTimeoutError['phase'], argv: readonly string[], extraEnv?: Record<string, string>, options?: { network?: boolean }): Promise<Ended> => {
+  const remoteStep = async (stepPhase: TrialTimeoutError['phase'], argv: readonly string[], extraEnv?: Record<string, string>, options?: { network?: boolean; timeoutMs?: number }): Promise<Ended> => {
     const active = remoteTrial!;
     const fullArgv = extraEnv && Object.keys(extraEnv).length ? ['/usr/bin/env', ...Object.entries(extraEnv).map(([k, v]) => `${k}=${v}`), ...argv] : argv;
     for (;;) {
@@ -1149,6 +1149,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return remoteEnded(ended);
       } catch (error) {
         if (error instanceof HostBusyError) { if (now() >= deadline) throw timeoutError(stepPhase); await new Promise(done => setTimeout(done, 250)); continue; }
+        if (isTimedOut(error) && options?.timeoutMs !== undefined && now() < deadline) throw error;
         if (isTimedOut(error) || now() >= deadline) throw timeoutError(stepPhase);
         throw error;
       }
@@ -1449,8 +1450,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']);
       const cpuBefore = cpu.sample();
       const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
-        worktree, mergeSha: input.mergeSha, proofs, env, wrapper, origins: input.e2eOrigins,
-        networkWrapper: boundary, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal,
+        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, GRAPHYARD_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
+        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const hosts = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
@@ -1458,7 +1459,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
         if (!hostable.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
-          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
+          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
           here(stay),
         ]);
@@ -1471,10 +1472,10 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       });
       const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
       const failures = ran.filter(entry => entry.failed);
-      cpu.finish(stepLabel, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
+      if (!ran.length || ran.some(entry => !entry.host)) cpu.finish(stepLabel, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
       const host = ran.find(entry => entry.hostFailure);
       if (host && !ran.some(entry => entry.executed && entry.failed)) throw runnerFailure('tests', { ok: false, out: '', status: null, signal: null, cause: `e2e case ${host.case}: ${host.failingStep}` });
-      e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, 2000) } : entry));
+      e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, input.keepGoing ? 8000 : 2000) } : entry));
       e2eDone = true;
     }
     const edited = kept ? proofOverlay : await editedProofFiles(localPrepared ? worktree : input.root);
@@ -1489,8 +1490,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     }
     enter('tests');
     const failed: string[] = [], groups: TrialGroup[] = [], checkResults: Record<string, 'pass' | 'fail'> = {};
-    let passed = 0, files = 0, runnerExit: number | null = 0;
-    let detail: { failingCase?: string | null; timedOut?: boolean } | undefined, failingOutput: string | undefined, slowest: { file: string; durationMs: number } | undefined;
+    let passed = 0, files = 0, runnerExit: number | null = 0, detail: { failingCase?: string | null; timedOut?: boolean } | undefined, slowest: { file: string; durationMs: number } | undefined, failingOutputs: string[] = [];
     const requestedChecks = new Set((input.checkProofs ?? []).map(proof => proof.slice('check:'.length))), boundFiles = input.files ?? input.changedFiles;
     const withMeta = (verdict: TrialRun): TrialRun => ({ ...verdict, ...(slowest ? { slowest } : {}), ...(Object.keys(checkResults).length ? { checks: checkResults } : {}) });
     const covers = (check: RepositoryTrialCheck) => !!check.selection && boundFiles.some(file => new RegExp(check.selection!.pattern).test(file));
@@ -1506,8 +1506,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         failed.push(...selected.tests.failed); groups.push(...(selected.groups ?? []));
         runnerExit = selected.runnerExit ?? null;
         if (selected.slowest && selected.slowest.durationMs > (slowest?.durationMs ?? -1)) slowest = selected.slowest;
-        checkResults[check.check] = failed.length ? 'fail' : 'pass';
-        if (failed.length) return withMeta(await finishTests('pass', { passed, failed, files }, runnerExit, groups, selected.logTail));
+        checkResults[check.check] = selected.tests.failed.length ? 'fail' : 'pass';
+        if (selected.tests.failed.length) { if (!input.keepGoing) return withMeta(await finishTests('pass', { passed, failed, files }, runnerExit, groups, selected.logTail)); failingOutputs.push(selected.logTail); }
         continue;
       }
       files++;
@@ -1522,13 +1522,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         checkResults[check.check] = 'fail';
         const parsed = repositoryCheckFailure(ran.out);
         failed.push(...(parsed.files.length ? parsed.files : [check.check]));
-        detail = { failingCase: parsed.firstCase, timedOut: parsed.timedOut };
-        failingOutput = log.at(-1); runnerExit = exitCode(ran);
-        break;
+        detail ??= { failingCase: parsed.firstCase, timedOut: parsed.timedOut };
+        failingOutputs.push(log.at(-1)!); runnerExit = exitCode(ran);
+        if (!input.keepGoing) break; else continue;
       }
       checkResults[check.check] = 'pass'; passed++;
     }
-    const logTail = failingOutput && log.join('\n').length > tailLength ? failureTail([failingOutput]) : tail();
+    const logTail = failingOutputs.length && log.join('\n').length > tailLength ? failureTail(failingOutputs, tailLength * (input.keepGoing ? failingOutputs.length : 1)) : tail();
     return withMeta(await finishTests('pass', { passed, failed, files }, runnerExit, groups.length ? groups : undefined, logTail, detail));
   };
   const runSelected = async (check: RepositoryTrialCheck, localOnly = false): Promise<Pick<TrialRun, 'tests' | 'runnerExit' | 'groups' | 'logTail' | 'slowest'>> => {
@@ -1546,47 +1546,45 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         const baseSelector = await readBaseSelector();
         return baseSelector !== null && await gitShow(selectorScript).catch(() => null) !== baseSelector;
       })());
-      const selection = runSelectorRemotely
-        ? await remoteStep('selection', [selector[0]!, ...selectorArgs, ...input.changedFiles], selectionEnv, { network: true })
-        : await runLocalFallback(false, input.e2eFrom ? 'reproduce on base' : 'local-only selection', async () => {
-            let selectorDirectory: string | null = null;
-            const baseSelector = selectorScript ? await readBaseSelector() : null;
-            if (selectorScript && baseSelector !== null) {
-              const segments = selectorScript.split('/').filter(part => part && part !== '.');
-              let safeInTree = segments.length > 0;
-              for (let depth = 1; safeInTree && depth <= segments.length; depth++) {
-                const info = await lstat(join(worktree, ...segments.slice(0, depth))).catch(() => null);
-                safeInTree = !!info && !info.isSymbolicLink() && (depth < segments.length ? info.isDirectory() : info.isFile());
-              }
-              if (!(safeInTree && await readFile(join(worktree, ...segments), 'utf8').catch(() => null) === baseSelector)) {
-                selectorDirectory = await mkdtemp(join(temporary!, 'selector-'));
-                for (let depth = 0; depth < segments.length; depth++) {
-                  const sourceDirectory = join(worktree, ...segments.slice(0, depth)), targetDirectory = join(selectorDirectory, ...segments.slice(0, depth));
-                  await mkdir(targetDirectory, { recursive: true });
-                  if (!(await lstat(sourceDirectory).catch(() => null))?.isDirectory()) continue;
-                  for (const entry of await readdir(sourceDirectory).catch(() => [] as string[])) if (entry !== segments[depth]) await symlink(join(sourceDirectory, entry), join(targetDirectory, entry));
-                }
-                const copiedSelector = join(selectorDirectory, ...segments);
-                await writeFile(copiedSelector, baseSelector, 'utf8');
-                selectorArgs[selectorIndex] = copiedSelector;
-              }
+      const runSelectionLocally = (reason: string) => runLocalFallback(false, reason, async () => {
+        let selectorDirectory: string | null = null;
+        const baseSelector = selectorScript ? await readBaseSelector() : null;
+        if (selectorScript && baseSelector !== null) {
+          const segments = selectorScript.split('/').filter(part => part && part !== '.');
+          let safeInTree = segments.length > 0;
+          for (let depth = 1; safeInTree && depth <= segments.length; depth++) {
+            const info = await lstat(join(worktree, ...segments.slice(0, depth))).catch(() => null);
+            safeInTree = !!info && !info.isSymbolicLink() && (depth < segments.length ? info.isDirectory() : info.isFile());
+          }
+          if (!(safeInTree && await readFile(join(worktree, ...segments), 'utf8').catch(() => null) === baseSelector)) {
+            selectorDirectory = await mkdtemp(join(temporary!, 'selector-'));
+            for (let depth = 0; depth < segments.length; depth++) {
+              const sourceDirectory = join(worktree, ...segments.slice(0, depth)), targetDirectory = join(selectorDirectory, ...segments.slice(0, depth));
+              await mkdir(targetDirectory, { recursive: true });
+              if ((await lstat(sourceDirectory).catch(() => null))?.isDirectory()) for (const entry of await readdir(sourceDirectory).catch(() => [] as string[])) if (entry !== segments[depth]) await symlink(join(sourceDirectory, entry), join(targetDirectory, entry));
             }
-            try { return await child('selection', selector[0]!, [...selectorArgs, ...input.changedFiles], selectionEnv ? { wrapper: unqueued, env: { ...env, ...selectionEnv } } : { wrapper: unqueued }); }
-            finally { if (selectorDirectory) await rm(selectorDirectory, { recursive: true, force: true }).catch(() => {}); }
-          });
+            await writeFile(selectorArgs[selectorIndex] = join(selectorDirectory, ...segments), baseSelector, 'utf8');
+          }
+        }
+        try { return await child('selection', selector[0]!, [...selectorArgs, ...input.changedFiles], selectionEnv ? { wrapper: unqueued, env: { ...env, ...selectionEnv } } : { wrapper: unqueued }); }
+        finally { if (selectorDirectory) await rm(selectorDirectory, { recursive: true, force: true }).catch(() => {}); }
+      });
+      const selectionTimeoutMs = input.remote?.selectionTimeoutMs ?? remoteSelectionTimeoutMs;
+      const selection = runSelectorRemotely
+        ? await remoteStep('selection', [selector[0]!, ...selectorArgs, ...input.changedFiles], selectionEnv, { network: true, timeoutMs: selectionTimeoutMs }).catch(error => {
+            if (!isTimedOut(error) || now() >= deadline) throw error;
+            const { stdout, stderr } = error as { stdout?: unknown; stderr?: unknown }, hostOut = `${typeof stdout === 'string' ? stdout : ''}${typeof stderr === 'string' ? stderr : ''}`.trim().slice(-1000);
+            onRemoteLog(`[remote] selection on ${remoteTrial!.shortHost} did not finish within ${Math.max(1, Math.round(selectionTimeoutMs / 1000))}s; falling back to local selection${hostOut ? ` — last output:\n${hostOut}` : ' (no output)'}`);
+            return runSelectionLocally('selection fallback');
+          })
+        : await runSelectionLocally(input.e2eFrom ? 'reproduce on base' : 'local-only selection');
       if (hostEnded(selection)) throw runnerFailure('selection', selection);
       if (!selection.ok) return null;
       const counts = narrow ? selectionCounts(selection.out.split('\n')[0] ?? '') : null;
       let selected = selection.out.split('\n').map(line => line.trim()).filter(line => pattern.test(line));
-      if (counts) {
-        const all = (await gitRoot(['ls-tree', '-r', '--name-only', input.mergeSha]).catch(() => '')).split('\n').filter(line => pattern.test(line)).length;
-        await recordTestSelection(input.root, { ...counts, ...(all ? { all } : {}), key: input.key, files: selected }).catch(() => {});
-      }
+      if (counts) await recordTestSelection(input.root, { ...counts, ...(await gitRoot(['ls-tree', '-r', '--name-only', input.mergeSha]).catch(() => '').then(out => { const all = out.split('\n').filter(line => pattern.test(line)).length; return all ? { all } : {}; })), key: input.key, files: selected }).catch(() => {});
       const cached = dependencies ? cachedPasses(caches, resultKeys(selected)) : new Set<string>();
-      if (cached.size) {
-        log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`);
-        selected = selected.filter(file => !cached.has(file));
-      }
+      if (cached.size) { log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`); selected = selected.filter(file => !cached.has(file)); }
       return { selected, cached };
     };
     const given = input.files?.filter(file => pattern.test(file));

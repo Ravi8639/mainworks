@@ -252,7 +252,7 @@ test('integration:not-moving-items-reach-status-wake-and-lead-page — oldest fi
   const blocked = workFixture({ id: 'w-b1', key: 'GY-301', title: 'Fix billing export', stage: 'build', ready: true, blocker: 'Missing staging DB credentials', blockedAt: new Date(clock - 45 * min).toISOString(), stageEnteredAt: new Date(clock - 45 * min).toISOString(), sessions: [] });
   const blockedMarkup = renderToStaticMarkup(createElement(MasterPage, { work: [blocked], observedAt: clock, token: '', api: async () => ({}), setSelected: () => {}, action: async () => {}, busy: false }));
   assert.ok(blockedMarkup.includes('Not moving (1)'), 'blocked item appears in Not moving');
-  assert.ok(blockedMarkup.includes('Missing staging DB credentials'), 'blocked item carries its blocker reason');
+  assert.equal(blockedMarkup.includes('Missing staging DB credentials'), false, 'Lead list omits the longer blocker explanation');
   assert.equal(blockedMarkup.includes('Blocked ('), false, 'no separate Blocked panel exists');
 });
 
@@ -348,5 +348,5 @@ test('integration:held-item-not-alarmed — held item with reason is shown as he
   assert.equal(markup.includes('Not moving'), false, 'Lead page does not report held item as Not moving');
   assert.ok(markup.includes('Held (1)'), 'Lead page shows Held section');
   assert.ok(markup.includes('GY-4010'), 'Lead page names the held item');
-  assert.ok(markup.includes(holdReason), 'Lead page shows the hold reason');
+  assert.equal(markup.includes(holdReason), false, 'Lead list omits the longer hold explanation');
 });

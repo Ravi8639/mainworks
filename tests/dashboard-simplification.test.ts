@@ -139,14 +139,14 @@ test('integration:dashboard-navigation — one top bar (Home, Work, Lead, Settin
   const sectionOf = Object.fromEntries(views.map(view => [view.label, view.section]));
   for (const page of ['Work', 'Needs you', 'Releases', 'Tests', 'Test cases']) assert.equal(sectionOf[page], 'work', page);
   for (const page of ['Lead', 'Product']) assert.equal(sectionOf[page], 'lead', page);
-  for (const page of ['Agents', 'Workers', 'Costs', 'Slack', 'Setup', 'Delivery', 'Help', 'Operator automation']) assert.equal(sectionOf[page], 'settings', page);
+  for (const page of ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help', 'Operator automation']) assert.equal(sectionOf[page], 'settings', page);
 
   // The top bar renders exactly the four places; the pages of a place are sub-page links above the content.
   const topNav = markup(createElement(MainTopBar, dashboard()));
   assert.equal(topNav.match(/class="nav-link( active)?"/g)?.length, 4);
   const tabs = (d: Dashboard, view: string) => [...markup(createElement(TopBar, { ...d, view })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
   assert.deepEqual(tabs(dashboard(), 'work'), ['Work', 'Tests', 'Advanced', 'Releases', 'Test cases']);
-  assert.deepEqual(tabs(dashboard(), 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Setup', 'Delivery', 'Help', 'Advanced', 'Operator automation'], 'Operator automation sits inside the Advanced fold');
+  assert.deepEqual(tabs(dashboard(), 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help', 'Advanced', 'Operator automation'], 'Operator automation sits inside the Advanced fold');
   assert.match(markup(createElement(TopBar, { ...dashboard(), view: 'agents' })), /<details class="tabs-advanced"><summary class="tab">Advanced<\/summary><button[^>]*>(<abbr[^>]*>)?Operator automation/);
   assert.deepEqual(tabs(dashboard(), 'lead'), ['Lead', 'Product']);
   assert.deepEqual(tabs(dashboard(), 'home'), [], 'Home alone draws no tab row');
@@ -162,7 +162,7 @@ test('integration:dashboard-navigation — one top bar (Home, Work, Lead, Settin
   assert.ok(tabs(dashboard({}, 'admin', probed.features), 'work').includes('Test cases'), 'the admin who fills it keeps the tab');
   const none = dashboard({}, 'admin', probed.features);
   assert.ok(!tabs(none, 'work').includes('Releases'), 'Releases hidden when unconfigured');
-  assert.deepEqual(tabs(none, 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Setup', 'Delivery', 'Help'], 'no Advanced fold while automation is unconfigured');
+  assert.deepEqual(tabs(none, 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help'], 'no Advanced fold while automation is unconfigured');
   const failing = await probeFeatures(async () => { throw new Error('unavailable'); }, true, false);
   assert.deepEqual(failing.features, { releases: null, validation: false, automation: null, scenarios: null }, 'an outage never hides a page');
   // An outage and an empty registry mean opposite things, so the page never reports one as the other.
@@ -196,7 +196,8 @@ test('integration:dashboard-word-budget — the home page answers what needs you
   const order = ['group-blocked', 'group-moving', 'group-up-next', 'group-backlog'].map(group => page.indexOf(`class="task-row ${group}`));
   assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `rows in order: ${order}`);
   assert.ok(page.indexOf('Move sessions to Postgres') < page.indexOf('Add dark mode to settings'), 'the stuck item is listed first');
-  assert.match(text(page), /a fault blocks it; the master agent clears it/i);
+  assert.match(text(page), /Blocked GY-17 Move sessions to Postgres 26h/);
+  assert.doesNotMatch(text(page), /a fault blocks it; the master agent clears it/i);
 });
 
 test('integration:item-view-structure — state, who acts next and why on the plate; the steps; each criterion once; edits in an admin menu; at most 250 words', () => {
@@ -343,7 +344,8 @@ test('integration:work-page-density — an empty Needs you draws no strip, and t
   const { byGroup } = classify(work, NOW);
   assert.equal(byGroup['needs-you'].length, 0);
   assert.ok(!page.includes('aria-label="Needs you"'), 'no empty Needs you strip');
-  assert.match(text(page), /a fault blocks it; the master agent clears it/i, 'the stuck row says why');
+  assert.match(text(page), /Blocked GY-17 Move sessions to Postgres 26h/, 'the blocked row shows short status and age');
+  assert.doesNotMatch(text(page), /a fault blocks it; the master agent clears it/i, 'no row sentence on Work');
   for (const item of byGroup.moving) assert.ok(page.includes(`data-row="${item.key}"`), item.key);
   assert.ok(words(page).length <= 167, `home renders ${words(page).length} words excluding item titles: ${text(page)}`);
 });

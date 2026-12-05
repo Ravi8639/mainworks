@@ -31,7 +31,7 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const recovered = () => { if (state.failureRuns[item.id]?.kind === 'lease') delete state.failureRuns[item.id]; delete state.actions[key]; if (runtime) clearLaunchFailures(state, runtime, item); return null; };
   if (item.submission?.epoch === epoch) return epoch === item.epoch ? recovered() : null;
   // Dispatch already held this account and requeued the work. Its login refusal is not a strike.
-  if (item.capacity?.exhaustions.some(entry => entry.role === 'worker' && entry.epoch === epoch && detectLoggedOut(entry.reason))) return recovered();
+  if (item.capacity?.exhaustions.some(entry => entry.role === 'worker' && entry.epoch === epoch && detectLoggedOut(entry.reason))) return epoch === item.epoch ? recovered() : null;
   const previous = state.actions[key];
   if (previous?.epoch != null && previous.epoch >= epoch) return previous.epoch === epoch ? previous.detail : null;
   const leaseMissing = !item.lease || item.lease.epoch !== epoch || Date.parse(item.lease.expiresAt) <= clock;
@@ -48,7 +48,7 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const login = exit && exit[2] !== '0' ? detectLoggedOut(screen) : null;
   if (login) {
     await effects.holdSignedOutWorker?.(session, login, end?.endedAt ? Date.parse(end.endedAt) : clock);
-    recovered();
+    if (epoch === item.epoch) recovered();
     // Close also records this for an already-finished handle, so later cycles do not report it again.
     return `The ${runtime ?? 'Builder'} account is signed out: ${login}`;
   }

@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 import { trialLauncher } from './merge-writer/trial-container.js';
 import { trialAppArmorProfile } from './merge-writer/trial-apparmor.js';
-import { cpuSensorNames, defaultDiskFloorGb, k10tempTctlHotCelsius, minimumTrialContainers, trialCpuShares, trialFaultLine, trialHotCelsius, trialPressureBoundSeconds, trialStartOrder } from './merge-writer/trial-load.js';
+import { cpuSensorNames, defaultDiskFloorGb, e2eCpuShares, k10tempTctlHotCelsius, minimumTrialContainers, trialCpuShares, trialFaultLine, trialHotCelsius, trialPressureBoundSeconds, trialStartOrder } from './merge-writer/trial-load.js';
 import { sessionNice } from './session-share.js';
 
 /** GY-4008: the CPU's sysfs directory; the fixture points it elsewhere. */
@@ -29,6 +29,7 @@ export const hostProbeScript = [
   'unshare -Urm true >/dev/null 2>&1 && echo "sandbox 1"',
   // GY-4008: whether turbo (intel_pstate) or boost (cpufreq) is off now; no line on a CPU with neither.
   turboProbeLine,
+  '_weight=$(cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/cpu.weight" 2>/dev/null) || _weight=unknown; echo "slice-cpu-weight $_weight"',
 ].join('\n');
 
 /** The warm image a host runs shards in: the trial image's digest, the lockfile's hash (`none` without one), and the commit it was built from (optional for older tags). */
@@ -37,12 +38,12 @@ const warmImagePattern = /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)(?:-
 /** GY-3405: no agent session runs longer on a host; Mainworks ends every session well before. */
 const sessionHours = 8;
 /** GY-3517: the verbs this shim speaks, each with a revision; bump only when a release changes behaviour a trial relies on. */
-export const hostShimVerbs = ['probe:1', 'probe:2', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
+export const hostShimVerbs = ['probe:1', 'probe:2', 'probe:3', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'run-e2e:3', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
 /** The verbs a merge trial uses: a host whose shim lacks any of them (and every older form the coordinator still speaks) takes no shards until prepare runs again there. */
 export const trialVerbs = hostShimVerbs.filter(verb => !/^(?:run-session|update-shim|shares?|run-e2e):/.test(verb));
 /** GY-3804: older verb revisions the coordinator still speaks beside the current one in `hostShimVerbs`. */
 const olderTrialVerbs: Readonly<Record<string, readonly string[]>> = {
-  'probe:2': ['probe:1'], 'prepare-run:2': ['prepare-run:1'], 'receive-image:3': ['receive-image:2', 'receive-image:1'], 'receive-image:4': ['receive-image:3', 'receive-image:2', 'receive-image:1'],
+  'probe:3': ['probe:2', 'probe:1'], 'probe:2': ['probe:1'], 'prepare-run:2': ['prepare-run:1'], 'receive-image:3': ['receive-image:2', 'receive-image:1'], 'receive-image:4': ['receive-image:3', 'receive-image:2', 'receive-image:1'],
   'run-shard:3': ['run-shard:2'], 'run-shard:4': ['run-shard:3', 'run-shard:2'], 'run-shard:5': ['run-shard:4', 'run-shard:3', 'run-shard:2'], 'run-shard:6': ['run-shard:5', 'run-shard:4', 'run-shard:3', 'run-shard:2'],
 };
 type ShimProbe = { shim: string | null; verbs: string[] | null };
@@ -99,7 +100,7 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 run_verbs() {
   exec python3 -I -c "$(cat <<'GRAPHYARD_VERBS'
-import contextlib, fcntl, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import contextlib, fcntl, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time, zlib
 LAUNCHER = ${JSON.stringify(trialLauncher)}
 asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 def refuse():
@@ -233,39 +234,29 @@ base_image_receive = verb == 'receive-image' and (matches_shape([BASE_IMAGE], ar
 if shared and verb in ('update-shim', 'share', 'unshare', 'share-key') or not check_image_receive and not base_image_receive and (verb not in SHAPES or not matches_shape(SHAPES[verb], args)):
     refuse()
 mirrors, runs, check_images = os.path.join(home, '.graphyard', 'mirrors'), os.path.join(home, '.graphyard', 'runs'), os.path.join(home, '.graphyard', 'check-images')
-def quiet(*command, **options):
-    return subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) == 0
-def has_image(image):
-    return quiet('docker', 'image', 'inspect', image)
+def quiet(*command, **options): return subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) == 0
+def has_image(image): return quiet('docker', 'image', 'inspect', image)
 def atomic_write(path, data, mode=None, dir_mode=None):
     parent = os.path.dirname(path)
     os.makedirs(parent, exist_ok=True) if dir_mode is None else os.makedirs(parent, mode=dir_mode, exist_ok=True)
     with tempfile.NamedTemporaryFile('wb' if isinstance(data, bytes) else 'w', dir=parent, delete=False) as fh: fh.write(data)
     if mode is not None: os.chmod(fh.name, mode)
     os.replace(fh.name, path)
-def valid_rel_path(value):
-    return isinstance(value, str) and bool(value) and not value.startswith('/') and '..' not in value.split('/') and '\\0' not in value
-def mem_total_mb():
-    return next((int(line.split()[1]) for line in open('/proc/meminfo') if line.startswith('MemTotal:')), 4 << 20) // 1024
-def has_apparmor():
-    return 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+def valid_rel_path(value): return isinstance(value, str) and bool(value) and not value.startswith('/') and '..' not in value.split('/') and '\\0' not in value
+def mem_total_mb(): return next((int(line.split()[1]) for line in open('/proc/meminfo') if line.startswith('MemTotal:')), 4 << 20) // 1024
+def has_apparmor(): return 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
 def require_run_image(run_dir):
     img = open(os.path.join(run_dir, 'image')).read().strip()
     if not has_image(img): sys.exit('${trialFaultLine}missing image ' + img)
     return img
-def yield_borrowed(code):
-    print('graphyard-host-shim: yielded borrowed share', file=sys.stderr, flush=True)
-    sys.exit(code)
+def yield_borrowed(code): print('graphyard-host-shim: yielded borrowed share', file=sys.stderr, flush=True); sys.exit(code)
 def read_or_empty(path):
     try: return open(path).read()
     except OSError: return ''
-def compose_down(*base_cmd):
-    return quiet(*base_cmd, 'down', '--volumes', '--remove-orphans', '--rmi', 'local', '--timeout', '5')
+def compose_down(*base_cmd): return quiet(*base_cmd, 'down', '--volumes', '--remove-orphans', '--rmi', 'local', '--timeout', '5')
 # GY-3952: when a run of this install last named each warm image; no upload on this host removes one any install named within the hour.
 named = os.path.join(home, '.graphyard', 'warm-named')
-def name_image(image):
-    os.makedirs(named, exist_ok=True)
-    open(os.path.join(named, image.replace(':', '_').replace('/', '_')), 'w').close()
+def name_image(image): os.makedirs(named, exist_ok=True); open(os.path.join(named, image.replace(':', '_').replace('/', '_')), 'w').close()
 def image_id(image):
     result = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else ''
@@ -290,10 +281,8 @@ def verify_signed(limit, noun, digest=None):
     signer_lines = list(dict.fromkeys(line.strip() for line in signer_lines if line.strip()))
     if not signer_lines: sys.exit('this helper has no trusted signer: run mainworks host add USER@HOST once')
     with tempfile.NamedTemporaryFile('w') as combined, tempfile.NamedTemporaryFile() as sig_file:
-        combined.write('\\n'.join(signer_lines) + '\\n')
-        combined.flush()
-        sig_file.write(signature + signed)
-        sig_file.flush()
+        combined.write('\\n'.join(signer_lines) + '\\n'); combined.flush()
+        sig_file.write(signature + signed); sig_file.flush()
         verified = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', combined.name, '-I', 'mainworks-helper', '-n', 'mainworks-helper', '-s', sig_file.name],
                                   input=content, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if verified.returncode != 0 or b'Good "mainworks-helper" signature' not in verified.stdout:
@@ -332,13 +321,10 @@ def load_compose_config(run_dir, project_name, file_path):
     problems = []
     for name, entry in (config.get('services') or {}).items():
         for volume in entry.get('volumes') or []:
-            if volume.get('type') == 'bind' and not within(volume.get('source')):
-                problems.append('binds ' + str(volume.get('source')) + ', outside the run directory')
-            elif volume.get('type') not in ('bind', 'volume', 'tmpfs'):
-                problems.append('service ' + name + ' mounts a ' + str(volume.get('type')) + ' volume')
+            if volume.get('type') == 'bind' and not within(volume.get('source')): problems.append('binds ' + str(volume.get('source')) + ', outside the run directory')
+            elif volume.get('type') not in ('bind', 'volume', 'tmpfs'): problems.append('service ' + name + ' mounts a ' + str(volume.get('type')) + ' volume')
         for env in entry.get('env_file') or []:
-            if not within(env.get('path') if isinstance(env, dict) else env):
-                problems.append('service ' + name + ' reads an env file outside the run directory')
+            if not within(env.get('path') if isinstance(env, dict) else env): problems.append('service ' + name + ' reads an env file outside the run directory')
         for key in ('build', 'privileged', 'cap_add', 'devices', 'device_cgroup_rules', 'use_api_socket', 'volumes_from', 'external_links', 'security_opt', 'post_start', 'pre_stop', 'provider', 'runtime', 'storage_opt', 'credential_spec'):
             if entry.get(key): problems.append('service ' + name + ' sets ' + key)
         for key in ('network_mode', 'pid', 'ipc', 'userns_mode', 'uts', 'cgroup'):
@@ -391,7 +377,19 @@ elif verb == 'receive-image':
             print('have')
         else: print('need-image')
         sys.exit(0)
-    subprocess.check_call(['docker', 'load', '-q'], stdout=subprocess.DEVNULL)
+    head, proc = sys.stdin.buffer.read(2), subprocess.Popen(['docker', 'load', '-q'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS) if head == b'\\x1f\\x8b' else None
+    try:
+        while head:
+            data = dec.decompress(head) if dec else head
+            if data: proc.stdin.write(data)
+            head = sys.stdin.buffer.read(65536)
+        if dec: proc.stdin.write(dec.flush())
+    except (BrokenPipeError, zlib.error) as err:
+        if isinstance(err, zlib.error): proc.kill(); proc.wait(); sys.exit('graphyard-host-shim: invalid compressed image stream')
+    finally:
+        with contextlib.suppress(OSError): proc.stdin.close()
+    if proc.wait() != 0 or (dec and not dec.eof): sys.exit('graphyard-host-shim: image stream failed to load')
     if not has_image(expected_id or target): sys.exit('graphyard-host-shim: the image stream does not hold ' + target)
     if expected_id and image_id(target) != expected_id: subprocess.check_call(['docker', 'tag', expected_id, target], stdout=subprocess.DEVNULL)
     elif not expected_id and shared and before and image_id(target) != before:
@@ -539,12 +537,14 @@ else:
         run_image = require_run_image(run)
         cores = len(os.sched_getaffinity(0))
         cap = held_share['totals']['containers'] if held_share else max(2, max(${minimumTrialContainers}, cores // 2))
-        load_spec = {'slots': os.path.join(base_home, '.gy', 'trial-slots'), 'cap': cap, 'order': ${trialStartOrder.merge}, 'hotCelsius': ${trialHotCelsius},
+        # GY-4929: an e2e container (a trial's e2e and browser steps, and its networked steps) weighs e2eCpuShares beside every shard's trialCpuShares, and is never capped under 4 CPUs.
+        load_spec = {'slots': os.path.join(base_home, '.gy', 'trial-slots'), 'cap': cap, 'order': ${trialStartOrder.merge}, 'hotCelsius': ${trialHotCelsius}, **({'cpuShares': ${e2eCpuShares}} if verb == 'run-e2e' else {}),
                      'floorBytes': float(os.environ.get('GRAPHYARD_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': ${trialPressureBoundSeconds}}
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
-        spec = {'image': run_image, 'mounts': [[run, run, False], *extra_mounts], 'network': network,
+        scratch = tempfile.mkdtemp(prefix='var-tmp-', dir=run); os.chmod(scratch, 0o1777)
+        spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
                 'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
-                'limits': {'cpus': max(1, min(cpus, cores)), 'pids': 4096},
+                'limits': {'cpus': max(min(4, cores) if verb == 'run-e2e' else 1, min(cpus, cores)), 'pids': 4096},
                 'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}
         prelude = ('umask 0002; warm="\${GRAPHYARD_WARM_DIR:-/warm}"; if [ ! -e node_modules ] && [ -d /deps/node_modules ]; then ln -sfn /deps/node_modules node_modules; fi; '
             'if [ -d "$warm/compile-cache" ] && [ -z "\${NODE_COMPILE_CACHE:-}" ]; then export NODE_COMPILE_CACHE="$warm/compile-cache"; fi; '
@@ -590,11 +590,12 @@ else:
         if not strings(request['files'], '\\0\\n'): refuse()
         listed, records = os.path.join(run, 'tests-' + args[1] + '.txt'), os.path.join(run, 'tests-' + args[1] + '.jsonl')
         with open(listed, 'w') as file: file.write('\\n'.join(request['files']) + '\\n')
+        # The container-local /mnt stays visible when confinement masks /tmp and /var/tmp.
         held_share, shard_root = acquire_shares(('shards', 'containers')), None
-        with contextlib.suppress(OSError): shard_root = tempfile.mkdtemp(prefix='g-', dir='/var/tmp') if verb == 'run-e2e' else None
         try:
+            shard_root = tempfile.mkdtemp(prefix='g-', dir=run) if verb == 'run-e2e' else None
             if shard_root: os.chmod(shard_root, 0o2770)
-            code = launch('bridge' if verb == 'run-e2e' else 'none', [{'{list}': listed, '{records}': records}.get(word, word) for word in argv], {'MAINWORKS_E2E_ROOT': shard_root} if shard_root else {}, held_share=held_share, hot_override=hot_celsius, extra_mounts=[[shard_root, shard_root, False]] if shard_root else ())
+            code = launch('bridge' if verb == 'run-e2e' else 'none', [{'{list}': listed, '{records}': records}.get(word, word) for word in argv], {'MAINWORKS_E2E_ROOT': '/mnt'} if shard_root else {}, held_share=held_share, hot_override=hot_celsius, extra_mounts=[[shard_root, "/mnt", False]] if shard_root else ())
         finally:
             if shard_root: shutil.rmtree(shard_root, ignore_errors=True)
             release_shares(held_share)

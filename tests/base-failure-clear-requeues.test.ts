@@ -89,8 +89,9 @@ test('integration:base-failure-clear-requeues — when a base failure clears, it
   const reads = mergeWriterReads(config, '/repo/checkout', substitutedGit(tip), {
     base: 'main',
     record: async (target, event) => { recorded.push({ key: target.key, event }); return {}; },
+    // GY-4779: the writer's own bisect probe (key `base-revert`) runs the failing test on main, never a head; the stub passes it, so no landing is red and the hold stays.
     trial: async (input): Promise<MergeTrialRun> => {
-      trialled.push(input.key!);
+      if (input.key !== 'base-revert') trialled.push(input.key!);
       return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [failingTest], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } };
     },
   });
@@ -150,7 +151,7 @@ test('integration:base-failure-clear-requeues — persisted refusals clear throu
     const loop = worldLoop(world, { gate: false, wrapMergeWriter: ports => ({ ...ports, parallel: 2,
       memory: async () => ({ totalBytes: 16 * 2 ** 30, availableBytes: 16 * 2 ** 30 }) }) });
     await loop.cycle(); await mergeWriterIdle(loop.state);
-    assert.equal(world.trialLog.length, 0, 'persisted base refusals prevent trials');
+    assert.equal(world.trialLog.filter(entry => entry.key !== 'base-revert').length, 0, 'persisted base refusals prevent trials of heads (GY-4779: the bisect probe of main is no head trial)');
     assert.ok((await world.work()).every(work => work.mergeLedger?.refusal?.cause === 'host-fault'));
     git(world.checkout, 'checkout', '-q', '--detach', 'origin/main');
     await writeFile(join(world.checkout, 'proof.cjs'), "const { test } = require('node:test');\ntest('unit:declared', () => {});\n// Repaired base check.\n");

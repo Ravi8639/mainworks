@@ -23,7 +23,7 @@ import { accountHomeEnvironment } from './runtimes.js';
 import type { Work } from '../model.js';
 import { simplicityParagraph } from '../review-prompt.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { adoptConversation, assertConversationRuntime, awaitConversation, captureConversation, continuationContext, conversationArgs, mainworksInput, masterInputs, masterRecords, type Continuity } from './conversation.js';
+import { adoptConversation, assertConversationRuntime, awaitConversation, captureConversation, continuationContext, conversationArgs, mainworksInput, masterInputs, masterRecords, nativeConversation, type Continuity } from './conversation.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { worktreeRoot } from '../install/worktree-root.js';
 import type { MasterSessionState } from '../daemon/state.js';
@@ -74,7 +74,9 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
   let plan: ReturnType<typeof accountLaunch>;
   // The same reach the human launch grants (startMaster): Codex's sandbox is widened to the private
   // state the master's own commands write beside its credential, and nothing beyond it.
-  try { assertConversationRuntime(kind); plan = accountLaunch({ kind, approvals: 'auto', agentArgs: [], environment: {} }, selected.account, { writable: [dirname(config.credentialFile)] }); }
+  // GY-4966: agy runs the master on its handover alone; it records no native conversation to continue.
+  const native = nativeConversation(kind);
+  try { if (kind !== 'agy') assertConversationRuntime(kind); plan = accountLaunch({ kind, approvals: 'auto', agentArgs: [], environment: {} }, selected.account, { writable: [dirname(config.credentialFile)] }); }
   catch (error) {
     await selected.release(`master session launch failed: ${failureText(error).slice(0, 300)}`);
     throw Object.assign(error instanceof Error ? error : new Error(failureText(error)), { account: selected.account.name });
@@ -87,11 +89,11 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
   const stateDirectories = [resolve(config.credentialFile, '../..', 'reviewers'), worktreeRoot(root, config), ...preparePeerExchange(config)];
   let pane: string | undefined, tabId: string | undefined, delivery: RequestDelivery | undefined;
   const current = previous?.current ?? null;
-  const resume = !!current && current.runtime === kind && current.account === selected.account.name;
+  const resume = native && !!current && current.runtime === kind && current.account === selected.account.name;
   const launch = randomUUID(), since = Date.now();
   const nativeId = resume ? current!.nativeId : kind === 'claude' ? randomUUID() : null;
   const origins = resume ? current!.origins : masterInputs(root, launch);
-  let continuity: Continuity;
+  let continuity: Continuity | undefined;
   const abandon = async (error: unknown, note: string) => {
     let failure = error instanceof Error ? error : new Error(failureText(error));
     if (pane || tabId) {
@@ -113,20 +115,23 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
     // Confined exactly as `master start` launches it (GY-1658): the checkout read-only at the OS
     // level, its managed .graphyard state and the shared Git areas writable. A host that cannot
     // apply the confinement refuses the launch; the master is never started unconfined.
-    ({ delivery } = await launchSession({ name, kind, args: [...plan.args, ...conversationArgs(kind, nativeId, resume)], text: request, workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { GRAPHYARD_MASTER: '1', ...(config.forPerson ? { GRAPHYARD_FOR_PERSON: config.forPerson } : {}), GRAPHYARD_URL: config.url, GRAPHYARD_HOST_ID: config.hostId, ...plan.environment }, run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { directory: root, coordinatorRoot: root, retry, contract: plan.contract, environment: plan.environment, timeoutMs: launchStartMs(config), confinement: 'master', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(plan.environment, plan.contract?.homeVariable, plan.kind)), herdrPaths: herdrSessionPaths(config) } }));
-    const discovered = await awaitConversation(kind, plan.environment, root, since, nativeId, launchStartMs(config), request);
-    const conversation = { launch, runtime: kind, account: selected.account.name, ...discovered,
-      record: resume ? current!.record : join(masterRecords(root), `${launch}.jsonl`), origins,
-      predecessor: resume ? current!.predecessor : current?.launch ?? null, supersededBy: null,
-      inherited: context.input ? { ...context.input, delivery: request.split('\n')[0] } : null };
-    await captureConversation(conversation);
-    continuity = { current: conversation, predecessor: resume ? previous!.predecessor : current ? { ...current, supersededBy: launch } : null };
+    ({ delivery } = await launchSession({ name, kind, args: [...plan.args, ...(native ? conversationArgs(kind, nativeId, resume) : [])], text: request, workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { GRAPHYARD_MASTER: '1', ...(config.forPerson ? { GRAPHYARD_FOR_PERSON: config.forPerson } : {}), GRAPHYARD_URL: config.url, GRAPHYARD_HOST_ID: config.hostId, ...plan.environment }, run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { directory: root, coordinatorRoot: root, retry, contract: plan.contract, environment: plan.environment, timeoutMs: launchStartMs(config), confinement: 'master', unconfined: config.run.leadSandbox === 'off', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(plan.environment, plan.contract?.homeVariable, plan.kind)), herdrPaths: herdrSessionPaths(config) } }));
+    if (native) {
+      const discovered = await awaitConversation(kind, plan.environment, root, since, nativeId, launchStartMs(config), request);
+      const conversation = { launch, runtime: kind, account: selected.account.name, ...discovered,
+        record: resume ? current!.record : join(masterRecords(root), `${launch}.jsonl`), origins,
+        predecessor: resume ? current!.predecessor : current?.launch ?? null, supersededBy: null,
+        inherited: context.input ? { ...context.input, delivery: request.split('\n')[0] } : null };
+      await captureConversation(conversation);
+      continuity = { current: conversation, predecessor: resume ? previous!.predecessor : current ? { ...current, supersededBy: launch } : null };
+    }
   } catch (error) { throw await abandon(error, 'master session launch failed'); }
-  return { agentName: name, pane: pane!, runtime: kind, account: selected.account.name, session: selected.account.fleet.session, delivery: delivery!, continuity: continuity! };
+  return { agentName: name, pane: pane!, runtime: kind, account: selected.account.name, session: selected.account.fleet.session, delivery: delivery!, ...(continuity ? { continuity } : {}) };
 }
 
 /** The loop's master-session effect (GY-898): `launch` starts the session with the handover folded into its first request, on the registry's `master` role. */
 export interface MasterSessionEffects {
+  /** Refuses with `noNativeConversation` set when the master's runtime records none (agy, GY-4966): there is nothing to recover. */
   initialize?: (master: MasterSessionState, handle?: HerdrAgent, prompts?: string[]) => Promise<Continuity>;
   launch: (handover: string, previous?: Continuity | null, options?: { exclude?: string[] }) => Promise<Omit<MasterLaunch, 'delivery'>>;
   /** Delivers an actionable cause even when the runtime still labels the pane working. */
@@ -156,6 +161,7 @@ export const masterSessionEffects = (root: string, config: () => MasterConfig, r
     const runtime = registry.runtimes.find(entry => entry.name === login?.runtime);
     const kind = master.runtime ?? handle?.agent ?? selected?.kind ?? runtime?.launch.kind;
     if (!kind) throw new Error('Cannot identify the existing master runtime; retaining its state instead of starting cold');
+    if (kind === 'agy') throw Object.assign(new Error('An agy master records no native conversation to recover'), { noNativeConversation: true });
     assertConversationRuntime(kind);
     const variable = runtime?.launch.homeVariable ?? (kind === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME');
     const environment = { ...runtime?.launch.environment, ...(login?.credential.home ? { [variable]: login.credential.home } : {}), ...accountHomeEnvironment(kind, login?.credential.home) };

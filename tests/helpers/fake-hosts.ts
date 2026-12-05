@@ -70,6 +70,10 @@ const systemDocker = "#!/bin/sh\ncase \"$1\" in info) exit 0 ;; ps) printf 'a1\\
 
 /** Stand-ins for the privileged commands the printed script calls, each acting on the host's fixture root. */
 const standins = (dir: string, host: FakeHost): Record<string, string> => ({
+  cat: `#!/bin/sh
+case "$1" in /sys/fs/cgroup/*) exec /bin/cat '${dir}'"$1" ;; esac
+exec /bin/cat "$@"
+`,
   docker: `#!/bin/sh
 case "$1" in --version) echo "Docker version 29.10.0, build mainworks-fixture" ;; info) exit 0 ;; ps) printf 'a1\nb2\n' ;; *) exit 1 ;; esac
 `,
@@ -182,6 +186,11 @@ echo "ssh-keygen $*" >> "$D/log"
   systemctl: `#!/bin/sh
 D='${dir}'
 echo "systemctl $*" >> "$D/log"
+[ ! -f "$D/systemctl-refuse" ] || { cat "$D/systemctl-refuse" >&2; exit 1; }
+if [ "$1" = set-property ] && [ "$4" = CPUWeight=20 ]; then
+  mkdir -p "$D/sys/fs/cgroup/user.slice/$3"
+  echo 20 > "$D/sys/fs/cgroup/user.slice/$3/cpu.weight"
+fi
 case "$*" in *is-enabled*) cat "$D/unit-enabled" 2>/dev/null || echo enabled ;; *is-active*) cat "$D/unit-active" 2>/dev/null || echo active ;; esac
 `,
   ufw: `#!/bin/sh

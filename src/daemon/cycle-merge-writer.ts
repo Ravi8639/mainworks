@@ -27,7 +27,7 @@ import { awaitsMerge } from '../model/merge-queue.js';
 import { itemPreviewStep, type ItemPreviewPorts, type LivePreview } from '../merge-writer/preview.js';
 import type { PreviewCaseRun } from '../merge-writer/served-previews.js';
 import { relandItemFor, relandTitle, runServeRevert, type RelandInput } from '../merge-writer/serve-revert.js';
-import { gateSlot, heavyJobsDirectory, heldSlots, projectVariable, readHeavyDrain, readMachines, reclaimStaleSlot, remoteTrialSlots, slotsDirectoryVariable, testMergeLabel, waitStep, withHeavyJob, withTrialHeavyJob, writeMachines, type HeavyDrain } from '../master/verification-slots.js';
+import { activeBuilderTrialCount, gateSlot, heavyJobsDirectory, heldSlots, projectVariable, readHeavyDrain, readMachines, reclaimStaleSlot, remoteTrialSlots, slotsDirectoryVariable, testMergeLabel, waitStep, withHeavyJob, withTrialHeavyJob, writeMachines, type HeavyDrain } from '../master/verification-slots.js';
 import { machineName } from '../model/machine-load.js';
 import { benchHost, hostBenchMs } from '../hosts.js';
 import { adoptTrialRun, finishedTrialRun, launchTrialRun, stopTrialRun, trialRunsDirectory, type TrialRunHandle, type TrialRunRequest } from '../merge-writer/trial-run.js';
@@ -1181,7 +1181,9 @@ export async function mergeWriterStep(cycle: Cycle) {
   const parallel = Math.min(nowCap, Math.max(hostNow >= 2 ? Math.ceil(nowCap / 2) : 0, hostNow - batchGateBusySlots(state)));
   const gateRedBypass = !!gateRedRecord(reads) && trialCapNow(state, fullCap) >= 1 && snapshot.work.some(item => isHotfix(item) || isGateRepair(item));
   const admitSlots = gateRedBypass ? Math.max(parallel, 1) : parallel;
-  const busy = new Set([...live].flatMap(flight => flight.keys ?? [flight.key])), busySlots = flightSlots(state);
+  const slotsDir = setting(slotsDirectoryVariable);
+  const busy = new Set([...live].flatMap(flight => flight.keys ?? [flight.key])),
+    busySlots = flightSlots(state) + (slotsDir ? activeBuilderTrialCount(slotsDir, setting(projectVariable)) : 0);
   const revertHolds = [...live].some(flight => flight.revert) || revertWaiting.has(state) || !!writer.inFlight?.revert;
   const persistUnconfirmed = async (error: unknown) => { if (writer.unconfirmed?.length) await effects.persist(state); throw error; };
   if (!revertHolds) {

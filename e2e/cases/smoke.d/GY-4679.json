@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "Builder guidance preserves the real workload and observation windows behind assertions (GY-4679)",
+  "run": "node --import tsx tests/helpers/run-tests.ts tests/guide-complete-weakened-assertion-guidance.test.ts",
+  "timeoutSeconds": 60
+}

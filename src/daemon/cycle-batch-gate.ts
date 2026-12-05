@@ -288,22 +288,22 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     open: item => filed.has(item) || work.some(entry => entry.key === item && entry.stage !== 'done'),
     flaky: check => openFlakyItem(work, check)?.key ?? null,
     machines: () => reads.machines?.() ?? state?.hosts ?? [], servingCommit: () => state?.release?.commit ?? null,
-    // The full suite (a package.json change selects every test) and the whole catalog, each its own trial so the catalog's time is its own; then the preview cases, in a repository that holds them.
-    diagnose: async commit => {
+    // The full suite (a package.json change selects every test) — or, for a post-verify sweep, the tests the change since `since` affects — and the whole catalog, each its own trial so the catalog's time is its own; then, daily, the preview cases in a repository that holds them.
+    diagnose: async (commit, since) => {
       // GY-3779: a trial that crashes or times out is that check's failure, not the run's end: the
       // catalog and onboarding still run and the day's run is recorded.
       const survive = (check: string, run: Promise<CatalogRun>): Promise<CatalogRun> =>
         run.catch((error: unknown) => ({ failed: [check], details: { [check]: message(error) } as Record<string, string>, outputs: {} as Record<string, string[]> }));
-      const suite = await survive('full-suite', trialFailures(reads, commit, ['build', 'affected'], ['package.json'], gateLimitMs, trusted));
+      const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted));
       const held = await catalog(commit), cases = held.map(id => `e2e:${id}`), started = reads.now();
       // GY-3874: the whole catalog, sharded across the ready test machines and this one, within the 45-minute limit.
       const { failed, details, outputs, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
         group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, undefined, undefined, true))) : { failed: [], details: {}, outputs: {}, shards: [] }, catalogMs = reads.now() - started;
       const previews = reads.gate?.previews;
-      const previewCases = !servedPreviewCases.some(id => held.includes(id)) ? []
+      const previewCases = since || !servedPreviewCases.some(id => held.includes(id)) ? []
         : previews ? await previews(commit) : notCovered(commit, new Date(reads.now()).toISOString(), 'this loop runs no served preview cases');
       // GY-3747: a repository holding the onboarding case times a fresh repository to its first merge.
-      const onboarding = held.includes(onboardingCase) ? await reads.gate?.onboarding?.(commit) : undefined;
+      const onboarding = !since && held.includes(onboardingCase) ? await reads.gate?.onboarding?.(commit) : undefined;
       // GY-3305: the suite trial's details ride with the catalog's — a failing test check (the browser
       // suite among them) keeps its identity whichever trial named it.
       return { failed: [...new Set([...suite.failed, ...failed])], catalogMs, shards, previewCases, ...(onboarding ? { onboarding } : {}), details: { ...suite.details, ...details }, outputs: { ...suite.outputs, ...outputs } };
@@ -365,7 +365,7 @@ const diagnosticFields = (latest: GateRecord | null, current: GateRecord) => {
   const merged = mergeFilings(latest, current, 'gate');
   const published = current.published ?? (latest?.verified === current.verified ? latest?.published : undefined);
   if (published && published === current.verified) clearGateNote(merged, 'verified-ref');
-  return { releaseTagged: latest?.releaseTagged ?? current.releaseTagged, catalogMs: latest?.catalogMs ?? current.catalogMs, diagnosticsAt: latest?.diagnosticsAt ?? current.diagnosticsAt, diagnosticsRun: latest?.diagnosticsRun ?? current.diagnosticsRun, diagnosticsTrials: latest?.diagnosticsTrials, diagnosticFailures: latest?.diagnosticFailures ?? current.diagnosticFailures, previewCases: latest?.previewCases ?? current.previewCases, onboarding: latest?.onboarding ?? current.onboarding, deploy: latest?.deploy ?? current.deploy, ...(published !== undefined ? { published } : {}), ...merged };
+  return { releaseTagged: latest?.releaseTagged ?? current.releaseTagged, catalogMs: latest?.catalogMs ?? current.catalogMs, diagnosticsAt: latest?.diagnosticsAt ?? current.diagnosticsAt, swept: latest?.swept ?? current.swept, diagnosticsRun: latest?.diagnosticsRun ?? current.diagnosticsRun, diagnosticsTrials: latest?.diagnosticsTrials, diagnosticFailures: latest?.diagnosticFailures ?? current.diagnosticFailures, journeysRed: latest?.journeysRed ?? current.journeysRed, previewCases: latest?.previewCases ?? current.previewCases, onboarding: latest?.onboarding ?? current.onboarding, deploy: latest?.deploy ?? current.deploy, ...(published !== undefined ? { published } : {}), ...merged };
 };
 
 /** The commit served at rollout, which becomes the first verified commit: the deploy record's when it names this repository, else main's tip. */
@@ -577,7 +577,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       const failed = await runDiagnostics(ports, fresh);
       if (failed) {
         // Keep the gate's concurrent changes and merge both writers' filings (GY-3147).
-        await updateRecord(fresh, latest => ({ catalogMs: fresh.catalogMs, diagnosticsAt: fresh.diagnosticsAt, diagnosticsRun: fresh.diagnosticsRun, diagnosticsTrials: undefined, diagnosticFailures: fresh.diagnosticFailures, previewCases: fresh.previewCases, onboarding: fresh.onboarding, ...mergeFilings(latest, fresh, 'diagnostics') }));
+        await updateRecord(fresh, latest => ({ catalogMs: fresh.catalogMs, diagnosticsAt: fresh.diagnosticsAt, swept: fresh.swept, diagnosticsRun: fresh.diagnosticsRun, diagnosticsTrials: undefined, diagnosticFailures: fresh.diagnosticFailures, journeysRed: fresh.journeysRed, previewCases: fresh.previewCases, onboarding: fresh.onboarding, ...mergeFilings(latest, fresh, 'diagnostics') }));
         note('batch-gate:diagnostics', 'done', `Diagnostics on ${fresh.verified?.slice(0, 12)}: ${failed.length} failure(s) filed`);
       }
     }, async error => {

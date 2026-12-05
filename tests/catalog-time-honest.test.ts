@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { bootstrapGate, catalogFits, gateLimitMs, gateRecordPath, measuredCatalogMs, readGateRecord, runDiagnostics, runGate, writeGateRecord } from '../src/batch-gate.js';
+import { bootstrapGate, gateLimitMs, gateRecordPath, readGateRecord, runDiagnostics, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
@@ -11,10 +11,9 @@ import { TrialTimeoutError } from '../src/merge-writer/trial.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
-import { gatePortsFixture } from './helpers/gate-world.js';
 
 const start = Date.parse('2030-01-01T00:00:00Z'), elapsed = 90 * 60_000, short = 464_165;
-const repository = 'owner/project', verified = 'a'.repeat(40), tip = 'b'.repeat(40);
+const repository = 'owner/project', verified = 'a'.repeat(40);
 
 for (const failure of ['e2e-catalog', 'e2e:broken']) test(`integration:catalog-time-honest — diagnostics ${failure} cannot replace a slow measurement with a partial time`, async () => {
   let clock = start;
@@ -24,32 +23,11 @@ for (const failure of ['e2e-catalog', 'e2e:broken']) test(`integration:catalog-t
     return { failed: [failure], catalogMs: short };
   } }, record);
   assert.ok(record.catalogMs >= elapsed, 'a failed or timed-out diagnostic keeps its prior measurement or records at least elapsed time');
-  assert.equal(catalogFits(record, clock), false);
-});
-
-test('integration:catalog-time-honest — a whole-catalog trial timeout is measured and the retry runs the subset', async () => {
-  let clock = start, calls = 0;
-  const record = { ...bootstrapGate(repository, verified), catalogMs: short };
-  const selections: string[][] = [];
-  const ports = gatePortsFixture({
-    now: () => clock, fetch: async () => tip, files: async () => ['app.ts'], catalog: async () => ['smoke', 'unrelated'],
-    run: async (_commit, checks) => {
-      selections.push([...checks]);
-      if (++calls === 1) { clock += gateLimitMs; throw new TrialTimeoutError('tests', gateLimitMs, 'catalog timed out'); }
-      return [];
-    },
-  });
-  assert.equal((await runGate(ports, record)).outcome, 'timeout');
-  assert.ok(measuredCatalogMs(record, clock)! >= gateLimitMs);
-  assert.equal(catalogFits(record, clock), false);
-  assert.equal((await runGate(ports, record)).outcome, 'verified');
-  assert.ok(selections[0]!.includes('e2e:unrelated'));
-  assert.deepEqual(selections[1], ['build', 'affected']);
 });
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 
-test('e2e:catalog-time-honest — a test install persists a catalog timeout and verifies its next release check with the affected subset', async () => {
+test('e2e:catalog-time-honest — a test install persists a release check timeout and verifies its next release check with the same blocking checks', async () => {
   const base = await temporaryDirectory('catalog-time-honest');
   const { root: checkout, head: before } = await gitRepo({ root: join(base, 'install'), origin: true, files: { 'graphyard.json': '{"featureMap":[]}',
     ...Object.fromEntries(['smoke', 'unrelated'].map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, steps: [] })])) } });
@@ -65,10 +43,9 @@ test('e2e:catalog-time-honest — a test install persists a catalog timeout and 
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       selections.push(proofs);
-      assert.deepEqual(files, ['app.ts'], 'the release check keeps affected test selection');
-      if (selections.length === 1) { clock += gateLimitMs; throw new TrialTimeoutError('tests', gateLimitMs, 'catalog timed out'); }
-      const persisted = readGateRecord(file)!;
-      assert.equal(catalogFits(persisted, clock), false, 'the timeout is persisted before retrying');
+      assert.deepEqual(files, [], 'no test file blocks the release check');
+      if (selections.length === 1) { clock += gateLimitMs; throw new TrialTimeoutError('tests', gateLimitMs, 'release check timed out'); }
+      assert.equal(readGateRecord(file)!.attempt.timeouts, 1, 'the timeout is persisted before retrying');
       return mergeTrialRunFixture({ e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     holds: async () => true, gate: { root: checkout, repository },
@@ -77,9 +54,9 @@ test('e2e:catalog-time-honest — a test install persists a catalog timeout and 
     snapshot: { work: [], now: new Date(clock).toISOString() } as never, performed: [], now: () => clock, log: () => {} };
   const step = await batchGateStep(cycle);
   await step!.gate; await step!.diagnostics;
-  assert.deepEqual(selections, [['e2e:smoke', 'e2e:unrelated', 'e2e:graphyard-feature-map'], ['e2e:graphyard-feature-map']]);
+  assert.deepEqual(selections, [['e2e:graphyard-feature-map'], ['e2e:graphyard-feature-map']], 'the unrelated catalog case never blocks the release check');
   const record = readGateRecord(file)!;
   assert.equal(record.verified, head);
   assert.equal(record.lastOutcome?.outcome, 'verified');
-  assert.ok(measuredCatalogMs(record, clock)! >= gateLimitMs);
+  assert.equal(record.attempt.timeouts, 0);
 });

@@ -42,18 +42,18 @@ test('integration:bisect-without-culprit-ends — a bisect seeing the same faili
       core: async () => ['create-work-item', 'smoke'],
       run: async (commit, checks) => {
         runs.push({ commit, checks: [...checks] });
-        if (commit === sha(4) && checks.length === 1 && checks[0] === 'test:tests/a.test.ts') {
+        if (commit === sha(4) && checks.length === 1 && checks[0] === 'e2e:create-work-item') {
           currentLandings = [...batch, m1];
           tip = m1.sha;
-        } else if (commit === sha(2) && checks.length === 1 && checks[0] === 'test:tests/a.test.ts') {
+        } else if (commit === sha(2) && checks.length === 1 && checks[0] === 'e2e:create-work-item') {
           currentLandings = [...batch, m1, m2];
           tip = m2.sha;
         } else if (commit === m2.sha) {
           currentLandings = [...batch, m1, m2, m3];
           tip = m3.sha;
         }
-        const expanded = checks.flatMap(check => check === 'affected' ? ['test:tests/a.test.ts'] : [check]);
-        return expanded.filter(check => check === 'test:tests/a.test.ts' && commit !== verified);
+        const expanded = checks;
+        return expanded.filter(check => check === 'e2e:create-work-item' && commit !== verified);
       },
       file: async input => { filed.push(input.key); return { item: `GY-${100 + filed.length}` }; },
       log: line => { logs.push(line); },
@@ -72,13 +72,13 @@ test('integration:bisect-without-culprit-ends — a bisect seeing the same faili
     assert.deepEqual(newestChecks.map(r => r.commit), [m1.sha, m2.sha], `expected two newest-main confirmations only, got: ${JSON.stringify(newestChecks)}`);
 
     // Filed as flaky once and recorded on knownFlaky.
-    assert.deepEqual(filed, ['flake:test:tests/a.test.ts']);
-    assert.deepEqual(gateSummary(record)!.knownFlaky.map(entry => [entry.item, entry.check]), [['GY-101', 'test:tests/a.test.ts']]);
+    assert.deepEqual(filed, ['flake:e2e:create-work-item']);
+    assert.deepEqual(gateSummary(record)!.knownFlaky.map(entry => [entry.item, entry.check]), [['GY-101', 'e2e:create-work-item']]);
 
     // Produces the one Home line and incidentsFromStatus uses it without falsely saying it keeps retrying.
     const line = releaseCheckNotice(record);
     assert.ok(line, 'expected one Home line for the capped bisect');
-    assert.match(line, /test:tests\/a\.test\.ts/);
+    assert.match(line, /e2e:create-work-item/);
     assert.match(line, /GY-101/);
     assert.match(line, /freed trial slots/i);
     const [incident] = incidentsFromStatus({ releaseCheck: { since: new Date(0).toISOString(), note: line } }, [], 60 * 60_000);
@@ -106,15 +106,15 @@ test('integration:bisect-without-culprit-ends — a bisect seeing the same faili
       catalog: async () => ['create-work-item', 'smoke'],
       core: async () => ['create-work-item', 'smoke'],
       run: async (commit, checks) => {
-        if (commit === sha(4) && checks.length === 1 && checks[0] === 'test:tests/a.test.ts') { currentLandings = [...batch, m1]; tip = m1.sha; }
-        else if (commit === sha(2) && checks.length === 1 && checks[0] === 'test:tests/a.test.ts') { currentLandings = [...batch, m1, m2]; tip = m2.sha; }
-        const expanded = checks.flatMap(check => check === 'affected' ? ['test:tests/a.test.ts'] : [check]);
-        return expanded.filter(check => check === 'test:tests/a.test.ts' && commit !== verified);
+        if (commit === sha(4) && checks.length === 1 && checks[0] === 'e2e:create-work-item') { currentLandings = [...batch, m1]; tip = m1.sha; }
+        else if (commit === sha(2) && checks.length === 1 && checks[0] === 'e2e:create-work-item') { currentLandings = [...batch, m1, m2]; tip = m2.sha; }
+        const expanded = checks;
+        return expanded.filter(check => check === 'e2e:create-work-item' && commit !== verified);
       },
       file: async input => { filed.push(input.key); return { item: 'GY-999' }; },
     });
     const record = gateRecord(verified, { repository });
-    record.filed!['flake:test:tests/a.test.ts'] = { item: 'GY-77', at: '2026-12-04T00:00:00.000Z' };
+    record.filed!['flake:e2e:create-work-item'] = { item: 'GY-77', at: '2026-12-04T00:00:00.000Z' };
     const outcome = await runGate(ports, record);
     assert.equal(outcome.outcome, 'held');
     assert.deepEqual(filed, [], 'reuses open flaky filing instead of creating a duplicate');
@@ -168,8 +168,8 @@ test('integration:bisect-without-culprit-ends — a bisect seeing the same faili
           lateRevertStep?.('scan');
           stepsSeenDuringBisect.push(record.inFlight?.step);
         }
-        const expanded = checks.flatMap(check => check === 'affected' ? ['test:tests/a.test.ts'] : [check]);
-        return expanded.filter(check => check === 'test:tests/a.test.ts' && (commit === sha(2) || commit === sha(3)));
+        const expanded = checks;
+        return expanded.filter(check => check === 'e2e:create-work-item' && (commit === sha(2) || commit === sha(3)));
       },
       revert: async (_culprit, _tip, _check, _prior, onStep) => {
         lateRevertStep = onStep;
@@ -180,7 +180,7 @@ test('integration:bisect-without-culprit-ends — a bisect seeing the same faili
     });
     await runGate(ports, record);
     assert.equal(stepsSeenDuringBisect.length, 1);
-    assert.match(stepsSeenDuringBisect[0] ?? '', /^bisecting test:tests\/a\.test\.ts/, `stale revert step leaked into bisect: ${stepsSeenDuringBisect[0]}`);
+    assert.match(stepsSeenDuringBisect[0] ?? '', /^bisecting e2e:create-work-item/, `stale revert step leaked into bisect: ${stepsSeenDuringBisect[0]}`);
     assert.doesNotMatch(stepsSeenDuringBisect[0] ?? '', /reverting|scan/);
 
     // (b) A detached run that has exited on disk is never shown as running in gateSummary.
@@ -218,8 +218,8 @@ test('integration:bisect-without-culprit-ends — a bisect seeing the same faili
       catalog: async () => ['create-work-item', 'smoke'],
       core: async () => ['create-work-item', 'smoke'],
       run: async (commit, checks) => {
-        const expanded = checks.flatMap(check => check === 'affected' ? ['test:tests/a.test.ts'] : [check]);
-        return expanded.filter(check => check === 'test:tests/a.test.ts' && commit !== verified);
+        const expanded = checks;
+        return expanded.filter(check => check === 'e2e:create-work-item' && commit !== verified);
       },
       file: async input => { filed.push(input.key); return { item: 'GY-301' }; },
     });
@@ -228,12 +228,12 @@ test('integration:bisect-without-culprit-ends — a bisect seeing the same faili
       inFlight: {
         tip: sha(4), startedAt: new Date().toISOString(),
         step: 'reverting GY-4901 for e2e:create-work-item: scan',
-        newestFails: { 'test:tests/a.test.ts': 1 },
+        newestFails: { 'e2e:create-work-item': 1 },
       },
     });
     const outcome = await runGate(ports, record);
     assert.equal(outcome.outcome, 'held', 'second confirmation after restart ends bisect');
-    assert.deepEqual(filed, ['flake:test:tests/a.test.ts']);
+    assert.deepEqual(filed, ['flake:e2e:create-work-item']);
     assert.equal(record.inFlight, null);
   }
 });

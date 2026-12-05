@@ -77,10 +77,10 @@ test('integration:gate-notes-clear — a failed verified-ref push leaves a note,
   // Skipped bound case note clears when the case returns to the catalog, while unrelated notes stay.
   const landing = (sha: string, key: string, proof: string) => ({ sha, before: '', subject: key, item: { key, criteria: [{ id: 'AC-1', text: '', proofs: [proof] }] } as unknown as Work }) as ServeLanding;
   const checkRecord = { merges: [], notes: [unrelated] } as unknown as Pick<GateRecord, 'merges' | 'notes'>;
-  await gateChecks({ catalog: async () => ['smoke'], core: async () => ['smoke'] }, checkRecord, 'tip', [landing('1'.repeat(40), 'GY-1', 'e2e:gone')], false);
+  await gateChecks({ catalog: async () => ['smoke'], core: async () => ['smoke'] }, checkRecord, 'tip', [landing('1'.repeat(40), 'GY-1', 'e2e:gone')]);
   assert.ok(checkRecord.notes?.some(note => note.startsWith('gone: ')), 'skipped bound case records a note');
   assert.ok(checkRecord.notes?.includes(unrelated), 'unrelated note stays beside skipped-case note');
-  await gateChecks({ catalog: async () => ['gone', 'smoke'], core: async () => ['smoke'] }, checkRecord, 'tip', [landing('1'.repeat(40), 'GY-1', 'e2e:gone')], false);
+  await gateChecks({ catalog: async () => ['gone', 'smoke'], core: async () => ['smoke'] }, checkRecord, 'tip', [landing('1'.repeat(40), 'GY-1', 'e2e:gone')]);
   assert.ok(!checkRecord.notes?.some(note => note.startsWith('gone: ')), 'skipped-case note clears once the case is back in the catalog');
   assert.ok(checkRecord.notes?.includes(unrelated), 'unrelated note stays after skipped-case note clears');
 });

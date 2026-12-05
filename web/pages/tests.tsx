@@ -127,7 +127,7 @@ const lastWords: Record<string, string> = { passed: 'passed', failed: 'failed', 
  */
 function WhereTestsRun({ environments, compact = false }: { environments: EnvironmentRow[]; compact?: boolean }) {
   const named = environments.filter(row => row.lifecycle);
-  return <details className="panel more-details"><summary>{compact ? 'Where tests run' : 'Details'}</summary><section className="where-tests-run" aria-label="Where tests run"><h3>Where tests run</h3>
+  return <details className={compact ? 'delivery-row' : 'panel more-details'}><summary>{compact ? <><strong>Where tests run</strong><span>{environments.length} hosts · {environments.map(row => row.last?.at).filter(Boolean).sort().at(-1) ? ago(environments.map(row => row.last?.at).filter(Boolean).sort().at(-1)!) : '—'}</span></> : 'Details'}</summary><section className="where-tests-run" aria-label="Where tests run"><h3>Where tests run</h3>
     <p className="muted">Where the app under test runs. The test runner itself always runs on this host.</p>
     <ul>{environments.map(row => <li key={row.name} data-environment={row.name}><strong className="mono">{row.name}</strong> · {row.where} · {row.when} · last run{' '}
       {row.last ? <><span className={row.last.outcome === 'passed' ? 'pass' : row.last.outcome === 'failed' ? 'fail' : 'amber'}>{lastWords[row.last.outcome] ?? row.last.outcome}</span> {ago(row.last.at)}{row.last.ms !== null ? ` in ${Math.round(row.last.ms / 1000)} s` : ''}</> : 'never'}</li>)}</ul>
@@ -425,8 +425,8 @@ export function TestsView({ compact = false, data, error, loading, filter, setFi
       actions={canEdit && setView && <button type="button" onClick={() => setView('scenarios')}>Define test cases</button>}/> }
     {error && <div role="alert" className="notice danger">{error} <button type="button" disabled={loading} onClick={retry}>Retry loading tests</button>{data ? <p>Previously loaded results are shown; they may be stale.</p> : null}</div>}
     {loading && !data && <p role="status">Loading tests…</p>}
-    {compact ? <details className="delivery-row"><summary><strong>Latest test runs</strong><span>{failing ? `${failing} failing` : `${total} proofs`} · {latestAt ? ago(latestAt) : '—'}</span></summary>{content}</details> : content}
-    {compact && <details className="delivery-row"><summary><strong>Manual and judged proofs</strong><span>{manual.length} proofs · —</span></summary>{manual.length ? <ProofTable proofs={manual} label="Manual and judged proofs" openItem={openItem}/> : <p>No proofs yet.</p>}</details>}
+    {compact ? <details className="delivery-row"><summary><strong>Latest test runs</strong><span>{data ? failing ? `${failing} failing` : `${total} proofs` : error ? 'Unavailable' : 'Loading'} · {latestAt ? ago(latestAt) : '—'}</span></summary>{content}</details> : content}
     {data?.environments?.length ? <WhereTestsRun compact={compact} environments={data.environments}/> : null}
+    {compact && <details className="delivery-row"><summary><strong>Manual and judged proofs</strong><span>{data ? `${manual.length} proofs` : error ? 'Unavailable' : 'Loading'} · —</span></summary>{manual.length ? <ProofTable proofs={manual} label="Manual and judged proofs" openItem={openItem}/> : <p>No proofs yet.</p>}</details>}
   </section>;
 }

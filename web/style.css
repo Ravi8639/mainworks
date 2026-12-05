@@ -846,7 +846,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .run-step-output{margin:4px 0 0;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;font-size:11px;max-width:100%;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* Delivery: three independent facts, then the owner's compact disclosures. */
-.delivery-page { max-width: 1000px; margin-inline: auto; min-width: 0; }
+.delivery-page { width: 100%; max-width: 1000px; margin-inline: auto; min-width: 0; }
 .delivery-facts { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 16px 0; }
 .delivery-facts > div { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
 .delivery-facts dt { font-size: 13px; }

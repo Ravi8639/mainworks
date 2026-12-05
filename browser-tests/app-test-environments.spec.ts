@@ -67,7 +67,7 @@ test('e2e:app-test-environments — the Tests view\'s Where tests run block show
     await testsLoadedDesktop;
 
     // GY-3485: the block sits in the Tests page's Details fold.
-    await page.locator('summary').filter({ hasText: /^Where tests run$/ }).click();
+    await page.locator('summary').filter({ hasText: /^Where tests run/ }).click();
     const block = page.getByRole('region', { name: 'Where tests run' });
     await expect(block).toBeVisible({ timeout: 15_000 });
     await expect(block).toContainText('Where the app under test runs. The test runner itself always runs on this host.');
@@ -99,7 +99,7 @@ test('e2e:app-test-environments — the Tests view\'s Where tests run block show
     await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
     await testsLoadedPhone;
-    await page.locator('summary').filter({ hasText: /^Where tests run$/ }).click();
+    await page.locator('summary').filter({ hasText: /^Where tests run/ }).click();
     await expect(block).toBeVisible({ timeout: 15_000 });
     await expect(local).toContainText('Every merge trial and batch gate');
     await expect(staging).toContainText('environment fault, retried 5 min ago in 42 s');

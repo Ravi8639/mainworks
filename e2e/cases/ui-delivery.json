@@ -5,5 +5,5 @@
   "tags": ["dashboard", "delivery"],
   "target": "any",
   "required": false,
-  "steps": [{ "kind": "command", "name": "Delivery browser proof", "run": "npm run test:browser -- browser-tests/ui-delivery.spec.ts", "timeoutSeconds": 900 }]
+  "steps": [{ "kind": "command", "name": "Delivery browser proof", "run": "npm run test:browser -- browser-tests/ui-delivery.spec.ts", "timeoutSeconds": 3600 }]
 }

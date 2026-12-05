@@ -100,6 +100,7 @@ test('e2e:tests-page-coverage-map — Coverage Overview renders Contract Outcome
     await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Delivery', exact: true }).click();
     const testsLoaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests');
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
     await testsLoaded;

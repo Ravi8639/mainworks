@@ -38,8 +38,8 @@ export default function DeliveryPage(dashboard: Dashboard) {
     </>}
     {view === 'tests' && tests}
     {view === 'scenarios' && <>
-      <details className="delivery-row"><summary><strong>Case definitions</strong><span>Details</span></summary><ScenarioLibrary api={api} canEdit={admin}/></details>
-      <details className="delivery-row"><summary><strong>Case runs</strong><span>Details</span></summary>{tests}</details>
+      <details className="delivery-row"><summary><strong>Case definitions</strong><span>Details · —</span></summary><ScenarioLibrary api={api} canEdit={admin}/></details>
+      <details className="delivery-row"><summary><strong>Case runs</strong><span>Details · —</span></summary><button type="button" onClick={() => setView('tests')}>View case runs</button></details>
     </>}
   </section>;
 }

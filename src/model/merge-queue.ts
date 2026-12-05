@@ -1,5 +1,6 @@
 // Concern: the merge writer's queue (GY-1524), pure over the work and its folded ledger: it only orders which head starts its trial next (GY-3120), so the board reads that order.
 import type { Work } from './work.js';
+import { parkedOnHuman } from './human-request.js';
 import { isReworkCause, type MergeLedgerState, type MergeRefusalCause } from './merge-ledger.js';
 
 /**
@@ -109,7 +110,7 @@ export function keptTrialAheadOfReview(candidate: Work['candidate'], state: Merg
  */
 export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLedgerState>>, now: number): boolean {
   const candidate = item.candidate;
-  if (item.stage === 'done' || !item.submission || !candidate || item.observation?.source !== 'control-plane' || item.reworkRequested || item.hold || item.observation?.merged) return false;
+  if (item.stage === 'done' || !item.submission || !candidate || item.observation?.source !== 'control-plane' || item.reworkRequested || item.hold || parkedOnHuman(item) || item.observation?.merged) return false;
   if (!gate(item, 'build') || (item.blocker?.startsWith(readOnlyTrialBlocker) || item.blocker?.startsWith(trialOverloadPrefix))) return false;
   const state = ledger[item.key];
   // GY-3164: the trial already passed; only the review gate still stands between the head and its landing.

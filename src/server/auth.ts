@@ -157,7 +157,9 @@ export const operatorAgentRouteGuard: Route = {
       || (/^\/api\/scenarios(?:\/[^/]+\/runs)?$/.test(url.pathname) && !!actor.capabilities?.includes('e2e:record'))
       // The release-filing identity reads imported runs and seals a released candidate; never imports.
       || (req.method === 'GET' && /^\/api\/validation\/import\/[a-f0-9]{40}$/.test(url.pathname))
-      || (req.method === 'POST' && /^\/api\/validation\/import\/[a-f0-9]{40}\/seal$/.test(url.pathname)),
+      || (req.method === 'POST' && /^\/api\/validation\/import\/[a-f0-9]{40}\/seal$/.test(url.pathname))
+      // GY-4975: the loop posts each revision's architecture graph and reads what the map shows.
+      || /^\/api\/architecture(?:\/graphs|\/blob)?$/.test(url.pathname),
       'Route is not available to operator agents', 403);
     return Next;
   },

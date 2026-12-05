@@ -43,9 +43,21 @@ import { boundedHistoryRead } from '../history-reads.js';
 import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
 import { setting } from '../../setting.js';
+import type { Engine } from '../../engine.js';
 
 
 /** Control-plane status and the work reads every client polls. */
+
+/**
+ * The checkout this process serves from — GRAPHYARD_REPOSITORY_ROOT, else its own working directory's
+ * git toplevel — with a git runner and a reader that throws on a failed command, for every read of what serves.
+ */
+export function servingCheckout(engine: Engine) {
+  const runner = engine.gitRunner === undefined ? engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd()) : engine.gitRunner;
+  const servingRoot = setting('REPOSITORY_ROOT')?.trim() ? resolve(setting('REPOSITORY_ROOT')!) : runner ? repositoryToplevel(process.cwd()) : null;
+  const read = runner ? async (args: readonly string[]) => { const result = await runner(args); if (result.status !== 0) throw new Error(result.stderr); return result.stdout; } : null;
+  return { runner, servingRoot, read };
+}
 
 export const statusRoutes = defineRoutes('status', [
   { method: 'GET', path: '/api/work-replay', async handle({ services, url, operatorVisible }) {
@@ -61,9 +73,7 @@ export const statusRoutes = defineRoutes('status', [
     { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
   ])(async (services: any, now: number) => {
     const { engine, repository } = services;
-    const runner = engine.gitRunner === undefined ? engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd()) : engine.gitRunner;
-    const servingRoot = setting('REPOSITORY_ROOT')?.trim() ? resolve(setting('REPOSITORY_ROOT')!) : runner ? repositoryToplevel(process.cwd()) : null;
-    const read = runner ? async (args: readonly string[]) => { const result = await runner(args); if (result.status !== 0) throw new Error(result.stderr); return result.stdout; } : null;
+    const { servingRoot, read } = servingCheckout(engine);
     const deploys = servingRoot ? readDeployHistory(servingRoot, repository ?? null) : [];
     const work = await engine.store.fleet();
     return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: servingRoot ? readGateRecord(gateRecordPath(servingRoot))?.flakes : [] }) };
@@ -104,7 +114,7 @@ export const statusRoutes = defineRoutes('status', [
       // shared checkout holds is ahead. This process's build and the production watch observe the
       // control plane's own code, never another repository's release, so its header reads from here;
       // an install managing Mainworks itself keeps the production watch's release line.
-      const runner = engine.gitRunner === undefined ? engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd()) : engine.gitRunner;
+      const { runner, servingRoot, read } = servingCheckout(engine);
       const deploy = repository && repository.toLowerCase() !== mainworksRepository
         ? await managedDeploy(repository, engine.baseBranch, setting('REPOSITORY_ROOT'), runner)
         : null;
@@ -113,8 +123,6 @@ export const statusRoutes = defineRoutes('status', [
       // main, the URL and the last build failure, with the serve fields null when nothing is
       // declared. Read from the checkout this process serves from: GRAPHYARD_REPOSITORY_ROOT, else
       // its own working directory's git toplevel, so a served head reports its own serving.
-      const servingRoot = setting('REPOSITORY_ROOT')?.trim() ? resolve(setting('REPOSITORY_ROOT')!) : runner ? repositoryToplevel(process.cwd()) : null;
-      const read = runner ? async (args: readonly string[]) => { const result = await runner(args); if (result.status !== 0) throw new Error(result.stderr); return result.stdout; } : null;
       const serving = await servingReport(servingRoot, repository ?? '', engine.baseBranch, read && (async args => (await read(args)).trim()));
       // GY-3452: what users have — the commit app.healthUrl answers, else the one served here or
       // the production watch observed — and the merged items it does not contain yet, so the top

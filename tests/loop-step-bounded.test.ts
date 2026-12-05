@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gateRecordPath, readGateRecord } from '../src/batch-gate.js';
-import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
+import { gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
+import { batchGateStep, verifiedPushWaitMs } from '../src/daemon/cycle-batch-gate.js';
+import { mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { Launcher, runCycle, tickWaitMs } from '../src/daemon/cycle.js';
 import { diskHeadroomKey, reclaimWaitMs } from '../src/daemon/disk-headroom.js';
 import { daemonEffects } from '../src/daemon/effects.js';
@@ -9,6 +10,7 @@ import { mainworksRepository } from '../src/scenarios.js';
 import { gateFixture } from './helpers/publish-tag-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { loopConfig, loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
+import { base, mergePortsFixture, mergeWriterReadsFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3397: removing an ended attempt's worktree (its dependency install included) can outlast the
@@ -256,4 +258,133 @@ test('unit:loop-step-bounded — a slow disk headroom reclaim runs beside the cy
   await runCycle(config, state, effects, () => now + 120_000, launcher, line => lines.push(line));
   assert.equal(reclaims, 3, 'a failed background reclaim releases the guard for the next cycle');
   assert.equal(state.diskHeadroom, null);
+});
+
+// GY-4802: synchronous merge landings (`mergeOne`, whose remote git fetch/push carry the 90 s child
+// default and whose push can wait on a batch-gate revert hold) were awaited unbounded inside
+// mergeWriterStep, so a slow push or large queue took the merge writer step past its 60 s timeout.
+// Landings now wait out their short bound and finish beside the cycle, one pass at a time.
+test('unit:loop-step-bounded — a slow merge landing runs beside the cycle: the merge writer step settles, the landing is not started twice, and its outcome is recorded when it ends', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.parse('2030-04-02T12:00:00Z');
+  const item = testStageItem('GY-1', 1, now);
+  const work = [item];
+  const ledger = workLedger(work);
+  let pushes = 0, persisted = 0;
+  let finishPush!: (outcome: 'pushed' | 'rejected') => void;
+  const reads = mergeWriterReadsFixture({
+    ...mergePortsFixture({
+      now: () => now,
+      fetch: async () => base,
+      merge: async head => ({ mergeSha: sha(`merge:${head}`), files: ['src/app.ts'] }),
+      push: () => { pushes++; return new Promise<'pushed' | 'rejected'>(resolve => { finishPush = resolve; }); },
+      record: ledger.record,
+    }),
+  });
+  const effects = loopEffects({
+    snapshot: async () => ({ work, now: new Date(now).toISOString() }),
+    persist: async () => { persisted++; },
+    mergeWriter: reads,
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  let firstDone = false;
+  const first = runCycle(config, state, effects, () => now, launcher, line => lines.push(line)).finally(() => { firstDone = true; });
+  await settle();
+  assert.equal(pushes, 1, 'the merge push started');
+  assert.equal(firstDone, false, 'the cycle gives a fast landing its bounded wait first');
+  t.mock.timers.tick(mergeLandingWaitMs);
+  await settle();
+  assert.ok(firstDone, 'the cycle settled once the landing wait expired, long before the 60 s step timeout');
+  await first;
+  assert.ok(!lines.some(line => line.includes('the merge writer step failed')), lines.join('\n'));
+
+  // A second cycle while the landing is still running settles immediately and does not start another.
+  let secondDone = false;
+  const second = runCycle(config, state, effects, () => now + 20_000, launcher, line => lines.push(line)).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while a landing is already running settles without waiting');
+  await second;
+  assert.equal(pushes, 1, 'a landing still running is not started again');
+
+  // When the background push finishes, the landing settles, updates state and persists.
+  const beforeFinish = persisted;
+  finishPush('pushed');
+  await mergeWriterIdle(state);
+  assert.equal(item.stage, 'done', 'the item delivered once its background push settled');
+  assert.equal(state.mergeWriter.queue.length, 0, 'the landed item left the queue');
+  assert.ok(state.mergeWriter.lastMergeAt, 'lastMergeAt is recorded when the background landing ends');
+  assert.equal(state.actions[`merge-writer:GY-1:${item.candidate!.sha}`]?.state, 'done');
+  assert.ok(persisted > beforeFinish, 'the settled landing outcome is persisted');
+
+  // A background landing that fails records the failure and releases the guard so the next cycle retries.
+  const secondItem = testStageItem('GY-2', 1, now + 40_000);
+  work.push(secondItem);
+  let failPush!: (error: Error) => void;
+  reads.push = () => { pushes++; return new Promise<'pushed' | 'rejected'>((_, reject) => { failPush = reject; }); };
+  const third = runCycle(config, state, effects, () => now + 40_000, launcher, line => lines.push(line));
+  await settle();
+  t.mock.timers.tick(mergeLandingWaitMs);
+  await third;
+  assert.equal(pushes, 2);
+  failPush(new Error('remote hangup'));
+  await mergeWriterIdle(state);
+  assert.equal(state.actions[`merge-writer:GY-2:${secondItem.candidate!.sha}`]?.state, 'failed');
+  reads.push = async () => { pushes++; return 'pushed'; };
+  await runCycle(config, state, effects, () => now + 60_000, launcher, line => lines.push(line));
+  await runCycle(config, state, effects, () => now + 80_000, launcher, line => lines.push(line));
+  assert.equal(pushes, 3, 'a failed background landing releases the guard so the next cycles reconcile and retry');
+  assert.equal(secondItem.stage, 'done');
+});
+
+// GY-4802: catching up an unpublished verified ref (`ports.publish` -> `git push`) was awaited
+// unbounded inside batchGateStep in the merge writer step, bounded only by the 90 s child default.
+// It now waits out its short bound and finishes beside the cycle, one at a time.
+test('unit:loop-step-bounded — a slow verified-ref catch-up push runs beside the cycle: the merge writer step settles, the push is not started twice, and its commit is recorded when it ends', async t => {
+  const f = await gateFixture(mainworksRepository, async () => 'v-tag');
+  await f.gate();
+  const commit = await f.merge(); await f.gate();
+  const file = gateRecordPath(f.coordinator);
+  const seeded = readGateRecord(file)!;
+  seeded.published = undefined;
+  seeded.notes = ['verified-ref: temporary network timeout'];
+  await writeGateRecord(file, seeded);
+
+  let pushes = 0;
+  let finish!: () => void;
+  const cycle = f.cycle();
+  cycle.effects.mergeWriter = {
+    ...cycle.effects.mergeWriter!,
+    pushVerified: () => { pushes++; return new Promise<void>(resolve => { finish = resolve; }); },
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  let firstDone = false;
+  const first = batchGateStep(cycle).finally(() => { firstDone = true; });
+  await settle();
+  assert.equal(pushes, 1, 'the verified-ref push started');
+  assert.equal(firstDone, false, 'batchGateStep gives a fast verified-ref push its bounded wait first');
+  t.mock.timers.tick(verifiedPushWaitMs);
+  await settle();
+  assert.ok(firstDone, 'batchGateStep settled once the verified-ref push wait expired');
+  const firstFlight = await first;
+
+  // A second cycle while the push is still running settles immediately and does not start another.
+  let secondDone = false;
+  const second = batchGateStep(cycle).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while a verified-ref push is already running settles without waiting');
+  await second;
+  assert.equal(pushes, 1, 'a verified-ref push still running is not started again');
+
+  // Once the push settles, the gate record marks the commit published and clears the verified-ref note.
+  finish();
+  await firstFlight?.verifiedPush;
+  assert.equal(readGateRecord(file)!.published, commit);
+  assert.ok(!readGateRecord(file)!.notes?.some(note => note.startsWith('verified-ref: ')), 'verified-ref note cleared');
+  t.mock.timers.reset();
+  await firstFlight?.gate;
+  await firstFlight?.diagnostics;
+  await batchGateStep(cycle);
+  assert.equal(pushes, 1, 'a published verified commit is not pushed again');
 });

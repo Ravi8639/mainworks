@@ -5,12 +5,11 @@ import type { Dashboard } from './dashboard';
 const priorities = ['P0 · Urgent', 'P1 · High', 'P2 · Normal', 'P3 · Low'];
 /** The steps every filed item already takes; the preview names them, it plans nothing new. */
 const steps = ['The Lead writes the checks', 'A builder builds it', 'An independent review', 'Merge', 'Verified live'];
-/** The line the goal's first item carries its success criterion on; the Goals page reads it back as the target. */
-export const criterionLine = 'Success criterion: ';
 
 /**
  * GY-4956: Delegate goal. The owner states an outcome, its success criterion and a priority, sees the
- * plan, and on confirm files it through the existing work route under their own session; the goal is the outcome.
+ * plan, and on confirm files it through the existing work route under their own session. The outcome is the goal and
+ * the item's title; the success criterion is its why, which the Goals page reads back as the goal's target.
  */
 export default function DelegateGoal({ busy, setBusy, setDelegating, setView, api, refresh, sessionEpoch }: Dashboard) {
   const [draft, setDraft] = useState<{ outcome: string; criterion: string; priority: number } | null>(null);
@@ -21,7 +20,7 @@ export default function DelegateGoal({ busy, setBusy, setDelegating, setView, ap
     const epoch = sessionEpoch.current; setBusy(true); setError('');
     try {
       await api('work', { title: draft!.outcome, goal: draft!.outcome, priority: draft!.priority, why: draft!.criterion,
-        simplest: 'The Lead plans the smallest change that meets the success criterion.', description: `${criterionLine}${draft!.criterion}`,
+        simplest: 'The Lead plans the smallest change that meets the success criterion.',
         criteria: [], dependencies: [], policy: { review: true, checks: ['test', 'typecheck'] } });
       if (epoch !== sessionEpoch.current) return; close(); setView('goals'); await refresh(epoch);
     } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); }

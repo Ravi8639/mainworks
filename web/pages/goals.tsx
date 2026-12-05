@@ -4,7 +4,6 @@ import { formatDuration } from '../../src/model/duration';
 import { plainStage } from '../../src/model/plain-stage';
 import { releaseView } from '../../src/model/release';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
-import { criterionLine } from './delegate-goal';
 import type { Dashboard } from './dashboard';
 
 /** The most items a goal panel lists; Open in Work shows them all. */
@@ -59,23 +58,24 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status);
   const items = work.filter(w => w.goal === goal && !isClosed(w)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  // The item Delegate goal filed carries the success criterion; it is the goal's first item titled as the goal.
+  // The item Delegate goal filed carries the success criterion as its why; it is the goal's first item titled as the goal.
   const first = items.find(w => w.title === goal) ?? items[0];
   const [target, setTarget] = useState<string | null>(null);
   useEffect(() => {
     if (!first) return;
     let active = true;
     void api(`work/${encodeURIComponent(first.key)}`).then((item: Work) => {
-      const line = (item.description ?? '').split('\n').find(text => text.startsWith(criterionLine));
-      if (active) setTarget(line ? line.slice(criterionLine.length).trim() : null);
+      if (active) setTarget(item.why?.trim() || null);
     }, () => {});
     return () => { active = false; };
   }, [first?.key, api]);
   const outcome = outcomeCheck(items, target);
-  const listed = [...items.filter(w => w.stage !== 'done'), ...items.filter(w => w.stage === 'done').reverse()].slice(0, shown);
+  const open = items.filter(w => w.stage !== 'done');
+  const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
+  const listed = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, shown);
   const openInWork = () => { setQuery(goal); setView('work'); };
   return <>
-    <PageHeader title={goal} fact={`${tally.verified} of ${tally.total} verified live`} actions={<button type="button" className="text-button" onClick={onBack}>← All goals</button>}/>
+    <PageHeader title={goal} fact={`${open.length} open · ${tally.shipped} merged`} actions={<button type="button" className="text-button" onClick={onBack}>← All goals</button>}/>
     <section className="panel goal-panel" aria-label="Goal">
       <dl className="goal-facts">
         <dt>Target</dt><dd>{target ?? 'Not set'}</dd>
@@ -91,6 +91,6 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
       </button></li>; })}</ul>
       <button type="button" className="text-button" onClick={openInWork}>Open in Work ›</button>
     </section>
-    <MoreDetails summary="Details"><p>{tally.shipped} of {tally.total} merged · {items.filter(w => w.stage !== 'done').length} open{first && ` · filed as ${first.key}`}</p></MoreDetails>
+    <MoreDetails summary="Details"><p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p></MoreDetails>
   </>;
 }

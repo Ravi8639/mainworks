@@ -135,13 +135,13 @@ for (const width of [1280, 390]) {
       await page.keyboard.press('Escape');
       await expect(palette).toHaveCount(0);
 
-      // Delegate goal files a real item through the control plane.
+      // Delegate goal files a real goal through the control plane (GY-4956: outcome, success criterion, priority, then the plan).
       await page.locator('header.main-top-bar').getByRole('button', { name: 'Delegate goal' }).click();
-      const form = page.getByRole('dialog', { name: 'New work item' });
-      await form.getByLabel('Title').fill(`Delegated from the shell at ${width}`);
-      await form.getByLabel('Why it helps users').fill('The owner hands a goal to the factory');
-      await form.getByLabel('Why it is the simplest thing that works').fill('It reuses the work form');
-      await form.getByRole('button', { name: /File|Create|Submit/ }).last().click();
+      const form = page.getByRole('dialog', { name: 'Delegate goal' });
+      await form.getByLabel('Outcome').fill(`Delegated from the shell at ${width}`);
+      await form.getByLabel('Success criterion').fill('The owner hands a goal to the factory');
+      await form.getByRole('button', { name: 'Preview plan' }).click();
+      await form.getByRole('button', { name: 'Delegate', exact: true }).click();
       await expect(form).toHaveCount(0, { timeout: 15_000 });
       await expect.poll(async () => ((await (await call('test-human-operator', 'work')).json()) as { title: string }[]).some(item => item.title === `Delegated from the shell at ${width}`), { timeout: 15_000 }).toBe(true);
 

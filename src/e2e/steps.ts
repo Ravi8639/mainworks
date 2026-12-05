@@ -175,7 +175,7 @@ export function redactValues<T>(value: T, secrets: Record<string, string>): T {
   return value;
 }
 
-export interface StepRecord { index: number; name: string; kind: 'command' | 'agent'; outcome: 'pass' | 'fail'; output: string[]; verdict?: string; screenshots?: string[];
+export interface StepRecord { index: number; name: string; kind: 'http' | 'browser' | 'command' | 'agent'; outcome: 'pass' | 'fail'; output: string[]; verdict?: string; screenshots?: string[];
   /** GY-3641: a compare step whose baseline leg could not be driven: "not comparable: <the baseline's error>". */
   comparison?: string }
 

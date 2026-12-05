@@ -18,6 +18,24 @@ export const caseDetails = (entries: readonly TrialE2eCase[]): Record<string, st
 export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, string[]> =>
   Object.fromEntries(entries.filter(entry => entry.output?.length).map(entry => [entry.proof, entry.output!.slice(-outputLines)]));
 
+/** GY-4732: persist completed batch-gate E2E case runs — the target and time they ran, their step evidence and PNG screenshots; best-effort, it never blocks gating. */
+export async function recordGateE2eRuns(reads: Pick<MergeWriterReads, 'recordCaseRun' | 'now'>, commit: string, entries: readonly TrialE2eCase[] | undefined) {
+  if (!reads.recordCaseRun) return;
+  for (const entry of entries ?? []) {
+    if (entry.executed <= 0 || entry.hostFailure || !entry.target) continue;
+    const runId = `gate-${commit.slice(0, 12)}-${entry.case}-${reads.now()}`.replace(/[^a-zA-Z0-9._:-]/g, '-').slice(0, 100);
+    const failed = entry.failedStep ? { index: entry.failedStep.index, name: entry.failedStep.name.slice(0, 500), reason: entry.failedStep.reason.slice(0, 1000) }
+      : entry.failed > 0 ? { index: 0, name: entry.case.slice(0, 500), reason: (entry.failingStep ?? 'failed').slice(0, 1000) } : null;
+    await reads.recordCaseRun(entry.case, {
+      runId, baseUrl: entry.target, sha: commit, environment: 'batch-gate',
+      durationMs: Math.max(0, Math.round(entry.durationMs ?? 0)), outcome: entry.failed === 0 ? 'pass' : 'fail',
+      executed: entry.executed, failingStep: failed,
+      ...(entry.steps?.length ? { steps: entry.steps } : {}),
+      ...(entry.screenshot ? { screenshots: [{ name: `${entry.case.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80)}.png`, data: entry.screenshot }] } : {}),
+    }, `gate-run:${commit}:${entry.case}:${runId}`).catch((error: unknown) => console.error(`The batch gate could not record the run of ${entry.proof}: ${message(error)}`));
+  }
+}
+
 /**
  * GY-3874: the daily catalog's cases split into shards across the ready test machines and this
  * machine, as a merge trial splits its test files; the cases a remote shard cannot run (Docker,

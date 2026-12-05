@@ -1,3 +1,4 @@
+import { deliveryStatus } from '../../model/delivery-status.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
@@ -23,7 +24,7 @@ import { executorHost } from './agent-registry.js';
 import { projectDelivery } from '../../model-boundary/project-applications.js';
 import { repositoryPolicy } from '../../model-boundary/repository-policy.js';
 import { productionEnvironmentFromEnv } from '../../production-environment.js';
-import { liveRelease, managedDeploy, readDeployHistory, repositoryToplevel, servingReport } from '../../deploy-watch.js';
+import { liveRelease, observedServing, managedDeploy, readDeployHistory, repositoryToplevel, servingReport } from '../../deploy-watch.js';
 import { mainworksRepository } from '../../scenarios.js';
 import { gitRunnerFor } from '../../merge-writer/local-observation.js';
 import { boardFromStatus } from '../../model/board.js';
@@ -128,7 +129,8 @@ export const statusRoutes = defineRoutes('status', [
       const gate = servingRoot ? readGateRecord(gateRecordPath(servingRoot)) : null;
       const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map(row => [row.work_id, (row.at as Date).getTime()]));
       return { workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, app, delegation: delegationSnapshot(principals.map(p => p.actor), visibleWork, observedAt.getTime(), limits), repository: repository || null,
-        baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving, live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
+        baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving,
+        deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(serving, await observedServing(servingRoot, observedAt.getTime()), gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null), live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
         // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
         thisWeek: servingRoot && actor.role !== 'operator-agent' ? await thisWeekReport(servingRoot, observedAt.getTime()) : null,
         // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.

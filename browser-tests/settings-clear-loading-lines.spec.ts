@@ -97,7 +97,8 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
 
   // Tests (empty): the next step is the page's own Define test cases, with the repository commands folded away.
   await page.evaluate(() => { location.hash = 'tests'; });
-  await expect(main.getByRole('heading', { name: 'Tests', level: 1 })).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Delivery', level: 1 })).toBeVisible();
+    await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
   await expect(main).toContainText('Add the first one with Define test cases; its runs show here.');
   await expect(main.getByRole('button', { name: 'Define test cases' })).toBeVisible();
   await expect(main.getByText('mainworks e2e sync')).toBeHidden();

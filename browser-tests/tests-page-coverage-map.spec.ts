@@ -103,6 +103,7 @@ test('e2e:tests-page-coverage-map — Coverage Overview renders Contract Outcome
     const testsLoaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests');
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
     await testsLoaded;
+    await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
 
     const overview = page.getByRole('region', { name: 'Coverage overview' });
     await expect(overview).toBeVisible({ timeout: 15_000 });

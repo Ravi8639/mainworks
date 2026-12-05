@@ -28,7 +28,7 @@ test('integration:builder-check-slots-yield — on a 4-slot build machine, 5 Bui
   // The Lead is full: a Builder check's local part (its image build) waits here, and must not keep the build machine meanwhile.
   const leadBusy: HeldSlot[] = [await acquireVerificationSlot({ directory: slots, label: 'session suite A', pollMs: 10 }), await acquireVerificationSlot({ directory: slots, label: 'session suite B', pollMs: 10 })];
   const finish = new Map<string, () => void>();
-  const trial = (async input => {
+  const trial = (async (input: Parameters<typeof runMergeTrial>[0]) => {
     const label = `builder trial check ${input.key}`;
     if (input.key === 'GY-1') {
       // The real trial's local fallback: it yields the host slot while it waits for this machine, and takes it back after.

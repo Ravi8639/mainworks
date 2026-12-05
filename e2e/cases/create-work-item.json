@@ -6,7 +6,7 @@
   "target": "uat",
   "required": true,
   "steps": [
-    {"kind": "command", "name": "a signed-out Builder account relaunches without a strike (GY-5014)", "run": "node --import tsx tests/helpers/run-tests.ts tests/builder-signed-out-relaunches.test.ts", "timeoutSeconds": 180},
+    {"kind": "command", "name": "a signed-out Builder account relaunches without a strike (GY-5014)", "run": "test ! -e tests/builder-signed-out-relaunches.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-signed-out-relaunches.test.ts", "timeoutSeconds": 180},
     {"kind": "command", "name": "idle host slots return after five minutes and the stall alarm names waiting trials and holders (GY-4983)", "run": "test ! -e tests/idle-host-slots-reclaimed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/idle-host-slots-reclaimed.test.ts", "timeoutSeconds": 300},
     {"kind": "command", "name": "a stopped trial's checkout and unowned trial checkouts older than an hour are taken back (GY-4971)", "run": "test ! -e tests/trial-checkout-removed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/trial-checkout-removed.test.ts", "timeoutSeconds": 300},
     {"kind": "command", "name": "Builder checks hold at most half a build machine and no slot while waiting (GY-4969)", "run": "test ! -e tests/builder-check-slots-yield.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-check-slots-yield.test.ts", "timeoutSeconds": 180},

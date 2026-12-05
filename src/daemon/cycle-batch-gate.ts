@@ -418,7 +418,9 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
   // Ending a gate frees every check/probe slot and prevents later launches (GY-3449, GY-3606).
   let ended = new AbortController();
   const trial: MergeWriterReads['trial'] = async (sha, files, item, base, step, timing, heads, _share, signal, timeout) => {
-    const share = Math.max(1, busyTrialSlots(cycle.state)), flight = gated.inFlight, proofs = criterionProofs(item), run = ended.signal;
+    // GY-4751: a diagnostic (no signal) runs the whole suite under the fixed gate limit, so it keeps the machine's cores: cut by the
+    // share, its Lead-only test files got 2 lanes and ran past 2700 s. Gate checks still share.
+    const share = signal ? Math.max(1, busyTrialSlots(cycle.state)) : 1, flight = gated.inFlight, proofs = criterionProofs(item), run = ended.signal;
     const input = createHash('sha256').update(JSON.stringify([proofs, files])).digest('hex'), e2e = e2eProofsOf(item);
     const { launchTrialRun, adoptTrialRun } = reads, detached = !!launchTrialRun && !!adoptTrialRun && !item.environments;
     const launch = () => launchTrialRun!({ key: gateKey, head: sha, mergeSha: sha, baseTip: base ?? null, changedFiles: [...files], proofs, e2eProofs: e2e,
@@ -560,7 +562,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     }, () => { live.gate = null; ended.abort(); gateRuns.delete(cycle.state); gateStarts.delete(cycle.state); });
   }
   await gateStartAlarm(cycle, file);
-  // Diagnostics start without a slot wait, but count toward busy slots and share trial lanes.
+  // Diagnostics start without a slot wait and count toward busy slots.
   if (!live.diagnostics && !reads.drain?.()) {
     live.diagnostics = settleFlight(async () => {
       const fresh = readGateRecord(file) ?? record;

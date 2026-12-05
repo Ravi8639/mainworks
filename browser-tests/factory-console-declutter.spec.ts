@@ -234,7 +234,7 @@ test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 
   test.setTimeout(120_000);
   const { counts } = await openConsole(page, '#home', { withOwnerAsk: true, openOnly: true, crowded: true, viewport: { width: 1280, height: 800 } });
   expect(counts!.delivered, 'the fixture ships 500 changes and more').toBeGreaterThanOrEqual(500);
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   const since = page.getByRole('region', { name: 'Since you last looked', exact: true });
   await expect(since.locator('[data-since-counts]')).toContainText('went live', { timeout: 15_000 });
 
@@ -273,7 +273,7 @@ test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 
   await card.getByRole('button', { name: 'Got it' }).click();
   await expect(card).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-needs-you-strip]')).toBeVisible();
   await expect(card).toHaveCount(0);
 });
@@ -284,7 +284,7 @@ const noSideScroll = async (page: Page) =>
 test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You strip, 4 KPI tiles, Active/Bottlenecks split above the fold without lime CTA bars or LOC prose', async ({ page }) => {
   test.setTimeout(90_000);
   await openConsole(page, '#home', { withOwnerAsk: true, viewport: { width: 1440, height: 900 } });
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
   // Compact inline Needs You strip is visible when owner asks exist.
   const needsStrip = page.locator('[data-needs-you-strip]');
@@ -310,7 +310,8 @@ test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You str
   expect((await bottlenecks.boundingBox())!.y, 'Bottlenecks list starts above the fold').toBeLessThan(820);
   const groups = bottlenecks.locator('[data-bottleneck-group]');
   // GY-4949: groups are named by the short Work status; each blocker sentence lives on its own task page.
-  await expect(groups).toHaveCount(1);
+  // GY-4652: held items are Blocked too, so they group under their short cause, Held, after the four blockers.
+  await expect(groups).toHaveCount(2);
   await expect(groups.first().locator('.bottleneck-count')).toHaveText('4');
   await expect(groups.first().locator('.home-bottleneck-reason')).toHaveText('Blocked');
   await expect(groups.first().locator('.home-bottleneck-items')).toContainText('GY-501');
@@ -339,7 +340,7 @@ test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You str
 test('e2e:factory-console-declutter — AC-1 inverse: Home omits Needs You strip when no owner asks exist', async ({ page }) => {
   test.setTimeout(90_000);
   await openConsole(page, '#home', { withOwnerAsk: false, viewport: { width: 1440, height: 900 } });
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-needs-you-strip]')).toHaveCount(0);
   await expect(page.locator('[data-kpi="throughput"]')).toBeVisible();
   await noSideScroll(page);
@@ -348,7 +349,7 @@ test('e2e:factory-console-declutter — AC-1 inverse: Home omits Needs You strip
 test('e2e:factory-console-declutter — AC-1 over the open-only snapshot (GY-4787): Home opens past first run and Throughput counts today\'s merges from the server counts, not the rows on screen', async ({ page }) => {
   test.setTimeout(90_000);
   const { counts } = await openConsole(page, '#home', { withOwnerAsk: false, openOnly: true });
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   // The snapshot carries no shipped row, so only the counts can carry today's three merges into the tile.
   expect(counts?.mergedToday).toBe(3);
   await expect(page.locator('[data-kpi="throughput"] .kpi-value')).toHaveText(statusLine({}, [], [], NOW, counts).mergesPerHour.toFixed(1));
@@ -403,9 +404,10 @@ test('e2e:factory-console-declutter — AC-2 inverse: Work keeps its PR column f
   // Up next rows have opened no pull request yet: the column stays, a dash in each, rather than vanishing with the filter.
   await page.locator('[data-filter="up-next"]').click();
   const waiting = page.locator('.work-table [data-row]');
-  await expect(waiting).toHaveCount(5);
-  expect(await waiting.evaluateAll(rows => rows.map(row => row.getAttribute('data-row')))).toEqual(['GY-510', 'GY-511', 'GY-512', 'GY-508', 'GY-509']);
-  await expect(waiting.locator('[data-col="pr"]')).toHaveText(['—', '—', '—', '—', '—']);
+  // GY-4652: held items read Blocked and sit under the Blocked filter, not Up next.
+  await expect(waiting).toHaveCount(2);
+  expect(await waiting.evaluateAll(rows => rows.map(row => row.getAttribute('data-row')))).toEqual(['GY-508', 'GY-509']);
+  await expect(waiting.locator('[data-col="pr"]')).toHaveText(['—', '—']);
   await expect(prHeading).toHaveCount(1);
 });
 

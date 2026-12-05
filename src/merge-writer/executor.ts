@@ -699,20 +699,13 @@ export async function reconcileIntents(ports: MergePorts, work: readonly Work[],
     const mergeSha = state.mergeSha!;
     const head = state.head!.toLowerCase();
     const current = item.candidate?.sha.toLowerCase() ?? null;
-    if (current === head && await ports.holds(mergeSha)) {
-      try { await recordLanded(ports, item, mergeSha, state.state !== 'pushed', observedTip); }
-      catch (error) {
-        if (state.state !== 'refused' || mergeRecordStatus(error) !== 409) throw error;
-        outcomes.push({ key: state.key, mergeSha, outcome: 'held', reason: error instanceof Error ? error.message : String(error) });
-        continue;
-      }
-      outcomes.push({ key: state.key, mergeSha, outcome: 'reconciled' });
-    } else if (state.state !== 'refused') {
-      // A resubmitted item's old head is superseded (GY-3039); the current head's intent was never pushed.
-      await ports.record(item, current !== head ? { kind: 'refused', head, reason: supersededIntentReason(state.key, head, current), cause: 'stale' }
-        : { kind: 'refused', head: state.head!, reason: unpushedIntentReason(mergeSha, ports.baseBranch), cause: 'stale' });
-      outcomes.push({ key: state.key, mergeSha, outcome: 'requeued' });
-    }
+    // A 409 is merge admission refusing this item (GY-4688): it is held and the other items go on.
+    const settle = (write: Promise<unknown>, outcome: 'reconciled' | 'requeued') => write.then(() => ({ key: state.key, mergeSha, outcome }) as ReconcileOutcome,
+      (error: unknown) => { if (mergeRecordStatus(error) !== 409) throw error; return { key: state.key, mergeSha, outcome: 'held', reason: error instanceof Error ? error.message : String(error) } as ReconcileOutcome; });
+    if (current === head && await ports.holds(mergeSha)) outcomes.push(await settle(recordLanded(ports, item, mergeSha, state.state !== 'pushed', observedTip), 'reconciled'));
+    // A resubmitted item's old head is superseded (GY-3039); the current head's intent was never pushed.
+    else if (state.state !== 'refused') outcomes.push(await settle(ports.record(item, current !== head ? { kind: 'refused', head, reason: supersededIntentReason(state.key, head, current), cause: 'stale' }
+      : { kind: 'refused', head: state.head!, reason: unpushedIntentReason(mergeSha, ports.baseBranch), cause: 'stale' }), 'requeued'));
   }
   return outcomes;
 }

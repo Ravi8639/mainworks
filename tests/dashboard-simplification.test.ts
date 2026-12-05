@@ -22,7 +22,7 @@ import WorkDetails from '../web/pages/work-details.js';
 import GuidePage from '../web/pages/guide.js';
 import AutomationPage from '../web/pages/automation.js';
 import CreateWork from '../web/pages/create-work.js';
-import TopBar, { MainTopBar } from '../web/components/top-bar.js';
+import TopBar, { MainNav, MainTopBar } from '../web/components/top-bar.js';
 import ScenarioLibrary from '../web/scenarios.js';
 
 // GY-67: the dashboard is rendered from the checked-in fixture (scripts/dashboard-fixture.mjs)
@@ -130,39 +130,43 @@ test('unit:plain-status-copy — every stage and every gate reason reads as one 
   assert.equal(plainReason('Internal epoch lease candidate mismatch', 'merge', Date.now()).text, 'Waiting to merge');
 });
 
-test('integration:dashboard-navigation — one top bar (Home, Work, Lead, Settings); every other page sits under one place; admin-only and unconfigured pages hidden', async () => {
+test('integration:dashboard-navigation — six destinations (Overview, Work, Goals, Delivery, Lead, Settings); every other page sits under one; admin-only and unconfigured pages hidden', async () => {
   const labels = (d: Dashboard) => primaryEntries(d).map(entry => entry.label);
   // GY-3600: Now and Shipped are filters of Work, not pages of their own.
-  assert.deepEqual(sections.map(section => section.label), ['Home', 'Work', 'Lead', 'Settings']);
-  for (const role of ['admin', 'reader', 'worker', 'coordinator', 'operator-agent']) assert.equal(labels(dashboard({}, role)).length, 4, role);
-  assert.deepEqual(labels(dashboard()), ['Home', 'Work', 'Lead', 'Settings']);
+  assert.deepEqual(sections.map(section => section.label), ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
+  for (const role of ['admin', 'reader', 'worker', 'coordinator', 'operator-agent']) assert.equal(labels(dashboard({}, role)).length, 6, role);
+  assert.deepEqual(labels(dashboard()), ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
   const sectionOf = Object.fromEntries(views.map(view => [view.label, view.section]));
-  for (const page of ['Work', 'Needs you', 'Releases', 'Tests', 'Test cases']) assert.equal(sectionOf[page], 'work', page);
+  for (const page of ['Work', 'Needs you']) assert.equal(sectionOf[page], 'work', page);
+  for (const page of ['Releases', 'Tests', 'Test cases']) assert.equal(sectionOf[page], 'delivery', page);
+  assert.equal(sectionOf.Overview, 'overview');
+  assert.equal(sectionOf.Goals, 'goals');
   for (const page of ['Lead', 'Product']) assert.equal(sectionOf[page], 'lead', page);
-  for (const page of ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help', 'Operator automation']) assert.equal(sectionOf[page], 'settings', page);
+  for (const page of ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help', 'Operator automation']) assert.equal(sectionOf[page], 'settings', page);
 
-  // The top bar renders exactly the four places; the pages of a place are sub-page links above the content.
-  const topNav = markup(createElement(MainTopBar, dashboard()));
-  assert.equal(topNav.match(/class="nav-link( active)?"/g)?.length, 4);
+  // The navigation renders exactly the six destinations, outside the header; a destination's pages are sub-page links above the content.
+  assert.equal(markup(createElement(MainNav, dashboard())).match(/class="nav-link( active)?"/g)?.length, 6);
+  assert.doesNotMatch(markup(createElement(MainTopBar, dashboard())), /class="nav-link/);
   const tabs = (d: Dashboard, view: string) => [...markup(createElement(TopBar, { ...d, view })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
-  assert.deepEqual(tabs(dashboard(), 'work'), ['Work', 'Tests', 'Advanced', 'Releases', 'Test cases']);
-  assert.deepEqual(tabs(dashboard(), 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help', 'Advanced', 'Operator automation'], 'Operator automation sits inside the Advanced fold');
+  assert.deepEqual(tabs(dashboard(), 'work'), [], 'Work alone draws no tab row');
+  assert.deepEqual(tabs(dashboard(), 'tests'), ['Tests', 'Releases', 'Test cases']);
+  assert.deepEqual(tabs(dashboard(), 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help', 'Advanced', 'Operator automation'], 'Operator automation sits inside the Advanced fold');
   assert.match(markup(createElement(TopBar, { ...dashboard(), view: 'agents' })), /<details class="tabs-advanced"><summary class="tab">Advanced<\/summary><button[^>]*>(<abbr[^>]*>)?Operator automation/);
   assert.deepEqual(tabs(dashboard(), 'lead'), ['Lead', 'Product']);
-  assert.deepEqual(tabs(dashboard(), 'home'), [], 'Home alone draws no tab row');
+  assert.deepEqual(tabs(dashboard(), 'home'), [], 'Overview alone draws no tab row');
 
   // Admin-only pages are hidden from reader and worker sessions, even when configured.
   const configured = { validation: true, releases: true, automation: true, scenarios: true };
-  assert.deepEqual(tabs(dashboard({}, 'reader', configured), 'agents'), ['Agents', 'Workers', 'Costs', 'Delivery', 'Help'], 'a reader sees Agents, Workers, Costs, Delivery and Help, not Setup');
+  assert.deepEqual(tabs(dashboard({}, 'reader', configured), 'agents'), ['Agents', 'Workers', 'Costs', 'Environments', 'Help'], 'a reader sees Agents, Workers, Costs, Environments and Help, not Setup');
   for (const role of ['reader', 'worker']) assert.ok(!visibleViews(dashboard({}, role, configured)).some(view => view.adminOnly), role);
   // A feature with nothing configured is hidden, not rendered as an empty explainer; an unknown one stays.
   const probed = await probeFeatures(async path => path === 'operator-agents' ? [] : { environments: [], releases: [], requests: [], candidates: [] }, true, false);
   assert.deepEqual(probed.features, { releases: false, validation: false, automation: false, scenarios: false });
-  assert.ok(!tabs(dashboard({}, 'reader', probed.features), 'work').includes('Test cases'), 'an empty test-case library is no tab for a reader');
-  assert.ok(tabs(dashboard({}, 'admin', probed.features), 'work').includes('Test cases'), 'the admin who fills it keeps the tab');
+  assert.ok(!tabs(dashboard({}, 'reader', probed.features), 'tests').includes('Test cases'), 'an empty test-case library is no tab for a reader');
+  assert.ok(tabs(dashboard({}, 'admin', probed.features), 'tests').includes('Test cases'), 'the admin who fills it keeps the tab');
   const none = dashboard({}, 'admin', probed.features);
-  assert.ok(!tabs(none, 'work').includes('Releases'), 'Releases hidden when unconfigured');
-  assert.deepEqual(tabs(none, 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help'], 'no Advanced fold while automation is unconfigured');
+  assert.ok(!tabs(none, 'tests').includes('Releases'), 'Releases hidden when unconfigured');
+  assert.deepEqual(tabs(none, 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help'], 'no Advanced fold while automation is unconfigured');
   const failing = await probeFeatures(async () => { throw new Error('unavailable'); }, true, false);
   assert.deepEqual(failing.features, { releases: null, validation: false, automation: null, scenarios: null }, 'an outage never hides a page');
   // An outage and an empty registry mean opposite things, so the page never reports one as the other.
@@ -187,7 +191,7 @@ test('integration:dashboard-word-budget — the home page answers what needs you
   const page = home();
   const count = words(page).length;
   // Keep the existing budget: the Lead entry replaces the duplicate sidebar repository name.
-  // GY-3558: a blocked row names its state and age ('Blocked 26h:'), two words its criterion requires.
+  // The blocked state, cause and age remain visible in their own columns, without repetition.
   assert.ok(count <= 167, `home renders ${count} words excluding item titles: ${text(page)}`);
   for (const gone of ['Delivery slices', 'NO LEAD ASSIGNED', 'ENGINEERING, IN VIEW', 'Every change has an owner', 'Explicit reasons, actionable next steps', 'No delivery requires', 'sessions retain goals', 'leads coordinate only', 'Ownership is explicit', 'Agent fleet'])
     assert.ok(!text(page).includes(gone), `no ${gone}`);
@@ -209,7 +213,8 @@ test('integration:item-view-structure — state, who acts next and why on the pl
   // GY-3392: the plate answers who acts next and why, with no pull request wording anywhere; the
   // gate detail folds under Technical details, so its lines read on the opened fold.
   const opened = (html: string) => text(html.replaceAll(' hidden=""', '').replace('<details class="more-details"', '<details open class="more-details"'));
-  const order = [at('Moving'), at('Why: 2 of 3 proofs passed'), at('Next: Prover agent runs the proofs')];
+  // GY-4652: the Task page badge shows the item's Work-row state label ('Proving' for acceptance), keeping state, why, who acts next in order.
+  const order = [at('Proving'), at('Why: 2 of 3 proofs passed'), at('Next: Prover agent runs the proofs')];
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'state, why, who acts next');
   assert.ok(opened(view).indexOf('What is left') < opened(view).indexOf('The proof integration:login-latency has not passed yet'), 'the folded gate detail keeps its plain lines');
   // Only the current step's reasons are listed as what is left, inside the collapsed Technical
@@ -313,17 +318,17 @@ test('unit:dashboard-simplification — the home page renders its numbers withou
   const { byGroup } = classify(work, NOW);
   const counts = Object.fromEntries(filterCounts(page));
   assert.equal(counts['in-flight'], byGroup['needs-you'].length + byGroup.blocked.length + byGroup.moving.length);
-  assert.equal(counts.stuck, byGroup.blocked.length);
+  assert.equal(counts.blocked, byGroup.blocked.length);
   assert.equal(counts['up-next'], byGroup['up-next'].length);
 });
 
 test('unit:work-page-single-count-row — the page shows one row of counts, the filters; no count appears twice and no two labels differ only by grammatical form', () => {
   const page = home();
-  assert.deepEqual(filterCounts(page).map(([filter]) => filter), ['in-flight', 'stuck', 'up-next', 'shipped-today'], 'one count per filter, in order');
+  assert.deepEqual(filterCounts(page).map(([filter]) => filter), ['in-flight', 'blocked', 'up-next', 'shipped-today'], 'one count per filter, in order');
   assert.equal((page.match(/role="group" aria-label="Filter work"/g) ?? []).length, 1, 'one count row');
   assert.ok(!page.includes('data-tile='), 'the old tiles are gone');
   assert.ok(!/<nav [\s\S]*?<small>\d+<\/small>[\s\S]*?<\/nav>/.test(page), 'no sidebar entry carries a count');
-  const labels = ['In flight', 'Stuck', 'Up next', 'Shipped today'];
+  const labels = ['In flight', 'Blocked', 'Up next', 'Shipped today'];
   const stem = (label: string) => label.toLowerCase().split(/\s+/).map(word => word.replace(/ies$/, 'y').replace(/s$/, '')).join(' ');
   assert.equal(new Set(labels.map(stem)).size, labels.length, `no grammatical-twin labels: ${labels.join(' | ')}`);
 });

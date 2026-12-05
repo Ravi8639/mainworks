@@ -37,6 +37,8 @@ export const createSchema = z.object({
   hold: z.boolean().optional(),
   type: z.enum(['feature', 'bug', 'chore']).default('feature'),
   priority: z.number().int().min(0).max(4).default(2),
+  /** Only a 'now' item is released or dispatched; 'next' and 'later' are filed work that must not start yet. Absent means 'now'. */
+  horizon: z.enum(['now', 'next', 'later']).optional(),
   dependencies: z.array(dependencyRefSchema).max(50).default([]),
   criteria: draftCriteriaSchema(50).default([]),
   policy: policySchema.default({ checks: ['test', 'typecheck'], review: true }),

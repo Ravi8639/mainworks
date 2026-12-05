@@ -96,8 +96,8 @@ test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on 
     git: async (args, extra) => execFileSync('git', ['-C', world.coordinator, ...args], { encoding: 'utf8', env: { ...env, ...extra } }),
     gate: { root: world.coordinator, repository },
     merge: async head => ({ mergeSha: sha(`merge:${head}`), files: ['src/app.ts'] }),
-    trial: async (commit, _files, item): Promise<MergeTrialRun> => {
-      if (item.key === 'batch-gate') {
+    trial: async (commit, files, item): Promise<MergeTrialRun> => {
+      if (item.key === 'batch-gate' && !files.length) { // the verdict runs no test file; a post-verify sweep's trial names its changed files
         gateCalls += 1;
         if (!gateFixed) throw new TrialRunnerError('tests', null, null, ['tests/a.test.ts'], 0, '', commit, 10);
         return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: ['tests/a.test.ts'], proofs: {}, e2e: [] };

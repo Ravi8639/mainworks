@@ -10,7 +10,7 @@ async function open(page: Page, owner: { name: string; email: string } | null) {
   await openSignedIn(page, { board: true, hash: '', status: { owner } });
   await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Delivery', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Environments', exact: true }).click();
   return page.getByRole('main').getByRole('region', { name: 'Identity' });
 }
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

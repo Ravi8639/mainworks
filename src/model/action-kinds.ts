@@ -14,7 +14,8 @@ import { dispatchHumanWait } from './human-request.js';
  * whether an executor may run it at all.
  */
 
-export const nextActionKinds = ['dispatch', 'request-review', 'request-rework', 'resync', 'reclaim', 'merge', 'attention'] as const;
+// `wait` is never queued or run: it is the named wait a ready, unleased build item carries when its dispatch is withheld (GY-4692).
+export const nextActionKinds = ['dispatch', 'request-review', 'request-rework', 'resync', 'reclaim', 'merge', 'attention', 'wait'] as const;
 export type NextActionKind = typeof nextActionKinds[number];
 
 /**
@@ -30,7 +31,7 @@ export type LlmRole = 'implement' | 'review' | 'produce-evidence' | 'judge-rewor
 export const nextActionLlmRoles: Record<NextActionKind, LlmRole | null> = {
   dispatch: 'implement', 'request-review': 'review', 'request-rework': 'judge-rework',
   resync: null, reclaim: null, merge: null,
-  attention: 'attend',
+  attention: 'attend', wait: null,
 };
 
 /**
@@ -48,7 +49,7 @@ export const nextActionLlmRoles: Record<NextActionKind, LlmRole | null> = {
  */
 export const actionJudgment: Record<NextActionKind, 'none' | 'in-session' | 'in-step'> = {
   dispatch: 'in-session', 'request-review': 'in-session',
-  'request-rework': 'in-step', attention: 'in-step',
+  'request-rework': 'in-step', attention: 'in-step', wait: 'in-step',
   resync: 'none', reclaim: 'none', merge: 'none',
 };
 
@@ -60,7 +61,8 @@ export type NextActionInputs =
   | { kind: 'resync'; pr: number | null; sha: string | null; baseSha: string | null; baseTip: string | null; observedAt: string | null }
   | { kind: 'reclaim'; epoch: number; owner: string | null; leaseExpiresAt: string | null }
   | { kind: 'merge'; pr: number; sha: string; baseSha: string; policyRevision: number }
-  | { kind: 'attention'; trigger: string; detail: string };
+  | { kind: 'attention'; trigger: string; detail: string }
+  | { kind: 'wait'; wait: string; on: string | null };
 
 export interface NextAction {
   kind: NextActionKind;

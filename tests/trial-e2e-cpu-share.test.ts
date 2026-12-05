@@ -214,7 +214,8 @@ test(`${proof} — a trial's e2e container weighs e2eCpuShares, ends before its 
     assert.ok(shards.every(shard => shard.cpuShares === trialCpuShares), `its test shards keep trialCpuShares: ${JSON.stringify(shards)}`);
   }
   const passEntry = passed.e2e?.find(entry => entry.case === 'pass-case');
-  assert.deepEqual(passEntry, { proof: 'e2e:pass-case', case: 'pass-case', executed: 1, failed: 0 });
+  const { target: _target, durationMs: _durationMs, steps: _steps, ...passVerdict } = passEntry ?? {};
+  assert.deepEqual(passVerdict, { proof: 'e2e:pass-case', case: 'pass-case', executed: 1, failed: 0 });
   const passCpuLine = (passed.cpu ?? []).find(line => /^\[cpu\] e2e: load \d+\.\d+ \/ \d+ cores \([^)]*\bpass-case\b/.test(line));
   assert.ok(passCpuLine, `trial cpu lines must record pass-case's load and cores: ${JSON.stringify(passed.cpu)}`);
   assert.equal(Number(/\/ (\d+) cores/.exec(passCpuLine!)![1]), availableParallelism(), `the e2e cpu line records the cores its container saw (${availableParallelism()}), not the trial's share of 2`);

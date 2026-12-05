@@ -31,7 +31,7 @@ const copy = {
     'Read the line at the top of Home. Moving is good; Slowed or Stopped shows a card with one button to press.',
     'Answer everything under Needs you. Press Review request; the recommended answer comes first.',
     'Open Work. The header shows merges per hour and the median time from review to live.',
-    'Press the Stuck filter on Work. For any change stuck there, ask the Lead why on the Lead page.',
+    'Press the Blocked filter on Work. For any change blocked there, ask the Lead why on the Lead page.',
     'Open Lead, then Product. Check the product brief says what you want built.',
     'Type one goal with a number into Tell the Lead below, then press Send.',
     'Use your app for ten minutes and tell the Lead what felt wrong.',
@@ -40,13 +40,13 @@ const copy = {
 };
 /** Every page the copy names, in order: the link's text, where it goes, and the title of the page it opens. */
 const pages: [string, string, string][] = [
-  ['Home', '#home', 'Home'], ['Needs you', '#needs-you', 'Needs you'], ['Work', '#work', 'Work'], ['Work', '#work', 'Work'],
+  ['Home', '#home', 'Overview'], ['Needs you', '#needs-you', 'Needs you'], ['Work', '#work', 'Work'], ['Work', '#work', 'Work'],
   ['Lead', '#lead', 'Lead'], ['Lead', '#lead', 'Lead'], ['Product', '#product', 'Product'],
 ];
 
 const panel = (page: Page) => page.getByRole('region', { name: copy.heading, exact: true });
-const home = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Home(\s+\d+)?$/ }).click();
-const homeShown = (page: Page) => expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+const home = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Overview(\s+\d+)?$/ }).click();
+const homeShown = (page: Page) => expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
 /** Where the checklist sits: under the status line and every incident card, exactly as wide as the Home content, its steps in one column, the page not scrolling sideways. */
 const laidOut = (page: Page) => page.evaluate(() => {

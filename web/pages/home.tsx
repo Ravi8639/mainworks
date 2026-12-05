@@ -5,7 +5,8 @@ import { PageHeader, PageSection } from '../components/page-layout';
 import { hostOwnerAddKind, itemHumanOnlyRows, openHumanOnly } from '../../src/model/human-request';
 import { humanAsk } from '../../src/model/human-ask';
 import { formatDuration } from '../../src/model/duration';
-import { classify, summarySentence } from '../groups';
+import { classify, summarySentence, type BoardItem, type OpenGroup } from '../groups';
+import { workState } from '../work-state';
 import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';
 import { hasMergedWork } from '../../src/model/first-run';
@@ -50,7 +51,7 @@ function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
  * then what changed since the last visit, and the Active/Bottlenecks split above the fold.
  */
 export default function HomePage(dashboard: Dashboard) {
-  const { work, board, status, observedAt, api, setView, setFilter, setSelected, setCreating } = dashboard;
+  const { work, board, status, observedAt, api, setView, setFilter, setSelected } = dashboard;
   const [flow, setFlow] = useState<FlowReport | null>(null);
   useEffect(() => {
     let active = true;
@@ -70,30 +71,19 @@ export default function HomePage(dashboard: Dashboard) {
   const requests = itemHumanOnlyRows(rows);
   const { byGroup } = classify(work, now);
   const byId = new Map(work.map(item => [item.id, item]));
-  const activeItems: Work[] = board
-    ? board.groups.moving.flatMap(entry => byId.has(entry.id) ? [byId.get(entry.id)!] : [])
-    : byGroup.moving;
-  const blockedItems: Work[] = board
-    ? board.groups.blocked.flatMap(entry => byId.has(entry.id) ? [byId.get(entry.id)!] : [])
-    : byGroup.blocked;
+  const openEntries: { item: Work; group: OpenGroup; queued?: boolean }[] = board
+    ? (Object.values(board.groups).flat() as BoardItem[]).flatMap(entry => byId.has(entry.id) ? [{ item: byId.get(entry.id)!, group: entry.group, queued: Boolean(entry.queue) }] : [])
+    : (Object.entries(byGroup) as [OpenGroup, Work[]][]).flatMap(([group, items]) => items.map(item => ({ item, group })));
+  const counts: Record<OpenGroup, number> = { 'needs-you': 0, blocked: 0, moving: 0, 'up-next': 0, backlog: 0 };
+  for (const { item, group, queued } of openEntries) {
+    if (group === 'needs-you') { counts['needs-you']++; continue; }
+    if (workState(item, group, now, { queued }).blocked) counts.blocked++;
+    else counts[group === 'blocked' ? 'moving' : group]++;
+  }
+  const activeItems = openEntries.filter(({ item, group, queued }) => (group === 'moving' || group === 'blocked') && !workState(item, group, now, { queued }).blocked).map(({ item }) => item);
+  const blockedItems = openEntries.filter(({ item, group, queued }) => group !== 'needs-you' && workState(item, group, now, { queued }).blocked).map(({ item }) => item);
   const bottlenecks = groupBottlenecks(blockedItems, now);
-  const counts = board
-    ? {
-        'needs-you': board.groups['needs-you'].length,
-        blocked: board.groups.blocked.length,
-        moving: board.groups.moving.length,
-        'up-next': board.groups['up-next'].length,
-        backlog: board.groups.backlog.length,
-      }
-    : {
-        'needs-you': byGroup['needs-you'].length,
-        blocked: byGroup.blocked.length,
-        moving: byGroup.moving.length,
-        'up-next': byGroup['up-next'].length,
-        backlog: byGroup.backlog.length,
-      };
   const stall = typeof status?.setup?.stallAlarm === 'string' ? status.setup.stallAlarm : null;
-  const admin = status?.actor?.role === 'admin';
   // GY-3827: each test machine whose helper is older than this release waits on its owner's one-time prepare.
   const outdated = hostsNeedingUpdate(status);
   const local = Array.isArray(status?.hosts) ? status.hosts.find((host: { local?: unknown; host?: unknown }) => host?.local === true && typeof host.host === 'string')?.host : undefined;
@@ -122,7 +112,7 @@ export default function HomePage(dashboard: Dashboard) {
 
     <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>
 
-    <PageHeader title="Home" fact={fact} actions={admin && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>New task</button>}/>
+    <PageHeader title="Overview" fact={fact}/>
     {stall && <PageSection title="Stall alarm" className="work-group group-blocked" actions={<button type="button" className="text-button" onClick={() => setView('lead')}>Open Lead →</button>}>
       <p className="stall-alarm" role="alert">{stall}</p>
     </PageSection>}
@@ -145,7 +135,7 @@ export default function HomePage(dashboard: Dashboard) {
         </section>
 
         <section className="panel home-split-col" data-home-bottlenecks aria-label="Bottlenecks">
-          <h2>Bottlenecks <span className="count">{blockedItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('stuck'); setView('work'); }}>Open stuck →</button></h2>
+          <h2>Bottlenecks <span className="count">{blockedItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked →</button></h2>
           {bottlenecks.length > 0 ? <ul className="home-list">{bottlenecks.slice(0, 5).map(group => <li key={group.key} className="home-bottleneck" data-bottleneck-group>
             <div className="home-bottleneck-head">
               <span className="count bottleneck-count">{group.items.length}</span>

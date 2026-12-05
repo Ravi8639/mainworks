@@ -1,8 +1,8 @@
 // Concern: GY-3438 — each agent session's fair share of the host. Every worker, reviewer and producer
 // session already starts in its own systemd scope; the scope now carries an equal CPUWeight and
 // IOWeight and a MemoryHigh at its share — the host's memory in proportion to its cores divided by
-// the live sessions, never under two cores. No hard cap: a lone session may use the whole machine,
-// and under contention the kernel gives each session about the same CPU however many processes it
+// the live sessions, never under two cores. A CPUQuota of a quarter of the cores (at least two) caps
+// a session that starts CPU burners (GY-4836's load.sh took 96 cores' worth), and under contention the kernel gives each session about the same CPU however many processes it
 // starts, so one session that starts 16 browsers no longer starves the others. The loop, its master,
 // the server and the database carry a higher CPUWeight (src/install). The loop reads each session's
 // scope back from its cgroup (cpu.stat, memory.current, memory.high) every cycle.
@@ -46,9 +46,12 @@ export function sessionShare(live: number, cores = availableParallelism(), memor
   return { cores: share, memoryBytes: Math.floor(memory * share / cores) };
 }
 
-/** The `systemd-run` properties of a session launched now: equal weights, and MemoryHigh at a share that counts itself among the live sessions. */
-export function sessionScopeProperties(live = sessionScopes().length + 1, cores?: number, memory?: number): string[] {
-  return ['-p', `CPUWeight=${sessionWeight}`, '-p', `IOWeight=${sessionWeight}`, '-p', `MemoryHigh=${sessionShare(live, cores, memory).memoryBytes}`];
+/** A session's CPUQuota in percent: a quarter of the cores, never under two, so a CPU-burning session hurts only itself. */
+export const sessionCpuQuota = (cores = availableParallelism()) => Math.max(200, Math.round(cores * 25));
+
+/** The `systemd-run` properties of a session launched now: equal weights, a CPUQuota, and MemoryHigh at a share that counts itself among the live sessions. */
+export function sessionScopeProperties(live = sessionScopes().length + 1, cores = availableParallelism(), memory?: number): string[] {
+  return ['-p', `CPUWeight=${sessionWeight}`, '-p', `IOWeight=${sessionWeight}`, '-p', `CPUQuota=${sessionCpuQuota(cores)}%`, '-p', `MemoryHigh=${sessionShare(live, cores, memory).memoryBytes}`];
 }
 
 /**

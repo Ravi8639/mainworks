@@ -234,7 +234,6 @@ async function measure(round: string) {
 const execFileAsync = promisify(execFile);
 const coreChildGroup = process.env.GRAPHYARD_LOCKED_READ_CORE_CHILD;
 const isCoreChild = Boolean(coreChildGroup);
-const hasTestNamePattern = [...process.execArgv, ...process.argv].some(arg => arg.startsWith('--test-name-pattern'));
 const thisFile = fileURLToPath(import.meta.url);
 const coreMarker = '__LOCKED_READ_CORE__:';
 type CoreResult = { id: string; ok: boolean; error?: string; logs: string[] };
@@ -287,16 +286,10 @@ async function runCoreChildren(): Promise<CoreRun> {
 // sibling test ever runs concurrently in-process while lock holds are measured. For full-file
 // runs (no `--test-name-pattern`), `locked-read:core` runs across two isolated child processes
 // (`a`: bounded-reads, lock-hold-open, saved-projection; `b`: reconcile-per-batch, opening-stand-in),
-// each on its own Postgres cluster, sharing neither a V8 event loop nor a Postgres cluster with
-// `unit:locked-read-relative-bound` or each other.
+// each on its own Postgres cluster. GY-4824: they start in `locked-read:core`'s own `before`, once
+// `unit:locked-read-relative-bound` has timed its locked batches; started with the outer suite, their
+// seeding and passes shared the CPUs with the bench and stretched two of its batches past 500 ms.
 describe('locked-read', { concurrency: false }, () => {
-let coreRunPromise: Promise<CoreRun> | undefined;
-const startCoreChild = () => (coreRunPromise ??= runCoreChildren());
-if (!isCoreChild) {
-  before(() => {
-    if (!hasTestNamePattern) startCoreChild();
-  });
-}
 if (!isCoreChild) {
 test('unit:locked-read-relative-bound — a full reconciliation pass over 1000 items (600 delivered) holds the coordination lock within a fixed multiple of the trivial-lock baseline the host measures plus the batch budget, the opening read and every locked batch beyond a single transient outlier within the batch budget', async () => {
   // GY-4527: this test enforces a strict 500 ms wall-clock bound on the opening read and every
@@ -380,7 +373,7 @@ let coreResults: Map<string, CoreResult> | undefined;
 let coreOutput = '';
 if (!isCoreChild) {
   before(async () => {
-    const run = await startCoreChild();
+    const run = await runCoreChildren();
     coreResults = run.results;
     coreOutput = run.output;
     if (run.abnormalExit) {

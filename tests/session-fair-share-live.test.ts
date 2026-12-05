@@ -6,7 +6,7 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sessionLaunch } from '../src/runner/pi.js';
-import { sessionScopes, sessionSlice } from '../src/session-share.js';
+import { sessionCpuQuota, sessionScopes, sessionSlice } from '../src/session-share.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
@@ -34,10 +34,10 @@ async function liveSession(name: string, script: string) {
 }
 const busy = (processes: number, pin = '') => `for i in $(seq ${processes}); do ${pin}sh -c 'while :; do :; done' & done; wait`;
 
-test('live:session-fair-share — a lone session running 16 busy processes may use the whole machine: no CPUQuota or MemoryMax on its scope', { skip: hostOnly }, async () => {
+test('live:session-fair-share — a lone session running 16 busy processes is held to its CPUQuota, with no MemoryMax', { skip: hostOnly }, async () => {
   const lone = await liveSession('lone', busy(16));
   try {
-    assert.equal(await lone.file('cpu.max'), 'max 100000', 'no CPUQuota');
+    assert.equal(await lone.file('cpu.max'), `${sessionCpuQuota() * 1000} 100000`, 'CPUQuota at a quarter of the cores');
     assert.equal(await lone.file('memory.max'), 'max', 'no MemoryMax');
     assert.equal(await lone.file('cpu.weight'), '100');
     assert.equal(await lone.file('io.weight').catch(() => 'default 100'), 'default 100');
@@ -47,8 +47,8 @@ test('live:session-fair-share — a lone session running 16 busy processes may u
     const before = await lone.usage(), from = performance.now();
     await delay(4_000);
     const cores = ((await lone.usage()) - before) / ((performance.now() - from) * 1000);
-    const floor = Math.min(4, availableParallelism() / 2);
-    assert.ok(cores > floor, `the lone session used ${cores.toFixed(2)} cores, more than ${floor}: nothing caps it`);
+    const quota = sessionCpuQuota() / 100;
+    assert.ok(cores <= quota * 1.1, `the lone session used ${cores.toFixed(2)} cores, at most its quota of ${quota}`);
   } finally { lone.close(); }
 });
 

@@ -18,24 +18,25 @@ delete process.env.MAINWORKS_RESERVED_CPUS; delete process.env.GRAPHYARD_RESERVE
 // GY-3438: a worker started 16 browsers at once (GY-3411) and nothing noticed: the loop limits only
 // what it launches, and the per-session test budget is an env hint agents ignore. Every agent
 // session's systemd scope now carries an equal CPUWeight and IOWeight and a MemoryHigh at its share,
-// and no hard cap: a lone session may use the whole machine, and under contention the kernel gives
+// and a CPUQuota of a quarter of the cores, so a session starting CPU burners hurts only itself; under contention the kernel gives
 // each session about the same CPU however many processes it runs. The loop, its master (Herdr's
 // server), the server and the database carry a higher CPUWeight. The kernel's sharing itself is
 // measured from cgroup cpu.stat on a host with a user manager: tests/session-fair-share-live.test.ts.
 
 const gib = 2 ** 30;
 
-test('integration:session-fair-share — session scopes carry equal CPUWeight and IOWeight and MemoryHigh at their share, never a CPUQuota or MemoryMax', () => {
+test('integration:session-fair-share — session scopes carry equal CPUWeight and IOWeight and MemoryHigh at their share, a CPUQuota of a quarter of the cores, never a MemoryMax', () => {
   assert.deepEqual(sessionShare(1, 24, 64 * gib), { cores: 24, memoryBytes: 64 * gib }, 'a lone session\'s share is the whole machine');
   assert.deepEqual(sessionShare(8, 24, 64 * gib), { cores: 3, memoryBytes: 8 * gib });
   assert.deepEqual(sessionShare(20, 24, 64 * gib), { cores: 2, memoryBytes: Math.floor(64 * gib / 12) }, 'never under two cores');
   // A session launched now counts itself among the live sessions.
-  assert.deepEqual(sessionScopeProperties(9, 24, 64 * gib), ['-p', 'CPUWeight=100', '-p', 'IOWeight=100', '-p', `MemoryHigh=${Math.floor(64 * gib * (24 / 9) / 24)}`]);
-  assert.ok(!sessionScopeProperties(9, 24, 64 * gib).some(word => /CPUQuota|MemoryMax/.test(word)), 'no hard cap');
+  assert.deepEqual(sessionScopeProperties(9, 24, 64 * gib), ['-p', 'CPUWeight=100', '-p', 'IOWeight=100', '-p', 'CPUQuota=600%', '-p', `MemoryHigh=${Math.floor(64 * gib * (24 / 9) / 24)}`]);
+  assert.ok(sessionScopeProperties(1, 4, 64 * gib).includes('CPUQuota=200%'), 'never under two cores');
+  assert.ok(!sessionScopeProperties(9, 24, 64 * gib).some(word => /MemoryMax/.test(word)), 'no MemoryMax');
 });
 
 test('integration:session-fair-share — worker, reviewer and producer launches all carry the share on their scope', async () => {
-  const share = /^-p CPUWeight=100 -p IOWeight=100 -p MemoryHigh=\d+$/;
+  const share = /^-p CPUWeight=100 -p IOWeight=100 -p CPUQuota=\d+% -p MemoryHigh=\d+$/;
   // A worker under `mainworks watch` (a pane session).
   const watched = systemdContainment('codex', ['exec'], (() => '') as unknown as typeof execFileSync);
   assert.match(watched.args.slice(4, watched.args.indexOf('--')).join(' '), share, 'a watched worker scope carries the share');

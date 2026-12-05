@@ -24,7 +24,7 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial.js';
 import { stateDirectory } from './install/layout.js';
-import { bisectCapLine, gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
+import { bisectCapLine, gateInFlightSummary, masterFault, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 export { codeSizeSummary, diagnosticsAttention, gateHoldAttention } from './batch-gate-status.js';
 
@@ -91,7 +91,7 @@ export interface GateRecord {
   attempt: { recuts: number; timeouts: number };
   published?: string | null;
   releaseTagged?: string | null;
-  held: { tip: string; reason: string; at: string } | null;
+  held: { tip: string; reason: string; at: string; serving?: string | null } | null;
   results: Record<string, Record<string, boolean>>;
   merges: GateMerge[];
   reverts?: { item: string; at: string }[];
@@ -151,6 +151,8 @@ export interface GatePorts {
   flaky?(check: string): string | null;
   /** GY-4436: current machine load and reachability readings for flake-burst reporting. */
   machines?(): readonly FlakeBurstMachine[];
+  /** GY-4726: the Mainworks commit this loop runs; a master-fault hold records it (as `held.serving`) and reruns once it changes. */
+  servingCommit?(): string | null;
   publish?(commit: string): Promise<void>;
   codeSize?(commit: string): Promise<{ source: number; tests: number } | null>;
   checkpoint?(): Promise<void>;
@@ -299,9 +301,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const tip = overrideTip ?? adopted?.tip ?? (await ports.fetch()).toLowerCase();
   visitedTips.add(tip);
   if (tip === verified) return { outcome: 'idle' };
-  const held = record.held;
-  if (held && held.tip === tip && !timeoutHold(held)) return { outcome: 'idle' };
-  if (held) { record.held = null; record.attempt = { recuts: 0, timeouts: 0 }; }
+  const held = record.held, serving = ports.servingCommit?.() ?? null, rerun = !!ports.servingCommit && !!held && masterFault(held.reason) && held.serving !== serving;
+  if (held && held.tip === tip && !timeoutHold(held) && !rerun) return { outcome: 'idle' };
+  if (held) { record.held = null; record.attempt = { recuts: 0, timeouts: 0 }; if (rerun) delete record.results[verified]?.['e2e:graphyard-feature-map']; }
   if (!adopted && gateFailedNamingNoTest(record, tip) && ports.now() - Date.parse(record.lastOutcome!.finishedAt) < gateNoTestRetryMs) return { outcome: 'idle' };
   const at = () => iso(ports.now());
   const landings = await ports.landings(verified, tip), files = adopted?.files?.length ? adopted.files : await ports.files(verified, tip);
@@ -367,7 +369,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     }
     return result;
   };
-  const hold = (reason: string): GateOutcome => { record.held = { tip, reason, at: at() }; return { outcome: 'held', tip, reason }; };
+  const hold = (reason: string): GateOutcome => { record.held = { tip, reason, at: at(), ...(masterFault(reason) ? { serving } : {}) }; return { outcome: 'held', tip, reason }; };
   const knownFlaky: { check: string; item: string }[] = [];
   const noteFlaky = (check: string, flakyItem: string | null | undefined) => {
     if (!flakyItem) return false;

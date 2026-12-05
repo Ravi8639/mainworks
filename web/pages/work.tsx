@@ -2,17 +2,16 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
 import { releaseView } from '../../src/model/release';
-import { plainStage, serveView } from '../../src/model/plain-stage';
 import { assignment } from '../../src/model/assignment';
-import { blockerSummary, plainStatus } from '../../src/model/plain-status';
-import { stalledCards } from '../../src/model/actionless';
+import { mergeWriterTrialPattern } from '../../src/model/gates';
 import { currentMergeStep } from '../../src/model/merge-ledger';
+import { trialRefusalHeld } from '../../src/model/merge-queue';
+import { reworkCapHeld } from '../../src/model/rework-ground';
 import { formatDuration } from '../../src/model/duration';
 import { CandidatePr } from '../candidate';
-import StatusAge from '../components/status-age';
 import TaskKey from '../components/task-key';
-import Term from '../components/term';
 import { stepHeld } from '../../src/model/pr-steps';
+import Term from '../components/term';
 import { Agent, BuildLine, failedTrial } from '../fun';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
@@ -32,12 +31,11 @@ const inFilter: Record<WorkFilter, (group: Group, today: boolean) => boolean> = 
 };
 /** Stuck first within a goal, then by how close to live. */
 const order: Record<Group, number> = { blocked: 0, 'needs-you': 1, moving: 2, 'up-next': 3, backlog: 4, shipped: 5 };
-const stageWord: Partial<Record<Work['stage'], string>> = { ready: 'Starting', build: 'Building', review: 'In review', test: 'Testing', acceptance: 'Proving', merge: 'Merging' };
+const stageWord: Partial<Record<Work['stage'], string>> = { ready: 'Starting', build: 'Building', review: 'In review', test: 'Testing', acceptance: 'Testing', merge: 'Merging' };
 
 interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean }
 
 const minutes = (from: number, now: number) => formatDuration((now - from) / 60000);
-const plainWords = (text: string) => { const words = text.includes(' · ') ? text.slice(text.indexOf(' · ') + 3) : text; return words.charAt(0).toUpperCase() + words.slice(1); };
 
 /** The Builder by its friendly name (the account id on hover) and the runtime it ran on; a dash before anyone claims it. */
 function Builder({ item, now }: { item: Work; now: number }) {
@@ -104,9 +102,35 @@ export function FlowLine({ flow }: { flow?: FlowReport | null }) {
   </>;
 }
 
+/** GY-4763: the dense table behind compact Bet/Goal filter chips; it holds the chip state, so `WorkList` itself stays hook-free for direct unit tests. */
+function GoalFiltered({ rows, goals, progress, resetKey, renderTable, empty }: {
+  rows: Row[];
+  goals: string[];
+  progress(goal: string): { shipped: number; total: number };
+  resetKey: string;
+  renderTable(list: Row[]): ReactNode;
+  empty: ReactNode;
+}) {
+  const [goalFilter, setGoalFilter] = useState<string | null>(null);
+  const activeGoal = goalFilter && goals.includes(goalFilter) ? goalFilter : null;
+  const shown = activeGoal ? rows.filter(({ item }) => item.goal === activeGoal) : rows;
+  return <>
+    {goals.length > 0 && <div role="group" aria-label="Filter by goal" className="goal-filters">{goals.map(goal => {
+      const { shipped, total } = progress(goal);
+      const active = activeGoal === goal;
+      return <button type="button" key={goal} className={active ? 'chip goal-chip active' : 'chip goal-chip'} aria-pressed={active} data-goal-filter={goal} onClick={() => setGoalFilter(active ? null : goal)}>
+        {goal} <span className="count">{shipped}/{total}</span>
+      </button>;
+    })}</div>}
+    {shown.length > 0 ? <Paged key={`${resetKey}:${activeGoal ?? ''}`} total={shown.length}>{limit => <section className="panel work-table-panel">{renderTable(shown.slice(0, limit))}</section>}</Paged> : empty}
+  </>;
+}
+
 /**
- * Work (GY-3600): one list of real tasks, grouped by goal, with Needs you pinned on top. The groups
- * are the board's (`GET /api/board`), never derived here; a task's goal is its own `goal` field. Historical rows load when the list opens.
+ * Work (GY-3600, GY-4763): one dense filterable table of real tasks with Needs you pinned on top, compact Bet filter
+ * chips and inline tags, omitting the PR column in control-plane mode. The groups are the board's (`GET /api/board`),
+ * never derived here; a task's goal is its own `goal` field. Historical rows load when the list opens; `WorkList`, the
+ * table itself, is hook-free, so unit tests call it directly.
  */
 export default function WorkPage(props: Dashboard) {
   const { work: openWork, counts: totals, query, observedAt, filter, api } = props;
@@ -125,9 +149,8 @@ export default function WorkPage(props: Dashboard) {
 
 export function WorkList({ work, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api, closedError = '' }: Dashboard & { closedError?: string }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const release = releaseView(status), serve = serveView(status);
+  const release = releaseView(status);
   const byId = new Map(work.map(item => [item.id, item]));
-  const stalls = new Map(stalledCards(work.filter(item => item.stage !== 'done' && !isClosed(item)), now).map(card => [card.item.id, card.missing]));
   const today = new Date(now).setHours(0, 0, 0, 0);
   const delivered = work.filter(item => item.stage === 'done' && !isClosed(item) && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt));
   const rows: Row[] = [
@@ -139,8 +162,10 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const needle = query.trim().toLowerCase().replace(/^#/, '');
   const pr = (item: Work) => item.candidate?.pr ?? item.submission?.pr;
   const shown = needle
-    ? rows.filter(({ item }) => `${item.key} ${item.title}`.toLowerCase().includes(needle) || String(pr(item) ?? '') === needle)
+    ? rows.filter(({ item }) => `${item.key} ${item.title} ${item.goal ?? ''}`.toLowerCase().includes(needle) || String(pr(item) ?? '') === needle)
     : rows.filter(row => filter ? inFilter[filter](row.group, row.today) : row.group !== 'shipped' || row.today);
+  const goalsOf = (list: Row[]) => [...new Set(list.flatMap(({ item }) => item.goal ? [item.goal] : []))].sort((a, b) => a.localeCompare(b));
+  const goals = goalsOf(shown);
 
   // The header line: merges an hour over the last 6 hours and the median review-to-live time of the last day's releases; the filter chips carry the counts, shown once (GY-3987).
   const merges = (totals?.merged6h ?? delivered.filter(item => now - mergedAt(item) <= 6 * 3_600_000).length) / 6;
@@ -154,49 +179,56 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   // GY-3593: the caretaker's newest lines that need the owner, in one notice under the Needs you strip.
   const caretaker: string[] = status?.caretaker?.needsOwner ?? [];
   const ordered = [...shown].sort((a, b) => order[a.group] - order[b.group]);
-  const goalsOf = (list: Row[]) => [...new Set(list.flatMap(({ item }) => item.goal ? [item.goal] : []))].sort((a, b) => a.localeCompare(b));
   const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return totals?.goals[goal] ?? { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
+  // GY-4763 AC-2: the merge writer opens no pull request, so an installation whose control plane has observed a
+  // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
+  const showPr = !work.some(item => item.observation?.source === 'control-plane');
   // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
   const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
-  /** What a row's task is doing now, in plain words; a held task says what holds it. */
-  const doingNow = ({ item, group, entry }: Row): string => {
-    if (group === 'shipped') return plainStage(item, now, release, serve);
-    // GY-2963: a merge whose trial is advancing names its step and how long it has run.
-    const merging = group === 'moving' ? currentMergeStep(item, now) : null;
-    if (merging?.fresh) return `Merging: ${merging.step}, ${minutes(merging.atMs, now)}`;
-    const age = minutes(Date.parse(entry?.since ?? item.stageEnteredAt), now);
-    // GY-3558: a blocked row is its state, its age and one next step.
-    if (group === 'blocked') {
-      const why = (item.blocker ? blockerSummary(item.blocker, now, item).sentence : null) ?? (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainWords(entry?.does ?? '');
-      return `Blocked ${age}: ${/^[A-Z](?![A-Z0-9])/.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why}`;
-    }
-    if (entry?.who === 'Nobody yet') return entry.does;
-    return group === 'up-next' ? `Waiting for a worker · ${age}` : group === 'backlog' ? 'Not released yet' : plainWords(entry?.does ?? '');
+  const rowState = ({ item, group, entry }: Row): string => {
+    if (group === 'needs-you') return 'Needs you';
+    if (group === 'shipped') return (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null) ? 'Shipped' : 'Merged';
+    if (item.hold) return 'Held';
+    if (reworkCapHeld(item)) return 'Needs Lead';
+    const merging = currentMergeStep(item, now);
+    // Queued for test: the test gate waits only on a merge trial not yet run, and no trial is open, or the open one is a fresh queue wait. A stalled or failed trial is Blocked.
+    const failing = item.gates.find(gate => !gate.passed);
+    const waitsForTrial = failing?.name === 'test' && failing.reasons.length > 0 && failing.reasons.every(reason => mergeWriterTrialPattern.test(reason));
+    const queuedForTest = !item.blocker && !trialRefusalHeld(item.candidate, item.mergeLedger)
+      && (merging ? merging.fresh && merging.step === 'queue wait' : waitsForTrial || (!!entry?.queue && failing?.name !== 'test'));
+    if (queuedForTest) return 'Queued for test';
+    if (group === 'blocked') return 'Blocked';
+    if (merging?.fresh && merging.step !== 'queue wait') return merging.step === 'push' ? 'Merging' : 'Testing';
+    if (group === 'moving') return stageWord[item.stage] ?? 'Moving';
+    return group === 'up-next' ? 'Up next' : 'Backlog';
   };
-  const table = (list: Row[]) => <table className="sessions-table work-table">
-    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th><th scope="col"><Term term="pull request" focusable={false}>PR</Term></th><th scope="col">Time</th></tr></thead>
+  const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
+    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
     <tbody>{list.map(row => {
       const { item, group, entry } = row;
-      const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
-      const state = group === 'blocked' ? 'Stuck' : group === 'needs-you' ? 'Needs you' : group === 'moving' ? stageWord[item.stage] ?? 'Moving' : group === 'up-next' ? 'Up next' : group === 'backlog' ? 'Backlog' : live ? 'Shipped' : 'Merged';
-      const doing = doingNow(row);
-      const since = group === 'shipped' ? mergedAt(item) : Date.parse(entry?.since ?? item.stageEnteredAt);
-      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={group === 'blocked'} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
+      const state = rowState(row);
+      const since = group === 'shipped' ? mergedAt(item)
+        : state === 'Held' && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
+        : Date.parse(entry?.since ?? item.stageEnteredAt);
+      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
+      const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for test' ? { overdue: false } : {}) } : null;
+      const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
+      const inlineCommit = !showPr && group === 'shipped' && item.candidate && item.observation?.source === 'control-plane';
+      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={state === 'Blocked'} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
-        <td data-col="task"><div className="task-cell"><TaskKey itemKey={item.key}/><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></div></td>
-        <td data-col="now">{doing}</td>
-        <td data-col="builder"><Builder item={item} now={now}/></td>
-        <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>
-        {/* Moving and stuck rows carry the step's clock; a row waiting for a worker says its age under Now, so not twice (GY-3558); marked overdue past the one threshold (GY-108); a head queued for its merge is never overdue for that wait. */}
-        <td data-col="time">{timedGroups.has(group) ? <StatusAge held={{ ...stepHeld(item, now, null, release), ...(entry?.queue ? { overdue: false } : {}) }}/> : group === 'up-next' && entry?.who !== 'Nobody yet' ? '—' : minutes(since, now)}</td>
-      </tr>;
-    })}</tbody>
-  </table>;
+        <td data-col="task"><div className="task-cell"><TaskKey itemKey={item.key}/><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a>{item.goal && <span className="goal-tag" data-goal-tag={item.goal} title={item.goal}>{item.goal}</span>}</div></td>
+        <td data-col="now">{age}</td>
+        {/* Without a PR column a shipped control-plane row links its merge commit beside the builder; Now stays the age alone (GY-4949). */}
+        <td data-col="builder"><Builder item={item} now={now}/>{inlineCommit && <> · <CandidatePr repository={status?.repository} candidate={item.candidate!} workKey={item.key} observation={item.observation as never}/></>}</td>
+        {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>}
+      </tr>; })}
+    </tbody>
+  </table></>;
 
-  return <>
+  return <div className="work-console">
     <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p><Flow api={api}/><BuildLine/></div>
       <div className="page-actions"><div className="search"><input type="search" aria-label="Search work" placeholder="Search by title, key or PR" value={query} onChange={event => setQuery(event.target.value)}/></div>
-        {status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>＋ New work item</button>}</div></div>
+        {status?.actor?.role === 'admin' && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>＋ New work item</button>}</div></div>
     {needs.length > 0 && <section className="panel needs-you-strip" aria-label="Needs you">
       <h2>Needs you <span className="count">{needs.length}</span><button type="button" className="text-button push" onClick={() => setView('needs-you')}>Every request and answer →</button></h2>
       {needs.slice(0, 3).map(entry => <div key={entry.id} className="need" data-need={entry.key}>
@@ -210,18 +242,14 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
       {filterLabel[name]} <span className="count">{counts[name]}</span>
     </button>)}</div>
     {closedError && <p role="alert">{closedError}</p>}
-    <Paged key={`${filter}:${needle}`} total={ordered.length}>{limit => { const page = ordered.slice(0, limit), goals = goalsOf(page), noGoal = page.filter(({ item }) => !item.goal); return <>
-      {goals.map(goal => { const { shipped, total } = progress(goal); return <section key={goal} className="panel goal-group" data-goal={goal}>
-        <h2>{goal}</h2>
-        <p className="goal-progress"><progress value={shipped} max={Math.max(total, 1)}/><span data-goal-progress>{shipped}/{total} shipped</span></p>
-        {table(page.filter(({ item }) => item.goal === goal))}
-      </section>; })}
-      {noGoal.length > 0 && <details className="panel goal-group" data-goal="none" open={goals.length === 0}>
-        <summary><h2>No goal <span className="count">{noGoal.length}</span></h2></summary>
-        {table(noGoal)}
-      </details>}
-    </>; }}</Paged>
-    {work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
-      : shown.length === 0 && <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now.'}</p>}
-  </>;
+    <GoalFiltered
+      rows={ordered}
+      goals={goals}
+      progress={progress}
+      resetKey={`${filter}:${needle}`}
+      renderTable={table}
+      empty={work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
+        : <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now; clear a filter to see other tasks.'}</p>}
+    />
+  </div>;
 }

@@ -38,5 +38,5 @@ test('integration:merge-queue-oldest-wait-first — among equal effective priori
     criteria: [{ id: 'AC-1', text: 'Batch gate is repaired', proofs: ['unit:batch-gate-repaired'] }],
   });
   const withFirst = mergeQueue([oldResubmitted, newerWaited, hotfix, gateRepair], {}, start);
-  assert.deepEqual(withFirst.queue.map(entry => entry.key), ['GY-4', 'GY-3', 'GY-2', 'GY-1'], 'hotfixes and gate repairs still go first, ordered by wait time among themselves');
+  assert.deepEqual(withFirst.queue.map(entry => entry.key), ['GY-4', 'GY-2', 'GY-1', 'GY-3'], 'gate repairs still go first; Hotfix titles compete by effective priority and wait time (GY-4985)');
 });

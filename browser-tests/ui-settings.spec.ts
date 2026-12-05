@@ -325,13 +325,15 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       }
       // The failed sign-in is due on Accounts, and the row says so in a few words.
       await openTab(page, 'Accounts');
-      await expect(row(page, 'Provider accounts').locator('.settings-status')).toHaveText('1 sign-in due');
+      await expect(row(page, 'Provider accounts').locator('.settings-status')).toHaveText('1 sign-in due · 2h');
       // Diagnostics sit behind the row: unfolded, the stale host and the failed sign-in show without sideways scroll.
       const accounts = await openRow(page, 'Provider accounts');
       await expect(accounts.locator('[data-connect-error]')).toHaveText('Sign-in timed out: connect it again');
       await noSideScroll(page, `Provider accounts unfolded at ${viewport.width}px`);
       await page.screenshot({ path: `${shots}/accounts-open-${viewport.width}.png`, fullPage: true });
       await openTab(page, 'Workers');
+      // The stale host is a short status with its age on the Fleet row.
+      await expect(row(page, 'Fleet and hosts').locator('.settings-status')).toHaveText('1 host away · 6h');
       const workers = await openRow(page, 'Agent sessions');
       await workers.locator('details.machine-details > summary').click();
       await expect(workers.locator('[data-host="build-2"]')).toContainText('Away');

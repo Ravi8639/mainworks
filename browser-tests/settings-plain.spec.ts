@@ -85,7 +85,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await expect(main.locator('[data-role-launch="reviewer"]')).toHaveText(`Reviewers · waiting: limit reached until ${day(NOW + 20 * minute)}`);
   await plain(page, 'Fleet');
   await openTab(page, 'Agents', 'Accounts');
-  await expect(main.locator('.page-fact')).toHaveText(/^3 accounts · \d+ sign-ins? due$/);
+  await expect(main.locator('.page-fact')).toHaveText('3 accounts');
   const why = main.locator('[data-account-row="spent-a"] .status-note');
   await expect(why).toHaveText('Limit reached');
   await expect(why).toHaveAttribute('title', /\{"code":"rate_limit_exceeded"/);

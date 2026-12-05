@@ -519,12 +519,13 @@ export default function FleetPage({ api, status, observedAt, part }: Pick<Dashbo
   };
   const launchable = fleet ? fleet.roles.filter(role => roleLaunch(role, fleet, now).canLaunch).length : 0;
   const accounts = fleet ? `${fleet.accounts.length} ${fleet.accounts.length === 1 ? 'account' : 'accounts'}` : '';
+  const due = signInsDue(fleet, connects);
   if (part === 'fleet') return <><PageHeader title="Fleet" fact={!fleet ? (loadError ? 'The fleet could not be read.' : 'Reading the fleet…') : fleet.roles.length ? `${launchable} of ${fleet.roles.length} roles ready` : 'No role is configured yet.'}/>
     {loadError && <div role="alert" className="notice danger">{loadError} <button onClick={() => void load()}>Retry loading the fleet</button></div>}
     {fleet && <FleetOverview fleet={fleet} now={now} part="fleet"/>}
     {fleet && <section className="panel"><MoreDetails summary="Roles, runtimes and recent selections"><FleetReference fleet={fleet}/></MoreDetails></section>}
   </>;
-  return <><PageHeader title="Accounts" fact={!fleet ? (loadError ? 'The accounts could not be read.' : 'Reading the accounts…') : `${accounts} · ${signInsDue(fleet, connects)} ${signInsDue(fleet, connects) === 1 ? 'sign-in' : 'sign-ins'} due`}
+  return <><PageHeader title="Accounts" fact={!fleet ? (loadError ? 'The accounts could not be read.' : 'Reading the accounts…') : [accounts, due && `${due} ${due === 1 ? 'sign-in' : 'sign-ins'} due`].filter(Boolean).join(' · ')}
       actions={<>{fleet && canEdit && !wizard.open && <button className="connect-button" data-connect-account onClick={() => setWizard({ ...closedWizard, open: true, host: fleet.loginHome?.host ?? hosts[0]?.host ?? null })}>Connect an account</button>}</>}/>
     {loadError && <div role="alert" className="notice danger">{loadError} <button onClick={() => void load()}>Retry loading the accounts</button></div>}
     {fleet && canEdit && wizard.open && <PageSection title="Connect an account">

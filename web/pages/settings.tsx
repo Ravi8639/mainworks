@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Dashboard } from './dashboard';
 import WorkersPage from './workers';
-import FleetPage, { signInsDue } from './fleet';
+import FleetPage, { signInsDue, type ConnectView } from './fleet';
+import { formatAge } from '../../src/model/duration';
 import CostsPage from './costs';
 import { ReleasePage } from './release';
 import SetupPage from './setup';
@@ -31,6 +32,8 @@ const owner = (dashboard: Dashboard) => role(dashboard) === 'admin';
 const readsFleet = (dashboard: Dashboard) => ['admin', 'coordinator', 'reader', 'slice-lead'].includes(role(dashboard));
 const now = (dashboard: Dashboard) => Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** ' · <age>' of the oldest of TIMES, or nothing when none is known. */
+const since = (times: (string | undefined)[], d: Dashboard) => { const known = times.filter((at): at is string => !!at && Number.isFinite(Date.parse(at))).sort(); return known.length ? ` · ${formatAge(known[0]!, now(d))}` : ''; };
 
 /**
  * GY-4959: every setting the old Agents, Workers, Costs, Slack, Release, Setup, Environments, Help and
@@ -41,11 +44,19 @@ export const settingRows: readonly SettingRow[] = [
     status: d => `${workersView(d.work, new Date(now(d))).running.filter(row => !row.stale).length} open`,
     render: d => <WorkersPage {...d}/> },
   { id: 'fleet', label: 'Fleet and hosts', tab: 'Workers', visible: readsFleet,
-    status: d => { const roles: { blocked?: unknown }[] = d.status?.fleet?.roles ?? [], blocked = roles.filter(entry => entry.blocked).length; return blocked ? `${blocked} blocked` : count(roles.length, 'role'); },
+    status: d => {
+      const away: { at?: string }[] = (d.status?.hosts ?? []).filter((host: { away?: unknown }) => host.away === true);
+      if (away.length) return `${count(away.length, 'host')} away${since(away.map(host => host.at), d)}`;
+      const roles: { blocked?: unknown }[] = d.status?.fleet?.roles ?? [], blocked = roles.filter(entry => entry.blocked).length;
+      return blocked ? `${blocked} blocked` : count(roles.length, 'role');
+    },
     render: d => <FleetPage api={d.api} status={d.status} observedAt={d.observedAt} part="fleet"/> },
   { id: 'costs', label: 'Spend and usage', tab: 'Costs', status: () => 'By provider', render: d => <CostsPage api={d.api} observedAt={d.observedAt}/> },
   { id: 'agents', label: 'Provider accounts', tab: 'Accounts', visible: readsFleet,
-    status: d => { const due = signInsDue(d.status?.fleet, d.status?.connects ?? []); return due ? `${count(due, 'sign-in')} due` : count(d.status?.fleet?.accounts?.length ?? 0, 'account'); },
+    status: d => {
+      const connects: ConnectView[] = d.status?.connects ?? [], due = signInsDue(d.status?.fleet, connects);
+      return due ? `${count(due, 'sign-in')} due${since(connects.filter(connect => connect.state === 'waiting-login' || connect.state === 'failed').map(connect => connect.updatedAt), d)}` : count(d.status?.fleet?.accounts?.length ?? 0, 'account');
+    },
     render: d => <FleetPage api={d.api} status={d.status} observedAt={d.observedAt} part="accounts"/> },
   // GY-4901: a test stage before production, with who may approve.
   { id: 'release', label: 'Release settings', tab: 'Delivery', visible: owner, render: d => <ReleasePage api={d.api} observedAt={d.observedAt}/> },

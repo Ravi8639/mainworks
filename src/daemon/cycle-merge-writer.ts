@@ -261,7 +261,7 @@ export const snapshotLedger = (work: readonly Work[]): Record<string, MergeLedge
 
 /** The rework a merge refusal grounds: a conflict, or a trial failure an older writer recorded (AC-3, GY-3150, GY-3488). */
 export const trialFailureRework = (work: Work, head: string, reason: string, cause: MergeRefusalCause = 'trial-failed') => {
-  const lead = `${work.key}: the merge writer could not land candidate ${head.slice(0, 12)}: `, tail = cause === 'conflict'
+  const lead = cause === 'trial-failed' ? `${work.key}: the merge writer's trial of candidate ${head.slice(0, 12)} failed: ` : `${work.key}: the merge writer could not land candidate ${head.slice(0, 12)}: `, tail = cause === 'conflict'
     ? `. The base moved: run sync ${work.key}, resolve the files above keeping both sides' intent, rerun your bound tests, then complete ${work.key} EPOCH --head NEWSHA.`
     : `. Reproduce with node --import tsx tests/helpers/run-tests.ts FILES (the files named above), fix the cause rather than the test, then complete ${work.key} EPOCH --head NEWSHA.`;
   const room = reworkReasonMax - lead.length - tail.length, marker = '\nlog tail:\n', at = reason.indexOf(marker) + marker.length;

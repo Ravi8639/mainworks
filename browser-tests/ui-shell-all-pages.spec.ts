@@ -82,6 +82,8 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         const fact = page.locator('main .page-heading .page-fact');
         await expect(fact, `${route} shows its primary fact`).toBeVisible(settled);
         await expect(fact, `${route} finishes reading`).not.toHaveText(/…$/, settled);
+        // GY-4958: #product is the Lead's Product tab; its brief reads under the Lead's fact.
+        if (route === 'product') await expect(page.locator('.product-page'), 'product finishes reading').not.toContainText('Reading the product brief…', settled);
         const read = reads[route] = await shell(page);
         expect(read.titles, `${route} has one page title`).toBe(1);
         expect(read.titleInHeading, `${route} title sits in the shared page heading`).toBe(true);

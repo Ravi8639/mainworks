@@ -430,7 +430,7 @@ test('e2e:factory-console-declutter — AC-3: Lead displays an unclipped convers
   });
   expect(layout.convTop, 'conversation starts near top, not pushed down by Not moving/Held').toBeLessThan(260);
   expect(layout.convHeight, 'conversation gets full usable vertical height').toBeGreaterThanOrEqual(580);
-  expect(layout.feedHeight, 'conversation feed is unclipped and tall').toBeGreaterThanOrEqual(400);
+  expect(layout.feedHeight, 'conversation feed is unclipped and tall').toBeGreaterThanOrEqual(450);
   expect(layout.boxBottom, 'message composer stays inside the viewport').toBeLessThanOrEqual(900);
   expect(layout.notMovingTop, 'Not moving sits under the composer').toBeGreaterThanOrEqual(layout.boxBottom);
   expect(layout.scrollHeight, 'Lead page does not scroll document').toBe(layout.clientHeight);

@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { requestedView } from '../src/model/setup-checklist.js';
 
+
 const repo = new URL('..', import.meta.url).pathname;
+
 // GY-4991: the release line renders on the Work page only (web/components/top-bar.tsx), and since
 // GY-3603 an unhashed visit opens Home. The case's reopen after the broken record went to '/', so
 // "failing fixture-home: step 2" never appeared and the batch gate held main red. Every release-line

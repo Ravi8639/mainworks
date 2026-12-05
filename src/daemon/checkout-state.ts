@@ -11,7 +11,7 @@ import { underTestRunner } from '../runtime-environment.js';
  * Under the test runner that is the suite's checkout, and GY-2018 keeps it out of every code-root
  * reading, wherever the suite stands.
  */
-function runningCheckoutRoot(): string {
+export function runningCheckoutRoot(): string {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   try { return realpathSync(root); } catch { return resolve(root); }
 }
@@ -21,8 +21,8 @@ const sameCheckout = (left: string, right: string) => {
   return real(left) === real(right);
 };
 /**
- * The checkout the loop's loaded code comes from and its self-upgrade acts on: the one the running
- * CLI comes from — the directory above the configured launcher's `bin/` — never the managed
+ * The checkout the loop's configured launcher and self-upgrade act on: the directory above
+ * the configured launcher's `bin/` — never the managed
  * repository's root, whose HEAD names the managed project, not the code this process loaded (GY-1899).
  * For Mainworks's own install the two are one directory and nothing changes; a loop configured with
  * no CLI launcher could only ever have loaded the repository root, so that stands in. Under the test

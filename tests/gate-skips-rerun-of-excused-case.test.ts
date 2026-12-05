@@ -14,8 +14,10 @@ const known = 'step 2 smoke-second: exit 1', broken = 'step 1 smoke-health: exit
 const landing = (sha: string, before: string, key: string): ServeLanding => ({ sha, before, subject: `Merge ${key}`, item: workFixture({ id: key, key, title: key }) });
 
 /** One gate over a stubbed batch whose smoke fails at `steps[commit]`; `flakyItem` is the open flaky item naming smoke, if any. */
-async function gate(steps: Record<string, string | null>, flakyItem: string | null) {
-  const record = bootstrapGate('owner/project', verified), seen = { assertions: {}, flaked: new Set<string>(), steps: {} as Record<string, string | null> };
+async function gate(steps: Record<string, string | null>, flakyItem: string | null, adopted = false) {
+  const checks = ['build', 'e2e:smoke', 'affected'], key = (commit: string, run: readonly string[]) => `${commit} ${[...run].sort().join(' ')}`;
+  // A restarted loop adopts the batch with its run's failure cached and no failing step kept.
+  const record = { ...bootstrapGate('owner/project', verified), ...adopted ? { inFlight: { tip, startedAt: new Date().toISOString(), files: ['src/a.ts'], checks, whole: false, results: { [key(tip, checks)]: ['e2e:smoke'] } } } : {} }, seen = { assertions: {}, flaked: new Set<string>(), steps: {} as Record<string, string | null> };
   const tipSmokeRuns: string[][] = [], reverted: string[] = [];
   const outcome = await runGate(gatePortsFixture({
     seen, fetch: async () => tip, catalog: async () => ['smoke'], core: async () => ['smoke'], flaky: check => check === 'e2e:smoke' ? flakyItem : null,
@@ -51,4 +53,14 @@ test('integration:gate-skips-rerun-of-excused-case — a failed smoke with no op
 
   const revert = await gate(newlyBroken, null);
   assert.deepEqual([revert.outcome, revert.reason, revert.reverted, revert.tipSmokeRuns], ['reverted', 'reverted GY-2 for failing e2e:smoke', ['GY-2'], 2]);
+});
+
+test('integration:gate-skips-rerun-of-excused-case — after a restart adopts the batch, a cached smoke failure with an open flaky item runs again on the tip to learn its step, and is not wrongly reverted', async () => {
+  const kept = await gate(knownRed, 'GY-9', true);
+  assert.deepEqual([kept.outcome, kept.reason, kept.reverted], ['verified', null, []], 'a known red step reverts nothing after a restart');
+  assert.equal(kept.tipSmokeRuns, 1, 'the cached batch run is not repeated; smoke runs once to learn its failing step');
+  assert.deepEqual(kept.flaky?.['GY-9']?.map(failure => failure.check), ['e2e:smoke'], 'the failure is still recorded on the flaky item');
+
+  const revert = await gate(newlyBroken, 'GY-9', true);
+  assert.deepEqual([revert.outcome, revert.reason, revert.reverted], ['reverted', 'reverted GY-2 for failing e2e:smoke', ['GY-2']]);
 });

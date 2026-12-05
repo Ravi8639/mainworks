@@ -400,12 +400,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     // GY-4900: smoke is judged against the verified commit by its failing step: one that fails there too is a known red that reverts nothing and is filed once; any other is the batch's.
     let smoke: SmokeFailure | null = null;
     if (failed.length) {
-      // GY-4900: smoke is never excused by an open flaky item; GY-4950: one keeps its failure and skips the re-run, and smoke is judged below as if it failed again.
-      const smokeItem = failed.includes(smokeProof) ? ports.flaky?.(smokeProof) : null;
+      // GY-4900: smoke is never excused by an open flaky item; GY-4950: one keeps its failure and, once its failing step is known (not after a restart adopted the batch), skips the re-run and is judged below as if it failed again.
+      const smokeItem = failed.includes(smokeProof) ? ports.flaky?.(smokeProof) : null, skipSmoke = !!smokeItem && !stepless(tip, failed);
       if (smokeItem) recordFlaky(smokeProof, smokeItem);
-      const rerun = failed.filter(check => check === smokeProof ? !smokeItem : !noteFlaky(check, ports.flaky?.(check)));
+      const rerun = failed.filter(check => check === smokeProof ? !skipSmoke : !noteFlaky(check, ports.flaky?.(check)));
       // GY-3620: test files rerun in a step of their own, so a hanging one never takes other checks' results with it.
-      const again = [...smokeItem ? [smokeProof] : [], ...rerun.length ? await inStep(`re-running ${rerun.join(', ')}`, async () => {
+      const again = [...skipSmoke ? [smokeProof] : [], ...rerun.length ? await inStep(`re-running ${rerun.join(', ')}`, async () => {
         const testChecks = rerun.filter(check => check.startsWith('test:')), others = rerun.filter(check => !check.startsWith('test:'));
         return [...others.length ? await run(tip, others) : [], ...testChecks.length ? await run(tip, testChecks, true) : []];
       }) : []];

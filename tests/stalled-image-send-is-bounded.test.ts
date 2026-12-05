@@ -21,6 +21,7 @@ import { deployPorts } from './helpers/deploy-ports.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 import { git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
+import { runTests } from './helpers/run-tests.js';
 
 const proof = 'integration:stalled-image-send-is-bounded';
 const msi = 'gy-compute@vish-msi-compute', other = 'gy-compute@other-compute', warm = 'graphyard-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc';
@@ -205,6 +206,13 @@ test(`${proof} — a deploy restart completes while a warm image send is stalled
       } finally { abort.abort(); release(); await stalled; await session.close(); await older; }
     });
   } finally { await endLeftoverMasters(root); }
+});
+
+test(`${proof} — the login-home workload locates its CLI from a fresh working directory`, { timeout: 90_000 }, async () => {
+  const cwd = await temporaryDirectory('login-scratch-cwd');
+  const result = await runTests({ cwd, args: ['--test-name-pattern=caretaker and planner', join(process.cwd(), 'tests/login-home-every-role-borrows.test.ts')], stdio: 'pipe' });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /caretaker and planner on host B borrow host A login in memory/);
 });
 
 // The smoke case runs whole on a remote host, including its /var/tmp login isolation checks.

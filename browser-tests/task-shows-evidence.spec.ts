@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { friendlyName } from '../web/fun';
-import { openSignedIn } from './signed-in';
+import { firstDashboardLoad, openSignedIn } from './signed-in';
 
 // GY-3599: the Task page shows the evidence. A task whose merge trial failed on one slow file opens on its
 // title, state, pull request, Builder, model, diff stats and one action; a pipeline row says where the
@@ -44,13 +44,18 @@ const events = [
 async function open(page: Page, width: number, task: typeof item = item, trialTimings: Omit<typeof timings, 'trial'> & { trial: typeof timings.trial | null } = timings) {
   const writes: string[] = [];
   let log = { run: { account: 'claude-a', kind: 'claude' }, lines: [{ at: at(1), stream: 'stdout', text: '$ npm run test:affected -- tests/remote-shards.test.ts' }], cursor: 1, ended: false };
+  // GY-5000: BROWSER_BURST_LATE_LOAD_MS holds the first snapshot past expect's 5 s, as a loaded trial host does.
+  const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
   page.on('websocket', socket => writes.push(`websocket ${socket.url()}`));
   await page.setViewportSize({ width, height: 900 });
+  // The page renders once sign-in's first snapshot and board are answered; on a loaded host that alone outlasts the 5 s locator window (GY-5000).
+  const loaded = firstDashboardLoad(page);
   await openSignedIn(page, {
     work: [task], now: at(0), hash: '#GY-3588',
     status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' }, pipelineTime: { merged24h: 31, median: 29, p90: 95, samples: 10, lastMergeAt: at(12), oldest: null } },
-    onRoute: (route, path, url, fallback) => {
+    onRoute: async (route, path, url, fallback) => {
       if (route.request().method() !== 'GET') { writes.push(`${route.request().method()} ${url.pathname}`); return route.fulfill({ json: {} }); }
+      if (late && path === 'work-snapshot') { console.log(`task-shows-evidence: late load ${late} ms`); await new Promise(resolve => setTimeout(resolve, late)); }
       if (path.endsWith('events')) return route.fulfill({ json: events });
       if (path.endsWith('costs')) return route.fulfill({ json: { builder: { account: 'claude-a', model: 'claude-opus-5-5', accountModel: 'claude-sonnet-5-5', differs: true } } });
       if (path.endsWith('w-3588/timings')) return route.fulfill({ json: trialTimings });
@@ -59,6 +64,7 @@ async function open(page: Page, width: number, task: typeof item = item, trialTi
       return fallback();
     },
   });
+  await loaded;
   await expect(page.locator('article.item-page')).toBeVisible();
   writes.length = 0;
   return { writes, end: () => { log = { ...log, ended: true }; } };

@@ -14,9 +14,10 @@ let url = '';
 useTestStore('host_away_not_vanished', { credentials: [{ id: 'loop', role: 'coordinator', sessionKind: 'ai', token }] }, ctx => { ctx.engine.gitRunner = null; url = ctx.url; });
 
 test('integration:host-away-not-vanished — real probes remain visible when reports stop, become stale, and recover', async t => {
-  const fixture = await fakeHosts('host-away-not-vanished', [{ name: 'box' }]);
+  const fixture = await fakeHosts('host-away-not-vanished', [{ name: 'box' }, { name: 'other' }]);
   patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: `${fixture.root}/config`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
   await main(['host', 'add', 'gy-compute@box']);
+  await main(['host', 'add', 'gy-compute@other']);
   const report = async (hosts?: Awaited<ReturnType<typeof readHostReadings>>) => apiOk(url, token, 'work-snapshot', { headers: {
     [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '15', ...(hosts ? { [loopHostsHeader]: encodeLoopHosts(hosts) } : {}),
   } });
@@ -25,6 +26,9 @@ test('integration:host-away-not-vanished — real probes remain visible when rep
   const never = (await status()).find(h => h.host === 'gy-compute@box');
   assert.equal(never?.away, true);
   assert.equal(never?.reason, 'Last reported never; last probe error: none recorded');
+  await report();
+  assert.equal((await status()).find(h => h.host === 'gy-compute@box')?.reason, never?.reason,
+    'a machine that never reported must not acquire an invented probe time or error');
   const ready = await readHostReadings([], { local: 'local' });
   await report(ready);
   assert.equal((await status()).find(h => h.host === 'gy-compute@box')?.away, false);
@@ -41,6 +45,14 @@ test('integration:host-away-not-vanished — real probes remain visible when rep
   const failed = await readHostReadings(ready, { local: 'local' });
   assert.equal(failed[1]!.away, true);
   const lastError = failed[1]!.reason!;
+  await report(failed);
+  await report(configuredHostReadings(failed.filter(h => h.host !== 'gy-compute@box'), await readHosts()));
+  const partial = await status();
+  const omitted = partial.find(h => h.host === 'gy-compute@box')!;
+  assert.equal(omitted.away, true);
+  assert.ok(omitted.reason?.includes(failed[1]!.at!));
+  assert.ok(omitted.reason?.includes(lastError), 'an omitted probe keeps its last real error');
+  assert.equal(partial.find(h => h.host === 'gy-compute@other')?.away, false, 'the reporting machine stays ready');
   const old = new Date(Date.now() - 11 * 60_000).toISOString();
   await report(failed.map(h => ({ ...h, at: old })));
   const stale = (await status()).find(h => h.host === 'gy-compute@box')!;
@@ -48,10 +60,12 @@ test('integration:host-away-not-vanished — real probes remain visible when rep
   assert.ok(stale.reason?.includes(old));
   assert.ok(stale.reason?.includes(lastError));
   await rename(`${fixture.home('box')}-away`, fixture.home('box'));
-  await report(await readHostReadings(failed, { local: 'local' }));
+  const recovered = await readHostReadings(failed, { local: 'local' });
+  await report(recovered);
   assert.equal((await status()).find(h => h.host === 'gy-compute@box')?.away, false);
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  t.mock.timers.tick(121_000);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 121_000 });
+  await report(recovered);
+  t.mock.timers.reset();
   const expired = (await status()).find(h => h.host === 'gy-compute@box');
   assert.equal(expired?.away, true, 'an expired loop report stays visible');
   assert.match(expired?.reason ?? '', /Last reported .*last probe error: none recorded/);

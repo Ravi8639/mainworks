@@ -1,5 +1,5 @@
-import { configuredHostReadings, readHosts } from '../../hosts.js';
 // Concern: `mainworks master run` — wiring the durable loop to its effects.
+import { configuredHostReadings, readHosts } from '../../hosts.js';
 import { insideMasterConfinement } from '../../master/confinement.js';
 import { parseArgs } from 'node:util';
 import { liveMasterConfig } from '../../master/config.js';

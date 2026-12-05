@@ -9,7 +9,7 @@ import { coordinationViewHeader } from '../src/server/work-view';
 import { openLivePlane, signInWithLink } from './signed-in';
 
 for (const width of [390, 1280]) {
-  test(`e2e:host-away-not-vanished — missing and stale reports stay Away with their reason at ${width}px`, async ({ page, context }) => {
+  test(`e2e:host-away-not-vanished — missing and stale reports stay Away with their reason at ${width}px`, async ({ page, context }, testInfo) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 844 });
     const fixture = await fakeHosts(`host-away-${width}`, [{ name: 'box' }]);
@@ -53,13 +53,19 @@ for (const width of [390, 1280]) {
       const old = new Date(Date.now() - 11 * 60_000).toISOString();
       await report(failed.map(h => ({ ...h, at: old })));
       await page.reload();
+      await page.getByRole('button', { name: 'Workers', exact: true }).click();
       await page.getByText('Machine details', { exact: true }).click();
       const reason = await checkReason();
       expect(reason).toContain(old);
       expect(reason).toContain(failed[1]!.reason);
+      const closed = page.locator('main details:not([open]) > summary');
+      while (await closed.count()) await closed.first().click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath('away.png'), fullPage: true });
       await rename(`${fixture.home('box')}-away`, fixture.home('box'));
       await report(await readHostReadings(failed, { local: 'local' }));
       await page.reload();
+      await page.getByRole('button', { name: 'Workers', exact: true }).click();
       await page.getByText('Machine details', { exact: true }).click();
       await expect(row).not.toHaveAttribute('data-away');
     } finally { await page.close(); await close(); restore(); }

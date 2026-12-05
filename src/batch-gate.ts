@@ -1,7 +1,7 @@
 // Concern: the batch gate on main (GY-3119). Merged work is verified together, one batch at a time,
 // in the private trial container before anything serves it. Passing commits are recorded in
 // .graphyard/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
-// exempt without rerun), known-red checks are probed on the verified commit, and confirmed failures
+// exempt without rerun, and spare smoke its rerun, GY-4950), known-red checks are probed on the verified commit, and confirmed failures
 // bisect by halving prefixes and revert the culprit (preferring a forward fix on newest main, GY-4337; GY-4900: smoke is judged by its failing step against the verified commit and never excused as flaky).
 // A loop restart adopts the in-flight batch as cut (GY-3135). Daily diagnostics run on the verified
 // commit and file items without blocking.
@@ -371,11 +371,14 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   };
   const hold = (reason: string): GateOutcome => { record.held = { tip, reason, at: at(), ...(masterFault(reason) ? { serving } : {}) }; return { outcome: 'held', tip, reason }; };
   const knownFlaky: { check: string; item: string }[] = [];
+  const recordFlaky = (check: string, flakyItem: string) => {
+    const { [flakyItem]: earlier = [], ...others } = record.flaky ?? {};
+    record.flaky = Object.fromEntries([...Object.entries(others), [flakyItem, pushBounded(earlier, [{ check, tip, at: at() }], filingNotesWindow)]].slice(-10));
+  };
   const noteFlaky = (check: string, flakyItem: string | null | undefined) => {
     if (!flakyItem) return false;
     knownFlaky.push({ check, item: flakyItem });
-    const { [flakyItem]: earlier = [], ...others } = record.flaky ?? {};
-    record.flaky = Object.fromEntries([...Object.entries(others), [flakyItem, pushBounded(earlier, [{ check, tip, at: at() }], filingNotesWindow)]].slice(-10));
+    recordFlaky(check, flakyItem);
     return true;
   };
   const exemptFlaky = async (check: string, description: string) => {
@@ -397,13 +400,15 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     // GY-4900: smoke is judged against the verified commit by its failing step: one that fails there too is a known red that reverts nothing and is filed once; any other is the batch's.
     let smoke: SmokeFailure | null = null;
     if (failed.length) {
-      // GY-4900: smoke is never excused by an open flaky item: it gets its one re-run, and a smoke that fails again is judged below.
-      const rerun = failed.filter(check => check === smokeProof || !noteFlaky(check, ports.flaky?.(check)));
+      // GY-4900: smoke is never excused by an open flaky item; GY-4950: one keeps its failure and, once its failing step is known (not after a restart adopted the batch), skips the re-run and is judged below as if it failed again.
+      const smokeItem = failed.includes(smokeProof) ? ports.flaky?.(smokeProof) : null, skipSmoke = !!smokeItem && !stepless(tip, failed);
+      if (smokeItem) recordFlaky(smokeProof, smokeItem);
+      const rerun = failed.filter(check => check === smokeProof ? !skipSmoke : !noteFlaky(check, ports.flaky?.(check)));
       // GY-3620: test files rerun in a step of their own, so a hanging one never takes other checks' results with it.
-      const again = rerun.length ? await inStep(`re-running ${rerun.join(', ')}`, async () => {
+      const again = [...skipSmoke ? [smokeProof] : [], ...rerun.length ? await inStep(`re-running ${rerun.join(', ')}`, async () => {
         const testChecks = rerun.filter(check => check.startsWith('test:')), others = rerun.filter(check => !check.startsWith('test:'));
         return [...others.length ? await run(tip, others) : [], ...testChecks.length ? await run(tip, testChecks, true) : []];
-      }) : [];
+      }) : []];
       const seenAssertion = (check: string) => ports.seen?.assertions[check] ?? (check.startsWith('test:') ? ports.seen?.assertions[check.slice(5)] : undefined) ?? '';
       flakes = rerun.filter(check => !again.includes(check));
       for (const check of flakes) if (check.startsWith('test:')) noteFlake(check.slice(5));

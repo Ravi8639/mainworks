@@ -39,7 +39,7 @@ img.mark{display:block;width:32px;height:36px;border:0;border-radius:0;object-fi
    full height of the page however long it is; its contents stay pinned while the page scrolls. */
 .sidebar{position:relative;height:auto;align-self:stretch;padding:0}.sidebar-inner{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;padding:31px 20px;overflow-y:auto}.main{margin-left:0}
 .primary-nav{display:flex;flex-direction:column;margin-top:48px}
-.top-bar{gap:16px}.top-bar-end{display:flex;align-items:center;gap:18px;margin-left:auto}.guide-link{color:var(--up-next);font-size:12px}
+.top-bar-end{display:flex;align-items:center;gap:18px;margin-left:auto}.guide-link{color:var(--up-next);font-size:12px}
 .tabs{display:flex;gap:4px;flex-wrap:wrap}.tab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--text-2);padding:10px 12px;font-weight:500;font-size:13px}.tab.active{color:var(--shipped);border-bottom-color:var(--up-next)}
 .page-heading h1{margin:0}
 .stage-strip{margin-bottom:26px}.stage-strip .graph{gap:6px;padding:0 0 6px}.stage-strip .node{padding:11px 10px}.stage-strip .node strong{margin:8px 0 0;font-size:24px}.stage-strip .node>span{text-transform:none;letter-spacing:0;font-size:11px}.stage-strip .node small{margin-top:6px;text-transform:none}
@@ -60,7 +60,7 @@ abbr.term{text-decoration:underline dotted var(--text-2);text-underline-offset:3
 /* GY-1979: the top bar lays the release line and the section's tabs out inside itself — a column
    that grows with its content (min-height, never a fixed height), so a sectioned page's line and
    tabs never spill onto the page heading. The line reads as text, one row, no paragraph margins. */
-.top-bar{display:flex;flex-direction:column;justify-content:center;gap:var(--space-1);min-height:56px}.project-name{margin:0;color:var(--text);font-size:var(--type-sentence);font-weight:600;overflow-wrap:anywhere}
+.page-header{display:flex;flex-direction:column;gap:var(--space-1)}.page-header:empty{display:none}.project-name{margin:0;color:var(--text);font-size:var(--type-sentence);font-weight:600;overflow-wrap:anywhere}
 /* GY-3273: the project's emblem beside the project name — the master's drawing or the default mark. */
 .project-emblem{width:20px;height:20px;margin-right:9px;border-radius:5px;vertical-align:-4px}
 .host-update-line{margin:0;font-size:var(--type-small);overflow-wrap:anywhere}
@@ -71,7 +71,7 @@ abbr.term{text-decoration:underline dotted var(--text-2);text-underline-offset:3
 .home-columns{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:28px;align-items:start}.home-columns>aside .graph-section{padding:14px}.shipped-recently li{padding:6px 0}
 @media(max-width:1000px){.home-columns{grid-template-columns:1fr}}
 @media(max-width:1000px){.sidebar{width:185px;min-width:185px}.sidebar-inner{padding:25px 13px}.main{margin-left:0}}
-@media(max-width:650px){.sidebar{width:100%;min-width:0}.sidebar-inner{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 16px}.primary-nav{flex-direction:row;margin:0;flex-wrap:wrap}.top-bar{padding:var(--space-1) 0}.top-bar .live{display:none}.facts{grid-template-columns:1fr;gap:2px}.facts dd{margin-bottom:8px}.list-tools{justify-content:flex-start;flex-wrap:wrap}.list-tools input{width:160px}}
+@media(max-width:650px){.sidebar{width:100%;min-width:0}.sidebar-inner{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 16px}.primary-nav{flex-direction:row;margin:0;flex-wrap:wrap}.facts{grid-template-columns:1fr;gap:2px}.facts dd{margin-bottom:8px}.list-tools{justify-content:flex-start;flex-wrap:wrap}.list-tools input{width:160px}}
 .status-age{white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;color:var(--text-2)}
 .status-age.overdue{color:var(--blocked);font-weight:650}
 .overdue-mark{font-size:9px;vertical-align:1px}
@@ -397,7 +397,7 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .shell:has(.master-tabs)>header.main-top-bar{flex-shrink:0}
 .main:has(.master-tabs){flex:1 1 auto;height:auto;min-height:0;overflow:hidden;gap:var(--space-1);padding:8px 40px 24px}
 /* The full-height Master page spends its height on the pane, not on the frame around it. */
-.main:has(.master-tabs) .top-bar{min-height:0;gap:2px}
+.main:has(.master-tabs) .page-header{gap:2px}
 .main:has(.master-tabs) .tab{padding:5px var(--space-3)}
 .main:has(.master-tabs) .text-button,.main:has(.master-tabs) .palette-button{padding:3px 10px;min-height:0}
 .main:has(.master-tabs) .page-heading{margin:0}
@@ -413,7 +413,8 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .master-tabpanel>.typed-input,.master-tabpanel>.master-messages{flex:1;min-height:0;margin-top:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 /* GY-3602: the Lead conversation — the page never scrolls; the feed scrolls inside its panel. */
 .lead-conversation{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-.lead-status{display:flex;align-items:center;gap:8px;margin:0 0 var(--space-3);font-size:var(--type-small);color:var(--text-2)}
+.lead-status-row{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--space-3)}
+.lead-status{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
 .lead-dot{width:8px;height:8px;border-radius:50%;background:var(--backlog);flex-shrink:0}
 .lead-status[data-lead-state='working'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}
@@ -444,13 +445,13 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .lead-box input{flex:1;min-width:0}
 .lead-box button[type='submit']{white-space:nowrap}
 .lead-box-note{margin:0;padding-top:6px}
-.lead-rail{flex:0 0 240px;min-width:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-4);border-left:1px solid var(--border);padding-left:var(--space-4)}
-.lead-rail h3{margin:0 0 6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3)}
+.lead-rail{flex:0 0 300px;min-width:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-3);border-left:1px solid var(--border);padding-left:var(--space-4)}
+.lead-rail h3,.lead-rail-section h2{margin:0 0 6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3)}
 .lead-rail p{margin:0;font-size:var(--type-small)}
 .lead-rail ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:var(--type-small)}
 .lead-rail ol .text-button{text-align:left}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-@media(max-width:1000px){.lead-body{flex-direction:column;overflow-y:auto}.lead-feed-col{flex:1 0 180px;overflow:hidden}.lead-rail{flex:0 0 auto;border-left:0;border-top:1px solid var(--border);padding:var(--space-3) 0 0;flex-direction:row;flex-wrap:wrap;gap:var(--space-4)}.lead-rail ol{gap:2px}.lead-card{max-width:92%}.lead-message{max-width:88%}}
+@media(max-width:1000px){.lead-body{flex-direction:column;overflow-y:auto}.lead-feed-col{flex:1 0 240px;overflow:hidden}.lead-rail{flex:0 0 auto;max-height:36dvh;border-left:0;border-top:1px solid var(--border);padding:var(--space-3) 0 0;flex-direction:column;gap:var(--space-3)}.lead-rail ol{gap:2px}.lead-card{max-width:92%}.lead-message{max-width:88%}}
 @media(max-width:1000px){.main:has(.master-tabs){padding:var(--space-3) var(--space-5) 24px}}
 @media(max-width:650px){.shell:has(.master-tabs){display:flex;flex-direction:column;height:100dvh;overflow:hidden}.main:has(.master-tabs){flex:1;height:auto;min-height:0;padding:12px var(--space-4) 68px;gap:var(--space-2)}.main:has(.master-tabs)>[data-not-moving],.main:has(.master-tabs)>[data-held]{max-height:22dvh}}
 /* GY-3345: threads with other installs' Masters, in the Messages tab; long words wrap, never widen the page. */
@@ -492,7 +493,7 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
    --------------------------------------------------------------------------------------------- */
 /* A condensed display face carries the headings; ids, SHAs and numbers stay monospace. */
 html:not([data-theme='daylight']) h1,html:not([data-theme='daylight']) h2,html:not([data-theme='daylight']) h3,html:not([data-theme='daylight']) .panel>summary{font-family:var(--font-display);letter-spacing:.2px}
-.tile strong,.kpi strong,.trust-strip .mono,.activity-strip .mono{font-variant-numeric:tabular-nums}
+.tile strong,.kpi strong,.trust-strip .mono,.activity-strip .mono,.shipped-strip .mono{font-variant-numeric:tabular-nums}
 /* The street: slow rain in two sheets at two depths — the far one fainter and slower still — for
    parallax. Negative layers sit above the root background but behind all page content, including
    dialogs and toasts. Both sheets are overscanned and moved by transform. */
@@ -549,10 +550,8 @@ html:not([data-theme='daylight']) .task-row.glitch{animation:gy-glitch 2.2s infi
 .activity-strip .beacon{--group:var(--moving);display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--group);animation:gy-halo 1.8s ease-out infinite}
 /* The top bar's live strip and the palette affordance share the repository's own row (GY-3272),
    so the strip adds its news without adding the page a new line of height. */
-.top-bar-row{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}
-.top-bar-live{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .trust-strip,.activity-strip,.shipped-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;font-size:var(--type-small);color:var(--text-2);white-space:nowrap}
-.trust-strip .mono,.activity-strip .mono,.shipped-strip .mono{color:var(--text)}
+.trust-strip .mono,.activity-strip .mono{color:var(--text)}
 .palette-button{display:inline-flex;align-items:center;gap:4px;min-height:30px;padding:2px 10px;font-size:var(--type-small);font-weight:500;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius);color:var(--text-2)}
 .open-app{display:inline-flex;align-items:center;min-height:30px;padding:2px 12px;font-size:var(--type-small);font-weight:600;background:var(--accent);color:var(--on-accent);border-radius:var(--radius);text-decoration:none}
 .where-it-runs .facts{margin:0}.where-it-runs .facts dd{overflow-wrap:anywhere}
@@ -672,24 +671,61 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 /* GY-4066: Home's day-one checklist. One column at every width; its lines wrap, never widening the page. */
 .first-time ol{margin:0;padding-left:22px;display:grid;gap:var(--space-2);font-size:var(--type-body);line-height:1.65;color:var(--text-2)}
 .first-time li,.first-time p{overflow-wrap:anywhere}.first-time p{margin:0}.first-time>button{align-self:flex-start}
-/* GY-3601: Home's status line and incident cards. */
-.home-status-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin:18px 0 0;font-size:30px;font-weight:600;letter-spacing:-.6px;line-height:1.2;overflow-wrap:anywhere}
-.home-status-line span{font-weight:450;color:var(--text-2)}
-@media(max-width:650px){.home-status-line{font-size:28px;gap:2px 12px;margin-top:12px}}
+/* GY-4763: Home factory console — Needs You strip, 4 KPI tiles, Active/Bottlenecks split, compact incidents. */
+.home-console{display:flex;flex-direction:column;gap:var(--space-3);padding-top:var(--space-3)}
+.home-console .page-heading{margin:0}
+.home-console .since-looked{gap:6px;padding:12px 14px}.home-console .since-looked p,.home-console .since-looked ul{margin:0}
+.home-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-2)}
+.kpi-tile{gap:4px;padding:12px 14px;min-width:0}
+.kpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3)}
+.kpi-value{font-size:19px;font-weight:600;line-height:1.25;color:var(--text);overflow-wrap:anywhere}
+.kpi-sub{font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}
+.home-needs-strip .shipped-list li{padding:6px var(--space-4);gap:8px 12px}
+.home-need-ask{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.home-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);align-items:start}
+.home-split-col{padding:12px 14px;gap:var(--space-2);min-width:0}
+.home-split-col h2{display:flex;align-items:center;margin:0;font-size:15px}
+.home-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.home-list-row{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--border);font-size:var(--type-small)}
+.home-list-row:first-child{border-top:0}
+.home-stage-pill{font-size:11px;color:var(--moving);white-space:nowrap}
+.home-row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:var(--text);font-size:var(--type-small);padding:0;min-height:0}
+.home-row-age{font-size:11px;white-space:nowrap}
+.home-list-more{font-size:11px;padding-top:4px}
+.home-bottleneck{padding:6px 0;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:4px;min-width:0}
+.home-bottleneck:first-child{border-top:0}
+.home-bottleneck-head{display:flex;align-items:baseline;gap:8px;min-width:0}
+.bottleneck-count{margin-left:0;flex-shrink:0;color:var(--blocked)}
+.home-bottleneck-reason{font-size:var(--type-small);color:var(--text);overflow-wrap:anywhere}
+.home-bottleneck-items{display:flex;flex-wrap:wrap;gap:4px 10px}
+.bottleneck-item-btn{font-size:11px;padding:0;min-height:0;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.compact-btn{align-self:flex-start;flex-shrink:0;width:auto;padding:7px 12px;font-size:var(--type-small)}
+@media(max-width:960px){.home-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.home-split{grid-template-columns:1fr}}
+@media(max-width:650px){.home-kpis{grid-template-columns:1fr}}
 .state-moving{color:var(--shipped)}.state-idle{color:var(--text-2)}.state-slowed{color:var(--needs-you)}.state-stopped{color:var(--blocked)}
-.incidents{display:grid;gap:var(--space-2);margin-top:var(--space-3)}
-.incident p{margin:0 0 6px;overflow-wrap:anywhere}.incident-broke{font-size:var(--type-sentence);font-weight:600}
-/* GY-3600: Work is one list of tasks grouped by goal, with Needs you pinned on top. */
-.work-filters{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-4)}
-.needs-you-strip{border-color:color-mix(in srgb,var(--needs-you) 45%,var(--bg))}.needs-you-strip h2{display:flex;align-items:center}
+.incidents{display:grid;gap:var(--space-2)}
+.incident{flex-direction:row;align-items:center;justify-content:space-between;gap:var(--space-3);padding:10px 14px}
+.incident-copy{min-width:0;flex:1}
+.incident p{margin:0 0 4px;overflow-wrap:anywhere}.incident p:last-child{margin-bottom:0}.incident-broke{font-size:var(--type-sentence);font-weight:600}
+.incident-action{align-self:flex-start;flex-shrink:0;width:auto;padding:7px 12px;font-size:var(--type-small);background:var(--raised);color:var(--text);border:1px solid var(--border)}
+.incident-action:hover{border-color:var(--text-2)}
+@media(max-width:650px){.incident{flex-direction:column;align-items:flex-start}}
+/* GY-3600, GY-4763: Work is one dense filterable table with compact Bet filter chips and inline tags. */
+.work-console .page-heading{margin:10px 0 8px}
+.work-filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.goal-filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.goal-chip{font-size:11px;padding:4px 9px}
+.goal-tag{flex:0 0 auto;font-size:10px;padding:1px 6px;border-radius:4px;background:var(--raised);border:1px solid var(--border);color:var(--text-2);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.work-table-panel{padding:8px 10px 4px;gap:2px}
+.work-table-panel h2{padding:0 8px}
+.needs-you-strip{border-color:color-mix(in srgb,var(--needs-you) 45%,var(--bg));margin-bottom:var(--space-3)}.needs-you-strip h2{display:flex;align-items:center}
 .need{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--space-3);align-items:center;padding:8px 0;border-top:1px solid var(--border)}
 .need-question{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.need>button{padding:7px 12px;font-size:var(--type-small)}
-.goal-group>summary{cursor:pointer}.goal-group>summary>h2{display:inline;margin:0}.goal-group>h2{margin-bottom:6px}
-.goal-progress{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--space-3);font-size:var(--type-small)}.goal-progress progress{width:160px;max-width:40%;accent-color:var(--shipped)}
 .sessions-table.work-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--type-small);color:var(--text)}
 .sessions-table.work-table th{text-align:left;font-weight:500;color:var(--text-3);padding:6px 8px}
-.sessions-table.work-table td{padding:8px;border-top:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
+.sessions-table.work-table td{padding:6px 8px;border-top:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
 .sessions-table.work-table th:nth-child(1){width:92px}.sessions-table.work-table th:nth-child(2){width:32%}.sessions-table.work-table th:nth-child(4){width:130px}.sessions-table.work-table th:nth-child(5){width:84px}.sessions-table.work-table th:nth-child(6){width:120px}
+.sessions-table.work-table.no-pr th:nth-child(1){width:88px}.sessions-table.work-table.no-pr th:nth-child(2){width:38%}.sessions-table.work-table.no-pr th:nth-child(4){width:140px}.sessions-table.work-table.no-pr th:nth-child(5){width:110px}
 .sessions-table.work-table [data-col=task] a{flex:1 1 0;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 .sessions-table.work-table [data-col=state],.sessions-table.work-table [data-col=time]{color:var(--text-2)}
 .task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}.task-row[data-stuck=true] [data-col=state]{color:var(--blocked)}
@@ -726,3 +762,37 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .slack-steps{list-style:none;padding:0;margin:12px 0;display:grid;gap:12px}.slack-step h3{margin:0 0 6px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.slack-step label{display:block;margin:8px 0;overflow-wrap:anywhere}.slack-step label.inline{display:inline-flex;gap:6px;margin:4px 12px 4px 0}.slack-step input[type=password],.slack-step select{display:block;width:100%;max-width:100%;box-sizing:border-box;margin-top:4px}.slack-step fieldset{border:0;padding:0;margin:8px 0;min-width:0}
 .slack-step select{margin-bottom:8px}
 .release-form label{display:block;margin:8px 0;overflow-wrap:anywhere}.release-form label.inline{display:flex;gap:6px;align-items:center}.release-form input[type=checkbox]{width:auto}.release-form input:not([type=checkbox]){display:block;width:100%;max-width:100%;box-sizing:border-box;margin-top:4px}.release-page p,.release-history li{overflow-wrap:anywhere}
+/* GY-4762: one compact 48px top bar — brand, repository pill with the live commit, the four places, one status pill, Pause team, ⌘K and a menu. */
+header.main-top-bar{height:48px;min-height:0;flex-wrap:nowrap;gap:12px;padding:0 24px}
+header.main-top-bar .brand-mark{width:26px;height:26px}
+header.main-top-bar .brand-name{font-size:18px}
+.repo-pill{display:inline-flex;align-items:center;gap:8px;min-width:0;flex:0 0 auto;max-width:240px;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small)}
+.repo-pill .project-name{font-size:var(--type-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;min-width:0}
+.repo-pill .project-emblem{width:16px;height:16px;margin-right:6px;vertical-align:-3px}
+.repo-sha{color:var(--text-2);flex-shrink:0}
+header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
+header.main-top-bar .main-nav{flex-wrap:nowrap;flex-shrink:0}
+header.main-top-bar .nav-link{padding:6px 10px}
+/* The status pill is the one item that gives way: it trims to an ellipsis so the bar keeps one row. */
+header.main-top-bar .caretaker-pill{display:block;flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px;overflow:hidden;text-overflow:ellipsis}
+header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
+header.main-top-bar .pill-sep{margin:0 6px}
+.caretaker-pill .activity-strip{display:inline;font-size:inherit;color:inherit}
+.caretaker-pill .activity-strip .beacon{margin-right:6px}
+header.main-top-bar .pause-team-btn{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0}
+header.main-top-bar .palette-button{flex-shrink:0}
+header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);color:var(--needs-you);flex-shrink:0}
+.account-menu{position:relative;flex-shrink:0}
+.account-menu>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border:1px solid var(--border);border-radius:var(--radius);color:var(--text-2)}
+.account-menu>summary::-webkit-details-marker{display:none}
+.account-menu-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:40;display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:180px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised)}
+.account-menu-panel .signed-in{font-size:var(--type-small);color:var(--text-2)}
+.page-header .tabs{margin:0}
+@media(max-width:1180px){header.main-top-bar .brand-name{display:none}header.main-top-bar{gap:8px;padding:0 16px}header.main-top-bar .nav-link{padding:6px 8px}}
+@media(max-width:650px){
+  header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
+  header.main-top-bar .caretaker-pill{margin-left:0;white-space:normal;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 10px}
+  header.main-top-bar .palette-button{display:none}
+  .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
+  header.main-top-bar .caretaker-pill{flex:1 1 auto}
+}

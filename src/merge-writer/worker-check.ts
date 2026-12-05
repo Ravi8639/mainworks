@@ -36,17 +36,27 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'>;
-  trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void }): Promise<BuilderTrialResult> {
+  trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void;
+  trialCap?: number | null | (() => number | null) }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
   if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs only on a build machine, and this install has none');
   const deadline = Date.now() + workerVerificationTimeoutMs;
-  // A free build machine slot only, taken after every waiting merge trial: the Builder's run never delays one.
-  let held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable));
-  if (!held) input.onWait?.('waiting for a free build machine: merge trials go first');
+  const readCap = () => typeof input.trialCap === 'function' ? input.trialCap() : (input.trialCap ?? null);
+  const waited = new Set<string>();
+  const notify = (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => {
+    if (waited.has(reason)) return;
+    waited.add(reason);
+    if (reason === 'trialCap' && detail) input.onWait?.(`waiting for a trial slot: trialCap (${detail.cap}) is reached by ${detail.active} running trial${detail.active === 1 ? '' : 's'}`);
+    else if (reason === 'gate') input.onWait?.('waiting for the release check: it has first claim on trial slots');
+    else if (reason === 'drain') input.onWait?.('waiting for a free build machine: heavy work is drained');
+    else input.onWait?.('waiting for a free build machine: merge trials go first');
+  };
+  // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials.
+  let held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify });
   while (!held) {
     if (Date.now() >= deadline) throw new Error('No build machine was free for 55 minutes: run check trial again later');
     await sleep(input.pollMs ?? 15_000);
-    held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable));
+    held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify });
   }
   try {
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());

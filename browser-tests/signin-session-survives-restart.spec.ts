@@ -29,15 +29,15 @@ test('e2e:signin-session-survives-restart — login link remains signed in after
     const response = await fetch(http.url + '/api/sign-in-links', { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } });
     const { code } = await response.json() as { code: string };
     await page.goto('/#sign-in=' + code + '&work');
-    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible(settled);
+    await expect(page.locator('.account-menu').getByRole('button', { name: 'Sign out', exact: true, includeHidden: true })).toBeAttached(settled);
     const token = await page.evaluate(() => localStorage.getItem('graphyard-token'));
     expect(token).toMatch(/^gyh_/);
     await http.close();
     http = await signInProcess(database.url);
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible(settled);
+    await expect(page.locator('.account-menu').getByRole('button', { name: 'Sign out', exact: true, includeHidden: true })).toBeAttached(settled);
     expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBe(token);
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeHidden(settled);
     expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBeNull();
     expect((await fetch(http.url + '/api/status', { headers: { Authorization: `Bearer ${token}` } })).status).toBe(401);

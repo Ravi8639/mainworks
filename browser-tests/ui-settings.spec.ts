@@ -106,8 +106,9 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('navigation', { name: 'Pages in this section' })).toHaveCount(0);
       for (const tab of tabs) { await openTab(page, tab); await assertRows(page, tab, true); await noSideScroll(page, `${tab} as operator`); }
 
-      // Every old route opens Settings on its tab with its row unfolded.
+      // Every old route opens Settings on its tab with its row unfolded; #settings itself opens on Workers.
       for (const [hash, tab, label] of routes) {
+        if (!label) { await page.evaluate(() => { location.hash = '#work'; }); await expect(settings(page)).toHaveCount(0); }
         await page.evaluate(h => { location.hash = h; }, hash);
         await expect(tabList(page).getByRole('tab', { name: tab, exact: true }), hash).toHaveAttribute('aria-selected', 'true');
         await expect(settings(page).locator('details.settings-row[open]'), hash).toHaveCount(label ? 1 : 0);
@@ -168,7 +169,8 @@ for (const width of [1280, 390]) {
       await expect((await openRow(page, 'Setup')).getByRole('region', { name: 'Setup checklist' })).toBeVisible();
       const access = await openRow(page, 'Access for people');
       const owner = access.getByRole('form', { name: 'Name the owner' });
-      if (!await owner.isVisible()) await access.getByText('Change owner').click();
+      // A fresh plane has no owner named yet, so the form shows at once.
+      await expect(owner).toBeVisible();
       await owner.getByLabel('Name').fill(`Avery ${width}`);
       await owner.getByLabel('Email').fill(`avery${width}@example.com`);
       await owner.getByRole('button', { name: /Save|Name the owner/ }).click();
@@ -304,6 +306,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       return route.fallback();
     });
     try {
+      const automation = await fetch(`${url}/api/operator-agents`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json', 'Idempotency-Key': `ui-settings-crowd-${viewport.width}` },
+        body: JSON.stringify({ id: 'master', displayName: 'Master', capabilities: [], scope: { repositories: ['fixture/shop'], workItems: ['*'] }, token: `ui-settings-crowd-token-${viewport.width}-long-enough-123456789`, reason: 'Scoped master loop' }) });
+      expect(automation.status, await automation.clone().text()).toBe(200);
       await signInWithLink(page, url, 'settings');
       await expect(settings(page).getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       mkdirSync(shots, { recursive: true });

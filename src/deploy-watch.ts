@@ -390,7 +390,7 @@ async function deployPass(file: string, ports: DeployWatchPorts, log: (line: str
         throw Object.assign(new Error(`${step} failed: ${message(error)}`), { step, ...((error as { timedOut?: boolean })?.timedOut ? { timedOut: true } : {}) });
       }
     }
-  }, { reserved: true, step: 'deploy' });
+  }, { reserved: 'deploy', step: 'deploy' });
 
   const restore = async (prev: string, failed: string, reason: string, attempts: number, control?: Partial<Omit<ControlPlaneRecord, 'at'>>) => {
     try { await run(prev); } catch (error) {

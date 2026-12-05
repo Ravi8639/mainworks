@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { incidentsFromStatus, releaseCheckSince, statusLine, type StatusSnapshot } from '../src/model/incidents.js';
+import { dashboardCounts } from '../src/model/dashboard-snapshot.js';
 import type { Work } from '../src/model.js';
 
 // GY-3601: this week's faults — a release check wedged 28 hours, accounts wrongly held, both test
@@ -118,4 +119,10 @@ test('unit:incidents-from-status — the status line: Idle when nothing is in fl
   assert.deepEqual(line.machines, { ready: 2, configured: 3 });
   assert.equal(line.lastLive, '2 h');
   assert.equal(statusLine({}, [], [{ kind: 'accounts' } as never], now).state, 'Slowed');
+  // GY-4787: Home's snapshot holds open items only, so today's merges come from the server's counts; the rows stay the fallback.
+  const noon = new Date(now).setHours(12, 0, 0, 0);
+  const shipped = [10, 20].map((ms, n) => item(n + 1, { stage: 'done', delivery: { mergedAt: new Date(noon - ms * minute).toISOString() } as Work['delivery'] }));
+  assert.equal(statusLine({}, shipped, [], noon).mergesPerHour, 0.2, 'two merges by noon from the rows');
+  assert.equal(statusLine({}, [], [], noon).mergesPerHour, 0, 'nothing to count with no rows and no counts');
+  assert.equal(statusLine({}, [], [], noon, dashboardCounts(shipped, noon, new Date(noon).setHours(0, 0, 0, 0))).mergesPerHour, 0.2, 'the same from the counts over no rows');
 });

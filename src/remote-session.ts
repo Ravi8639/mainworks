@@ -13,6 +13,7 @@ import { remoteShardSession, shardSshSession } from './merge-writer/remote-shard
 import { trialImage } from './merge-writer/trial-container.js';
 import { trialHotCelsius } from './merge-writer/trial-load.js';
 import { conversationPaths, injectMemoryHomeIntoBwrap, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
+import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
@@ -156,7 +157,7 @@ process.stdout.write(reply.stdout); process.stderr.write(reply.stderr); process.
 `;
 
 export interface RemoteSession {
-  target: string; worktree: string; hostsFile?: string;
+  target: string; worktree: string; hostsFile?: string; account?: string; startupTimeoutMs?: number;
   localArgv?: string[]; noLocal?: boolean; onLocal?: () => void;
   homes: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; conversation?: string };
@@ -190,6 +191,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
+    if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
     if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
     (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
     input.onLocal?.();
@@ -332,16 +334,16 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
     const handover = { files, back: login, conversation: input.loginHome?.conversation ? conversationPaths.map(name => join(input.loginHome!.home, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
-    let agentStarted = false, preparationError = '', stdoutTail = '', printed = false, queue = Promise.resolve();
-    let exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
+    let agentStarted = false, preparationError = '', stdoutTail = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
+    const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
-      stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`,
-      onStdout: chunk => { printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); output.write(chunk); },
+      stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`, signal: startup.signal,
+      onStdout: chunk => { startup.clear(); printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); output.write(chunk); },
       onStderrLine: (line, write) => {
-        if (!line.startsWith(marker)) { printed = true; preparationError = (preparationError + line + '\n').slice(-500); errors.write(`${line}\n`); return; }
+        if (!line.startsWith(marker)) { startup.clear(); printed = true; preparationError = (preparationError + line + '\n').slice(-500); errors.write(`${line}\n`); return; }
         const space = line.indexOf(' '), kind = line.slice(marker.length, space), body = line.slice(space + 1);
         queue = queue.then(async () => {
-          if (kind === 'started') agentStarted = true;
+          if (kind === 'started') { startup.clear(); agentStarted = true; if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: true }, input.hostsFile).catch(() => {}); }
           else if (kind === 'call') await relayCall(body, write);
           else if (kind === 'work') await mirror(body);
           else if (kind === 'login') {
@@ -357,11 +359,11 @@ async function runOnHost(input: RemoteSession): Promise<number> {
         }).catch(error => { errors.write(`mainworks relay: ${error instanceof Error ? error.message : String(error)}\n`); });
       },
       onError: error => { preparationError = error.message; },
-      onClose: (status, signal) => { exitStatus = status; exitSignal = signal; },
+      onClose: (status, signal) => { startup.clear(); exitStatus = status; exitSignal = signal; },
       beforeClose: () => queue,
     }));
-    const tail = stdoutTail.trim().slice(-300);
-    const helperReason = `helper ${exitSignal ? `killed by ${exitSignal}` : `exited ${exitStatus ?? code}`} before the agent started${tail ? ` (stdout: ${tail})` : ''}`;
+    startup.clear(); if (startup.timedOut() && !agentStarted && !printed) throw new SessionPreparationError('the remote session wrote no output before startup timeout');
+    const tail = stdoutTail.trim().slice(-300), helperReason = `helper ${exitSignal ? `killed by ${exitSignal}` : `exited ${exitStatus ?? code}`} before the agent started${tail ? ` (stdout: ${tail})` : ''}`;
     if (code !== 0 && (!agentStarted || (!printed && code !== droppedExit))) throw new SessionPreparationError(preparationError.trim() || (agentStarted ? `the agent exited ${code} before writing any output` : helperReason));
     if (code === droppedExit) errors.write(`The session on ${input.target} ended: the host dropped, so the attempt ends and the item returns to the queue\n`);
     return code;
@@ -379,7 +381,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
 }
 
 /** A ready, cool added host open to sessions with room for one more of `kind` and shard room left; null keeps the session on this machine. */
-export async function remoteSessionHost(kind: string, live: () => readonly string[], run: ChildRun = defaultChildRun, file?: string): Promise<string | null> {
+export async function remoteSessionHost(kind: string, live: () => readonly string[], run: ChildRun = defaultChildRun, file?: string, options?: RemoteSessionHostOptions): Promise<string | null> {
   if (!remoteRuntimes.includes(kind)) return null;
   for (const host of await readHosts(file).catch(() => [])) {
     if (await sessionCooldown(host.target, file) || await hostBench(host.target, file)) continue;
@@ -393,6 +395,7 @@ export async function remoteSessionHost(kind: string, live: () => readonly strin
       const room = Math.min(probe.share.sessionsTotal, Math.max(probe.share.sessions, Math.max(0, probe.share.sessionsTotal - probe.share.sessionsOthers)));
       if (probe.share.sessionsTotal <= 0 || mine >= Math.min(host.sessions, room)) continue;
     }
+    if ((options?.account || options?.launchCheck || probe.launchChecks?.[kind]) && !(await checkHostAccountReadiness(host.target, { account: options?.account ?? kind, kind, homes: options?.homes, hasLoginHome: options?.hasLoginHome }, { run, file, probeLaunchChecks: probe.launchChecks, launchCheck: options?.launchCheck, loginFiles, readinessTtlMs: options?.readinessTtlMs })).ok) continue;
     return host.target;
   }
   return null;

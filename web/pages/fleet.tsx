@@ -329,18 +329,26 @@ export function AvailableLogins({ logins, onAdd }: { logins: AvailableLogin[]; o
   </PageSection>;
 }
 
+/** GY-4959: Settings › Accounts shows the provider accounts, their sign-ins and the registry forms; Settings › Workers the fleet's roles and sessions. Unset shows both. */
+export type FleetPart = 'accounts' | 'fleet';
+
+/** Accounts whose sign-in waits on a person: a connect waiting for its login or failed, and a registered account logged out. */
+export const signInsDue = (fleet: Pick<FleetView, 'accounts'> | null | undefined, connects: ConnectView[] = []) =>
+  connects.filter(connect => connect.state === 'waiting-login' || connect.state === 'failed').length + (fleet?.accounts ?? []).filter(account => account.enabled && account.loggedIn === false).length;
+
 /** The Agents page body, pure over the view so it renders the same in a test as in the browser. `now` pins the clock (tests); the page passes the dashboard's server snapshot clock (GY-952). */
 const runningColumns = ['Role', 'Work', 'Account', 'Runtime', 'Model', 'Host', 'Since'];
-export function FleetOverview({ fleet, connects = [], now = Date.now(), onChangeRoles, onAddLogin, onCancelConnect, onAnswerConnect, onRetryConnect, onRemoveConnect }: { fleet: FleetView; connects?: ConnectView[]; now?: number; onChangeRoles?: (account: string) => void; onAddLogin?: (login: AvailableLogin) => Promise<unknown>; onCancelConnect?: (id: string) => void; onAnswerConnect?: (id: string, code: string) => Promise<void>; onRetryConnect?: (connect: ConnectView) => void; onRemoveConnect?: (id: string) => void }) {
+export function FleetOverview({ fleet, connects = [], now = Date.now(), part, onChangeRoles, onAddLogin, onCancelConnect, onAnswerConnect, onRetryConnect, onRemoveConnect }: { fleet: FleetView; connects?: ConnectView[]; now?: number; part?: FleetPart; onChangeRoles?: (account: string) => void; onAddLogin?: (login: AvailableLogin) => Promise<unknown>; onCancelConnect?: (id: string) => void; onAnswerConnect?: (id: string, code: string) => Promise<void>; onRetryConnect?: (connect: ConnectView) => void; onRemoveConnect?: (id: string) => void }) {
   const running = fleet.sessions.filter(session => !session.endedAt);
+  const fleetPart = part !== 'accounts', accountsPart = part !== 'fleet';
   return <>
-    {!fleet.configured && <div className="notice">No role is configured yet, so sessions still launch from each host's local profiles. Connect an account below — or run <code>{COMMAND_NAME} master registry propose --apply</code> on a host whose agent CLIs are logged in.</div>}
+    {fleetPart && !fleet.configured && <div className="notice">No role is configured yet, so sessions still launch from each host's local profiles. Connect an account below — or run <code>{COMMAND_NAME} master registry propose --apply</code> on a host whose agent CLIs are logged in.</div>}
     {/* A blocked role reads in its launch line and a role-less account in its chip; a missing caretaker reads in the Role summary; only another role missing from the registry has no other place. */}
-    {(() => { const missing = unconfiguredRoles(fleet), master = missing.some(entry => entry.error), optional = missing.filter(entry => !entry.error && entry.role !== 'caretaker').map(entry => entry.role);
+    {fleetPart && (() => { const missing = unconfiguredRoles(fleet), master = missing.some(entry => entry.error), optional = missing.filter(entry => !entry.error && entry.role !== 'caretaker').map(entry => entry.role);
       return <>{master && <div role="alert" className="notice danger">Not configured: master — the loop launches no master session until the role names an account.</div>}
         {optional.length > 0 && <div className="notice">Not configured: {optional.join(', ')} — {optional.length > 1 ? 'their' : 'its'} sessions launch from local profiles until {optional.length > 1 ? 'they are' : 'it is'}.</div>}</>; })()}
-    {fleet.roles.length > 0 && <PageSection title="Role summary"><RoleLaunches fleet={fleet} now={now}/></PageSection>}
-    <PageSection title="Accounts" count={fleet.accounts.length}>
+    {fleetPart && fleet.roles.length > 0 && <PageSection title="Role summary"><RoleLaunches fleet={fleet} now={now}/></PageSection>}
+    {accountsPart && <PageSection title="Accounts" count={fleet.accounts.length}>
       {connects.map(connect => <ConnectCard key={connect.id} connect={connect} onCancel={onCancelConnect} onAnswer={onAnswerConnect} onRetry={onRetryConnect} onRemove={onRemoveConnect}/>)}
       {fleet.loginHome && (fleet.loginHome.reachable === false
         ? <div role="alert" className="notice danger" data-login-home={fleet.loginHome.host} data-login-home-unreachable>
@@ -351,13 +359,13 @@ export function FleetOverview({ fleet, connects = [], now = Date.now(), onChange
           </p>)}
       {fleet.accounts.length > 0 && <AccountsTable fleet={fleet} connects={connects} now={now} onChangeRoles={onChangeRoles}/>}
       {!fleet.accounts.length && !connects.length && <p>No account is connected yet. Connect an account above: pick a provider, paste its key or finish its sign-in — no shell, no configuration files.</p>}
-    </PageSection>
-    {fleet.available && fleet.available.length > 0 && <AvailableLogins logins={fleet.available} onAdd={onAddLogin}/>}
-    <PageSection title="Running sessions" count={running.length}>
+    </PageSection>}
+    {accountsPart && fleet.available && fleet.available.length > 0 && <AvailableLogins logins={fleet.available} onAdd={onAddLogin}/>}
+    {fleetPart && <PageSection title="Running sessions" count={running.length}>
       {running.length > 0 && <table className="sessions-table compact-table" aria-label="Running sessions by account"><thead><tr>{runningColumns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
         <tbody>{[...running].reverse().map(session => <tr key={session.id} data-session={session.id}>{[session.role, session.work ?? '—', session.account, session.runtime, session.model, session.host, when(session.selectedAt)].map((cell, index) => <td key={runningColumns[index]} data-label={runningColumns[index]}>{cell}</td>)}</tr>)}</tbody></table>}
       {!running.length && <p>No session launched from the registry is running.</p>}
-    </PageSection>
+    </PageSection>}
   </>;
 }
 
@@ -415,8 +423,11 @@ export function ConnectWizard({ providers, hosts, loginHome = null, wizard, setW
   </div>;
 }
 
-/** Settings › Agents: connect an account without a shell, and every agent the control plane launches (GY-409). */
-export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, 'api' | 'status' | 'observedAt'>) {
+/**
+ * Settings › Accounts (part 'accounts'): connect an account without a shell, its sign-ins and the registry forms (GY-409).
+ * Settings › Workers › Fleet and hosts (part 'fleet'): each role's launches, the running sessions and the registry reference (GY-4959).
+ */
+export default function FleetPage({ api, status, observedAt, part }: Pick<Dashboard, 'api' | 'status' | 'observedAt'> & { part: FleetPart }) {
   const [fleet, setFleet] = useState<FleetView | null>(status?.fleet ?? null);
   const [connects, setConnects] = useState<ConnectView[]>(status?.connects ?? []);
   const [providers, setProviders] = useState<ConnectProviderView[]>([]);
@@ -478,7 +489,7 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
         // Sealed here, in the browser: the server stores and relays ciphertext only.
         sealed = await sealForHost(registered, key);
       }
-      await api('agent-registry/connect', { host, provider: providerId, ...(sealed ? { sealed } : {}), reason: `Connect ${provider.label} from Settings › Agents` });
+      await api('agent-registry/connect', { host, provider: providerId, ...(sealed ? { sealed } : {}), reason: `Connect ${provider.label} from Settings › Accounts` });
       setWizard(closedWizard);
       await load();
     } catch (error) { setWizard(current => ({ ...current, busy: '', error: (error as Error).message })); }
@@ -492,7 +503,7 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
     await api(`agent-registry/connect/${id}/answer`, { sealed: await sealForHost(registered, code.trim()) });
     await load();
   };
-  const cancel = async (id: string) => { try { await api(`agent-registry/connect/${id}/cancel`, { reason: 'Cancelled from Settings › Agents' }); await load(); } catch (error) { setFormError((error as Error).message); } };
+  const cancel = async (id: string) => { try { await api(`agent-registry/connect/${id}/cancel`, { reason: 'Cancelled from Settings › Accounts' }); await load(); } catch (error) { setFormError((error as Error).message); } };
   /** Take a failed connect's card off this page for this browser; the ledger record is untouched. */
   const remove = (id: string) => setRemoved(current => { const next = [...new Set([...current, id])]; try { localStorage.setItem('graphyard.removedConnects', JSON.stringify(next)); } catch { /* a private window keeps it for the session */ } return next; });
   /** Retry reconnects the same provider on the same host: an api key is sealed again (it was never stored), a subscription login starts afresh. Admins only, like answering the login code: retrying re-enters the credential; coordinators keep inspect, cancel and remove. */
@@ -508,16 +519,21 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
   };
   const launchable = fleet ? fleet.roles.filter(role => roleLaunch(role, fleet, now).canLaunch).length : 0;
   const accounts = fleet ? `${fleet.accounts.length} ${fleet.accounts.length === 1 ? 'account' : 'accounts'}` : '';
-  return <><PageHeader title="Agents" fact={!fleet ? (loadError ? 'The agents could not be read.' : 'Reading the agents…') : fleet.roles.length ? `${launchable} of ${fleet.roles.length} roles ready · ${accounts}` : `${accounts}; no role is configured yet.`}
+  const due = signInsDue(fleet, connects);
+  if (part === 'fleet') return <><PageHeader title="Fleet" fact={!fleet ? (loadError ? 'The fleet could not be read.' : 'Reading the fleet…') : `${launchable} of ${fleet.roles.length} roles ready`}/>
+    {loadError && <div role="alert" className="notice danger">{loadError} <button onClick={() => void load()}>Retry loading the fleet</button></div>}
+    {fleet && <FleetOverview fleet={fleet} now={now} part="fleet"/>}
+    {fleet && <section className="panel"><MoreDetails summary="Roles, runtimes and recent selections"><FleetReference fleet={fleet}/></MoreDetails></section>}
+  </>;
+  return <><PageHeader title="Accounts" fact={!fleet ? (loadError ? 'The accounts could not be read.' : 'Reading the accounts…') : [accounts, due && `${due} ${due === 1 ? 'sign-in' : 'sign-ins'} due`].filter(Boolean).join(' · ')}
       actions={<>{fleet && canEdit && !wizard.open && <button className="connect-button" data-connect-account onClick={() => setWizard({ ...closedWizard, open: true, host: fleet.loginHome?.host ?? hosts[0]?.host ?? null })}>Connect an account</button>}</>}/>
-    {loadError && <div role="alert" className="notice danger">{loadError} <button onClick={() => void load()}>Retry loading the agents</button></div>}
+    {loadError && <div role="alert" className="notice danger">{loadError} <button onClick={() => void load()}>Retry loading the accounts</button></div>}
     {fleet && canEdit && wizard.open && <PageSection title="Connect an account">
       <ConnectWizard providers={providers} hosts={hosts} loginHome={fleet.loginHome?.host ?? null} wizard={wizard} setWizard={setWizard} onConnect={(id, targetHost) => void connect(id, targetHost || fleet.loginHome?.host || hosts[0]?.host || '', wizard.key)} onClose={() => setWizard(closedWizard)}/>
     </PageSection>}
-    {fleet && <FleetOverview fleet={fleet} connects={connects.filter(connect => !removed.includes(connect.id))} now={now} onChangeRoles={canEdit ? changeRoles : undefined} onAddLogin={canEdit ? addLogin : undefined} onCancelConnect={canEdit ? id => void cancel(id) : undefined} onAnswerConnect={status?.actor?.role === 'admin' ? answer : undefined} onRetryConnect={status?.actor?.role === 'admin' ? retry : undefined} onRemoveConnect={canEdit ? remove : undefined}/>}
+    {fleet && <FleetOverview fleet={fleet} part="accounts" connects={connects.filter(connect => !removed.includes(connect.id))} now={now} onChangeRoles={canEdit ? changeRoles : undefined} onAddLogin={canEdit ? addLogin : undefined} onCancelConnect={canEdit ? id => void cancel(id) : undefined} onAnswerConnect={status?.actor?.role === 'admin' ? answer : undefined} onRetryConnect={status?.actor?.role === 'admin' ? retry : undefined} onRemoveConnect={canEdit ? remove : undefined}/>}
     {fleet && canEdit && <section className="panel"><MoreDetails className="advanced" detailsRef={advanced} summary="Advanced">
       <p className="muted">Everything below names where a login lives — never the credential. Connect accounts at the top of the page; use this only to shape the fleet itself. Every change is recorded with its reason.</p>
-      <FleetReference fleet={fleet}/>
       {formError && <p role="alert" className="amber">{formError}</p>}
       <form className="grant-form" aria-label="Set login home" onSubmit={submit(() => 'agent-registry/login-home', form => ({ host: optional(form, 'host'), target: optional(form, 'target'), reason: field(form, 'reason') }))}>
         <label>Login home machine (blank to clear)<input name="host" defaultValue={fleet.loginHome?.host ?? ''} placeholder="login-host-1"/></label>

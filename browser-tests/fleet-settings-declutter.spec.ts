@@ -4,6 +4,7 @@ import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, type AgentRegistry, type FleetSession } from '../src/model/registry';
 import { NOW } from './ui-board';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // GY-1325 AC-5: Settings › Agents over a production-sized fleet — 17 accounts, 4 roles, six of them
 // spent until the same day — stays readable. At 1440px the page is at most half the height it
@@ -60,7 +61,7 @@ async function openAgents(page: Page, phone: boolean) {
   });
   await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await openSetting(page, 'agents');
   await expect(page.getByRole('main').getByRole('table', { name: 'Accounts at a glance' })).toBeVisible();
   await page.waitForTimeout(250);
 }

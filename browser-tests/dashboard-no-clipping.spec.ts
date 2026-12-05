@@ -106,8 +106,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 800, height: 700 }
       await checkWithMenu(page, 'Workers');
 
       await page.evaluate(() => { location.hash = 'agents'; });
-      await expect(page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true })).toHaveAttribute('aria-current', 'page', settled);
-      await checkWithMenu(page, 'Settings → Agents');
+      await expect(page.getByRole('heading', { name: 'Accounts', exact: true, level: 1 })).toBeVisible(settled);
+      await checkWithMenu(page, 'Settings → Accounts');
 
       await page.evaluate(() => { location.hash = 'setup'; });
       await expect(page.getByRole('heading', { name: 'Set up Mainworks', exact: true, level: 1 })).toBeVisible(settled);

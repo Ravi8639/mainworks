@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:docs-first-visit — GY-3295: a newcomer opens Docs (Help at the foot of the sidebar) on the served
 // dashboard at desktop and phone widths, follows the page's own links from the overview through the first
@@ -71,7 +72,7 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await signedIn(page);
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-    await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Help', exact: true }).click();
+    await openSetting(page, 'guide');
     const docs = page.locator('article.guide');
     await expect(docs.getByRole('heading', { name: 'How Mainworks works', level: 1 })).toBeVisible();
     await expect(docs).toContainText('coding factory');
@@ -113,7 +114,7 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
       ['faq-filing', ['New work item', 'P0', 'P3', 'item’s page']],
       ['faq-delivery', ['reviews it', 'proof', 'latest main', 'batch', 'reverts', 'rolls back', 'merges an hour', 'review to live']],
       ['faq-deploy', ['Railway', 'AWS', 'delivery.applications', 'versionUrl']],
-      ['faq-app-url', ['Open app', 'Settings → Environments', 'master status']],
+      ['faq-app-url', ['Open app', 'Settings → Delivery → Environments', 'master status']],
       ['faq-access', ['http://127.0.0.1:4310', 'first free port', '--port N', 'mainworks login', 'each install', 'http://HOST:PORT', 'never a public address']],
     ];
     for (const [id, says] of answers) {

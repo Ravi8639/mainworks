@@ -11,7 +11,7 @@ import { releaseView } from '../src/model/release.js';
 import { fixtureWork, NOW, visibleWords } from '../scripts/dashboard-fixture.mjs';
 import { views, visibleViews } from '../web/pages/index.js';
 import WorkersPage, { SessionPanel, spent } from '../web/pages/workers.js';
-import TopBar from '../web/components/top-bar.js';
+import SettingsPage from '../web/pages/settings.js';
 import { dashboard as baseDashboard } from './helpers/dashboard-fixture.js';
 
 /**
@@ -99,10 +99,10 @@ test('integration:workers-tab-lists-every-session — a top-level Workers tab li
   assert.ok(ids.indexOf('workers') > ids.indexOf('shipped'), `registered after Shipped: ${ids.join(', ')}`);
   assert.equal(views.find(view => view.id === 'workers')?.section, 'settings');
   for (const role of ['admin', 'reader', 'worker', 'coordinator', 'operator-agent']) assert.ok(visibleViews({ ...dashboard([]), status: { actor: { role } } }).some(view => view.id === 'workers'), role);
-  const tabs = [...renderToStaticMarkup(createElement(TopBar, { ...dashboard([]), view: 'workers' })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
-  assert.ok(tabs.includes('Workers') && tabs.includes('Costs'), 'Workers and Costs sit together under Settings (GY-3598)');
+  const tabs = [...renderToStaticMarkup(createElement(SettingsPage, { ...dashboard([]), view: 'workers' })).matchAll(/role="tab"[^>]*>([^<]+)</g)].map(match => match[1]);
+  assert.deepEqual(tabs, ['Workers', 'Costs', 'Accounts', 'Delivery', 'More'], 'Workers and Costs are tabs of Settings (GY-4959)');
   assert.equal(views.find(view => view.id === 'lead')?.section, 'lead');
-  assert.match(await read('web/pages/index.tsx'), /id: 'workers'.*label: 'Workers'/);
+  assert.match(await read('web/pages/settings.tsx'), /id: 'workers', label: 'Agent sessions', tab: 'Workers'/);
 
   const work = fixture();
   const handles = every(work);

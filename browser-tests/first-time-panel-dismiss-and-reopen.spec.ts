@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:first-time-panel-dismiss-and-reopen — GY-4066, re-landed as GY-4071: Got it hides the day-one checklist
 // and it stays hidden after a reload; Settings → Help shows the guide link line at its top and has one Show the
@@ -18,7 +19,7 @@ const status = { actor: { id: 'operator', role: 'admin', sessionKind: 'human' },
 
 const panel = (page: Page) => page.getByRole('region', { name: 'First time here?', exact: true });
 const homeShown = (page: Page) => expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
-const helpTab = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Help', exact: true }).click();
+const helpTab = (page: Page) => openSetting(page, 'guide');
 const show = (page: Page) => page.getByRole('button', { name: 'Show the first-time checklist', exact: true });
 /** Help shows the guide link line at its top, offers one Show the first-time checklist button, and pressing it opens Home with the checklist. */
 async function reopenedFromHelp(page: Page) {

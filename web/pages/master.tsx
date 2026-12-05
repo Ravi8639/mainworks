@@ -101,8 +101,8 @@ export function waitingLine(requests: readonly HumanRequestRow[]): string {
  * where they stand — approvals answered, decisions undone or questioned, incidents and filings
  * linked to their Task — and the live terminal is one click away on the Live session tab. The
  * terminal stays mounted behind the tabs, so the session state line and the message box, which
- * types into the pane as people always have, follow the same stream the terminal shows. Expandable counts below it hold the blockers
- * the Lead owes; Needs you carries only the owner's three decisions.
+ * types into the pane as people always have, follow the same stream the terminal shows. Blockers
+ * the Lead owes stay above it (GY-3394); Needs you carries only the owner's three decisions.
  */
 export default function MasterPage({ work, observedAt, token, api, setSelected, status, action, busy }: Pick<Dashboard, 'work' | 'observedAt' | 'token' | 'api' | 'setSelected' | 'action' | 'busy'> & { status?: Dashboard['status'] }) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -115,6 +115,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [tab, setTab] = useState<MasterTab>(() => masterTabFromHash(typeof location === 'undefined' ? '' : location.hash));
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
+  const [railOpen, setRailOpen] = useState(true);
   const [pane, setPane] = useState<Pane>({ session: null, mode: 'connecting', reason: '' });
   // GY-4822: what was sent while no Lead session was attached, kept in this browser across reloads.
   const [queue, setQueue] = useState<QueuedMessage[]>(() => readQueue());
@@ -269,6 +270,27 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     void load();
   };
   const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : leadStatus(pane, now);
+  /** Workload summaries stay in the status rail, or below the other tabs. */
+  const statusBoxes = (className: string) => <>
+    {stalled.length > 0 && <details className={`lead-summary ${className}`} data-not-moving aria-label="Not moving">
+      <summary>Not moving ({stalled.length})</summary>
+      <ul className="master-owes">
+        {stalled.map(entry => <li key={entry.key}>
+          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
+          {entry.blocker && <span className="muted master-owes-blocker" title={entry.blocker}>{entry.blocker}</span>}
+        </li>)}
+      </ul>
+    </details>}
+    {held.length > 0 && <details className={`lead-summary ${className}`} data-held aria-label="Held">
+      <summary>Held ({held.length})</summary>
+      <ul className="master-owes">
+        {held.map(entry => <li key={entry.key}>
+          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
+          <span className="muted master-owes-blocker" title={entry.reason}>{entry.reason}</span>
+        </li>)}
+      </ul>
+    </details>}
+  </>;
   return <>
     <PageHeader title="Lead" fact="Steer the Lead and act on its cards."/>
     <div className="tabs master-tabs" role="tablist" aria-label="Lead views">
@@ -293,10 +315,13 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           onSession={(session, mode, reason) => setPane({ session, mode, reason })}/>
       </div>
       {activeTab === 'conversation' && <section className="lead-conversation" aria-label="Conversation with the Lead">
-        <p className="lead-status" role="status" data-lead-state={line.state}>
-          <span className="lead-dot" aria-hidden="true"/>
-          {line.words}{line.age && <> · {line.age}</>}
-        </p>
+        <div className="lead-status-row">
+          <p className="lead-status" role="status" data-lead-state={line.state}>
+            <span className="lead-dot" aria-hidden="true"/>
+            {line.words}{line.age && <> · {line.age}</>}
+          </p>
+          <button type="button" className="text-button" data-rail-toggle aria-expanded={railOpen} aria-controls="lead-status-rail" onClick={() => setRailOpen(open => !open)}>{railOpen ? 'Hide status rail' : 'Show status rail'}</button>
+        </div>
         <div className="lead-body">
           <div className="lead-feed-col">
             <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
@@ -361,8 +386,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
               ? <p className="lead-box-note muted">Messages you send are queued in this browser and go to the Lead when it attaches.</p>
               : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
           </div>
-          <aside className="lead-rail" aria-label="Lead context">
-            <div>
+          {railOpen && <aside id="lead-status-rail" className="lead-rail" aria-label="Lead context">
+            {statusBoxes('lead-rail-section')}
+            <div data-goal-order>
               <h3>Goal order</h3>
               {goals.length ? <ol>{goals.map(goal => <li key={goal.id}><button className="text-button" onClick={() => setSelected(goal.id)}><span data-title>{goal.title}</span></button></li>)}</ol> : <p className="muted">No open goals; file one on Work and it shows here.</p>}
             </div>
@@ -375,7 +401,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
               <p>{operator ? 'You' : 'The operator'}</p>
             </div>
             {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
-          </aside>
+          </aside>}
         </div>
       </section>}
       {/* GY-3514: what people typed into the Lead, newest first. */}
@@ -391,22 +417,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         </article>)}
       </section>}
     </div>
-    {stalled.length > 0 && <details className="lead-summary" data-not-moving aria-label="Not moving"><summary>Not moving ({stalled.length})</summary>
-      <ul className="master-owes">
-        {stalled.map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
-          {entry.blocker && <span className="muted master-owes-blocker" title={entry.blocker}>{entry.blocker}</span>}
-        </li>)}
-      </ul>
-    </details>}
-    {held.length > 0 && <details className="lead-summary" data-held aria-label="Held"><summary>Held ({held.length})</summary>
-      <ul className="master-owes">
-        {held.map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
-          <span className="muted master-owes-blocker" title={entry.reason}>{entry.reason}</span>
-        </li>)}
-      </ul>
-    </details>}
+    {activeTab !== 'conversation' && statusBoxes('panel')}
   </>;
 }
 

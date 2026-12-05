@@ -990,11 +990,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       enterStep(`${step} on this machine`);
       localFallbackSlotDepth++;
     });
-    try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); } // a nested heavy job takes no second slot
+    let finished = false;
+    try { const result = await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); finished = true; return result; } // a nested heavy job takes no second slot
     finally {
       if (--localFallbackSlotDepth === 0) {
         localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep);
-        if (hostYielded) { hostYielded = false; await input.yieldHost!.retake(); }
+        // The build machine is taken back only when the run goes on there: not after a host-drop fallback finished it here, a failure or an abort.
+        if (hostYielded) { hostYielded = false; if (finished && step !== 'host-drop fallback' && !input.signal?.aborted) await input.yieldHost!.retake(); }
       }
     }
   };

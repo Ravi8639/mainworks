@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
-import { acquireVerificationSlot, heldSlots, hostSlot, hostTrialSlot, testMergeLabel, writeMachines, type HeldSlot } from '../src/master/verification-slots.js';
+import { acquireVerificationSlot, heldSlots, hostSlot, hostTrialSlot, slotHolders, testMergeLabel, writeMachines, type HeldSlot } from '../src/master/verification-slots.js';
 import type { runMergeTrial } from '../src/merge-writer/executor.js';
 
 const build = 'gy-compute@build-a';
@@ -56,6 +56,12 @@ test('integration:builder-check-slots-yield — on a 4-slot build machine, 5 Bui
     if (key === 'GY-M3') leadBusy.splice(0).forEach(held => held.release());
     merges.push(await acquireVerificationSlot({ directory: slots, label: testMergeLabel(key), step: 'merge trial', preferHost: true, pollMs: 10, signal: AbortSignal.timeout(2_000) }));
   }
+  // The holders master status serves as heavyJobs.holders: merge trials on the build machine beside at most half its slots in Builder checks.
+  const holders = slotHolders(slots).map(({ label, host, step }) => ({ label, host, step }));
+  console.log(`heavyJobs.holders ${JSON.stringify(holders)}`);
+  const onBuild = holders.filter(holder => holder.host === slotHolders(slots).find(entry => entry.label === 'test merge GY-M1')?.host);
+  assert.equal(onBuild.filter(holder => holder.step === 'merge trial').length, 2);
+  assert.ok(onBuild.filter(holder => holder.step === 'builder trial check').length <= 2);
   assert.equal(merges.filter(held => held.host === build).length, 2, 'two merge trials run on the build machine beside the Builder checks');
 
   // Every check runs to completion and reports its result to its Builder.

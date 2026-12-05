@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { bootstrapGate, catalogBudgetMs, catalogFits, diagnosticsIntervalMs, gateCauses, gateHoldAttention, gateRunsMaxAgeMs, measuredCatalogMs, gateLimitMs, gateRecordPath, gateSummary, readGateRecord, revertRate, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
+import { bootstrapGate, diagnosticsIntervalMs, gateCauses, gateHoldAttention, gateLimitMs, gateRecordPath, gateSummary, readGateRecord, revertRate, runDiagnostics, runGate, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
 import { timeoutHold } from '../src/batch-gate-status.js';
 import { appendReleaseNote, latestReleaseNote, readReleaseNotes, releaseNote, releaseNotesPath } from '../src/release-notes.js';
 import { RefusedResponse } from '../src/model/refusal.js';
@@ -197,7 +197,7 @@ test('integration:main-batch-gate — at rollout the served commit is the first 
   const [trial] = gated;
   assert.equal(trial!.commit, tip, 'the gate runs on the main tip');
   assert.deepEqual(trial!.proofs.sort(), ['e2e:case-1', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:graphyard-feature-map', 'e2e:smoke'], 'the bound cases of every merged item and the gate.core cases (create-work-item and the smoke)');
-  assert.deepEqual([...trial!.files].sort(), ['src/f1.ts', 'src/f2.ts', 'src/f3.ts'], 'the affected selection runs over the files the batch changed');
+  assert.deepEqual([...trial!.files], [], 'no test file blocks the verdict: the post-verify sweep runs the affected tests');
   const record = readGateRecord(gateRecordPath(coordinator))!;
   assert.equal(record.verified, tip, 'a passing gate records the tip verified');
   assert.deepEqual(record.merges.map(merge => merge.item), ['GY-1', 'GY-2', 'GY-3']);
@@ -205,12 +205,6 @@ test('integration:main-batch-gate — at rollout the served commit is the first 
   // Mainworks's own graphyard.json names the core set.
   assert.deepEqual(checkoutRepositoryPolicy(process.cwd()).gate.core, ['create-work-item', 'smoke']);
 
-  // The whole catalog replaces the subset once its measured time fits half the limit.
-  const fits = { ...bootstrapGate(repository, verified), catalogMs: catalogBudgetMs - 1 };
-  const whole = reads(coordinator);
-  const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');
-  assert.equal((await runGate(batchGatePorts({ ...whole.value, git: whole.value.git! }, work), fits)).outcome, 'verified');
-  assert.deepEqual(whole.trials[0]!.proofs.sort(), ['e2e:case-1', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:graphyard-feature-map', 'e2e:other', 'e2e:smoke'], 'the whole E2E catalog');
 
   // The deploy watch serves the verified commit, never the fetched main tip.
   const deployed: string[] = [];
@@ -331,20 +325,17 @@ function gatePorts(landings: ServeLanding[], fails: (commit: string, check: stri
 const sha = (n: number) => `${n}`.repeat(40).slice(0, 40);
 const landing = (n: number): ServeLanding => ({ sha: sha(n), before: sha(n - 1), subject: `Merge GY-${n}`, item: item(`GY-${n}`, [`e2e:case-${n}`]) });
 
-test('integration:main-batch-gate-failures — bound and core cases must pass outright; an affected test failing on the verified commit too is a filed known red, and so is a smoke step failing there (GY-4900); a re-run pass is a filed flake; a confirmed failure reverts the smallest failing prefix\'s last item and recuts; a failing recut or a second timeout holds and wakes the master', async () => {
+test('integration:main-batch-gate-failures — bound and core cases must pass outright; an affected test never blocks the verdict; a smoke step failing on the verified commit too is a filed known red (GY-4900); a re-run pass is a filed flake; a confirmed failure reverts the smallest failing prefix\'s last item and recuts; a failing recut or a second timeout holds and wakes the master', async () => {
   const verified = sha(1), batch = [landing(2), landing(3), landing(4)], tip = sha(4);
   const fresh = () => bootstrapGate(repository, verified);
 
-  // An affected test failing on both commits is a known red: filed for an owner, cached per commit, exempt.
+  // A failing affected test never blocks the verdict: the post-verify sweep runs and files it.
   {
     const { ports, filed, runs } = gatePorts(batch, (_, check) => check === 'test:tests/a.test.ts');
-    const record = fresh();
-    const outcome = await runGate(ports, record);
+    const outcome = await runGate(ports, fresh());
     assert.equal(outcome.outcome, 'verified');
-    assert.deepEqual(outcome.outcome === 'verified' && outcome.knownRed, ['test:tests/a.test.ts']);
-    assert.deepEqual(filed, ['known-red:test:tests/a.test.ts']);
-    assert.ok(runs.some(entry => entry.commit === verified), 'the test ran on the last verified commit');
-    assert.equal(record.results[tip]?.['test:tests/a.test.ts'] ?? record.results[verified]?.['test:tests/a.test.ts'], undefined, 'the cache keeps only the newly verified commit');
+    assert.deepEqual(filed, []);
+    assert.ok(!runs.some(entry => entry.checks.includes('affected')), 'the gate runs no test file');
   }
   // GY-4900: a smoke step failing on both commits is a known red — filed for an owner, nothing reverted — and a smoke the batch broke is judged against the verified commit, passes there and blames its culprit.
   {
@@ -609,53 +600,28 @@ test('unit:batch-gate-own-deadline — a gate run is bounded by its own 45-minut
   }
 });
 
-test('unit:batch-gate-catalog-by-measured-time — the gate runs the whole E2E catalog only when the catalog time measured from recent gate runs, batch tests included, fits half the 45-minute limit; otherwise smoke, the bound cases, gate.core and the affected tests; the full catalog still runs as the diagnostic', async () => {
+test('unit:batch-gate-catalog-by-measured-time — the gate\'s verdict waits only for the build, the bound cases and gate.core (smoke among them), whatever the catalog measured; the full catalog runs as the daily diagnostic and the post-verify sweep, which adds the tests the change affects', async () => {
   const verified = sha(1), batch = [landing(2), landing(3)];
-  const day = Date.parse('2026-11-05T12:00:00Z');
   const catalog = ['create-work-item', 'smoke', 'case-2', 'case-3', 'other'];
-  const subset = ['build', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:smoke', 'affected'];
-  const whole = ['build', ...catalog.map(id => `e2e:${id}`), 'affected'];
-  const gate = (record: GateRecord, runMs: number, slow = false) => {
+  const blocking = ['build', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:smoke'];
+  for (const catalogMs of [null, 60_000, 60 * 60_000]) {
     const { ports, runs } = gatePorts(batch, () => false);
-    let clock = day;
-    ports.now = () => clock;
     ports.catalog = async () => catalog;
-    ports.run = async (commit, checks) => { runs.push({ commit, checks: [...checks] }); clock += slow ? gateLimitMs + 1 : runMs; return []; };
-    return runGate(ports, record).then(outcome => ({ outcome, checks: runs[0]!.checks }));
-  };
-  assert.equal(catalogBudgetMs, gateLimitMs / 2);
+    assert.equal((await runGate(ports, { ...bootstrapGate(repository, verified), catalogMs })).outcome, 'verified');
+    assert.deepEqual(runs[0]!.checks, blocking, 'no affected tests and no whole catalog block the verdict');
+  }
 
-  // Nothing measured: the subset. The quiet diagnostics' 9.5 minutes fit half the limit: the whole catalog.
-  assert.deepEqual((await gate(bootstrapGate(repository, verified), 60_000)).checks, subset);
-  const quiet = { ...bootstrapGate(repository, verified), catalogMs: 571_824 };
-  const first = await gate(quiet, 30 * 60_000);
-  assert.deepEqual(first.checks, whole, 'the whole catalog runs while its measured time fits');
-  assert.equal(first.outcome.outcome, 'verified', 'a run that does fit the limit still verifies');
-  // That gate run measured 30 minutes under load: the next batch runs the subset, whatever the diagnostics measured.
-  assert.deepEqual(quiet.gateRuns!.map(run => run.ms), [30 * 60_000], 'the gate run is measured, batch tests included');
-  quiet.verified = verified;
-  assert.deepEqual((await gate(quiet, 60_000)).checks, subset, 'the measured gate run does not fit half the limit');
-  assert.equal(quiet.gateRuns!.length, 1, 'a subset run measures nothing of the catalog');
-
-  // A whole-catalog run that times out counts its elapsed time.
-  const timed = { ...bootstrapGate(repository, verified), catalogMs: 5 * 60_000 };
-  assert.equal((await gate(timed, 0, true)).outcome.outcome, 'timeout');
-  assert.ok(timed.gateRuns![0]!.ms > gateLimitMs, 'the timeout is measured');
-
-  // A fast recent gate run fits; the slowest of the recent runs decides; old runs age out.
-  const fast = { ...bootstrapGate(repository, verified), catalogMs: 40 * 60_000, gateRuns: [{ ms: 12 * 60_000, at: new Date(day - 60_000).toISOString() }] };
-  assert.equal(measuredCatalogMs(fast, day), 12 * 60_000, 'recent gate runs, not the diagnostics');
-  assert.ok(catalogFits(fast, day));
-  assert.ok(!catalogFits({ ...fast, gateRuns: [...fast.gateRuns, { ms: catalogBudgetMs + 1, at: fast.gateRuns[0]!.at }] }, day), 'the slowest recent run decides');
-  assert.ok(!catalogFits(fast, day + gateRunsMaxAgeMs), 'aged-out runs leave the diagnostics\' measure');
-
-  // The full catalog still runs as the scheduled diagnostic, whatever the gate runs.
   const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');
-  const seen: string[][] = [];
-  const base = mergeWriterReadsFixture({ git: async args => args[0] === 'ls-tree' ? catalog.map(id => `${id}.json`).join('\n') : '',
-    trial: async (_commit, _files, trialItem) => { seen.push(trialItem.criteria.flatMap(criterion => criterion.proofs)); return { build: 'pass', tests: { passed: 0, failed: [], files: 0 }, e2e: [] } as unknown as MergeTrialRun; } });
+  const seen: { proofs: string[]; files: string[] }[] = [];
+  const base = mergeWriterReadsFixture({ git: async args => args[0] === 'ls-tree' ? catalog.map(id => `${id}.json`).join('\n') : args[0] === 'diff' ? 'src/changed.ts\n' : '',
+    trial: async (_commit, files, trialItem) => { seen.push({ proofs: trialItem.criteria.flatMap(criterion => criterion.proofs), files: [...files] }); return { build: 'pass', tests: { passed: 0, failed: [], files: 0 }, e2e: [] } as unknown as MergeTrialRun; } });
   await batchGatePorts(base, []).diagnose(verified);
-  assert.deepEqual(seen.at(-1)!.sort(), catalog.map(id => `e2e:${id}`).sort(), 'the diagnostic runs the whole catalog');
+  assert.deepEqual(seen[0]!.files, ['package.json'], 'the daily run selects every test');
+  assert.deepEqual(seen.at(-1)!.proofs.sort(), catalog.map(id => `e2e:${id}`).sort(), 'the diagnostic runs the whole catalog');
+  seen.length = 0;
+  await batchGatePorts(base, []).diagnose(verified, sha(0));
+  assert.deepEqual(seen[0]!.files, ['src/changed.ts'], 'the sweep runs the tests the verified change affects');
+  assert.deepEqual(seen.at(-1)!.proofs.sort(), catalog.map(id => `e2e:${id}`).sort(), 'and the whole catalog');
 });
 
 test('unit:batch-gate-outcome-visible — every settled run is the record\'s lastOutcome with its tip, outcome, reason or failing check and end time, the run in flight names its current step, and each outcome is one journal line (GY-3141)', async () => {
@@ -792,38 +758,38 @@ test('unit:batch-gate-filing-idempotent — a known red or diagnostic failure wh
 
   // The gate: a known red filed on one batch, then the same case on the next batch — its filing would name the new tip, so its wording differs.
   {
-    const world = gatePorts(batch, (_, check) => check === 'test:tests/a.test.ts');
+    const world = gatePorts(batch, (_, check) => check === 'e2e:smoke');
     const filings: string[] = [];
     world.ports.file = async input => { filings.push(input.key); return { item: `GY-${100 + filings.length}` }; };
     const record = bootstrapGate(repository, verified);
     assert.equal((await runGate(world.ports, record)).outcome, 'verified', 'the first batch files its known red');
-    assert.deepEqual(filings, ['known-red:test:tests/a.test.ts']);
+    assert.deepEqual(filings, ['known-red:e2e:smoke']);
     const next = [landing(3)];
     world.ports.landings = async () => next;
     world.ports.fetch = async () => next[0]!.sha;
     assert.equal((await runGate(world.ports, record)).outcome, 'verified');
     assert.equal(filings.length, 1, 'the case already has its item: reused, never re-filed');
-    assert.equal(record.filed!['known-red:test:tests/a.test.ts']!.item, 'GY-101', 'the binding names the filed item');
+    assert.equal(record.filed!['known-red:e2e:smoke']!.item, 'GY-101', 'the binding names the filed item');
   }
   // A filing the control plane refuses — its key was filed before with different input — is already filed: the verdict stands.
   {
-    const world = gatePorts(batch, (_, check) => check === 'test:tests/a.test.ts');
+    const world = gatePorts(batch, (_, check) => check === 'e2e:smoke');
     world.ports.file = async () => { throw refused(); };
     const record = bootstrapGate(repository, verified);
     assert.equal((await runGate(world.ports, record)).outcome, 'verified');
     assert.equal(record.lastOutcome!.outcome, 'verified', 'the run records its verdict');
-    assert.equal(record.filed!['known-red:test:tests/a.test.ts']!.item, null, 'the refused key is treated as already filed');
+    assert.equal(record.filed!['known-red:e2e:smoke']!.item, null, 'the refused key is treated as already filed');
     assert.deepEqual(record.notes, [], 'a refused key is already filed, not a failure');
   }
   // A filing that fails outright never aborts the run: it is a gate note, and the verdict stands.
   {
-    const world = gatePorts(batch, (_, check) => check === 'test:tests/a.test.ts');
+    const world = gatePorts(batch, (_, check) => check === 'e2e:smoke');
     world.ports.file = async () => { throw new Error('the control plane is unreachable'); };
     const record = bootstrapGate(repository, verified);
     assert.equal((await runGate(world.ports, record)).outcome, 'verified');
-    assert.deepEqual(record.notes, ['known-red:test:tests/a.test.ts: the control plane is unreachable']);
+    assert.deepEqual(record.notes, ['known-red:e2e:smoke: the control plane is unreachable']);
     assert.deepEqual(record.filed, {}, 'nothing was filed: the next run tries again');
-    assert.ok(gateSummary(record)!.notes.includes('known-red:test:tests/a.test.ts: the control plane is unreachable'), 'master status shows the note');
+    assert.ok(gateSummary(record)!.notes.includes('known-red:e2e:smoke: the control plane is unreachable'), 'master status shows the note');
   }
   // The diagnostics file idempotently too: each case is filed once and reused a day later.
   {
@@ -854,10 +820,10 @@ test('unit:batch-gate-filing-idempotent — a known red or diagnostic failure wh
   }
 });
 
-test('unit:gate-catalog-known-red — before any culprit search, a confirmed catalog-only e2e case (not smoke, not gate.core, not bound by a batch item) is re-run on the last verified commit: red there too is a filed known red and nothing is reverted, while gate.core and bound cases stay strict and blame their culprit, and smoke is judged by its failing step against the verified commit (GY-3147, GY-4900)', async () => {
+test('unit:gate-catalog-known-red — a catalog-only e2e case (not smoke, not gate.core, not bound by a batch item) is no gate check, while gate.core and bound cases stay strict and blame their culprit, and smoke is judged by its failing step against the verified commit (GY-3147, GY-4900)', async () => {
   const verified = sha(1), batch = [landing(2), landing(3)];
   const catalog = ['create-work-item', 'smoke', 'case-2', 'case-3', 'other'];
-  // The measured catalog fits half the limit, so the gate runs the whole catalog — 'other' is catalog-only.
+  // 'other' is catalog-only.
   const wholeWorld = (fails: (commit: string, check: string, call: number) => boolean) => {
     const world = gatePorts(batch, fails);
     world.ports.catalog = async () => catalog;
@@ -865,28 +831,17 @@ test('unit:gate-catalog-known-red — before any culprit search, a confirmed cat
   };
   const measured = () => ({ ...bootstrapGate(repository, verified), catalogMs: 60_000 });
 
-  // A catalog case red on every commit yields a known red, not a revert of the first item.
+  // A catalog-only case never runs in the gate: red on every commit, the batch verifies and the post-verify sweep files it.
   {
     const world = wholeWorld((_, check) => check === 'e2e:other');
-    const record = measured();
-    const outcome = await runGate(world.ports, record);
-    assert.equal(outcome.outcome, 'verified');
-    assert.deepEqual(outcome.outcome === 'verified' && outcome.knownRed, ['e2e:other']);
-    assert.deepEqual(world.filed, ['known-red:e2e:other'], 'the known red is filed for an owner');
-    assert.deepEqual(world.reverted, [], 'nothing is reverted for a case the batch did not break');
-    assert.ok(world.runs.some(entry => entry.commit === verified && entry.checks.includes('e2e:other')), 'the case is re-run on the last verified commit before any culprit search');
-  }
-  // A catalog case the batch broke — it passes on the verified commit — is no known red: it blames its culprit.
-  {
-    const world = wholeWorld((commit, check) => check === 'e2e:other' && commit !== verified);
-    assert.equal((await runGate(world.ports, measured())).outcome, 'reverted');
-    assert.deepEqual(world.reverted, ['GY-2']);
+    assert.equal((await runGate(world.ports, measured())).outcome, 'verified');
+    assert.ok(!world.runs.some(entry => entry.checks.includes('e2e:other')), 'the catalog-only case is not a gate check');
     assert.deepEqual(world.filed, []);
   }
   // gate.core and the batch's bound cases stay strict: red on every commit, each still blames its culprit and is never compared with the verified commit.
   for (const check of ['e2e:create-work-item', 'e2e:case-3']) {
     const world = wholeWorld((_, failing) => failing === check);
-    assert.equal((await runGate(world.ports, measured())).outcome, 'reverted', `${check} must pass outright even when the whole catalog runs`);
+    assert.equal((await runGate(world.ports, measured())).outcome, 'reverted', `${check} must pass outright`);
     assert.ok(!world.runs.some(entry => entry.commit === verified), `${check} is never probed on the verified commit`);
     assert.deepEqual(world.filed, []);
     assert.deepEqual(world.reverted, ['GY-2'], `${check} still blames its culprit`);
@@ -901,12 +856,11 @@ test('unit:gate-catalog-known-red — before any culprit search, a confirmed cat
   }
 });
 
-test('unit:gate-results-saved-before-filing — every check result is on the gate record before anything is filed — the run and re-run steps, and each probe verdict, for a flake, a known-red test and a known-red catalog case — so a filing failure or crash cannot lose them; a ports.file failure is logged as a note and the run still reaches its verdict (GY-3147)', async () => {
+test('unit:gate-results-saved-before-filing — every check result is on the gate record before anything is filed — the run and re-run steps, and each probe verdict, for a flake and a known-red smoke — so a filing failure or crash cannot lose them; a ports.file failure is logged as a note and the run still reaches its verdict (GY-3147)', async () => {
   const verified = sha(1), batch = [landing(2)];
-  // The whole catalog runs; the flake passes its re-run, the test and the catalog case fail on every commit.
-  const record = { ...bootstrapGate(repository, verified), catalogMs: 60_000 };
-  const world = gatePorts(batch, (_commit, check, call) => (check === 'e2e:case-2' && call === 0) || check === 'test:tests/a.test.ts' || check === 'e2e:other');
-  world.ports.catalog = async () => ['create-work-item', 'smoke', 'case-2', 'other'];
+  // The flake passes its re-run; smoke fails on every commit.
+  const record = bootstrapGate(repository, verified);
+  const world = gatePorts(batch, (_commit, check, call) => (check === 'e2e:case-2' && call === 0) || check === 'e2e:smoke');
   const file = gateRecordPath(await temporaryDirectory('gate-results-before-filing'));
   world.ports.checkpoint = async () => { await writeGateRecord(file, record); };
   const filed: string[] = [];
@@ -920,18 +874,18 @@ test('unit:gate-results-saved-before-filing — every check result is on the gat
     return { item: `GY-${100 + filed.length}` };
   };
   assert.equal((await runGate(world.ports, record)).outcome, 'verified');
-  assert.deepEqual(filed, ['flake:e2e:case-2', 'known-red:e2e:other', 'known-red:test:tests/a.test.ts'], 'three filings, each after its result was saved');
+  assert.deepEqual(filed, ['flake:e2e:case-2', 'known-red:e2e:smoke'], 'two filings, each after its result was saved');
 
   // A filing that fails outright is logged as a note and loses nothing: the verdict stands and the results are already on disk.
   {
     const record2 = bootstrapGate(repository, verified);
-    const world2 = gatePorts(batch, (_, check) => check === 'test:tests/a.test.ts');
+    const world2 = gatePorts(batch, (_, check) => check === 'e2e:smoke');
     const file2 = gateRecordPath(await temporaryDirectory('gate-results-before-filing-2'));
     world2.ports.checkpoint = async () => { await writeGateRecord(file2, record2); };
     world2.ports.file = async () => { throw new Error('the control plane is unreachable'); };
     assert.equal((await runGate(world2.ports, record2)).outcome, 'verified', 'the run continues to its verdict');
-    assert.deepEqual(record2.notes, ['known-red:test:tests/a.test.ts: the control plane is unreachable'], 'the failure is logged');
-    assert.equal(readGateRecord(file2)!.results[verified]!['test:tests/a.test.ts'], true, 'the probe verdict was saved before the filing failed, so the crash lost nothing');
+    assert.deepEqual(record2.notes, ['known-red:e2e:smoke: the control plane is unreachable'], 'the failure is logged');
+    assert.equal(readGateRecord(file2)!.results[verified]!['e2e:smoke'], true, 'the probe verdict was saved before the filing failed, so the crash lost nothing');
   }
 });
 

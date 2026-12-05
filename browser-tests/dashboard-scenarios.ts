@@ -143,7 +143,10 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       });
       await login(page); await openTestCases(page, options);
       await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
+      // GY-4708: the sign-in features probe also GETs /api/scenarios, so wait for the failed re-read itself, not any read.
+      const failedReread = page.waitForResponse(response => isScenarioApi(response.url()) && response.request().method() === 'GET' && response.status() === 503);
       await publishCase(page, 'published-case');
+      await failedReread;
       await expect(page.getByRole('alert')).toContainText('unavailable');
       await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
       await expect(page.getByText('Previously loaded definitions are shown; they may be stale.')).toBeVisible();

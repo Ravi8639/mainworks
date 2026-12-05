@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { controlPlaneWeight } from '../session-share.js';
-import { imageLock, withHostLock } from '../host-lock.js';
+import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';
 import { fingerprint, Vault } from './secrets.js';
 import { SERVER_CONTAINER_UID, shellQuote, type Transport } from './transport.js';
 import { SERVER_PORT, type EnvValue, type PlanAction, type PreflightItem, type Provider } from './types.js';
@@ -383,6 +383,7 @@ export const composeAdapter: ProviderAdapter = {
     await withHostLock(imageLock, () => provisionComposeImage(ctx), {
       holder: `${ctx.repository}'s image build`,
       onWait: holder => log(`Waits for ${holder} to finish`),
+      beside: besideWarmImageSend,
     });
   },
   async setEnv(ctx, values) {

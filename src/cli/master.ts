@@ -88,6 +88,7 @@ export const masterCommands = defineCommands([
       '  lead slack allow SLACK-ID…    The people besides the owner whose Slack messages reach the Lead',
       '  lead send NAME TEXT           Message a peer install\'s Lead; --reply MESSAGE-ID answers one of its messages',
       '  lead priority GY-N 0|1|2|3 REASON  Change priority with an audit reason',
+      '  lead horizon GY-N now|next|later REASON  Only now items start; an in-flight item stays now',
       '  lead attest GY-N PROOF REASON  Attest a manual: proof on the exact current head',
       '  lead defer GY-N NOT-BEFORE REASON  Hold an unleased post-deploy follow-up until NOT-BEFORE',
       '                                (ISO, at most 30 days away) and clear its blocker; no worker launch',

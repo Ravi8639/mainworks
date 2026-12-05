@@ -60,7 +60,9 @@ test('unit:repair-item-binds-a-producible-proof — a project with only declared
     gate: { root: coordinator, repository },
   } as unknown as MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> });
 
-  const outcome = await runGate(batchGatePorts(reads, []), { ...bootstrapGate(repository, verified), catalogMs: 60_000 });
+  // A batch cut with the whole catalog and its affected tests before they left the verdict, adopted after a restart.
+  const inFlight = { tip: git(pusher, 'rev-parse', 'HEAD'), startedAt: new Date(Date.parse('2030-04-01T00:00:00Z')).toISOString(), checks: ['build', 'e2e:graphyard-feature-map', 'e2e:x05h', 'affected'] };
+  const outcome = await runGate(batchGatePorts(reads, []), { ...bootstrapGate(repository, verified), inFlight });
   assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
 
   const flakyE2e = filings.find(entry => entry.key === 'flake:e2e:x05h')?.item;

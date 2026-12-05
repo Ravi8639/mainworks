@@ -46,15 +46,18 @@ const PAUSE_MS = 520;
  * commit ever was.
  *
  * This preload reaches the real `tests/locked-read.test.ts` process through the file it tests: the
- * file hands its environment down, so `NODE_OPTIONS` loads this seam there beneath the stall seam the
- * file installs. With zero host load it blocks that process for `PAUSE_MS` on the pass's first
- * opening read and on its 7th and 9th commits, beside the 5th the file's own seam stalls, and writes
- * what it paused. The file passes only when its verdict follows the stalls its seam injects alone.
+ * file hands its environment down, so `NODE_OPTIONS` loads this seam in every process it starts,
+ * beneath the stall seam the file installs. It acts only in the process a test runner spawned for
+ * that file (`NODE_TEST_CONTEXT` is set there, and the outer file strips it from the runner it
+ * starts itself), so only that process writes the report. With zero host load it blocks there for
+ * `PAUSE_MS` on the pass's first opening read and on its 7th and 9th commits, beside the 5th the
+ * file's own seam stalls, and records what it paused. The file passes only when its verdict
+ * follows the stalls its seam injects alone.
  */
 const hostPauseSeam = (pgUrl: string, report: string) => `
 import pg from ${JSON.stringify(pgUrl)};
 import { writeFileSync } from 'node:fs';
-if (process.argv[1] === ${JSON.stringify(innerTest)}) {
+if (process.env.NODE_TEST_CONTEXT && process.argv[1] === ${JSON.stringify(innerTest)}) {
   const rowLockSql = 'SELECT xmin::text AS version FROM work_items WHERE id = $1 FOR NO KEY UPDATE';
   const openingSql = 'SELECT w.id, w.number, w.xmin::text AS version, COALESCE(i.settled AND i.summary IS NOT NULL, false) AS settled';
   const pausedCommits = new Set([7, 9]);

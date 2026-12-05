@@ -522,17 +522,17 @@ function fixtureReads(options: { record?: MergePorts['record']; trial?: (input: 
 }
 const firstParents = async () => (await gitAsync(origin, 'rev-list', '--first-parent', 'main')).split('\n');
 
-test('unit:hotfix-merges-first — a head titled "Hotfix: …" is merged before older queued heads; among hotfixes and among the rest the oldest submission goes first', () => {
+test('unit:hotfix-does-not-jump-queue — a head titled "Hotfix: …" competes by effective priority and wait time rather than jumping ahead of older heads (GY-4985)', () => {
   const old = submitted(1, 50), fix = submitted(2, 1, ['src/app.ts'], { title: 'Hotfix: unblock the queue' }), olderFix = submitted(3, 5, ['src/app.ts'], { title: 'hotfix: earlier one' }), plain = submitted(4, 20);
-  assert.deepEqual(mergeQueue([old, fix, olderFix, plain], {}, start).queue.map(entry => entry.key), ['GY-3', 'GY-2', 'GY-1', 'GY-4']);
-  assert.equal(nextToMerge([old, fix], {}, start)?.key, 'GY-2');
+  assert.deepEqual(mergeQueue([old, fix, olderFix, plain], {}, start).queue.map(entry => entry.key), ['GY-1', 'GY-4', 'GY-3', 'GY-2']);
+  assert.equal(nextToMerge([old, fix], {}, start)?.key, 'GY-1');
 });
 
-test('unit:oldest-item-first — among non-hotfix heads at the same effective priority, the head waiting longest since submission merges first, breaking equal waits by item creation time (GY-4186)', () => {
+test('unit:oldest-item-first — among heads at the same effective priority, the head waiting longest since submission merges first, breaking equal waits by item creation time (GY-4186)', () => {
   const fresh = submitted(1, 50, ['src/app.ts'], { createdAt: iso(start - 60 * minute) }), redone = submitted(2, 1, ['src/app.ts'], { createdAt: iso(start - 300 * minute) });
   assert.deepEqual(mergeQueue([fresh, redone], {}, start).queue.map(entry => entry.key), ['GY-1', 'GY-2']);
-  const fix = submitted(3, 1, ['src/app.ts'], { title: 'Hotfix: x', createdAt: iso(start - minute) });
-  assert.equal(nextToMerge([fresh, redone, fix], {}, start)?.key, 'GY-3', 'a hotfix still goes first');
+  const repair = submitted(3, 1, ['src/app.ts'], { title: 'Base branch main fails test test: tests/x.test.ts', createdAt: iso(start - minute) });
+  assert.equal(nextToMerge([fresh, redone, repair], {}, start)?.key, 'GY-3', 'a base repair still goes first');
 });
 
 test('unit:merge-queue-priority-order — the writer trials heads in priority order (0 first), the oldest submission first among equal priorities, and a running trial is never interrupted', () => {

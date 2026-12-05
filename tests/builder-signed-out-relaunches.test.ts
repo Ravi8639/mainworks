@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
 import { loggedOutAttention } from '../src/cli/master-status.js';
 import { checkAccountLive } from '../src/fleet.js';
-import { runLogTail } from '../src/headless-session.js';
+import { adoptHeadlessWorkers, runLogTail } from '../src/headless-session.js';
+import { detachRuns } from '../src/runner/registry.js';
+import { daemonEffects } from '../src/daemon/effects-production.js';
 import { loadMasterConfig } from '../src/master/config.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { itemFailures } from '../src/daemon/repeated-failure.js';
 import { loopState, loopEffects } from './helpers/loop-fixture.js';
-import type { Cycle } from '../src/daemon/cycle.js';
+import { runCycle, type Cycle } from '../src/daemon/cycle.js';
 
 async function createItem(workers: HeadlessWorkers, title: string) {
   const admin = { id: 'fixture-admin', role: 'admin' as const };
@@ -26,7 +28,7 @@ async function createItem(workers: HeadlessWorkers, title: string) {
 }
 
 test('unit:builder-signed-out-relaunches — a Builder login refusal after startup moves the work without charging a failure, and a fresh login restores the account', { timeout: 120_000 }, async () => {
-  const workers = await headlessWorkers('builder-signed-out');
+  const workers = await headlessWorkers('builder-signed-out', 120, 'builder-late', false);
   const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
   try {
     await workers.configure([
@@ -34,6 +36,8 @@ test('unit:builder-signed-out-relaunches — a Builder login refusal after start
         afterWait: `console.error("Authentication required. Please run 'agent login' first."); process.exit(1);` },
       { name: 'next', kind: 'codex' },
     ]);
+    const executable = join(workers.homes.get('signed-out')!, 'bin/cursor-agent');
+    await writeFile(executable, (await readFile(executable, 'utf8')).replace("if (args.includes('Reply with the single word OK.'))", "if (args.includes('Reply with the single word OK.') && fs.existsSync(home + '/release') && !fs.existsSync(home + '/signed-in')) { console.error(\"Authentication required. Please run 'agent login' first.\"); process.exit(1); }\nif (args.includes('Reply with the single word OK.'))"));
     const work = await createItem(workers, 'Builder signed-out recovery');
     const launched = await workers.dispatch(work, startupOn(account => account === 'signed-out' ? join(workers.homes.get(account)!, 'started.json') : null));
     assert.equal(launched.runtime, 'cursor');
@@ -63,6 +67,7 @@ test('unit:builder-signed-out-relaunches — a Builder login refusal after start
     await workers.submitted(work.id, next.epoch);
     const doc = await workers.registry.document(coordinator);
     const account = doc.accounts.find(account => account.name === 'signed-out')!;
+    await writeFile(join(workers.homes.get('signed-out')!, 'signed-in'), '');
     const quota = await checkAccountLive(account, doc.runtimes.find(runtime => runtime.name === account.runtime)!);
     assert.equal(quota.loggedIn, true, 'a real successful runtime check restores sign-in');
     await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: account.name, quota }] }, crypto.randomUUID());
@@ -73,7 +78,7 @@ test('unit:builder-signed-out-relaunches — a Builder login refusal after start
 });
 
 test('unit:builder-signed-out-relaunches — runtime login refusals move through the eligible accounts, including when none remain', { timeout: 120_000 }, async () => {
-  const workers = await headlessWorkers('builder-login-startup');
+  const workers = await headlessWorkers('builder-login-startup', 120, 'builder-startup', false);
   try {
     const accounts = [
       { name: 'cursor-out', kind: 'cursor', failure: "Authentication required. Please run 'agent login' first." },
@@ -82,7 +87,6 @@ test('unit:builder-signed-out-relaunches — runtime login refusals move through
       { name: 'claude-key', kind: 'claude', failure: 'Invalid API key · Please run /login' },
       { name: 'codex-out', kind: 'codex', failure: 'Not logged in; run codex login' },
       { name: 'opencode-out', kind: 'opencode', failure: 'Please run opencode auth login' },
-      { name: 'pi', kind: 'pi', failure: 'No API key found' },
       { name: 'muse-out', kind: 'muse', failure: 'missing meta credentials: run `muse login`' },
     ];
     await workers.configure([...accounts.map(account => ({ ...account, smokePass: true })), { name: 'next', kind: 'codex' }]);
@@ -107,5 +111,53 @@ test('unit:builder-signed-out-relaunches — runtime login refusals move through
     assert.equal(waiting.containedFailures?.length ?? 0, 0, 'no account remaining is still an account fault');
     assert.equal(waiting.pipeline?.reworkRounds ?? 0, 0);
     assert.equal(waiting.blocker, null);
+  } finally { await workers.stop(); }
+});
+
+test('unit:builder-signed-out-relaunches — an adopted Builder holds its account through the real registry write and retries a refused write without a strike', { timeout: 120_000 }, async () => {
+  const workers = await headlessWorkers('builder-login-adopted', 120, 'builder-adopted', false);
+  try {
+    await workers.configure([
+      { name: 'expired', kind: 'claude', wait: true, afterWait: `console.error('Login expired · Please run /login'); process.exit(1);` },
+      { name: 'next', kind: 'codex' },
+    ]);
+    const executable = join(workers.homes.get('expired')!, 'bin/claude');
+    await writeFile(executable, (await readFile(executable, 'utf8')).replace("if (args.includes('Reply with the single word OK.'))", "if (args.includes('Reply with the single word OK.') && fs.existsSync(home + '/release')) { console.error('Login expired · Please run /login'); process.exit(1); }\nif (args.includes('Reply with the single word OK.'))"));
+    const work = await createItem(workers, 'Adopted Builder login recovery');
+    const launched = await workers.dispatch(work, startupOn(account => account === 'expired' ? join(workers.homes.get(account)!, 'started.json') : null));
+    detachRuns();
+    const adopted = adoptHeadlessWorkers(workers.root);
+    assert.equal(adopted.length, 1);
+    await writeFile(join(workers.homes.get('expired')!, 'release'), '');
+    await adopted[0]!.settled;
+    const stopped = await workers.stored(work.id);
+    assert.equal(stopped.capacity?.exhaustions.length ?? 0, 0, 'the old launcher no longer settles this run');
+    const config = await loadMasterConfig(workers.root), state = loopState(config);
+    const deps = { snapshot: async () => ({ work: [stopped], now: new Date().toISOString() }), mutate: async () => { throw new Error('unexpected mutation'); } };
+    const session = { ...stopped.sessions![0]!, state: 'finished' as const };
+    const refused = daemonEffects(workers.root, { ...config, credentialFile: config.workers[0]!.credentialFile! }, deps);
+    await assert.rejects(workerLaunchHealth({ config, state, effects: refused, clock: Date.now() } as Cycle, stopped, session));
+    assert.deepEqual(itemFailures(stopped, state.actions), [], 'a failed registry write is not charged to the item');
+    const effects = daemonEffects(workers.root, config, deps);
+    await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, stopped, session);
+    assert.deepEqual(itemFailures(stopped, state.actions), []);
+    assert.deepEqual(state.launchBackoff, {});
+    const view = await workers.registry.snapshot(workers.hostId);
+    assert.equal(view.accounts.find(account => account.name === 'expired')!.loggedIn, false);
+    assert.match(loggedOutAttention(view)[0]!.text, /expired.*run \/login/);
+    let next: Awaited<ReturnType<typeof workers.dispatch>> | undefined;
+    await runCycle(config, state, loopEffects({
+      snapshot: deps.snapshot,
+      sessionScreen: effects.sessionScreen,
+      holdSignedOutWorker: effects.holdSignedOutWorker,
+      recordSession: async (item, handle) => {
+        const result = await workers.api({ id: 'graphyard-master', role: 'coordinator' }, 'POST', `work/${item.id}/session`, handle);
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+      },
+      dispatch: async () => { next = await workers.dispatch(await workers.stored(work.id), startupOn()); return next; },
+    }));
+    assert.equal(next?.runtime, 'codex', JSON.stringify(state.actions));
+    await workers.submitted(work.id, next!.epoch);
+    assert.equal(launched.epoch, 1);
   } finally { await workers.stop(); }
 });

@@ -7,7 +7,7 @@ import { launchStartMs } from '../master/launch.js';
 import { redactString } from '../redaction.js';
 import type { Cycle } from './cycle.js';
 import { record } from './effects.js';
-import { clearLaunchFailures, recordLaunchFailure, recordSignedOut } from './sessions.js';
+import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 import { detectLoggedOut } from '../master/runtime-prompt.js';
@@ -44,6 +44,14 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     return null;
   }
   const screen = await Promise.resolve().then(() => effects.sessionScreen?.(session)).catch(() => null) ?? '';
+  const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
+  const login = exit && exit[2] !== '0' ? detectLoggedOut(screen) : null;
+  if (login) {
+    await effects.holdSignedOutWorker?.(session, login, end?.endedAt ? Date.parse(end.endedAt) : clock);
+    recovered();
+    // Close also records this for an already-finished handle, so later cycles do not report it again.
+    return `The ${runtime ?? 'Builder'} account is signed out: ${login}`;
+  }
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.
   // GY-3586: a run that ended inside its launch window was ended by its own dispatch, which read why
@@ -65,7 +73,6 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const reading = space && session.initialHead ? await Promise.resolve().then(() => effects.worktreeState?.(space)).catch(() => null) : null;
   if (reading?.head && reading.head !== session.initialHead) return recovered();
   // A release, blocker, lease expiry, successful exit or unreadable inventory is not proof of a crash.
-  const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
   if (!ended || age < 0 || !exit || exit[2] === '0') return recovered();
   // Mask full values before taking a tail or bounding it: cutting a secret first can leak a prefix.
   let safe = screen;
@@ -75,7 +82,6 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const tail = redactString(safe.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').slice(-20).join('\n')).trim();
   const reason = `${item.key} epoch ${epoch}: worker exited unsuccessfully (${exit[1]}) within ${resumeExitWindowMs / 1000}s without submitting or committing${tail ? `: ${tail}` : ''}`.slice(0, 500);
   recordLaunchFailure(state, runtime, item, reason, clock);
-  recordSignedOut(state, runtime, reason, clock);
   await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
     attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);
   return reason;

@@ -62,7 +62,7 @@ for (const width of [390, 1280]) {
     await expect(section).toContainText('45m');
     await expect(section).toContainText('build');
     await expect(section).toContainText('nobody');
-    await expect(section).toContainText('Waiting for staging database credentials');
+    await expect(section).not.toContainText('Waiting for staging database credentials');
 
     // AC-5: Not moving replaces Blocked; no Blocked panel exists and no item appears twice anywhere on the page (panels or Goal order rail, by key or title).
     await expect(page.getByRole('region', { name: 'Blockers the Lead owes' })).toHaveCount(0);

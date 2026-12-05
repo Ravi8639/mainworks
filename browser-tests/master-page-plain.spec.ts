@@ -54,18 +54,14 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
       await expect(page.locator('.terminal-session')).toHaveText('Working');
       await expect(page.locator('.terminal-session')).toHaveAttribute('title', 'master-agent · claude · w1:master');
 
-      // GY-4000 AC-5: Not moving replaces Blocked; the blocked item appears once with its blocker reason on one line (full text in title).
+      // GY-4949 AC-2: Not moving lists the blocked item with age on Lead, and keeps the longer blocker explanation on the item's own task page.
+      // GY-4789: the list is one summary line with its count that expands on click.
       const owes = page.locator('[data-not-moving]');
       await expect(owes.locator('summary')).toHaveText('Not moving (1)', settled);
       await owes.locator('summary').click();
       await expect(owes).toContainText('Watch a worker');
       await expect(owes).toContainText(/in \S+, next:/);
-      const line = owes.locator(`[title="${blocker}"]`);
-      await expect(line).toHaveText(blocker);
-      const box = await line.evaluate(element => ({ height: element.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(element).lineHeight) || 16,
-        clipped: element.scrollWidth > element.clientWidth, ellipsis: getComputedStyle(element).textOverflow }));
-      expect(box.height, 'the blocker reads as one line').toBeLessThan(box.lineHeight * 1.6);
-      expect(box.clipped && box.ellipsis === 'ellipsis', 'a long blocker ends in an ellipsis').toBe(true);
+      await expect(owes).not.toContainText(blocker);
 
       // Nothing above the terminal carries a message body; messages live in the Messages tab, hidden until selected.
       const above = await page.evaluate(() => {

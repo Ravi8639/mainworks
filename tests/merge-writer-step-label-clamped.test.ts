@@ -58,9 +58,11 @@ test('unit:merge-writer-step-label-clamped — a 300-character in-flight step an
   assert.equal(saved.mergeWriter.inFlights?.[0]?.step.length, 100);
   assert.equal(saved.mergeWriter.inFlight?.host, `${longHost.slice(0, 199)}…`);
   assert.equal(saved.mergeWriter.inFlights?.[0]?.host, `${longHost.slice(0, 199)}…`);
-  assert.equal(saved.mergeWriter.inFlight?.revert?.failingCase, `${longCase.slice(0, 499)}…`);
-  assert.equal(saved.mergeWriter.inFlight?.revert?.failingStep, `${longReason.slice(0, 1999)}…`);
-  assert.equal(saved.mergeWriter.inFlight?.revert?.failingReason, `${longReason.slice(0, 1999)}…`);
+  const revert = saved.mergeWriter.inFlight?.revert;
+  assert.ok(revert && 'serve' in revert);
+  assert.equal(revert.failingCase, `${longCase.slice(0, 499)}…`);
+  assert.equal(revert.failingStep, `${longReason.slice(0, 1999)}…`);
+  assert.equal(revert.failingReason, `${longReason.slice(0, 1999)}…`);
   assert.equal(saved.mergeWriter.queue[0]?.waiting, `${longWaiting.slice(0, 499)}…`);
   assert.equal(state.mergeWriter.refusals[0]?.reason, `${longReason.slice(0, 1999)}…`);
   assert.equal(saved.mergeWriter.reworks[0]?.reason, `${longReason.slice(0, 1999)}…`);

@@ -82,6 +82,8 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         const fact = page.locator('main .page-heading .page-fact');
         await expect(fact, `${route} shows its primary fact`).toBeVisible(settled);
         await expect(fact, `${route} finishes reading`).not.toHaveText(/…$/, settled);
+        // GY-4958: #product is the Lead's Product tab; its brief reads under the Lead's fact.
+        if (route === 'product') await expect(page.locator('.product-page'), 'product finishes reading').not.toContainText('Reading the product brief…', settled);
         const read = reads[route] = await shell(page);
         expect(read.titles, `${route} has one page title`).toBe(1);
         expect(read.titleInHeading, `${route} title sits in the shared page heading`).toBe(true);
@@ -96,7 +98,10 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         if (shots) await page.screenshot({ path: new URL(`${route}-${viewport.width}${data === 'empty' ? '-empty' : ''}.jpg`, shots).pathname, quality: 70 });
       }
       const all = Object.entries(reads);
-      expect(new Set(all.map(([, read]) => read.titleText)).size, `each route opens its own page: ${all.map(([route, read]) => `${route}=${read.titleText}`)}`).toBe(routes.length);
+      // GY-4958: #product opens the Lead page on its Product tab; every other route opens its own page.
+      expect(reads.product?.titleText).toBe('Lead');
+      const own = all.filter(([route]) => route !== 'product');
+      expect(new Set(own.map(([, read]) => read.titleText)).size, `each route opens its own page: ${own.map(([route, read]) => `${route}=${read.titleText}`)}`).toBe(own.length);
       for (const [route, read] of all) expect(read.title, `${route} uses the shared title style`).toBe(all[0][1].title);
       const sections = new Set(all.flatMap(([, read]) => read.sections));
       expect([...sections], 'every card heading uses the shared section heading style').toHaveLength(1);

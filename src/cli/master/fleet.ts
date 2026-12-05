@@ -14,6 +14,7 @@ import { registryCommand, workersCommand } from '../master-registry.js';
 import { unhandled, type MasterSession } from './session.js';
 import { heavyJobsDirectory, liftHeavyJobLimit, setStrictCap } from '../../master/verification-slots.js';
 import { agentToken } from '../../master/autonomy.js';
+import { insideMasterConfinement } from '../../master/confinement.js';
 
 /** Launch profiles, the master session, reviewer launches and the master's harness rules. */
 export async function fleetCommand(session: MasterSession): Promise<unknown> {
@@ -35,6 +36,8 @@ export async function fleetCommand(session: MasterSession): Promise<unknown> {
       await agentToken(root, master, 'operatorAgent');
       if (settings.planner === 'off') settings.planner = { enabled: false, by: master.operatorAgent!.id, at: new Date().toISOString() };
     }
+    // GY-4899: the sandboxed Lead never lifts its own sandbox; the owner sets it from the host shell.
+    if (settings.leadSandbox !== undefined && insideMasterConfinement()) throw new Error('Change leadSandbox from the host shell, not from inside the sandboxed Lead');
     const saved = Object.keys(settings).length || hostHeavyJobs === undefined ? await saveMasterSettings(root, settings) : {};
     if (hostHeavyJobs === 'auto') {
       // GY-3701: only the master's operator-agent identity lifts the fixed limit; the record names it.

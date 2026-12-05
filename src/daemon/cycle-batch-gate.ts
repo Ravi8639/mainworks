@@ -198,7 +198,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     if (result.action === 'filed' && result.item) filed.add(result.item);
     return { item: result.action === 'unwired' ? null : result.item };
   };
-  const seen = { assertions: {} as Record<string, string>, flaked: new Set<string>() };
+  const seen = { assertions: {} as Record<string, string>, flaked: new Set<string>(), steps: {} as Record<string, string | null> };
   const catalog = async (commit: string) => {
     // GY-3336: a repository with no e2e/cases directory — a fresh install of a repository Mainworks
     // has never gated — answers an empty catalog, not a failing gate: `ls-tree COMMIT:e2e/cases`
@@ -248,7 +248,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     run: async (commit, checks, files, timeoutMs, signal, onStep) => {
       const ran = await trialFailures(reads, commit, checks, files, timeoutMs, trusted, false, signal, onStep);
       Object.assign(seen.assertions, ran.assertions);
-      for (const file of ran.flaked) seen.flaked.add(file);
+      for (const file of ran.flaked) seen.flaked.add(file); for (const check of checks) if (check.startsWith('e2e:')) seen.steps[`${commit} ${check}`] = ran.details[check] ?? null; // GY-4900: each e2e check's failing step at its commit, so the gate tells a smoke step already failing on the verified commit from one the batch introduced
       return ran.failed;
     },
     without: async (commit, reverted) => {
@@ -288,7 +288,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     // GY-3973: an item the cycle's work lists is open until it is done; a closed one is not listed at all.
     open: item => filed.has(item) || work.some(entry => entry.key === item && entry.stage !== 'done'),
     flaky: check => openFlakyItem(work, check)?.key ?? null,
-    machines: () => reads.machines?.() ?? state?.hosts ?? [],
+    machines: () => reads.machines?.() ?? state?.hosts ?? [], servingCommit: () => state?.release?.commit ?? null,
     // The full suite (a package.json change selects every test) and the whole catalog, each its own trial so the catalog's time is its own; then the preview cases, in a repository that holds them.
     diagnose: async commit => {
       // GY-3779: a trial that crashes or times out is that check's failure, not the run's end: the
@@ -451,28 +451,23 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       return signal ? heavyTrial(gateKey, step, signal, other, run, true) : other();
     }
     // GY-3474: what the check is doing now — its wait, then its run's own steps — rides the record for status.
+    let active = true;
     const progress = (line: string) => {
       step?.(line);
-      if (gated.inFlight?.tip !== sha) return;
+      if (!active || gated.inFlight?.tip !== sha) return;
       gated.inFlight = { ...gated.inFlight, progress: line.slice(0, 200) };
       void checkpoint().catch(() => undefined);
     };
-    // The wait is this call's own: it ends when the check starts and, however the call ends, with it.
     const heavy = <T>(job: () => Promise<T>) => heavyTrial(gateKey, line => { heavyWait = true; progress(line); }, signal, () => {
-      heavyWait = false;
-      const watch = gateStarts.get(cycle.state);
-      if (watch) watch.started = true;
-      progress('starting its check');
-      return job();
-    }, run, true).finally(() => { heavyWait = false; });
+      heavyWait = false; const watch = gateStarts.get(cycle.state); if (watch) watch.started = true;
+      progress('starting its check'); return job();
+    }, run, true).finally(() => { heavyWait = false; active = false; });
     if (!detached) return heavy(() => reads.trial(sha, files, item, base, progress, timing, heads, share, signal, timeout));
     const earlier = flight.run?.commit === sha && flight.run.input === input ? flight.run : null;
     return heavy(() => detachedTrial(
       () => earlier ? adoptTrialRun!({ key: gateKey, head: sha, mergeSha: sha, directory: earlier.directory }) : Promise.resolve(null),
-      async handle => {
-        gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } };
-        await checkpoint().catch(() => undefined);
-      }, progress, true));
+      async handle => { gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } }; await checkpoint().catch(() => undefined); }, progress, true)
+      .then(result => { if (!stopped.has(cycle.state) && gated.inFlight?.run?.commit === sha && gated.inFlight.run.input === input) { gated.inFlight = { ...gated.inFlight, run: undefined, progress: undefined }; void checkpoint().catch(() => undefined); } return result; }));
   };
   const ports = batchGatePorts({ ...reading, git, trial }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state);
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).

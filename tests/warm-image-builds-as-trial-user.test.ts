@@ -104,7 +104,9 @@ fs.writeFileSync(path.join(process.cwd(), 'node_modules', 'fixture-pkg', 'index.
 
 const fakeSsh = String.raw`#!/usr/bin/env node
 if (process.argv.includes('-G')) { console.log('hostname 127.0.0.1\nuser gy-compute'); process.exit(0); }
-process.exit(0);
+// As ssh forwarding the stream to receive-image: read stdin to its end, then exit 0 (never exit while the sender still writes).
+process.stdin.resume();
+process.stdin.on('end', () => process.exit(0));
 `;
 
 test('integration:warm-image-builds-as-trial-user — warm image build finishes as uid 1000 on a trial image without pre-created /deps or /warm', { timeout: 120_000 }, async () => {

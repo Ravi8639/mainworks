@@ -4,9 +4,11 @@ import { writeFile, readFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { gunzipSync } from 'node:zlib';
 import { runChild, type ChildRun } from '../src/child-runner.js';
 import { remoteShardSession, runShardsOnHosts, HostDroppedError, type ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { hostBench, hostsFile } from '../src/hosts.js';
+import { sendImagePipe } from '../src/merge-writer/image-send.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 
@@ -46,7 +48,7 @@ cat > '${root}/received'
       let ready = false;
       void good.then(() => { ready = true; }, () => {});
       await waitFor(() => ready);
-      assert.equal(await readFile(join(root, 'received'), 'utf8'), 'image-bytes');
+      assert.equal(gunzipSync(await readFile(join(root, 'received'))).toString('utf8'), 'image-bytes');
       assert.equal(finished, false);
       // Allow stuck's byte-forwarder progress notification to arrive before advancing the clock.
       await waitFor(() => stuckProgress.includes('mainworks-image-bytes\n'));
@@ -146,5 +148,15 @@ test('integration:image-send-per-host — two sessions sending to the same host 
     assert.deepEqual(await Promise.all([one, two]), ['/runs/1', '/runs/1']);
     assert.equal(sends, 2);
     await first.close(); await second.close();
+  });
+});
+
+test('integration:image-send-per-host — a reader that exits before the first byte fails the send in one line, never as an unhandled error crash', async () => {
+  // `true` exits at once, as an ssh that never reached its host does: the meter's first write meets a closed pipe.
+  await assert.rejects(sendImagePipe(runChild, metered => `set -o pipefail 2>/dev/null; ${metered} | true`, 'printf image-bytes', 20_000), (error: unknown) => {
+    const stderr = String((error as { stderr?: unknown }).stderr ?? '');
+    assert.match(stderr, /write EPIPE/, stderr);
+    assert.doesNotMatch(stderr, /Unhandled 'error' event/, stderr);
+    return true;
   });
 });

@@ -34,7 +34,14 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     expect(response.status, await response.clone().text()).toBe(200);
     return response.json() as Promise<any>;
   };
-  const goalTitles = (page: Page) => page.locator('.lead-rail li').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText.replace(/^GY-\d+\s*/, '').trim()));
+  // GY-4958: the goal order is on the Lead's Product tab.
+  const goalTitles = async (page: Page) => {
+    const tablist = page.getByRole('tablist', { name: 'Lead views' });
+    await tablist.getByRole('tab', { name: 'Product' }).click();
+    const titles = await page.locator('[data-goal-order] li').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText.trim()));
+    await tablist.getByRole('tab', { name: 'Conversation' }).click();
+    return titles;
+  };
   const noPageScroll = async (page: Page, width: number) => {
     const scroll = await page.evaluate(() => ({ height: document.documentElement.scrollHeight, client: document.documentElement.clientHeight, documentWidth: document.documentElement.scrollWidth, inner: innerWidth }));
     expect(scroll.height, `${width}px: the page does not scroll`).toBe(scroll.client);
@@ -56,36 +63,37 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     await page.goto(`${url}/#sign-in=${code}&master`);
     const tablist = page.getByRole('tablist', { name: 'Lead views' });
     const conversation = page.getByRole('region', { name: 'Conversation with the Lead' });
-    const rail = page.getByRole('complementary', { name: 'Lead context' });
     const entries = conversation.locator('.lead-entry');
 
     // AC-1: the page opens on the conversation; the four tabs, Conversation selected.
     await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible(settled);
     await expect(conversation).toBeVisible(settled);
     await expect(tablist.getByRole('tab', { name: 'Conversation' })).toHaveAttribute('aria-selected', 'true', settled);
-    for (const name of ['Live session', 'History', 'Messages']) await expect(tablist.getByRole('tab', { name })).toBeVisible();
+    for (const name of ['Live session', 'History', 'Product', 'Messages']) await expect(tablist.getByRole('tab', { name })).toBeVisible();
 
     // The seeded feed, in time order, newest at the bottom, with the sender's name on each message.
-    await expect(entries).toHaveCount(9, settled);
-    expect(await entries.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.kind))).toEqual(
-      ['message', 'incident', 'task', 'task', 'approval', 'decision', 'decision', 'decision', 'message']);
-    await expect(entries.nth(0)).toHaveAttribute('data-who', 'operator');
-    await expect(entries.nth(0).locator('.lead-message')).toContainText(firstTyped);
-    await expect(entries.nth(0).locator('.lead-name')).toHaveText('operator');
-    await expect(entries.nth(8)).toHaveAttribute('data-who', 'operator');
-    await expect(entries.nth(8).locator('.lead-message')).toContainText(secondTyped);
+    // GY-4958: the open approval sits under Decisions above the feed, never twice.
+    const feedEntries = conversation.locator('.lead-feed .lead-entry');
+    await expect(feedEntries).toHaveCount(8, settled);
+    expect(await feedEntries.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.kind))).toEqual(
+      ['message', 'incident', 'task', 'task', 'decision', 'decision', 'decision', 'message']);
+    await expect(feedEntries.nth(0)).toHaveAttribute('data-who', 'operator');
+    await expect(feedEntries.nth(0).locator('.lead-message')).toContainText(firstTyped);
+    await expect(feedEntries.nth(0).locator('.lead-name')).toHaveText('operator');
+    await expect(feedEntries.nth(7)).toHaveAttribute('data-who', 'operator');
+    await expect(feedEntries.nth(7).locator('.lead-message')).toContainText(secondTyped);
 
     // The status line: what the Lead is doing, and for how long.
     await expect(page.locator('.lead-status')).toContainText('Lead is working', settled);
     await expect(page.locator('.lead-status')).toContainText(/· \d+m/, settled);
 
-    // The side rail: goal order, what waits on you, who can steer.
+    // Goal order on the Product tab; what waits on you is the Decisions line.
     expect(await goalTitles(page)).toEqual(['Fix the flaky release check', 'Watch a worker']);
-    await expect(rail.getByText('1 thing: spend approval')).toBeVisible();
-    await expect(rail.locator('div').filter({ hasText: 'Who can steer' })).toContainText('You');
+    await expect(conversation.locator('[data-decisions] summary')).toHaveText('Decisions (1)', settled);
+    await conversation.locator('[data-decisions] summary').click();
 
     // AC-2, approvals: the question, the wait in a number, the request's own verb-and-object choices.
-    const approvalCard = entries.nth(4);
+    const approvalCard = conversation.locator('[data-decisions] .lead-entry').first();
     await expect(approvalCard).toContainText('Needs your approval · spend');
     await expect(approvalCard).toContainText(spendAsk);
     await expect(approvalCard).toContainText(/Waiting \d+m/);
@@ -96,17 +104,20 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     await expect(page.getByRole('heading', { name: /Watch a worker/ })).toBeVisible(settled);
     await page.getByRole('button', { name: '← Back' }).click();
     await expect(conversation).toBeVisible(settled);
+    await conversation.locator('[data-decisions] summary').click();
 
     // The Live session tab is the terminal one click away; History and Messages still work.
     await tablist.getByRole('tab', { name: 'Live session' }).click();
     await expect(page.getByRole('status')).toContainText('You can type here', settled);
     await expect(page.locator('.xterm-rows')).toContainText('screen of w1:master', settled);
     await tablist.getByRole('tab', { name: 'History' }).click();
+    await page.getByText(/^Typed into the Lead \(\d+\)$/).click();
     await expect(page.locator('.typed-input')).toContainText(firstTyped, settled);
     await tablist.getByRole('tab', { name: 'Messages' }).click();
     await expect(page.getByRole('article', { name: 'Thread with install-a' })).toContainText(crossInstall, settled);
     await tablist.getByRole('tab', { name: 'Conversation' }).click();
     await expect(conversation).toBeVisible(settled);
+    await conversation.locator('[data-decisions] summary').click();
 
     // AC-3, the Watch role: the conversation, no message box, disabled card buttons with the reason.
     const watcherPage = await openAs(browser, url, 'test-watch');
@@ -114,7 +125,7 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     await expect(watcherPage.locator('#lead-message')).toHaveCount(0);
     const watcherDecision = watcherPage.locator('.lead-card.decision').first();
     await expect(watcherDecision.getByRole('button', { name: 'Ask why' })).toBeDisabled();
-    await expect(watcherDecision).toContainText('You are watching: people who can steer the Lead may message and act.');
+    await expect(watcherPage.getByRole('region', { name: 'Conversation with the Lead' })).toContainText('You are watching: people who can steer the Lead may message and act.');
     // A Watch viewer still opens a filed task or an incident's Task, as the Goal order rail lets them.
     await expect(watcherPage.locator('.lead-card.incident').getByRole('button', { name: 'Open the Task' })).toBeEnabled();
     await expect(watcherPage.locator('.lead-card.task').first().locator('.lead-what').getByRole('button')).toBeEnabled();
@@ -123,7 +134,7 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     // AC-2: the choice answers in place as the signed-in person.
     await approvalCard.getByRole('button', { name: 'Approve 2 more seats' }).click();
     await expect(conversation.getByText(spendAsk)).toHaveCount(0, settled);
-    await expect(rail.getByText('Nothing waits on you; a decision only you can make shows here.')).toBeVisible(settled);
+    await expect(conversation.locator('[data-decisions]')).toHaveCount(0, settled);
     const parked = await call('test-human-operator', `work/${items.watch}`);
     expect(parked.humanRequests.at(-1).answer).toMatchObject({ by: 'operator', outcome: 'provided' });
     expect(parked.humanRequests.at(-1).answer.choice.id).toBe('approve-2');
@@ -186,7 +197,7 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     // The same page at 390 px: the four tabs still there, the feed still ordered, still no page scroll.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(tablist.getByRole('tab', { name: 'Conversation' })).toHaveAttribute('aria-selected', 'true', settled);
-    for (const name of ['Live session', 'History', 'Messages']) await expect(tablist.getByRole('tab', { name })).toBeVisible();
+    for (const name of ['Live session', 'History', 'Product', 'Messages']) await expect(tablist.getByRole('tab', { name })).toBeVisible();
     const texts = await entries.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText));
     const firstAt = texts.findIndex(text => text.includes(firstTyped)), incidentAt = texts.findIndex(text => text.includes('not live yet')),
       decisionAt = texts.findIndex(text => text.includes('moved to P0')), sentAt = texts.findLastIndex(text => text.includes(sentLine));

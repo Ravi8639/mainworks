@@ -426,3 +426,129 @@ test('unit:loop-step-bounded — slow control-plane writes run beside the cycle:
   await settle();
   assert.equal(state.actions[`hold-release:${held.id}:${held.revision}`]?.state, 'done', 'the settled release is recorded');
 });
+
+// GY-4968: when the control plane stops answering (e.g. its SSH tunnel times out), closeStep made
+// multiple sequential 30 s HTTP calls — session patches, agent-registry document, lease reclaim,
+// registry-slot release, session history and environment unblock — stacking past the 60 s step
+// timeout. Once a control-plane call fails as unreachable, closeStep skips its remaining
+// control-plane calls for that cycle and retries them when the plane answers again, while still
+// continuing past a per-item 4xx refusal.
+test('unit:loop-step-bounded — an unanswering control plane costs the close step one bounded wait, recovers next cycle, and still runs past a 4xx refusal', async () => {
+  const { root } = await gitRepo({ label: 'gy4968-root-' });
+  const { config: closeConfig } = await loopConfigWithToken('gy4968-cred-', { url: 'https://plane.invalid', cliPath: '/bin/graphyard', repository: 'o/r', githubAppId: 1, hostId: 'machine-a' }, 't'.repeat(40) + '\n');
+  const now = Date.parse('2030-04-02T12:00:00Z');
+  const delayMs = 200;
+  const sessionHandle = (overrides: { id: string; kind: 'implementation' | 'review'; principal: string; subject: string; pane?: string | null }) => ({
+    epoch: overrides.kind === 'implementation' ? 1 : null, runtime: 'claude', host: 'machine-a',
+    workspace: null, tab: null, pane: null, agentName: null, role: null, head: null, attach: null, transcript: null,
+    state: 'running' as const, outcome: null, startedAt: new Date(now - 120_000).toISOString(), updatedAt: new Date(now - 60_000).toISOString(), endedAt: null,
+    ...overrides,
+  });
+  const expiredLease = workFixture({
+    id: 'GY-10', key: 'GY-10', stage: 'build', epoch: 1,
+    lease: { owner: 'worker-1', epoch: 1, expiresAt: new Date(now - 60_000).toISOString() },
+    sessions: [sessionHandle({ id: 'worker-1:1', kind: 'implementation', principal: 'worker-1', subject: 'GY-10' })],
+  });
+  const settledReview = workFixture({
+    id: 'GY-11', key: 'GY-11', stage: 'done', epoch: 1,
+    sessions: [sessionHandle({ id: 'rev-1', kind: 'review', principal: 'reviewer-1', subject: 'GY-11', pane: '%rev1' })],
+  });
+  const blockedItem = workFixture({
+    id: 'GY-12', key: 'GY-12', stage: 'build', epoch: 1, revision: 2,
+    blocker: 'Heavy-job slots on this host are full; retrying once a slot frees',
+    blockedAt: new Date(now - 60_000).toISOString(),
+  });
+  const work = [expiredLease, settledReview, blockedItem];
+
+  const calls = { recordSession: 0, registry: 0, endRegistrySession: 0, reclaimLease: 0, releaseRegistrySession: 0, unblock: 0 };
+  let planeDown = true;
+  const timeout = async () => {
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+  };
+
+  // Use real daemonEffects.registry against a timing-out fetch to prove FleetUnreachableError also short-circuits.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    calls.registry++;
+    if (planeDown) return timeout();
+    return new Response(JSON.stringify({ runtimes: [], accounts: [], roles: [], sessions: [{ id: 'foreign-1', role: 'worker', host: 'machine-b', work: 'GY-99', principal: 'w', account: 'a', runtime: 'claude', selectedAt: new Date(now - 60_000).toISOString() }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  try {
+    const production = daemonEffects(root, closeConfig, { snapshot: async () => ({ work, now: new Date(now).toISOString() }), mutate: async () => ({}), run: (async () => '') as never });
+    const effects = loopEffects({
+      snapshot: async () => ({ work, now: new Date(now).toISOString() }),
+      dispatchTick: async () => {},
+      recordSession: async () => { calls.recordSession++; if (planeDown) return timeout(); return {}; },
+      registry: production.registry,
+      endRegistrySession: async () => { calls.endRegistrySession++; if (planeDown) return timeout(); },
+      reclaimLease: async () => { calls.reclaimLease++; if (planeDown) return timeout(); return {}; },
+      releaseRegistrySession: async () => { calls.releaseRegistrySession++; if (planeDown) return timeout(); return 'slot-1'; },
+      environmentReadings: async () => ({ slotsFree: true, cliCommit: 'abc', serverCommit: 'abc', writable: () => true }),
+      unblock: async () => { calls.unblock++; if (planeDown) return timeout(); return {}; },
+    });
+
+    // 1. Control plane times out during phase 1 (recordSession): closeStep must not stack registry, reclaimLease, releaseRegistrySession, or unblock behind it.
+    const state = loopState(closeConfig);
+    const lines: string[] = [];
+    const started = performance.now();
+    await runCycle(closeConfig, state, effects, () => now, undefined, line => lines.push(line));
+    const elapsed = performance.now() - started;
+    assert.equal(calls.recordSession, 2, 'only phase 1 sessions ran in parallel before short-circuiting');
+    assert.equal(calls.registry, 1, 'dispatchStep may still read registry once, but closeStep did not add a second read');
+    assert.equal(calls.reclaimLease, 0, 'reclaimLease skipped while control plane is unreachable');
+    assert.equal(calls.releaseRegistrySession, 0, 'releaseRegistrySession skipped while control plane is unreachable');
+    assert.equal(calls.unblock, 0, 'unblock skipped while control plane is unreachable');
+    assert.ok(elapsed < 3 * delayMs, `cycle waited on at most close phase 1 + dispatch registry, not 5+ sequential waits (${Math.round(elapsed)} ms)`);
+    assert.ok(!lines.some(line => line.includes('the close step failed')), lines.join('\n'));
+
+    // 2. When phase 1 makes no plane calls and real daemonEffects.registry throws FleetUnreachableError, later closeStep phases still short-circuit.
+    const calls2 = { registry: 0, reclaimLease: 0, unblock: 0 };
+    const work2 = [
+      workFixture({ id: 'GY-20', key: 'GY-20', stage: 'build', epoch: 1, lease: { owner: 'worker-1', epoch: 1, expiresAt: new Date(now - 60_000).toISOString() }, sessions: [] }),
+      blockedItem,
+    ];
+    const effects2 = loopEffects({
+      snapshot: async () => ({ work: work2, now: new Date(now).toISOString() }),
+      dispatchTick: async () => {},
+      registry: async () => { calls2.registry++; return production.registry!(); },
+      endRegistrySession: async () => {},
+      reclaimLease: async () => { calls2.reclaimLease++; return timeout(); },
+      environmentReadings: async () => ({ slotsFree: true, cliCommit: 'abc', serverCommit: 'abc', writable: () => true }),
+      unblock: async () => { calls2.unblock++; return timeout(); },
+    });
+    await runCycle(closeConfig, loopState(closeConfig), effects2, () => now, undefined, () => {});
+    assert.equal(calls2.reclaimLease, 0, 'FleetUnreachableError from registry short-circuits reclaimLease');
+    assert.equal(calls2.unblock, 0, 'FleetUnreachableError from registry short-circuits unblock');
+
+    // 3. Recovery: once the control plane answers again on the next cycle, every skipped close action runs and succeeds.
+    planeDown = false;
+    await runCycle(closeConfig, state, effects, () => now + 30_000, undefined, line => lines.push(line));
+    assert.ok(calls.endRegistrySession >= 1, 'foreign registry session ended after recovery');
+    assert.equal(calls.reclaimLease, 1, 'expired lease reclaimed after recovery');
+    assert.equal(calls.releaseRegistrySession, 1, 'settled review registry session released after recovery');
+    assert.equal(calls.unblock, 1, 'environment blocker cleared after recovery');
+
+    // 4. A per-item 4xx confirmed refusal must NOT short-circuit subsequent items or phases.
+    const refusalCalls = { recordSession: 0, reclaimLease: 0, unblock: 0 };
+    const refusalWork = [
+      workFixture({ id: 'GY-30', key: 'GY-30', stage: 'build', epoch: 1, lease: { owner: 'worker-1', epoch: 1, expiresAt: new Date(now - 60_000).toISOString() }, sessions: [sessionHandle({ id: 'worker-1:1', kind: 'implementation', principal: 'worker-1', subject: 'GY-30' })] }),
+      blockedItem,
+    ];
+    const refusalEffects = loopEffects({
+      snapshot: async () => ({ work: refusalWork, now: new Date(now).toISOString() }),
+      dispatchTick: async () => {},
+      recordSession: async () => { refusalCalls.recordSession++; throw Object.assign(new Error('{"error":"conflict"}'), { status: 409, confirmedRefusal: true }); },
+      reclaimLease: async () => { refusalCalls.reclaimLease++; return {}; },
+      environmentReadings: async () => ({ slotsFree: true, cliCommit: 'abc', serverCommit: 'abc', writable: () => true }),
+      unblock: async () => { refusalCalls.unblock++; return {}; },
+    });
+    await runCycle(closeConfig, loopState(closeConfig), refusalEffects, () => now, undefined, () => {});
+    assert.equal(refusalCalls.recordSession, 1);
+    assert.equal(refusalCalls.reclaimLease, 1, '4xx refusal on recordSession does not skip reclaimLease');
+    assert.equal(refusalCalls.unblock, 1, '4xx refusal on recordSession does not skip unblock');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

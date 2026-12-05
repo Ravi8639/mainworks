@@ -34,8 +34,8 @@ for (const width of [390, 1280]) {
       await settle(page);
       found.push(...judge(`Lead · ${tab}`, await read(page), width));
     }
-    await page.evaluate(() => { location.hash = 'product'; });
-    await expect(page.getByRole('heading', { name: 'Product', level: 1 })).toBeVisible();
+    await page.getByRole('tablist', { name: 'Lead views' }).getByRole('tab', { name: 'Product', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Product' })).toBeVisible();
     await settle(page);
     found.push(...judge('Lead · Product', await read(page), width));
     expect(found, `newcomer rules at ${width} px`).toEqual([]);

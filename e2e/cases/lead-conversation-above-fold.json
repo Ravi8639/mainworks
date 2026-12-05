@@ -7,7 +7,7 @@
   "steps": [
     {
       "kind": "command",
-      "name": "viewport workload and real conversation writes",
+      "name": "viewport workload, all six destinations and real conversation writes",
       "run": "npm run test:browser -- browser-tests/lead-conversation-above-fold.spec.ts browser-tests/lead-conversation.spec.ts",
       "timeoutSeconds": 1200
     }

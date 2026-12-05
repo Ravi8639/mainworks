@@ -138,7 +138,7 @@ test('integration:dashboard-navigation — six destinations (Overview, Work, Goa
   assert.deepEqual(labels(dashboard()), ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
   const sectionOf = Object.fromEntries(views.map(view => [view.label, view.section]));
   for (const page of ['Work', 'Needs you']) assert.equal(sectionOf[page], 'work', page);
-  for (const page of ['Releases', 'Tests', 'Test cases']) assert.equal(sectionOf[page], 'delivery', page);
+  for (const page of ['Releases', 'Tests', 'Test cases', 'Architecture']) assert.equal(sectionOf[page], 'delivery', page);
   assert.equal(sectionOf.Overview, 'overview');
   assert.equal(sectionOf.Goals, 'goals');
   for (const page of ['Lead', 'Product']) assert.equal(sectionOf[page], 'lead', page);
@@ -149,7 +149,7 @@ test('integration:dashboard-navigation — six destinations (Overview, Work, Goa
   assert.doesNotMatch(markup(createElement(MainTopBar, dashboard())), /class="nav-link/);
   const tabs = (d: Dashboard, view: string) => [...markup(createElement(TopBar, { ...d, view })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
   assert.deepEqual(tabs(dashboard(), 'work'), [], 'Work alone draws no tab row');
-  assert.deepEqual(tabs(dashboard(), 'tests'), ['Tests', 'Releases', 'Test cases']);
+  assert.deepEqual(tabs(dashboard(), 'tests'), ['Tests', 'Releases', 'Test cases', 'Architecture']);
   assert.deepEqual(tabs(dashboard(), 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help', 'Advanced', 'Operator automation'], 'Operator automation sits inside the Advanced fold');
   assert.match(markup(createElement(TopBar, { ...dashboard(), view: 'agents' })), /<details class="tabs-advanced"><summary class="tab">Advanced<\/summary><button[^>]*>(<abbr[^>]*>)?Operator automation/);
   assert.deepEqual(tabs(dashboard(), 'lead'), [], 'Product is a tab inside the Lead page (GY-4958), not a sub-page');

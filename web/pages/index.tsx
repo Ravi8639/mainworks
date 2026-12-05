@@ -14,6 +14,7 @@ import ScenarioLibrary from '../scenarios';
 import ReleasesView from '../releases';
 import TestsPage from './tests';
 import GoalsPage from './goals';
+import ArchitecturePage from './architecture';
 import { DeliveryDefaults } from '../components/delivery-slices';
 import { WhereItRuns } from '../components/where-it-runs';
 import { CheckInOwner } from '../components/check-in-owner';
@@ -74,6 +75,8 @@ export const views: readonly View[] = [
   { id: 'tests', icon: '⚗', label: 'Tests', section: 'delivery', visible: dashboard => role(dashboard) !== 'operator-agent', render: dashboard => <TestsPage api={dashboard.api} token={dashboard.token} canEdit={role(dashboard) === 'admin'} setView={dashboard.setView} openItem={dashboard.setSelected}/> },
   { id: 'releases', icon: '⇈', label: 'Releases', section: 'delivery', visible: dashboard => configured(dashboard.features.releases), render: dashboard => <ReleasesView api={dashboard.api} work={dashboard.work}/> },
   { id: 'scenarios', icon: '✓', label: 'Test cases', section: 'delivery', visible: dashboard => role(dashboard) === 'admin' || configured(dashboard.features.scenarios), render: dashboard => <ScenarioLibrary api={dashboard.api} canEdit={role(dashboard) === 'admin'}/> },
+  // GY-4979: who is changing which component, on the map of the served revision.
+  { id: 'architecture', icon: '⌗', label: 'Architecture', section: 'delivery', render: dashboard => <ArchitecturePage api={dashboard.api} observedAt={dashboard.observedAt}/> },
   { id: 'lead', icon: '▶', label: 'Lead', section: 'lead', render: dashboard => <MasterPage {...dashboard}/> },
   // GY-4958: the old Product page is the Lead's Product tab; #product opens it there.
   { id: 'product', icon: '◎', label: 'Product', section: 'lead', inlineOnly: true, render: dashboard => <MasterPage {...dashboard}/> },

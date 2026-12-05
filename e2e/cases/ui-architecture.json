@@ -1,0 +1,11 @@
+{
+  "id": "ui-architecture",
+  "title": "Delivery → Architecture draws each component as a building, with the lobby, and figures never move a building",
+  "description": "A real browser over a real control plane and checkout at 1280x800 and 390x844, opened from Delivery → Architecture: an item claimed with no observed files, no worktree diff and no planned files waits in the lobby with its key and the reason; a reviewer session on a submitted head stands at the head's building; a Builder arriving while a building is selected and the map is zoomed moves no building and keeps the selection and the zoom. No sideways scroll; full-page screenshots are kept for product review.",
+  "tags": ["dashboard", "architecture"],
+  "target": "any",
+  "required": false,
+  "steps": [
+    { "kind": "command", "name": "lobby, reviewer, anchors, selection and zoom at 1280 and 390 px", "run": "npm run test:browser -- browser-tests/ui-architecture.spec.ts", "timeoutSeconds": 600 }
+  ]
+}

@@ -848,3 +848,12 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .run-steps{list-style:none;margin:8px 0 0;padding-left:0;display:grid;gap:6px;max-width:100%}
 .run-step{font-size:12px;overflow-wrap:anywhere}
 .run-step-output{margin:4px 0 0;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;font-size:11px;max-width:100%;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+/* GY-4979: the Architecture map. A building's size comes from its size class alone; figures sit inside a clipped layer, so they never move or resize one. */
+.architecture-page .zoom{display:flex;gap:var(--space-2)}.architecture-page .zoom [aria-pressed=true]{color:var(--text);text-decoration:underline}
+.architecture-page .campus{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:10px}.architecture-page .campus.zoom-close{grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))}
+.architecture-page .building{display:flex;flex-direction:column;align-items:stretch;gap:6px;text-align:left;min-width:0;height:5.5rem;overflow:hidden;padding:8px 10px;background:var(--raised);color:var(--text);border:1px solid var(--border);font-weight:450;font-size:12px}
+.architecture-page .building.size-m{height:7rem}.architecture-page .building.size-l{height:8.5rem}.architecture-page .zoom-close .building{height:8rem}.architecture-page .zoom-close .building.size-m{height:10rem}.architecture-page .zoom-close .building.size-l{height:12rem}
+.architecture-page .building[aria-pressed=true]{border-color:var(--accent)}.architecture-page .building-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.architecture-page .building-people{display:flex;flex-wrap:wrap;gap:4px;min-height:0;overflow:hidden}.architecture-page .figure{display:flex;flex-direction:column;max-width:100%;padding:3px 6px;border-radius:6px;background:color-mix(in srgb,var(--moving) 22%,var(--bg));font-size:11px}
+.architecture-page .figure>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.architecture-page .figure small{font-size:10px}.architecture-page .contested{color:var(--needs-you)}.architecture-page .marker{padding:2px 5px;border:1px dashed var(--text-3);border-radius:5px;font-size:10px;color:var(--text-2)}
+.architecture-page .plain-list{list-style:none;padding:0;margin:0 0 10px}.architecture-page .plain-list li{padding:8px 0;border-bottom:1px solid var(--border);font-size:12px;overflow-wrap:anywhere}

@@ -1,0 +1,11 @@
+{
+  "id": "architecture-agent-overlay-handoff",
+  "title": "The Architecture map shows who is changing each component, through a hand-off and a merge",
+  "description": "A real browser on Delivery → Architecture over a real control plane and checkout, every item a real commit submitted and observed from the checkout: a Builder whose files lie in one component stands at that building under the account's display name; one touching three stands at the largest with markers at the other two, and the building's panel lists all three with counts; two items on one file both carry the shared-file badge naming it. When the lease lapses and another account claims the item, within one poll the figure at the same building shows the new name and 'previously <name>'. The new account submits, the loop merges the head: the figure leaves and the building's panel lists the item under 'Changed since served' until the deploy watch serves the merge.",
+  "tags": ["dashboard", "architecture"],
+  "target": "any",
+  "required": false,
+  "steps": [
+    { "kind": "command", "name": "figures, markers, counts, shared file, hand-off and changed since served at 1280 px", "run": "npm run test:browser -- browser-tests/architecture-agent-overlay-handoff.spec.ts", "timeoutSeconds": 600 }
+  ]
+}

@@ -24,8 +24,8 @@ interface StatusAccount {
 }
 
 export interface StatusSnapshot {
-  /** The release check on main: when it began trying without a pass (batch gate), null while it is not trying. */
-  releaseCheck?: { since: string } | null;
+  /** The release check on main: when it began trying without a pass (batch gate) and any bisect-ended notice, null while neither applies. */
+  releaseCheck?: { since?: string; note?: string } | null;
   /** Merged items the live commit does not carry yet, by key. */
   live?: { commit?: unknown; waiting?: unknown } | null;
   /** The fleet as the registry holds it: each account's roles, health and quota, each role's live sessions and limit. */
@@ -213,7 +213,7 @@ export function incidentsFromStatus(status: StatusSnapshot, work: Work[], now: n
   const trying = status.releaseCheck?.since ? now - Date.parse(status.releaseCheck.since) : 0;
   if (trying >= 30 * minute) incidents.push({ kind: 'release-check', broke: `The release check has not passed in ${span(trying)}.`,
     impact: waiting ? `${plural(waiting, 'finished change')} ${waiting === 1 ? 'waits' : 'wait'} to go live.` : 'Nothing new can go live.',
-    doing: 'The loop keeps retrying the same check.', action: { label: 'Ask the Lead', open: 'lead' } });
+    doing: status.releaseCheck?.note ?? 'The loop keeps retrying the same check.', action: { label: 'Ask the Lead', open: 'lead' } });
 
   // 2. A finished, approved head not pushed in 30 minutes.
   for (const w of work.filter(item => item.stage === 'merge' && now - Date.parse(item.stageEnteredAt) >= 30 * minute))

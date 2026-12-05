@@ -47,7 +47,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 ## Compute machines
 
 - A compute machine lends Mainworks its CPU and nothing else.
-- Merge trials and worker checks send it test shards first, falling back to the coordinator only when none has room.
+- Merge trials and worker checks send it test shards first, falling back to the coordinator only when none is ready.
 - Add one with `mainworks host add you@HOST` in a terminal. It asks for that machine's sudo password once.
 - It creates the unprivileged `gy-compute` user (no sudo, not in the docker group) with rootless Docker.
 - It limits this machine's SSH key there to `graphyard-host-shim`: no shell.

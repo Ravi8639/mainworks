@@ -1,12 +1,9 @@
-// Concern: the merge writer's queue (GY-1524), pure over the work and its folded ledger: it only orders which head starts its trial next (GY-3120), so the board reads that order.
+// Concern: the merge writer's queue (GY-1524), pure over the work and its folded ledger: it orders which approved head lands next, so the board reads that order.
 import type { Work } from './work.js';
 import { parkedOnHuman } from './human-request.js';
 import { isReworkCause, type MergeLedgerState, type MergeRefusalCause } from './merge-ledger.js';
 
-/**
- * GY-1834: how long a head held for a base failure waits before it is trialled again on whatever
- * the tip then is; the loop's base-failure step files the fix item from it.
- */
+/** GY-1834: how long a revert that needs another try waits before it is tried again on whatever the tip then is. */
 export const baseFailureHoldMs = 30 * 60_000;
 
 /**
@@ -22,10 +19,7 @@ export function submittedAtOf(item: Pick<Work, 'stageEnteredAt' | 'candidate' | 
   return 0;
 }
 
-/**
- * GY-3229: how a trial that could not write a read-only file system names itself; the control plane
- * records that reason as the item's blocker, and the queue holds the head while the blocker stands.
- */
+/** GY-3229: how a trial that could not write a read-only file system names itself; the control plane records that reason as the item's blocker. */
 export const readOnlyTrialBlocker = 'Read-only file system';
 export const trialOverloadPrefix = 'Trial-host overload:';
 
@@ -34,7 +28,7 @@ interface QueuedMerge { key: string; id: string; head: string; submittedAt: stri
 export interface MergeQueue {
   /** The candidate the writer merges next, or null: nothing is due, or an open intent blocks the queue. */
   next: Work | null;
-  /** Every candidate due a merge, highest priority then oldest first (`next` leading it), or none while an open intent blocks the queue: the writer starts the first `parallel` of them (GY-3120). */
+  /** Every candidate due a merge, highest priority then oldest first (`next` leading it), or none while an open intent blocks the queue. */
   due: Work[];
   queue: QueuedMerge[];
   /** The item whose open intent (or unreconciled push) holds the queue until it is reconciled; null when none does. */
@@ -44,28 +38,26 @@ export const open = (state: MergeLedgerState) => state.state === 'intent' || sta
 export const gate = (item: Work, name: string) => item.gates.find(entry => entry.name === name)?.passed === true;
 
 /**
- * GY-3695: the queue ages. A head counts one priority level higher for each full hour it has waited
- * for its trial, never above 1; a priority 0 head keeps 0, so a hotfix still goes first.
+ * GY-3695 / GY-4985: the queue ages. A head counts one priority level higher for each full hour it
+ * has waited, down to 0 so after an hour every head competes by wait time.
  */
-export const effectivePriority = (priority: number, waitingMs: number) => priority === 0 ? 0 : Math.max(1, priority - Math.floor(Math.max(0, waitingMs) / 3_600_000));
+export const effectivePriority = (priority: number, waitingMs: number) => Math.max(0, priority - Math.floor(Math.max(0, waitingMs) / 3_600_000));
 const createdAtOf = (item: Pick<Work, 'createdAt'>) => Date.parse(item.createdAt) || 0;
-/** A hotfix (an item titled `Hotfix: …`) is merged before every other queued head, so a fix to a bottleneck never waits out the queue. */
+/** A hotfix (an item titled `Hotfix: …`): exempt from red-base / red-gate tip-failure holds, but no longer jumps the merge queue ahead of older heads (GY-4985). */
 export const isHotfix = (item: Pick<Work, 'title'>) => /^hotfix:/i.test(item.title ?? '');
-/** A base-failure repair, titled `Base branch B fails CHECK test: T`: it unblocks every held head, so it goes first too. */
+/** A base-failure repair, titled `Base branch B fails CHECK test: T`: it unblocks every held head, so it goes first. */
 export const isBaseRepair = (item: Pick<Work, 'title'>) => /^base branch \S+ fails .+ test: /i.test(item.title ?? '');
-/** GY-4159: an item whose criteria name `batch-gate-repaired` repairs the batch gate, so it trials ahead of ordinary work while the gate is red. */
+/** GY-4159: an item whose criteria name `batch-gate-repaired` repairs the batch gate, so it lands ahead of ordinary work while the gate is red. */
 export const isGateRepair = (item: Pick<Work, 'criteria'>) =>
   (item.criteria ?? []).some(criterion =>
     criterion.proofs.some(proof => proof.includes('batch-gate-repaired'))
     || /\bbatch-gate-repaired\b/i.test(criterion.text ?? ''));
-const mergesFirst = (item: Pick<Work, 'title' | 'yardRepair' | 'criteria'>) => isHotfix(item) || isBaseRepair(item) || isGateRepair(item) || !!item.yardRepair;
+const mergesFirst = (item: Pick<Work, 'title' | 'yardRepair' | 'criteria'>) => isBaseRepair(item) || isGateRepair(item) || !!item.yardRepair;
 /**
- * The trial-failure refusal the item's own record holds for its exact candidate head, or null: the
- * one fact that takes a head out of the queue (`mergeQueue`'s `trial failed` drop, GY-1524 AC-3)
- * and the ground of the rework releasing the head requires. The queue and the writer's rework debt
- * read the same record, so a head the queue drops is always a head whose rework is asked for
- * (requestPendingReworks re-derives the debt from here, GY-2166: the settlement that first owed a
- * refusal's rework lives only in memory, and the restart that kept the ledger lost it).
+ * The refusal the item's own record holds for its exact candidate head that asks for rework (a
+ * conflict), or null: it takes the head out of the queue and grounds the rework releasing it.
+ * The queue and the writer's rework debt read the same record, so a head the queue drops is always a
+ * head whose rework is asked for (GY-2166).
  */
 export function trialRefusalHeld(candidate: Work['candidate'], state: MergeLedgerState | null | undefined): { reason: string; cause: MergeRefusalCause } | null {
   const head = candidate?.sha.toLowerCase();
@@ -73,56 +65,30 @@ export function trialRefusalHeld(candidate: Work['candidate'], state: MergeLedge
     && state.refusal?.kind === 'merge' && isReworkCause(state.refusal.cause)
     ? { reason: state.refusal.reason, cause: state.refusal.cause! } : null;
 }
-/**
- * GY-3164: the settle of a flight whose trial passed while the review gate had not. It carries
- * cause `ahead-of-review`, grounds no rework and holds nothing: the fold keeps the passing
- * trial on the refused state, the head is owed nothing while its review gate has not passed, and
- * once it passes the next flight lands the head reusing that kept result — no second trial. A new
- * head carries a different `head`, so the same marker on it never applies.
- */
-export const trialAheadOfReviewReason = (key: string, proofs?: string[]) => proofs
-  ? `trial passed ahead of review: ${key}'s acceptance gate awaits ${proofs.join('; ')}; the passing trial is kept until the missing proof is recorded`
-  : `trial passed ahead of review: ${key}'s review gate has not passed for this head; the trial that passed is kept and the head lands once the same head is approved`;
-/**
- * The trial this head already passed ahead of its review, kept on its ledger (the settle's refusal
- * marker plus the fold's kept trial for the same head), or null. Only a flight that found no
- * failure records the marker, so a kept trial is a passing one.
- */
-export function keptTrialAheadOfReview(candidate: Work['candidate'], state: MergeLedgerState | null | undefined): boolean {
-  const head = candidate?.sha.toLowerCase();
-  return !!head && !!state && state.state === 'refused' && state.head === head
-    && state.refusal?.kind === 'merge' && state.refusal.cause === 'ahead-of-review'
-    && state.trial?.head.toLowerCase() === head;
-}
+/** Why an unapproved head waits: its review gate, or the acceptance proofs still missing. */
+export const awaitsReviewReason = (key: string, proofs?: string[]) => proofs
+  ? `${key}'s acceptance gate awaits ${proofs.join('; ')}; the head lands once the missing proof is recorded`
+  : `${key}'s review gate has not passed for this head; the head lands once the same head is approved`;
 /**
  * Whether the item is owed a merge at its current head — the queue's own `due` test: submitted (a
- * candidate the control plane observed itself, GY-1523), not done, not returned to a worker, with
- * not held (GY-3728), with the `build` gate passed as the control plane served it (GY-3164: the trial runs beside review,
- * so the review gate no longer holds a head out of the queue; the landing still requires it).
- * A head the writer's own trial already refused (`trial failed`, GY-1524 AC-3) waits for its rework
- * rather than a second trial; one refused for another cause (a push rejected on an unmoved tip, a
- * hold) is queued again. A head whose trial already passed ahead of review
- * (`keptTrialAheadOfReview`) is owed its landing only once its review gate passes, and lands
- * reusing the kept result. A head held for a base failure waits `baseFailureHoldMs` before it is
- * trialled again on whatever the tip then is (GY-1834). The served gates are the control plane's
- * verdict under the deployment's policy, never this process's own reading of graphyard.json,
- * which an unapplied edit or an older checkout makes diverge (GY-1843).
+ * candidate the control plane observed itself, GY-1523), not done, not returned to a worker, not
+ * held (GY-3728), with the `build` and `review` gates passed and the `acceptance` gate not refused,
+ * as the control plane served them. No trial runs before the landing: the batch gate tests main's tip
+ * after it. A head refused for a conflict waits for its rework; one refused for another cause (a push
+ * rejected on an unmoved tip, a lost approval) is queued again. The served gates are the control
+ * plane's verdict under the deployment's policy, never this process's own reading of graphyard.json (GY-1843).
  */
-export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLedgerState>>, now: number): boolean {
+export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLedgerState>>): boolean {
   const candidate = item.candidate;
   if (item.stage === 'done' || !item.submission || !candidate || item.observation?.source !== 'control-plane' || item.reworkRequested || item.hold || parkedOnHuman(item) || item.observation?.merged) return false;
-  if (!gate(item, 'build') || (item.blocker?.startsWith(readOnlyTrialBlocker) || item.blocker?.startsWith(trialOverloadPrefix))) return false;
+  if (!gate(item, 'build') || !gate(item, 'review') || item.gates.find(entry => entry.name === 'acceptance')?.passed === false) return false;
   const state = ledger[item.key];
-  // GY-3164: the trial already passed; only the review gate still stands between the head and its landing.
-  if (keptTrialAheadOfReview(candidate, state)) return gate(item, 'review') && item.gates.find(g => g.name === 'acceptance')?.passed !== false;
   if (trialRefusalHeld(candidate, state)) return false;
-  if (state && state.head === candidate.sha.toLowerCase() && state.state === 'reconciled') return false;
-  if (state && state.head === candidate.sha.toLowerCase() && state.state === 'refused' && state.refusal?.cause === 'host-fault' && state.intentAt && now - Date.parse(state.intentAt) < baseFailureHoldMs) return false;
-  return true;
+  return !(state && state.head === candidate.sha.toLowerCase() && state.state === 'reconciled');
 }
 
 /**
- * The control-plane candidates owed a merge, hotfixes and base-failure repairs first, then by effective priority (0 first, GY-3098; aged per hour waited, GY-3695), then longest-waiting submission (`submittedAt`) first, breaking equal waits by item creation time (`createdAt`) then key (GY-4186).
+ * The control-plane candidates owed a merge, base-failure, gate and yard repairs first, then by effective priority (0 first, GY-3098; aged per hour waited down to 0, GY-3695 / GY-4985), then longest-waiting submission (`submittedAt`) first, breaking equal waits by item creation time (`createdAt`) then key (GY-4186).
  * An item whose ledger holds an open intent or an unreconciled push blocks the whole queue:
  * `reconcileIntents` settles it before any new flight starts.
  */
@@ -131,10 +97,10 @@ export function mergeQueue(work: readonly Work[], ledger: Readonly<Record<string
   // GY-3695: by effective priority — the item's own, one level higher per full hour its head has waited.
   // GY-4186: among heads at the same effective priority, order by how long the current head has waited (submittedAt), oldest first, then by item creation time (createdAt), then key.
   const level = (item: Work) => effectivePriority(item.priority, now - submittedAtOf(item));
-  const owed = work.filter(item => awaitsMerge(item, ledger, now))
+  const owed = work.filter(item => awaitsMerge(item, ledger))
     .sort((a, b) => Number(mergesFirst(b)) - Number(mergesFirst(a)) || level(a) - level(b) || submittedAtOf(a) - submittedAtOf(b) || createdAtOf(a) - createdAtOf(b) || a.key.localeCompare(b.key));
   const queue = owed.map(item => { const at = submittedAtOf(item); return { key: item.key, id: item.id, head: item.candidate!.sha.toLowerCase(), submittedAt: new Date(at).toISOString(), waitingMs: Math.max(0, now - at), priority: level(item) }; });
   return { next: blocking ? null : owed[0] ?? null, due: blocking ? [] : owed, queue, blockedBy: blocking?.key ?? null };
 }
-/** The oldest-submitted candidate due a merge (hotfixes and base-failure repairs first), or null while nothing is due or an open intent blocks the queue (AC-1). */
+/** The oldest-submitted candidate due a merge (base-failure, gate and yard repairs first), or null while nothing is due or an open intent blocks the queue (AC-1). */
 export const nextToMerge = (work: readonly Work[], ledger: Readonly<Record<string, MergeLedgerState>>, now: number) => mergeQueue(work, ledger, now).next;

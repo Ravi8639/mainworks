@@ -168,4 +168,29 @@ describe('lease-survives-message-and-unblock', { concurrency: true }, () => {
       }
     }
   });
+
+  test('e2e:lease-survives-message-and-unblock — a reworked item\'s older attempt exiting is superseded and wakes no Lead; the current attempt\'s loss still does', async () => {
+    const { workerLaunchHealth } = await import('../src/daemon/worker-launch-health.js');
+    const { masterCauses } = await import('../src/daemon/master-stalled-delivery.js');
+    const { loopConfig } = await import('./helpers/loop-fixture.js');
+    const config = loopConfig({ url: 'http://localhost:1', cliPath: cli, hostId: 'test', masterAgentName: 'master' });
+    const clock = Date.now(), at = new Date(clock - 600_000).toISOString();
+    const exit = async (epoch: number, item: Work) => {
+      const state = emptyDaemonState(config);
+      const session = { id: `worker-a:${epoch}`, epoch, kind: 'implementation', principal: worker.id, host: 'test', runtime: 'codex', state: 'finished', startedAt: at } as const;
+      const outcome = await workerLaunchHealth({ config, state, clock, effects: { persist: async () => {}, sessionScreen: () => '' } } as unknown as import('../src/daemon/cycle.js').Cycle,
+        item, session as import('../src/model/sessions.js').SessionHandle);
+      return { outcome, wakes: masterCauses([item], state.actions, state.failureRuns, clock).filter(cause => cause.detail.includes('lease loss')) };
+    };
+    // Epoch 8 claimed the reworked item; epoch 7's session is closed afterwards.
+    const reworked = workFixture({ id: 'superseded-attempt', key: 'GY-9703', epoch: 8, stage: 'build', lease: { owner: worker.id, epoch: 8, expiresAt: new Date(clock + 60_000).toISOString() }, gates: [] });
+    const old = await exit(7, reworked);
+    assert.equal(old.outcome, 'GY-9703 attempt 7 superseded by attempt 8');
+    assert.deepEqual(old.wakes, []);
+    // The current attempt losing its own lease still wakes the Lead.
+    const lost = workFixture({ id: 'current-attempt', key: 'GY-9704', epoch: 8, stage: 'build', lease: null, gates: [] });
+    const current = await exit(8, lost);
+    assert.match(current.outcome ?? '', /GY-9704 epoch 8: worker exited after lease loss/);
+    assert.equal(current.wakes.length, 1);
+  });
 });

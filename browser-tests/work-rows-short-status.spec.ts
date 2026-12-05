@@ -325,7 +325,7 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
 
   // AC-2 on Home: longer wait explanations appear nowhere on Home.
   await page.goto('/#home');
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   const homeText = await page.locator('main').innerText();
   expect(homeText).not.toContain(BLOCKER_EXPLANATION);
   expect(homeText).not.toContain(HOLD_EXPLANATION);

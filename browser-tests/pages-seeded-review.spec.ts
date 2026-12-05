@@ -32,7 +32,7 @@ const delivery = { mode: 'rapid', previews: 'local', candidateMaxChanges: 5, pro
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
-  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['delivery', /web · static site in dist/], ['guide', null],
+  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['environments', /web · static site in dist/], ['guide', null],
 ];
 
 async function open(page: Page, id: string) {

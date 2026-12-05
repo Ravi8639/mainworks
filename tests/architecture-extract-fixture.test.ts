@@ -8,11 +8,21 @@ import { fileURLToPath } from 'node:url';
 import type { ArchitectureDocument } from '../src/architecture/extract.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { useTestStore } from './helpers/test-store.js';
+import { api, apiOk } from './helpers/api.js';
+import type { Principal } from '../src/model.js';
 
 // GY-4973: `mainworks architecture` run through the real launcher on a fixture repository shaped like
 // Mainworks: src/ directories, root modules with a barrel, web/ pages and components, and tests.
 const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
 const run = promisify(execFile);
+
+// GY-4975: the loop posts the document to the control plane, which answers it unchanged.
+const loop = { id: 'loop', role: 'operator-agent', sessionKind: 'ai', scope: { repositories: ['owner/project'], workItems: ['*'] } } as Principal;
+const worker: Principal = { id: 'worker-1', role: 'worker' };
+const token = (principal: Principal) => `${principal.id}-${'t'.repeat(32)}`;
+let url = '';
+useTestStore('architecture-extract-fixture', { credentials: [loop, worker].map(principal => ({ ...principal, token: token(principal) })) }, ctx => { ({ url } = ctx); });
 
 test('e2e:architecture-extract-fixture — the architecture command writes the fixture repository’s components and evidence-backed import edges', async () => {
   const repo = await gitRepo({ label: 'architecture-fixture', files: {
@@ -47,4 +57,10 @@ test('e2e:architecture-extract-fixture — the architecture command writes the f
   assert.deepEqual(doc.warnings, []);
 
   await assert.rejects(run(process.execPath, [cli, 'architecture', '--repo', repo.root, '--rev', 'no-such-revision'], { encoding: 'utf8' }), /no-such-revision/);
+
+  const body = { repository: 'owner/fixture', revision: doc.revision, document: doc };
+  assert.equal((await api(url, token(worker), 'architecture/graphs', { body })).status, 403, 'a worker cannot post a graph');
+  assert.equal((await apiOk(url, token(loop), 'architecture/graphs', { body })).stored, true);
+  assert.equal((await apiOk(url, token(loop), 'architecture/graphs', { body })).stored, false, 'posting the same revision again is idempotent');
+  assert.deepEqual((await apiOk(url, token(loop), 'architecture?repository=owner/fixture')).graph, doc, 'components, edges and evidence come back unchanged');
 });

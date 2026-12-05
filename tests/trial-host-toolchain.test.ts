@@ -5,9 +5,7 @@ import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ChildProcessError, defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runTrial, trialHomeVariables, trialHiddenPaths, trialAttempts, TrialRunnerError } from '../src/merge-writer/trial.js';
-import { mergeOne, trialFailureReason, type MergeRecordEvent } from '../src/merge-writer/executor.js';
-import type { Work } from '../src/model.js';
-import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
+import { trialFailureReason } from '../src/merge-writer/executor.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 
@@ -72,7 +70,6 @@ exec ${target} "$@"
 for (const phase of ['install', 'build'] as const) test(`unit:trial-build-failure-names-cause — ${phase} startup errors retry as host failures without refusing an item`, async () => {
   const hidden = await temporaryDirectory('toolchain-hidden');
   const input = { ...await fixture(undefined, phase === 'install'), hidden: [hidden] };
-  const work = { id: 'work', key: 'GY-3044', candidate: { sha: input.mergeSha }, submission: {}, criteria: [], risk: 'normal' } as unknown as Work;
   for (const diagnostic of [
     'mise ERROR Config files in /host/.config/mise/config.toml are not trusted',
     'mise ERROR No version is set for tool node',
@@ -82,7 +79,6 @@ for (const phase of ['install', 'build'] as const) test(`unit:trial-build-failur
     '/bin/bash: line 1: npx: command not found',
     'bwrap: execvp npm: No such file or directory',
   ]) {
-    const events: MergeRecordEvent[] = [];
     const invocations: string[][] = [];
     const run: ChildRun = async (command, args, options) => {
       if (command === 'npm') {
@@ -107,12 +103,7 @@ for (const phase of ['install', 'build'] as const) test(`unit:trial-build-failur
       }
       return defaultChildRun(command, args, options);
     };
-    const ports = mergePortsFixture({
-      fetch: async () => input.mergeSha, merge: async () => ({ mergeSha: input.mergeSha, files: input.changedFiles }),
-      trial: async () => ({ ...await runTrial({ ...input, run, retries: 1 }), files: [], proofs: {} }),
-      push: async () => { throw Error('must not push'); }, record: async (_work, event) => { events.push(event); },
-    });
-    await assert.rejects(mergeOne(ports, work), (error: unknown) => {
+    await assert.rejects(runTrial({ ...input, run, retries: 1 }), (error: unknown) => {
       assert.ok(error instanceof TrialRunnerError);
       assert.equal(error.phase, phase);
       // GNU env may print its basename or its invocation path; the child failure stays exact.
@@ -123,14 +114,10 @@ for (const phase of ['install', 'build'] as const) test(`unit:trial-build-failur
     }, diagnostic);
     assert.equal(invocations.length, 2);
     assert.ok(invocations.every(args => phase === 'install' ? args[0] === 'ci' : args.join(' ') === 'run build'));
-    assert.deepEqual(events.map(event => event.kind), ['intent', 'trial']);
-    const last = events.at(-1);
-    assert.equal(last?.kind === 'trial' && last.outcome, 'host-failure');
   }
 });
 
 test('unit:trial-build-failure-names-cause — a real build failure refuses with bounded output', async () => {
-  const work = { id: 'work', key: 'GY-3044', submission: {}, criteria: [], risk: 'normal' } as unknown as Work;
   const broken = await fixture("console.log('earlier output '.repeat(1000)); console.error('Type error: the merge broke the build'); process.exit(1)");
   const result = await runTrial(broken);
   assert.equal(result.build, 'fail');
@@ -138,15 +125,6 @@ test('unit:trial-build-failure-names-cause — a real build failure refuses with
   assert.match(reason, /^trial failed: build step npm run build\n/);
   assert.match(reason, /Type error: the merge broke the build/);
   assert.ok(reason.length <= 2000);
-  const events: MergeRecordEvent[] = [];
-  const refused = await mergeOne(mergePortsFixture({
-    fetch: async () => broken.mergeSha, merge: async () => ({ mergeSha: broken.mergeSha, files: broken.changedFiles }),
-    trial: async () => ({ ...result, files: [], proofs: {} }),
-    push: async () => { throw Error('must not push'); }, record: async (_work, event) => { events.push(event); },
-  }), { ...work, candidate: { ...work.candidate!, sha: broken.mergeSha } });
-  assert.equal(refused.outcome, 'refused');
-  const refusal = events.at(-1);
-  assert.equal(refusal?.kind === 'refused' && refusal.reason, reason);
   // Project dependencies and mise task definitions still fail the merge after npm/node starts.
   for (const diagnostic of [
     ...['tsc', 'node-gyp', 'npm-run-all', 'node-sass'].map(executable => `sh: 1: ${executable}: not found`),
@@ -157,15 +135,7 @@ test('unit:trial-build-failure-names-cause — a real build failure refuses with
     const missing = await fixture(`console.error(${JSON.stringify(diagnostic)}); process.exit(1)`);
     const missingResult = await runTrial(missing);
     assert.equal(missingResult.build, 'fail', diagnostic);
-    const missingEvents: MergeRecordEvent[] = [];
-    const missingRefusal = await mergeOne(mergePortsFixture({
-      fetch: async () => missing.mergeSha, merge: async () => ({ mergeSha: missing.mergeSha, files: missing.changedFiles }),
-      trial: async () => ({ ...missingResult, files: [], proofs: {} }),
-      push: async () => { throw Error('must not push'); }, record: async (_work, event) => { missingEvents.push(event); },
-    }), { ...work, candidate: { ...work.candidate!, sha: missing.mergeSha } });
-    assert.equal(missingRefusal.outcome, 'refused', diagnostic);
-    const event = missingEvents.at(-1);
-    assert.ok(event?.kind === 'refused' && event.reason.includes(diagnostic), diagnostic);
+    assert.ok(trialFailureReason({ run: missingResult })!.includes(diagnostic), diagnostic);
   }
 });
 

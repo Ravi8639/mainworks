@@ -1,7 +1,7 @@
 // Concern: a managed repository's own E2E cases and static-site build (GY-1535) — a preview or the merge trial runs a checkout's cases through src/e2e/runner.ts against the site it builds.
 import { spawn } from 'node:child_process';
 import { loadCases, type CaseFile, type ReleaseContract } from './e2e/case.js';
-import { e2eSuite, type E2eLauncher, type E2eReport } from './e2e/runner.js';
+import { e2eSuite, type E2eLauncher, type E2eReport, type StepLane } from './e2e/runner.js';
 import type { ProcessRunner } from './e2e/steps.js';
 
 /**
@@ -18,6 +18,8 @@ export function projectCaseSuite(root: string, token: string, options: { fetcher
   contract?: ReleaseContract | null;
   /** GY-2997: how command and agent steps spawn; the merge trial hands a confined runner. */
   processRunner?: ProcessRunner;
+  /** GY-4951: the lanes command steps run on (this machine and the build machines' relays). */
+  lanes?: readonly StepLane[];
   /** The served application's declared `versionPath`: where the run reads the commit it serves, before /healthz. */
   versionPath?: string;
   /** The deadline the run's waits share (e2eSuite `waitUntil`); a release run's by default. */
@@ -27,7 +29,7 @@ export function projectCaseSuite(root: string, token: string, options: { fetcher
     name: 'e2e',
     run: async (url: string, candidate: { id: string; pendingOutcomes?: readonly string[] } | null) => {
       const suite = e2eSuite(options.cases ? [...options.cases] : await loadCases(root), token, { fetcher: options.fetcher, launcher: options.launcher, stepTimeoutMs: options.stepTimeoutMs, root, report: options.report, signal: options.signal,
-        select: options.select ?? (entry => entry.definition.required || entry.definition.target === 'uat'), runAll: true, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, contract: options.contract, processRunner: options.processRunner, versionPath: options.versionPath, waitUntil: options.waitUntil, onProgress: options.onProgress });
+        select: options.select ?? (entry => entry.definition.required || entry.definition.target === 'uat'), runAll: true, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, contract: options.contract, processRunner: options.processRunner, lanes: options.lanes, versionPath: options.versionPath, waitUntil: options.waitUntil, onProgress: options.onProgress });
       return suite.run(url, candidate);
     },
   };

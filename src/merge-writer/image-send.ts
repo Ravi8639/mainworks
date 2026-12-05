@@ -16,6 +16,8 @@ let last = 0;
 const gz = createGzip({ level: 1 });
 process.stdin.on('error', error => gz.destroy(error));
 process.stdin.pipe(gz);
+// The reader's exit (an ssh that never reached its host) is this meter's one-line failure, never an unhandled 'error' crash.
+process.stdout.on('error', () => {});
 (async () => {
   for await (const chunk of gz) {
     await new Promise((resolve, reject) => process.stdout.write(chunk, error => error ? reject(error) : resolve()));

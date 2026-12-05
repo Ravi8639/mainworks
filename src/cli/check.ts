@@ -1,13 +1,29 @@
 import { execFileSync } from 'node:child_process';
 import { resolveWork, type CliContext } from './context.js';
 import type { CliCommand } from './registry.js';
-import type { WorkerCheckResult } from '../merge-writer/worker-check.js';
+import type { BuilderTrialResult, WorkerCheckResult } from '../merge-writer/worker-check.js';
 
 /** GY-3283: the host runs the declared check on this exact committed HEAD; the worker never needs Docker. */
 async function requestWorkerCheck(context: Pick<CliContext, 'api' | 'repositoryRoot'>, work: any, check: string): Promise<WorkerCheckResult> {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: context.repositoryRoot(), encoding: 'utf8' }).trim();
   if (git('status', '--porcelain')) throw new Error('Commit the working tree first: the check runs on exact HEAD');
   return context.api(`work/${work.id}/worker-verification`, { mode: 'check', check, head: git('rev-parse', 'HEAD'), epoch: work.lease?.epoch });
+}
+
+/**
+ * GY-4908: `mainworks check trial`: the loop runs this exact committed HEAD on a free build machine as its merge trial would,
+ * through every failing test and e2e step, and prints each failure; it records no proof, so the merge trial still decides.
+ */
+async function requestBuilderTrial(context: Pick<CliContext, 'api' | 'repositoryRoot'>, work: any): Promise<BuilderTrialResult> {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: context.repositoryRoot(), encoding: 'utf8' }).trim();
+  if (git('status', '--porcelain')) throw new Error('Commit the working tree first: the trial check runs on exact HEAD');
+  let shown = 0;
+  const progress = setInterval(() => void context.api(`work/${work.id}/worker-verification`).then(({ lines }: { lines: string[] }) => {
+    for (const line of lines.slice(shown)) console.error(`mainworks: ${line}`);
+    shown = Math.max(shown, lines.length);
+  }).catch(() => {}), 5_000);
+  try { return await context.api(`work/${work.id}/worker-verification`, { mode: 'trial', head: git('rev-parse', 'HEAD'), epoch: work.lease?.epoch }); }
+  finally { clearInterval(progress); }
 }
 
 /** The item of an assigned `graphyard/<key>-<epoch>` branch. */
@@ -22,8 +38,16 @@ export const checkCommand: CliCommand = {
   name: 'check',
   help: [],
   run: async context => {
-    if (!context.id) throw new Error('Usage: mainworks check NAME [GY-N]');
+    if (!context.id) throw new Error('Usage: mainworks check NAME|trial [GY-N]');
     const work = await resolveWork(context.api, context.args[0] ?? branchItem(context.repositoryRoot()));
+    if (context.id === 'trial') {
+      const result = await requestBuilderTrial(context, work);
+      console.log(result.output.trimEnd());
+      for (const failure of result.failures) console.log(`\nFAILED ${failure}`);
+      console.log(`\ntrial check ${result.passed ? 'passed' : `failed: ${result.failures.length} failure(s)`} on ${result.head.slice(0, 12)} on ${result.host}; no proof recorded, the merge trial still decides`);
+      if (!result.passed) process.exitCode = 1;
+      return;
+    }
     const result = await requestWorkerCheck(context, work, context.id);
     console.log(result.output.trimEnd());
     console.log(`check ${result.check} ${result.passed ? 'passed' : 'failed'} on ${result.head.slice(0, 12)}`);

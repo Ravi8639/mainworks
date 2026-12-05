@@ -359,6 +359,7 @@ async function withHostAccounting<T>(directory: string, body: () => Promise<T>):
   } finally { closeSync(fd); }
 }
 export async function reclaimIdleHostSlots(directory: string, now = Date.now()): Promise<void> {
+  if (!heldSlots(directory).some(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot)) return;
   await withHostAccounting(directory, async () => {
     for (const entry of heldSlots(directory)) {
       if (entry.slot < hostTrialSlot || entry.slot >= hostSlot || !entry.owner) continue;

@@ -124,8 +124,7 @@ test('integration:hold-cancels-adopted-trial — holding an item whose trial was
   assert.match(world.launched[0]!.cancelledReason ?? '', /GY-1 was held/, 'cancellation names the hold');
   assert.equal(world.runs.has('GY-1'), false, 'the adopted run is removed from live runs');
 
-  // Settle and let GY-2 take the freed lane and deliver.
-  await mergeWriterIdle(next);
+  // GY-2 can already be running in this cycle; finish it before waiting for idle.
   for (let cycle = 0; cycle < 6 && !world.runs.has('GY-2'); cycle++) {
     await stepTwo();
     await new Promise(resolve => setImmediate(resolve));

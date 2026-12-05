@@ -119,8 +119,10 @@ test('unit:ui-four-states-board — the board API and the Work page list only To
   assert.equal(count('in-flight'), served.groups['needs-you'].length + served.groups.blocked.length + served.groups.moving.length);
 
   // The one release line, from the release view the board already reads: the live commit and the
-  // merged changes it does not carry yet, with ill health named only when there is some.
-  const status = { ...boardStatus(), production: { observedAt: new Date(NOW - minute).toISOString(), serving: 'a'.repeat(40), error: null, pending: ['GY-18', 'GY-19', mergedUndeployed().key], incidents: [] } };
+  // merges on main it does not carry yet (status.live, GY-4823), with ill health named only when
+  // there is some. The watch's own pending list is not the count.
+  const status = { ...boardStatus(), live: { commit: 'a'.repeat(40), waiting: ['GY-18', 'GY-19', mergedUndeployed().key], weeklyWaiting: 3 },
+    production: { observedAt: new Date(NOW - minute).toISOString(), serving: 'a'.repeat(40), error: null, pending: ['GY-1'], incidents: [] } };
   const line = renderToStaticMarkup(createElement(ReleaseLine, { status }))!;
   assert.match(line, /data-release-line="serving"/);
   assert.match(line, /data-healthy="true"/);

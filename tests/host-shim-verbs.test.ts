@@ -76,14 +76,18 @@ socket.on('error', error => done(error.code)); socket.on('timeout', () => done('
     for (const flag of ['--security-opt=seccomp=unconfined', '--security-opt=systempaths=unconfined']) assert.ok(words.includes(flag), `GY-3549 nested sandboxes: ${flag}`);
     assert.match(words, new RegExp(`--host unix:///run/user/${process.getuid!()}/docker\\.sock`), 'the user\'s rootless Docker');
     const mounts = create!.filter((_, index) => create![index - 1] === '--mount');
-    assert.equal(mounts.length, 1, words);
+    assert.equal(mounts.length, 2, words);
     const runDirectory = /src=([^,]+)/.exec(mounts[0]!)![1]!;
+    const scratch = /src=([^,]+)/.exec(mounts[1]!)![1]!;
+    assert.equal(mounts[1], `type=bind,src=${scratch},dst=/var/tmp`);
+    assert.ok(scratch.startsWith(runDirectory + '/var-tmp-'), 'scratch is inside the disposable run, never host /var/tmp');
+    assert.equal((await stat(scratch)).mode & 0o7777, 0o1777);
     for (const path of [runDirectory, join(runDirectory, 'repo'), join(runDirectory, 'repo', 'tests')]) {
       assert.equal((await stat(path)).mode & 0o2070, 0o2070, `mapped group can write and traverse ${path}`);
     }
     assert.equal((await stat(join(runDirectory, 'repo', 'tests', 'a.test.ts'))).mode & 0o060, 0o060);
     assert.equal((await stat(hosts.home('box'))).mode, homeMode, 'host home permissions stay unchanged');
-    assert.match(mounts[0]!, new RegExp(`^type=bind,src=${hosts.home('box')}/\\.graphyard/runs/trial-\\w+,dst=`), 'only the run directory is mounted');
+    assert.match(mounts[0]!, new RegExp(`^type=bind,src=${hosts.home('box')}/\\.graphyard/runs/trial-\\w+,dst=`), 'the checkout mount is only the run directory');
   } finally { await session.close(); await close(); }
 });
 

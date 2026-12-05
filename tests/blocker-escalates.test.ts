@@ -111,10 +111,10 @@ test('integration:blocker-escalates — however long the blocker waits it never 
   assert.deepEqual(dashboard.rows, [], 'a 35-minute-old blocker still raises nothing on Needs you');
   assert.equal(dashboard.board.groups['needs-you'].some(entry => entry.key === 'GY-1'), false, 'never grouped under Needs you');
   assert.equal(dashboard.board.groups.blocked.find(entry => entry.key === 'GY-1') !== undefined, true, 'it stays Blocked');
-  // GY-4000 AC-5: Not moving replaces Blocked on the Lead page, listing the item once with age and blocker reason.
+  // GY-4949 AC-2: Not moving lists the item once with age on Lead, and keeps the blocker explanation on the item's own task page.
   assert.ok(dashboard.master.includes('Not moving (1)') && dashboard.master.includes('Fix the export'), 'the Master page lists it in Not moving');
   assert.ok(dashboard.master.includes('35m in ready, next: nobody'), `the Master page says how long it has stood: ${dashboard.master}`);
-  assert.ok(dashboard.master.includes(blocker), 'the Master page carries the blocker reason');
+  assert.equal(dashboard.master.includes(blocker), false, 'the Master page list omits the longer blocker explanation');
 });
 
 test('integration:blocker-escalates — a blocker with no recorded instant (a record older than blockedAt) never reads as freshly raised', async () => {

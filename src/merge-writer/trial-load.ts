@@ -58,6 +58,8 @@ export const gateTrialKey = 'batch-gate';
 export const trialStartOwner = (root: string, commit: string) => `${root} ${commit}`;
 /** GY-4490: default trial containers' CPU weight (well below Docker's default 1024), so the control plane and database always get CPU first. */
 export const trialCpuShares = 128;
+/** GY-4929: e2e and browser trial containers' CPU weight: five shards' worth, so on a host of 8 cores or more an e2e container keeps at least 4 cores even at the host's container cap (8 cores cap at 6: 8 × 640 / (640 + 5 × 128) = 4); still below Docker's default 1024, so the control plane and database get CPU first. */
+export const e2eCpuShares = 640;
 /** GY-3444: the gate's containers' CPU weight (Docker's default is 1024), so under load its checks run ahead of merge trials and worker verification. */
 export const gateCpuShares = 4096;
 /** Who starts first once a start can go: the lower number. GY-3444: the batch gate's checks first, so a loaded host never starves the deploy path. */
@@ -71,7 +73,7 @@ export const trialStartOrder = { gate: 0, merge: 1, verification: 2 } as const;
 export const trialPressureBoundSeconds = 10 * 60;
 
 /** What the launcher reads to admit a container. `slots` is per machine, not per install: any install's containers load the same CPUs. */
-export interface TrialLoad { slots: string; cap: number; order: number; /** GY-3444: Docker --cpu-shares, set for the gate alone. */ cpuShares?: number; /** GY-3444: the gate's cap while the CPU is hot: it starts within it instead of waiting on heat. */ hotCap?: number; /** GY-3474: whose start this is — the install root and commit — written into its wait marker, so the gate counts its own check's wait alone. */ owner?: string; hotCelsius: number; /** GY-4255: explicit per-host heat limit override from the host list; overrides the per-CPU limit. */ hotCelsiusOverride?: number; floorBytes: number; hwmon: string; /** GY-4348: /proc/meminfo path override for tests. */ meminfo?: string; /** GY-4348: /proc/pressure/memory path override for tests. */ memoryPressure?: string; pressureBoundSeconds: number; /** Retry interval in seconds while waiting; defaults to 0.2 (GY-4333: a start waiting on the cap began up to 1 s after a slot freed). */ pollSeconds?: number }
+export interface TrialLoad { slots: string; cap: number; order: number; /** GY-3444: Docker --cpu-shares, set for the gate alone; GY-4929: also for a trial's e2e containers (e2eTrialLoad here, run-e2e in the host helper). */ cpuShares?: number; /** GY-3444: the gate's cap while the CPU is hot: it starts within it instead of waiting on heat. */ hotCap?: number; /** GY-3474: whose start this is — the install root and commit — written into its wait marker, so the gate counts its own check's wait alone. */ owner?: string; hotCelsius: number; /** GY-4255: explicit per-host heat limit override from the host list; overrides the per-CPU limit. */ hotCelsiusOverride?: number; floorBytes: number; hwmon: string; /** GY-4348: /proc/meminfo path override for tests. */ meminfo?: string; /** GY-4348: /proc/pressure/memory path override for tests. */ memoryPressure?: string; pressureBoundSeconds: number; /** Retry interval in seconds while waiting; defaults to 0.2 (GY-4333: a start waiting on the cap began up to 1 s after a slot freed). */ pollSeconds?: number }
 
 /** The load of one start for `root`'s install; `run.diskFloorGb` is the one setting it reads. */
 const hostCpu = trialCpuMonitor();

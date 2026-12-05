@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -88,10 +89,8 @@ test('unit:loop-adopts-release-under-trials — the deploy unit serves a release
   const { state, effects } = harness(world, { commit: loaded, dirty: false });
   let clock = start;
   const restarts: number[] = [], logs: string[] = [], host = new EventEmitter() as unknown as NodeJS.Process;
-  await runDaemon(loopConfig, state, effects, { intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, signals: ['SIGUSR2'], process: host,
-    now: () => clock, log: line => logs.push(line), root, deployUnit: () => null,
-    delay: async () => { clock += 60_000; },
-    restartLoop: async () => { restarts.push(clock); host.emit('SIGUSR2'); } });
+  await runDaemon(loopConfig, state, effects, daemonOptionsFixture({ signals: ['SIGUSR2'], process: host, now: () => clock, log: line => logs.push(line), root, deployUnit: () => null,
+    delay: async () => { clock += 60_000; }, restartLoop: async () => { restarts.push(clock); host.emit('SIGUSR2'); } }));
   assert.deepEqual(restarts, [start + releaseAdoptionBoundMs], 'the loop restarts at the bound, not before, and once');
   assert.ok(logs.some(line => line.includes('restarting through the supervisor unit') && line.includes('the merge trial(s) of GY-1, GY-2 run on, detached, and the next loop adopts them')), 'the restart names the trials it left running');
   assert.deepEqual(world.trials.map(entry => entry.n), [1, 2], 'each head ran one trial, left running rather than cancelled or refused');

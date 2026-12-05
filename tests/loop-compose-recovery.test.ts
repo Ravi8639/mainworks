@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
@@ -41,11 +42,9 @@ test('unit:loop-restarts-stopped-compose-server — over 2 minutes unreachable, 
     persist: current => writeDaemonState(config, current),
     composeServer: () => composeServer(composeDirectory, run),
   });
-  const result = await runDaemon(config, state, effects, {
-    intervalMs: 30_000, identity: { pid: process.pid, host: 'machine-a' }, process: host, log: line => log.push(line), now: () => clock,
+  const result = await runDaemon(config, state, effects, daemonOptionsFixture({ intervalMs: 30_000, process: host, log: line => log.push(line), now: () => clock,
     // Each wait passes on the fake clock; the loop is stopped after 4 minutes 30 seconds unreachable.
-    delay: async ms => { clock += ms; if (clock - started > 270_000) host.emit('SIGTERM'); },
-  });
+    delay: async ms => { clock += ms; if (clock - started > 270_000) host.emit('SIGTERM'); } }));
   assert.ok(result.failed.length >= 3, `the loop kept failing on the unreachable plane (${result.failed.length} failed cycles)`);
   assert.ok(clock - started > 120_000);
 

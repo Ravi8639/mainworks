@@ -43,6 +43,8 @@ export interface FlowNumbers {
   rework: Record<ReworkCause, number>;
   /** GY-3839: the top three short reasons review and product review sent heads back for, read from each verdict's first BLOCKING line. */
   reviewReasons: { label: string; count: number }[];
+  /** GY-4842: Lead rework grouped by its recorded reason with item keys and commit ids folded out, largest first, each with up to three item keys. */
+  leadReasons: { reason: string; count: number; keys: string[] }[];
   stations: Record<FlowStation, StationWait | null>;
   /** GY-3849: the five test files that most often failed a trial or release check then passed on rerun, with the latest occurrence's first failing assertion line. */
   flakyChecks: CheckCount[];
@@ -88,6 +90,9 @@ function reviewReason(reason: string): string {
   if (/^(?:tests|browser-tests)\//i.test(head)) return 'flawed proof test';
   return 'other';
 }
+
+/** GY-4842: a Lead rework's reason with item keys and commit ids folded out, so the same reason on other items or heads groups together. */
+const leadReason = (reason: string) => reason.replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, '<item>').replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, '<commit>').replace(/\s+/g, ' ').trim();
 
 const ms = (iso: string | null | undefined) => iso ? Date.parse(iso) : Number.NaN;
 const stationOf: Record<string, FlowStation> = { ready: 'ready', build: 'build', review: 'review', acceptance: 'acceptance', merge: 'merge' };
@@ -160,6 +165,14 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
   const merges = items.filter(item => inWindow(ms(item.mergedAt))).length;
   const events = items.flatMap(item => item.events.filter(event => inWindow(ms(event.at))));
+  const leads = new Map<string, { reason: string; count: number; keys: string[] }>();
+  for (const item of items) for (const event of item.events) if (event.kind === 'rework' && inWindow(ms(event.at)) && reworkCause(event.reason ?? '', event.binding) === 'lead') {
+    const reason = leadReason(event.reason ?? ''), group = leads.get(reason) ?? { reason, count: 0, keys: [] };
+    group.count += 1;
+    if (group.keys.length < 3 && !group.keys.includes(item.key)) group.keys.push(item.key);
+    leads.set(reason, group);
+  }
+  const leadReasons = [...leads.values()].sort((a, b) => b.count - a.count);
   const rework = Object.fromEntries(reworkCauses.map(cause => [cause, 0])) as Record<ReworkCause, number>;
   const reasons = new Map<string, number>();
   for (const event of events) if (event.kind === 'rework') {
@@ -193,7 +206,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
     hours, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
-    firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, flakyChecks, trialFailures, stations,
+    firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, flakyChecks, trialFailures, stations,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
   };
 }

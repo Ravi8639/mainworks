@@ -24,6 +24,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 - You decide goals, money and credentials.
 - Tell any agent; reverse relayed answers under Needs you.
 - The master handles blockers.
+- Only `now` items start. File work that must wait with `"horizon": "next"` or `"later"`; `lead horizon GY-N now REASON` starts it.
 
 ## Host
 

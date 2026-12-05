@@ -260,7 +260,7 @@ export function MainNav(dashboard: Dashboard) {
  * pill, the Caretaker pill, Pause team, the command palette, Delegate goal and the account menu.
  */
 export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, setSelected, selected, status, work, observedAt, api, refresh, sessionEpoch, setError, onPalette, connected, lastUpdated, signOut } = dashboard;
+  const { view, setView, setSelected, selected, status, work, observedAt, api, refresh, sessionEpoch, setError, onPalette, signOut } = dashboard;
   const theme = useTheme();
   const actor = status?.actor;
   const live = liveCommit(status);
@@ -308,9 +308,11 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   };
 
   const faultHref = `#${faults[0]?.view ?? 'lead'}`;
-  const pillText = faults.length > 0
+  const healthText = faults.length > 0
     ? `Caretaker: ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'} · ${minutesAgo} min ago`
     : `Caretaker ✓ ${minutesAgo} min ago`;
+
+  const pillText = dashboard.connected ? healthText : `Reconnecting…${faults.length ? ` · ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}` : ''}`;
 
   return <header className="main-top-bar top-bar">
     <a href="#overview" className="brand-link" onClick={event => { event.preventDefault(); go('overview'); }}>
@@ -321,12 +323,11 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {live && <span className="repo-sha mono" data-live-sha={live}>{live.slice(0, 8)}</span>}
     </div>}
     <OpenApp status={status}/>
-    <a href={faultHref} className={faults.length > 0 ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={faults[0]?.summary ?? 'Last health pass found no faults'} onClick={event => { event.preventDefault(); openFaults(); }}>
+    <a href={faultHref} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')} onClick={event => { event.preventDefault(); openFaults(); }}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
       {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
       {pillText}
     </a>
-    {!connected && <span className="connection" title={lastUpdated ? `Last update ${lastUpdated}` : undefined}><span className="dot"/>Offline · retrying</span>}
     <button type="button" className={allPaused ? 'pause-team-btn paused' : 'pause-team-btn'} disabled={pausing || !!cannotPause} title={cannotPause ?? undefined} onClick={() => void togglePause()}>
       {allPaused ? 'Resume team' : 'Pause team'}
     </button>

@@ -98,7 +98,7 @@ export function itemLine(item: Work, now: number, launched: AttemptLaunch | null
   const lease = item.lease && Date.parse(item.lease.expiresAt) > now ? item.lease : null;
   const stage = plainStage(item, now);
   const failures = activeContainedFailures(item);
-  return { key: item.key, title: item.title, stage, ...(stage === 'Waiting' ? { waiting: waitingReason(item) } : {}), attempt: attemptLabel(item.epoch, launched), owner: lease?.owner ?? null, humanOwner: item.owner ?? null, head: short(item.candidate?.sha),
+  return { key: item.key, title: item.title, stage, ...(item.horizon && item.horizon !== 'now' ? { horizon: item.horizon } : {}), ...(stage === 'Waiting' ? { waiting: waitingReason(item) } : {}), attempt: attemptLabel(item.epoch, launched), owner: lease?.owner ?? null, humanOwner: item.owner ?? null, head: short(item.candidate?.sha),
     blocker: item.blocker ?? (item.humanRequest && !item.humanRequest.answer ? `waits on a human: ${item.humanRequest.needed}` : null),
     ...(failures.length ? { containedFailures: failures } : {}) };
 }

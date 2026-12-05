@@ -30,7 +30,7 @@ const p0LoopCauseMarker = 'looping P0 repair';
 export const isP0LoopAlarm = (detail: string) => detail.includes(p0LoopCauseMarker);
 
 const minStallMs = 30 * 60_000, maxStallMs = 4 * 3_600_000;
-const nonMovingKinds = new Set(['heartbeat', 'github.observed', 'priority', 'message', 'taste', 'sync']);
+const nonMovingKinds = new Set(['heartbeat', 'github.observed', 'priority', 'horizon', 'message', 'taste', 'sync']);
 
 export type NextStepOwner = 'a builder' | 'a reviewer' | 'the merge step' | 'the Lead' | 'a person' | 'nobody';
 export interface NotMovingItem { key: string; title: string; stage: string; ageMs: number; owner: NextStepOwner; blocker?: string }

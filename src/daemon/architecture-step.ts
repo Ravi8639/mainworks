@@ -1,0 +1,115 @@
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { affectsArchitecture, defaultGit, extractArchitecture, type ArchitectureDocument, type Git } from '../architecture/extract.js';
+import type { Cycle } from './cycle.js';
+
+/** GY-4976: the most blobs one cycle's extraction reads; a larger first extraction completes over the following cycles. */
+export const architecturePassReads = 4_000;
+
+/** What the loop's architecture step reads and writes: the base checkout, its cache, and the control plane. */
+export interface ArchitectureEffects {
+  /** The checkout whose base ref the step maps; the attempt worktrees share its objects. */
+  repo: string;
+  /** The base tip's ref, the one the merge writer fetches (`refs/remotes/origin/main`). */
+  ref: string;
+  repository: string;
+  /** The blob-fact cache and the step's own record of what it last posted. */
+  cacheDir: string;
+  maxReads?: number;
+  git?: (repo: string) => Git;
+  /** POST a graph: the document, a same_as revision, or a partial pass's counts. */
+  postGraph: (body: GraphPost) => Promise<unknown>;
+  /** POST the changed paths of this host's live attempt worktrees. */
+  postOverlays: (body: OverlayPost) => Promise<unknown>;
+}
+
+export type GraphPost = { repository: string; revision: string }
+  & ({ document: ArchitectureDocument } | { same_as: string } | { partial: true; counts: { blobs: number; read: number; remaining: number } });
+export interface Overlay { work: string; key: string; host: string; paths: string[]; components: { id: string; name: string }[] }
+export interface OverlayPost { repository: string; host: string; overlays: Overlay[] }
+
+/** The step's record: the last revision posted, and the document it maps to. */
+interface Saved { posted: string | null; document: ArchitectureDocument | null }
+const lastOverlays = new WeakMap<ArchitectureEffects, string>();
+
+async function readSaved(file: string): Promise<Saved> {
+  try { return JSON.parse(await readFile(file, 'utf8')) as Saved; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) return { posted: null, document: null }; throw error; }
+}
+async function writeSaved(dir: string, file: string, saved: Saved) {
+  await mkdir(dir, { recursive: true });
+  await writeFile(`${file}.tmp`, JSON.stringify(saved));
+  await rename(`${file}.tmp`, file);
+}
+
+/** The base tip's graph: posted once per revision, as same_as when the merge touched nothing the document reads, else re-extracted on cached blob facts within the pass bound. */
+async function graphPass(effects: ArchitectureEffects, saved: Saved, git: Git): Promise<Saved> {
+  const tip = (await git(['rev-parse', '--verify', `${effects.ref}^{commit}`])).trim();
+  if (tip === saved.posted) return saved;
+  const base = { repository: effects.repository, revision: tip };
+  if (saved.document) {
+    const changed = (await git(['diff', '--name-only', '-z', saved.document.revision, tip])).split('\0').filter(Boolean);
+    if (!changed.some(affectsArchitecture)) {
+      await effects.postGraph({ ...base, same_as: saved.document.revision });
+      return { ...saved, posted: tip };
+    }
+  }
+  const result = await extractArchitecture({ repo: effects.repo, revision: tip, previous: saved.document, cacheDir: effects.cacheDir, maxReads: effects.maxReads ?? architecturePassReads, git });
+  if ('partial' in result) {
+    await effects.postGraph({ ...base, partial: true, counts: { blobs: result.stats.blobs, read: result.stats.blobs - result.stats.blobs_remaining, remaining: result.stats.blobs_remaining } });
+    return saved;
+  }
+  await effects.postGraph({ ...base, document: result });
+  return { posted: tip, document: result };
+}
+
+/** Where a path lands: the component whose modules hold it, else the one whose directory holds it most closely. */
+const componentsOf = (document: ArchitectureDocument, paths: string[]) => {
+  const found = new Map<string, { id: string; name: string }>();
+  for (const path of paths) {
+    const owner = document.components.find(component => component.modules.includes(path))
+      ?? document.components.filter(component => component.kind !== 'external' && component.paths.some(dir => dir !== '.' && path.startsWith(`${dir}/`)))
+        .sort((a, b) => Math.max(...b.paths.map(dir => dir.length)) - Math.max(...a.paths.map(dir => dir.length)))[0];
+    if (owner) found.set(owner.id, { id: owner.id, name: owner.name });
+  }
+  return [...found.values()];
+};
+
+/** The paths an attempt worktree changed against the base: committed on its branch, uncommitted and untracked. */
+async function changedPaths(git: Git, ref: string) {
+  const fork = (await git(['merge-base', 'HEAD', ref])).trim();
+  const [tracked, untracked] = await Promise.all([git(['diff', '--name-only', '-z', fork]), git(['ls-files', '--others', '--exclude-standard', '-z'])]);
+  return [...new Set([...tracked.split('\0'), ...untracked.split('\0')].filter(Boolean))].sort();
+}
+
+/** The live-leased items whose current attempt's worktree is on this host, with the paths each changed. */
+async function overlayPass(cycle: Cycle, effects: ArchitectureEffects, document: ArchitectureDocument | null, gitFor: (repo: string) => Git) {
+  const host = cycle.config.hostId;
+  const overlays: Overlay[] = [];
+  for (const item of cycle.snapshot.work) {
+    if (!item.lease || Date.parse(item.lease.expiresAt) <= cycle.clock) continue;
+    const space = item.workspaces?.find(entry => entry.epoch === item.lease!.epoch && entry.host === host);
+    if (!space) continue;
+    const paths = await changedPaths(gitFor(space.path), effects.ref).catch(() => null);
+    if (paths) overlays.push({ work: item.id, key: item.key, host, paths: paths.slice(0, 500), components: document ? componentsOf(document, paths) : [] });
+  }
+  const body: OverlayPost = { repository: effects.repository, host, overlays };
+  const text = JSON.stringify(body);
+  if (lastOverlays.get(effects) === text) return;
+  await effects.postOverlays(body);
+  lastOverlays.set(effects, text);
+}
+
+/** GY-4976: one bounded pass beside the merge writer: the base tip's graph, then the changed paths of this host's live worktrees. */
+export async function architectureStep(cycle: Cycle) {
+  const effects = cycle.effects.architecture;
+  if (!effects) return;
+  const gitFor = effects.git ?? defaultGit, file = join(effects.cacheDir, 'posted.json');
+  const saved = await readSaved(file);
+  let next = saved, failure: unknown = null;
+  try { next = await graphPass(effects, saved, gitFor(effects.repo)); }
+  catch (error) { failure = error; }
+  if (next !== saved) await writeSaved(effects.cacheDir, file, next);
+  await overlayPass(cycle, effects, next.document, gitFor);
+  if (failure) throw failure;
+}

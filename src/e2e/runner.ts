@@ -328,7 +328,8 @@ export async function runCases(cases: readonly CaseFile[], options: RunOptions):
     const last = attemptResults.at(-1)!;
     const verdict: CaseVerdict = last.outcome === 'fail' || (attemptResults.length > 1 && !sha) ? 'failed' : attemptResults.length > 1 ? 'flaky' : 'passed';
     const pending = required && pendingCases.includes(id) && (verdict === 'failed' || verdict === 'flaky');
-    outcomes.push({ id, title, file: entry.file, outcome: last.outcome, verdict, required, durationMs: Math.max(0, now() - started), attempts: attemptResults.length, attemptResults,
+    const durationMs = attemptResults.reduce((total, attempt) => total + attempt.durationMs, 0);
+    outcomes.push({ id, title, file: entry.file, outcome: last.outcome, verdict, required, durationMs, attempts: attemptResults.length, attemptResults,
       executed: last.executed, failingStep: last.failingStep ?? attemptResults.find(attempt => attempt.failingStep)?.failingStep ?? null, ...(pending ? { pending: true } : {}) });
     if (waits) { waitLeft -= Math.min(now() - started, waitBudgetMs); waitingLeft--; }
     if (verdict === 'failed' && required && options.stopOnRequiredFailure && !pendingCases.includes(id)) stoppedBy = id;

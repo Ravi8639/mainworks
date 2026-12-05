@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { NOW } from './ui-board';
 import { openSignedIn, signIn } from './signed-in';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { openSetting } from './settings-row';
 
 // GY-161: every page of the dashboard, at desktop and phone width, over the board fixture
 // (browser-tests/ui-board.ts). The images land in test-results/screenshots/after/ (gitignored) and are the
@@ -69,6 +70,16 @@ for (const viewport of viewports) test(`every page is captured at ${viewport.nam
   expect(entries).toEqual(['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
   for (const entry of entries) {
     await nav(page, entry, phone);
+    // GY-4959: Settings shows each of its tabs.
+    const settingsTabs = page.getByRole('tablist', { name: 'Settings view' });
+    if (await settingsTabs.count()) {
+      for (const tab of await settingsTabs.getByRole('tab').allTextContents()) {
+        await settingsTabs.getByRole('tab', { name: tab, exact: true }).click();
+        await page.waitForLoadState('networkidle');
+        await shot(`${slug(entry)}-${slug(tab)}`);
+      }
+      continue;
+    }
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
     const names = await tabs.count() ? await tabs.getByRole('button').allTextContents() : [];
     if (!names.length) { await page.waitForLoadState('networkidle'); await shot(slug(entry)); continue; }
@@ -88,7 +99,7 @@ for (const viewport of viewports) test(`every page is captured at ${viewport.nam
   await page.getByRole('button', { name: /^Human requests/ }).click();
   await shot('needs-you');
   await nav(page, 'Settings', phone);
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Help', exact: true }).click();
+  await openSetting(page, 'guide');
   await shot('guide');
   expect(retiredReads, 'every dashboard page uses only surviving HTTP reads').toEqual([]);
 });

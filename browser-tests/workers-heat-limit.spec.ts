@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { encodeLoopCpu, loopCpuHeader, loopPresenceHeader, loopSupervisionHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:heat-limit-laptop (GY-3416): the Workers page header beside the sessions carries what a hot
 // laptop's loop read — the hottest package or core sensor (96C) and the trial cap halved by the
@@ -23,7 +24,7 @@ async function openWorkers(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 

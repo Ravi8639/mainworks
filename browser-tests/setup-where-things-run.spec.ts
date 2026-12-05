@@ -9,6 +9,7 @@ import { encodeLoopPanes, loopPanesHeader, loopPresenceHeader, loopSupervisionHe
 import { coordinationViewHeader } from '../src/server/work-view';
 import { loopWhereReport } from '../src/master/where';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { openSetting } from './settings-row';
 
 // e2e:setup-where-things-run — GY-3277: on a fixture install's served dashboard, the Setup page's
 // 'Where things run' panel shows that install's loop and deploy unit names, server and database
@@ -71,7 +72,7 @@ test('e2e:setup-where-things-run — the Setup page\'s Where things run panel na
     ]) await expect(section).toContainText(shown, { timeout: 15_000 });
 
     // The same dashboard's Guide page draws where things run as readable panels (GY-3295) naming the same parts.
-    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await openSetting(page, 'guide');
     const diagram = page.getByRole('figure', { name: 'Where things run' });
     await expect(diagram).toBeVisible({ timeout: 15_000 });
     for (const part of ['graphyard-master-OWNER-NAME.service', 'graphyard-OWNER-NAME-server-1', '127.0.0.1:4310']) await expect(diagram).toContainText(part);

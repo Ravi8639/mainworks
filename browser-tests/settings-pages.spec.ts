@@ -3,6 +3,7 @@ import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, type AgentRegistry } from '../src/model/registry';
 import { NOW } from './ui-board';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // GY-978 AC-3: the Agents, Settings and Operator automation pages are built from the shared layout
 // (web/components/page-layout.tsx), show no raw JSON or internal id until a disclosure is opened,
@@ -50,17 +51,17 @@ async function open(page: Page, errors: string[]) {
 
 async function openSettings(page: Page, tab: string, _phone: boolean, section = 'Settings') {
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: section, exact: true }).click();
-  const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  // Operator automation sits behind the Settings tab row's Advanced fold (GY-3297); Test cases is a Delivery tab (GY-4953).
-  if (tab === 'Operator automation') await tabs.getByText('Advanced', { exact: true }).click();
-  await tabs.getByRole('button', { name: tab, exact: true }).click();
+  // GY-4959: Settings rows unfold their page; Test cases is a Delivery tab (GY-4953).
+  if (section === 'Settings') return openSetting(page, ({ Accounts: 'agents', Fleet: 'fleet', 'Operator automation': 'automation' } as Record<string, string>)[tab]!);
+  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: tab, exact: true }).click();
 }
 
 // A UUID, or a JSON object or array printed as text.
 const internalId = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 const rawJson = /[{[]\s*"[^"]+"\s*:/;
 const pages = [
-  { tab: 'Agents', heading: 'Agents', section: 'Settings' },
+  { tab: 'Accounts', heading: 'Accounts', section: 'Settings' },
+  { tab: 'Fleet', heading: 'Fleet', section: 'Settings' },
   { tab: 'Test cases', heading: 'Test-case library', section: 'Delivery' },
   { tab: 'Operator automation', heading: 'Operator automation', section: 'Settings' },
 ] as const;
@@ -74,9 +75,10 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await openSettings(page, tab, viewport.name === 'phone', section);
     const main = page.getByRole('main');
     await expect(main.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
-    // The shared page shell (GY-3322): one heading block, its title and the page's primary fact.
-    await expect(main.locator('.page-heading h1')).toHaveCount(1);
-    await expect(main.locator('.page-heading .page-fact')).not.toBeEmpty();
+    // The shared page shell (GY-3322): one heading block, its title and the page's primary fact (inside the open Settings row).
+    const shell = section === 'Settings' ? main.locator('.settings-body') : main;
+    await expect(shell.locator('.page-heading h1')).toHaveCount(1);
+    await expect(shell.locator('.page-heading .page-fact')).not.toBeEmpty();
     await page.waitForTimeout(200);
     // No sideways scroll at this width.
     const bounds = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));
@@ -93,7 +95,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await expect(main.locator('[data-identity] details')).toContainText(identityId);
 
   // The Agents page answers at a glance: one status per account, and each role's launch verdict.
-  await openSettings(page, 'Agents', viewport.name === 'phone');
+  await openSettings(page, 'Accounts', viewport.name === 'phone');
   const table = main.getByRole('table', { name: 'Accounts at a glance' });
   await expect(table.locator('[data-account-row]')).toHaveCount(4);
   await expect(table.locator('[data-account-row="opencode-a"] [data-chip]')).toHaveText('Spent');
@@ -101,6 +103,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await expect(table.locator('[data-account-row="claude-b"] [data-chip]')).toHaveText('Idle');
   await expect(table.locator('[data-account-row="spare"] [data-chip]')).toHaveText('No role');
   await expect(table.locator('[data-account-row="opencode-a"]')).toContainText('in 2d 22h');
+  await openSettings(page, 'Fleet', viewport.name === 'phone');
   await expect(main.locator('[data-role-launch="worker"]')).toHaveText('Workers · ready (claude-b)');
   await expect(main.locator('[data-role-launch="worker"]')).toBeVisible();
 

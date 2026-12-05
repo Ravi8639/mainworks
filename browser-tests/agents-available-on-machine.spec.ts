@@ -5,6 +5,7 @@ import { discoverHostLogins, fleetRoleHealth, proposeFleet } from '../src/fleet'
 import { hostAccountsVariable } from '../src/host-accounts';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { openSetting } from './settings-row';
 
 // e2e:agents-available-on-machine — GY-4785: two installs share a machine four Claude accounts are
 // logged in on. The first holds all four; the second holds one. The second install's executor
@@ -46,8 +47,8 @@ async function openAgents(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Agents', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await openSetting(page, 'agents');
+  await expect(page.getByRole('heading', { name: 'Accounts', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {

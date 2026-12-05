@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -56,8 +57,7 @@ test('unit:soak-cursor-forward-fields — over a simulated day of loop restarts,
     });
     // Every other reload adopts a change, so the reload record is rewritten with a new declared reading.
     const reload = async () => { reloads++; return { config: master, changed: reloads % 2 ? ['maxWorkers'] : [], at: iso(), refused: null }; };
-    const result = await runDaemon(master, state, effects, { intervalMs: 1, identity: { pid: process.pid, host: master.hostId }, signals: ['SIGUSR2'], now, log: () => {},
-      reload, delay: async () => { elapsed += cycleMs; } });
+    const result = await runDaemon(master, state, effects, daemonOptionsFixture({ intervalMs: 1, identity: { pid: process.pid, host: master.hostId }, signals: ['SIGUSR2'], now, reload, delay: async () => { elapsed += cycleMs; } }));
     // Progress writes run in the background; finish their verification reads before the
     // next restart replaces the release record those reads check.
     await Promise.all(pending);

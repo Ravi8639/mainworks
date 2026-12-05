@@ -32,13 +32,13 @@ function shell(page: Page) {
     scrollTo(0, 0);
     const style = (node: Element | null) => { if (!node) return null; const s = getComputedStyle(node); return `${s.fontSize} ${s.fontWeight} ${s.letterSpacing} ${s.fontFamily}`; };
     const onFirstScreen = (node: Element | null) => { const b = node?.getBoundingClientRect(); return !!b && b.width > 0 && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight; };
-    const titles = [...document.querySelectorAll('main h1')];
-    const fact = document.querySelector('main .page-heading .page-fact');
+    const titles = [...document.querySelectorAll('main h1')].filter(node => node.checkVisibility());
+    const fact = document.querySelector('main .delivery-facts, main .delivery-row > summary') ?? document.querySelector('main .page-heading .page-fact');
     return {
       titles: titles.length, titleText: titles[0]?.textContent?.trim() ?? '', titleInHeading: !!titles[0]?.closest('.page-heading'), title: style(titles[0] ?? null),
       fact: fact?.textContent?.trim() ?? '', firstScreen: { title: onFirstScreen(titles[0] ?? null), fact: onFirstScreen(fact) },
       // The Lead page's content is its conversation and terminal (GY-3602).
-      cards: document.querySelectorAll('main .panel, main table.sessions-table, main .live-terminal').length,
+      cards: document.querySelectorAll('main .panel, main table.sessions-table, main .live-terminal, main .delivery-row, main .delivery-facts').length,
       sections: [...new Set([...document.querySelectorAll('main .panel > h2, main .panel > summary')].map(style))],
       strays: [...document.querySelectorAll('main section > h2, main article > h2')].filter(h2 => !h2.parentElement!.matches('.panel, .modal')).map(h2 => h2.textContent),
       tables: [...document.querySelectorAll('main table')].map(table => table.className).filter(name => !name.split(' ').includes('sessions-table')),
@@ -79,9 +79,14 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
       for (const route of routes) {
         await page.evaluate(id => { location.hash = id; }, route);
         // A page still reading says so in its fact, ending in an ellipsis; the read is done once it does not.
-        const fact = page.locator('main .page-heading .page-fact');
+        const delivery = ['releases', 'tests', 'scenarios'].includes(route);
+        const fact = delivery ? page.locator('main .delivery-facts, main .delivery-row > summary').first() : page.locator('main .page-heading .page-fact');
         await expect(fact, `${route} shows its primary fact`).toBeVisible(settled);
         await expect(fact, `${route} finishes reading`).not.toHaveText(/…$/, settled);
+        if (delivery) {
+          await expect(fact, `${route} finishes loading`).not.toContainText('Loading', settled);
+          if (route === 'releases') await expect(page.locator('main .delivery-row .page-fact')).not.toHaveText(/…$/, settled);
+        }
         const read = reads[route] = await shell(page);
         expect(read.titles, `${route} has one page title`).toBe(1);
         expect(read.titleInHeading, `${route} title sits in the shared page heading`).toBe(true);
@@ -96,7 +101,8 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         if (shots) await page.screenshot({ path: new URL(`${route}-${viewport.width}${data === 'empty' ? '-empty' : ''}.jpg`, shots).pathname, quality: 70 });
       }
       const all = Object.entries(reads);
-      expect(new Set(all.map(([, read]) => read.titleText)).size, `each route opens its own page: ${all.map(([route, read]) => `${route}=${read.titleText}`)}`).toBe(routes.length);
+      for (const route of ['releases', 'tests', 'scenarios']) expect(reads[route].titleText, `${route} belongs to Delivery`).toBe('Delivery');
+      expect(new Set(all.map(([route, read]) => ['releases', 'tests', 'scenarios'].includes(route) ? `${read.titleText}/${route}` : read.titleText)).size, `each route opens its own page: ${all.map(([route, read]) => `${route}=${read.titleText}`)}`).toBe(routes.length);
       for (const [route, read] of all) expect(read.title, `${route} uses the shared title style`).toBe(all[0][1].title);
       const sections = new Set(all.flatMap(([, read]) => read.sections));
       expect([...sections], 'every card heading uses the shared section heading style').toHaveLength(1);

@@ -179,6 +179,7 @@ for (const role of ['admin', 'reader'] as const) {
       await expect(page.getByRole('button', { name: 'Define test cases' })).toHaveCount(role === 'admin' ? 1 : 0);
       if (role === 'admin') await page.getByRole('button', { name: 'Define test cases' }).click();
       await go(page, 'scenarios'); await openFold(page, 'Case definitions');
+      await expect(page.locator('summary').filter({ hasText: 'Case definitions' })).toContainText('1 definition');
       await openFold(page, 'Version history');
       await openFold(page, 'Raw');
       await expect(page.getByRole('button', { name: '＋ New test case' })).toHaveCount(role === 'admin' ? 1 : 0);
@@ -195,7 +196,6 @@ for (const role of ['admin', 'reader'] as const) {
         expect((await api(plane.url, 'test-viewer', 'release-stage/settings', { body: { enabled: false, testUrl: '', liveUrl: '', approvers: [] } })).status).toBe(403);
         expect((await api(plane.url, 'test-viewer', 'release-stage/approve', { body: { commit: repo.head } })).status).toBe(403);
       }
-      await openFold(page, 'Case runs');
       await page.getByRole('button', { name: 'View case runs' }).click();
       await openFold(page, 'Latest test runs');
       await go(page, 'releases'); await openFold(page, 'Release history and reverts');

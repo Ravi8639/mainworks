@@ -157,8 +157,8 @@ for (const width of [1280, 390]) {
     await expect(page.locator('[data-row="GY-102"] [data-col="state"]')).toHaveText('Blocked');
     await expect(page.locator('[data-row="GY-102"] [data-col="now"]')).toHaveText('41m');
     await expect(page.locator('[data-row="GY-103"] [data-col="state"]')).toHaveText('Shipped');
-    // At 390 px a row is a compact three-line grid, not a stack of six cells; the search box shows its whole placeholder.
-    expect(await row.evaluate(r => getComputedStyle(r).display)).toBe(width === 390 ? 'grid' : 'table-row');
+    // GY-4955: at every width a row is one compact card grid (docs/design/factory-ui), not a stack of cells; the search box shows its whole placeholder.
+    expect(await row.evaluate(r => getComputedStyle(r).display)).toBe('grid');
     expect(await page.getByLabel('Search work').evaluate((input: HTMLInputElement) => input.clientWidth >= 240)).toBe(true);
 
     // Goal filter chip narrows the dense table to that goal; clicking again restores all rows (including tasks with no goal).

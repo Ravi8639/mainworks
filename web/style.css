@@ -739,6 +739,7 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .sessions-table.work-table tbody{display:grid;gap:6px}
 .sessions-table.work-table tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"task task task state" "builder pr . now";gap:1px var(--space-3);align-items:baseline;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);cursor:pointer;min-width:0}
 .sessions-table.work-table tr:hover{border-color:var(--text-3)}
+.sessions-table.work-table tr[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,var(--surface))}
 .sessions-table.work-table td{display:block;padding:0;border:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none}
 .sessions-table.work-table td::before{content:none}
 .sessions-table.work-table [data-col=task]{grid-area:task;display:flex;flex-direction:column}

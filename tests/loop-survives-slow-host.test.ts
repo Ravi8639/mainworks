@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -140,10 +141,7 @@ test('unit:loop-survives-slow-host — a slow progressing cycle is not reported 
   const { effects, beats } = heartbeatEffects();
   const state = loopState(config);
   const seen: string[] = [];
-  const daemon = runDaemon(config, state, slowEffects(effects, perEffectDelayMs), {
-    once: true, intervalMs: watchdogIntervalMs, identity: { pid: process.pid, host: 'machine-a' }, signals: [], environment,
-    log: () => {},
-  });
+  const daemon = runDaemon(config, state, slowEffects(effects, perEffectDelayMs), daemonOptionsFixture({ once: true, intervalMs: watchdogIntervalMs, signals: [], environment }));
   // The liveness a reader would report while the cycle runs: sampled until the once-run releases its lock.
   const watching = (async () => {
     let last: string | null = null;
@@ -168,10 +166,7 @@ test('unit:loop-survives-slow-host — a loop that makes no progress for the wat
   const hung = new Promise<never>((_, reject) => { unlatch = () => reject(new Error('the control plane never answered')); });
   const stalled = { ...effects, snapshot: () => hung } as DaemonEffects;
   const state = loopState(config);
-  const daemon = runDaemon(config, state, slowEffects(stalled, perEffectDelayMs), {
-    once: true, intervalMs: watchdogIntervalMs, identity: { pid: process.pid, host: 'machine-a' }, signals: [], environment,
-    log: () => {},
-  });
+  const daemon = runDaemon(config, state, slowEffects(stalled, perEffectDelayMs), daemonOptionsFixture({ once: true, intervalMs: watchdogIntervalMs, signals: [], environment }));
   const silenceFrom = watchdogWindowMs + 600;
   await delay(watchdogWindowMs + 3_000);
   const liveness = loopLiveness(state, now(), watchdogIntervalMs);

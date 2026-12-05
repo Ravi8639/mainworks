@@ -201,7 +201,18 @@ test('integration:migration-lock-bounded a migration whose watchdog loses its co
   const merges = await liveReplica('watchdog', async db => { await db.query('SELECT count(*) FROM work_items'); });
   let released: Promise<void> | undefined;
   const handoff = setTimeout(() => { released = observations(); }, 1200);
-  const cut = setTimeout(() => { void deployed.pool.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='mainworks migration watchdog'"); }, 300);
+  // GY-4743: wait until the migration is blocked on a lock and the watchdog is registered and idle
+  // before terminating it, rather than racing a one-shot 300 ms timer against watchdog setup.
+  let stopCutting = false;
+  const cutting = (async () => {
+    while (!stopCutting) {
+      const { rows } = await deployed.pool.query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='mainworks migration watchdog' AND state='idle' AND EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')",
+      );
+      if (rows.length > 0) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  })();
   const next = new Store(url('watchdog'));
   try {
     const boot = await timed(() => next.init({ lockTimeoutMs: 1500 }));
@@ -209,7 +220,7 @@ test('integration:migration-lock-bounded a migration whose watchdog loses its co
     assert.ok(boot.ms < 2300, `startup failed only after ${boot.ms} ms, past its 1500 ms deadline`);
     assert.match(boot.error.message, new RegExp(`Schema migration to generation ${schemaVersion} lost the connection its lock-wait watchdog needs .* past its 1500 ms deadline`));
     assert.match(boot.error.message, /startup fails instead of outlasting the health check/);
-  } finally { clearTimeout(handoff); clearTimeout(cut); await (released ?? observations()); await merges(); await next.close(); }
+  } finally { stopCutting = true; clearTimeout(handoff); await cutting; await (released ?? observations()); await merges(); await next.close(); }
   // The abandoned migration rolled back, and the next one completes.
   const retry = new Store(url('watchdog'));
   try {

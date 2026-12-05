@@ -14,9 +14,6 @@ export const diskFloorBytes = (config: { run: { diskFloorGb?: number } }) => (co
 
 /** One lane per allocated core (GY-3352); sharing keeps at least two lanes unless files or memory cap it. */
 export const trialShardLanes = (cores: number) => Math.max(2, Math.floor(cores));
-/** Two lanes per busy trial (GY-3352), bounded by the host and any configured upper bound. */
-export const trialSlotCount = (cores: number, requested: number, affordableFiles: number | null = null) =>
-  Math.max(1, Math.min(requested, Math.floor(cores / 2), affordableFiles === null ? Infinity : Math.floor(affordableFiles / 2)));
 /** The trials that can each hold a serve and a session container at once: a smaller cap would leave them all waiting on each other. */
 export const minimumTrialContainers = 6;
 /** Scale the normal cap by CPU not stolen, leaving room for a serve/session pair. */
@@ -98,7 +95,6 @@ export class TrialHeatError extends Error {
     this.name = 'TrialHeatError';
   }
 }
-export const trialHeatFault = (error: unknown) => error instanceof Error && error.message.startsWith(`${trialOverloadPrefix} trial slowed by heat`);
 /** The words a launcher that gave up waiting ends with: `Trial-host fault: …`, the trial's own host-fault prefix. */
 export const trialFaultLine = `${launcherLine}Trial-host fault: `;
 const faultLine = trialFaultLine;

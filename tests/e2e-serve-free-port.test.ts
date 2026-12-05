@@ -54,11 +54,19 @@ test('integration:e2e-serve-free-port — concurrent e2e and product-review serv
 // The remote review launcher executes this same shell prefix on the selected host.
 test('integration:e2e-serve-free-port — remote review substitutes the command and fixed configurations stay unchanged', async () => {
   const port = String(await freePort()), url = `http://127.0.0.1:${port}`;
-  const serve = { command: `node -e "require('http').createServer((q,r)=>r.end(process.env.GRAPHYARD_E2E_SERVE_PORT)).listen({port}, '127.0.0.1')"`, url: 'http://127.0.0.1:{port}', readySeconds: 10 };
-  for (const config of [serve, { ...serve, url, command: serve.command.replaceAll('{port}', port) }]) {
+  const serve = { command: `node -e "require('http').createServer((q,r)=>r.end(process.env.GRAPHYARD_E2E_SERVE_PORT)).listen({port}, '127.0.0.1')" & wait`, url: 'http://127.0.0.1:{port}', readySeconds: 10 };
+  const attempts = [
+    { config: serve, status: 0 },
+    { config: { ...serve, url, command: serve.command.replaceAll('{port}', port) }, status: 0 },
+    { config: serve, status: 7 },
+    { config: { ...serve, command: serve.command.replace('r.end(', 'r.writeHead(503).end('), readySeconds: 1 }, status: 1 },
+  ];
+  for (const { config, status } of attempts) {
     const [command, ...prefix] = serveStarter(config, url, port, null);
-    await promisify(execFile)(command, [...prefix, process.execPath, '-e',
-      `fetch('${url}').then(r=>r.text()).then(body=>{if(body!=='${port}')process.exit(1)})`], { timeout: 15_000 });
+    const run = promisify(execFile)(command, [...prefix, process.execPath, '-e',
+      `fetch('${url}').then(r=>r.text()).then(body=>{if(body!=='${port}')process.exit(99);process.exit(${status === 1 ? 99 : status})})`], { timeout: 15_000 });
+    if (status) await assert.rejects(run, { code: status });
+    else await run;
     await assert.rejects(fetch(url));
   }
 });

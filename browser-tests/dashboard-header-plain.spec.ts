@@ -7,6 +7,7 @@ import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
 import { openLivePlane } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:dashboard-header-plain — GY-3483: the header shows only what is happening now. Over a real
 // control plane managing a repository with no deploy and a batch gate running on main, the strip
@@ -83,7 +84,7 @@ for (const width of [1280, 390]) {
       }
 
       // Environments is a Settings tab, and says there is no deploy.
-      await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Environments', exact: true }).click();
+      await openSetting(page, 'environments');
       await expect(page.getByRole('heading', { name: 'Environments', exact: true, level: 1 })).toBeVisible();
       await expect(page.locator('[data-deploy="none"]')).toContainText('No deploy configured');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

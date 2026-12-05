@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, proposedRuntimes, type AgentRegistry, type FleetSession } from '../src/model/registry';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // GY-170 AC-3: Settings › Agents lists, from the agent registry, every runtime; every account with
 // its host, credential home, login, quota state and reset time; the role mapping and each role's
@@ -68,9 +69,9 @@ async function open(page: Page) {
   await settingsLink.waitFor({ state: 'visible' });
   const registryLoaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry' && response.request().method() === 'GET');
   await settingsLink.click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await openSetting(page, 'agents');
   await registryLoaded;
-  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Accounts', level: 1 })).toBeVisible();
   return { posted };
 }
 

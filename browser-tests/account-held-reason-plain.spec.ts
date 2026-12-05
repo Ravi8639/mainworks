@@ -41,7 +41,7 @@ async function openAccounts(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
-  await expect(page.getByRole('heading', { name: 'Agents', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Accounts', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 
 test('e2e:account-held-reason-plain — Accounts page shows held account sentence and back day/time with no raw JSON', async ({ page, context }) => {

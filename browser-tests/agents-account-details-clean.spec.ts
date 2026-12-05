@@ -3,6 +3,7 @@ import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, type AgentRegistry } from '../src/model/registry';
 import { NOW } from './ui-board';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // GY-4761: Settings -> Agents renders one structured 6-column table (Account, Model, Status, Quota,
 // Roles, Actions) with compact 'Unpinned' pills, right-aligned actions, no mid-word hostname wraps
@@ -99,7 +100,7 @@ async function openAgents(page: Page) {
   });
   await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await openSetting(page, 'agents');
   await expect(page.getByRole('main').getByRole('table', { name: 'Accounts at a glance' })).toBeVisible();
 }
 

@@ -139,7 +139,7 @@ export async function runShardsOnHosts<R>(input: { count: number; hosts: readonl
   const usable = (host: PlacedHost<R>) => host === local || !dropped.has(host.name) && !busy.has(host.name) && readyHost(host.reading);
   const left = (host: PlacedHost<R>) => realFreeCores(host.reading) - slots.get(host.name)!.run * input.breadth;
   const pick = (index: number) => {
-    const isLoad = Boolean(input.load?.[index]), isBrowser = !isLoad && Boolean(input.browser?.[index]), open = input.hosts.filter(host => { const slot = slots.get(host.name)!; return usable(host) && (!input.pinned?.[index] || host === local) && slot.run < host.room && (isBrowser ? !slot.load && slot.run === slot.browser && slot.browser < Math.min(browserCap, Math.max(1, Math.floor(host.reading.cores / 4))) : !slot.browser && (!isLoad || !slot.load)); }), others = open.filter(host => host !== local);
+    const isLoad = Boolean(input.load?.[index]), isBrowser = !isLoad && Boolean(input.browser?.[index]), open = input.hosts.filter(host => { const slot = slots.get(host.name)!; return usable(host) && (!input.pinned?.[index] || host === local) && slot.run < host.room && (!isLoad || !slot.load && !slot.browser) && (!isBrowser || !slot.load && slot.browser < browserCap); }), others = open.filter(host => host !== local);
     return (others.length ? others : open).reduce<PlacedHost<R> | undefined>((best, host) => !best || left(host) > left(best) ? host : best, undefined);
   };
   const start = (host: PlacedHost<R>, index: number) => {

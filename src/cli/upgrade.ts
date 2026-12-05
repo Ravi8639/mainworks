@@ -462,6 +462,13 @@ export async function installInFlight(root: string, repository: string, slots: s
   return null;
 }
 
+/** Work a restart of the loop or control plane would kill on this install: a review being launched (a product review's build and screenshots), a trial, or a verification. The batch gate resumes its batch after a restart, so it never holds one. */
+export async function restartWouldKill(root: string, repository: string, slots: string = heavyJobsDirectory()): Promise<string | null> {
+  if ((await readReviewLedger(root)).reviews.some(record => record.state === 'pending' && record.launching)) return 'a review is being launched';
+  const held = (await liveSlots(slots)).find(({ owner }) => owner?.project?.toLowerCase() === repository.toLowerCase() && owner.step !== 'batch gate' && /^(?:merge trial|test merge|worker verification|builder trial check) /.test(owner.label));
+  return held ? `${held.owner!.label} is running` : null;
+}
+
 /** The deploy watch ports: isolated per-commit CLI artifacts, redeploy, strict health, and launcher handover. */
 export async function watchPorts(input: { cliRoot: string; repoRoot: string; repository: string; url: string; run: ChildRun; herdrInstance?: boolean }): Promise<DeployWatchPorts | string> {
   const { cliRoot, repoRoot, url } = input, directory = installDirectory(installIdFor(input.repository));
@@ -483,6 +490,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
     ...gitWatchPorts(cliRoot, input.run),
     verifiedUpstream: () => oneFetchAtATime(() => fetchVerifiedRef(gitIn)),
     busy: () => installInFlight(repoRoot, input.repository),
+    settling: () => restartWouldKill(repoRoot, input.repository),
     hotfix: async (from, to) => /\bhotfix:/i.test(await gitIn('log', '--first-parent', '--format=%s', `${from}..${to}`)),
     build: async commit => { await withHeavyJob(`deploy build ${commit.slice(0, 12)}`, () => prepareCliRelease(directory, cliRoot, commit, input.run), { reserved: 'deploy', step: 'deploy build' }); },
     // GY-4388: install --apply takes imageLock only around image provisioning, never around compose up or health waits.

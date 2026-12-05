@@ -23,7 +23,7 @@ async function tabNamesTheProject(page: Page, repository: string) {
   const title = `Mainworks · ${repository}`;
   await expect(page.locator('.top-bar .project-name')).toHaveText(repository, settled);
   await expect(page).toHaveTitle(title);
-  for (const [place, heading] of [['Settings', 'Agents'], ['Work', 'Work']] as const) {
+  for (const [place, heading] of [['Settings', 'Settings'], ['Work', 'Work']] as const) {
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: place, exact: true }).click();
     await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
     await expect(page).toHaveTitle(title);

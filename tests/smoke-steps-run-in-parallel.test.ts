@@ -1,13 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import { loadCase, parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
 import { keepGoingVariable, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
 import { runProcess, type ProcessRunner } from '../src/e2e/steps.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { listen } from './helpers/http-server.js';
 
 // GY-4951: smoke's command steps run side by side on lanes (this machine and a ready build machine);
 // steps that share state keep their order, and every step still runs once with its own command.
@@ -15,12 +14,11 @@ const root = new URL('..', import.meta.url).pathname;
 
 /** A served target whose /value answers the id a later step reads. */
 async function serve() {
-  const server = createServer((request, response) => {
+  const { url, close } = await listen((request, response) => {
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify(request.url === '/value' ? { id: 'saved-41' } : { ok: true }));
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>(resolve => server.close(() => resolve())) };
+  return { url, close };
 }
 
 /** Each command step logs its start and end (ms) and its lane; `fail` lists the step names that exit 1. */

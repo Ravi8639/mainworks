@@ -18,7 +18,7 @@ const expectedBeforeTable = `# Mainworks
 
 **Give AI coding agents a goal. Get tested, reviewed, deployed code — on your own server.**
 
-An open-source software assembly line. Claude Code, Codex and Gemini build your goals, another agent reviews them, every change is tested against latest main before merge, and bad releases roll back. You keep only the decisions that are yours.
+An open-source software assembly line. Claude Code, Codex and Gemini build your goals, another agent reviews them, every merge is tested on latest main and reverted if it breaks, and bad releases roll back. You keep only the decisions that are yours.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) [![Node 24+](https://img.shields.io/badge/node-%3E%3D24-green)](package.json)
 
@@ -48,7 +48,7 @@ Mainworks surrounds the agent:
 1. **Goal** — you state the goal; Lead writes checkable requirements.
 2. **Build** — an agent writes the change and tests in a sandbox.
 3. **Review** — another agent reads the diff and runs the proof.
-4. **Merge trial** — tested on latest main.
+4. **Merge** — lands on latest main; the batch gate tests main and reverts a change that breaks it.
 5. **Deploy** — verified main runs \`delivery.deploy.uat\`, UAT cases, then \`delivery.deploy.production\` (\`~/.config/mainworks/<install>/deploy.env\`, mode 0600).
 6. **Watch** — failed releases roll back and reopen.
 

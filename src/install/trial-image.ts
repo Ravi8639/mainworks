@@ -175,10 +175,6 @@ export const provisionTrialAppArmor = async (ctx: AdapterContext, enabled = appA
 
 /** GY-3328: the trial image could not be provisioned on this host — the trial host's fault, never a head's: no verdict, no rework. */
 const trialImageMissingPrefix = 'Trial-host fault: the trial image ';
-export const trialImageMissingFault = (error: unknown): string | null => {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.startsWith(trialImageMissingPrefix) ? message : null;
-};
 let provisioning: Promise<void> | null = null;
 /**
  * GY-3328: the image trials run is provisioned here when this host lacks it (a new host, a pruned

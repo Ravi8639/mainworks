@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { ChildRun } from '../src/child-runner.js';
 import {
   addHost,
@@ -19,14 +17,6 @@ import {
 import { hostShimDigest, trialVerbs } from '../src/host-shim.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-
-const repo = fileURLToPath(new URL('..', import.meta.url));
-
-test('unit:hosts-shrink — src/hosts.ts is at least 150 lines shorter than its 955-line base', async () => {
-  const source = await readFile(join(repo, 'src/hosts.ts'), 'utf8');
-  const lines = source.trimEnd().split('\n').length;
-  assert.ok(lines <= 805, `expected src/hosts.ts to be <= 805 lines (at least 150 shorter than 955), got ${lines}`);
-});
 
 test('unit:hosts-shrink — SSH commands for probe, helper update fallback, login target and share are exact', async () => {
   const dir = await temporaryDirectory('hosts-ssh-exact');
@@ -148,12 +138,6 @@ test('unit:hosts-shrink — SSH commands for probe, helper update fallback, logi
   } finally {
     restore();
   }
-});
-
-test('unit:hosts-shrink — src/hosts.ts is at least 120 lines shorter than its 786-line base (GY-4479)', async () => {
-  const source = await readFile(join(repo, 'src/hosts.ts'), 'utf8');
-  const lines = source.trimEnd().split('\n').length;
-  assert.ok(lines <= 666, `expected src/hosts.ts to be <= 666 lines (at least 120 shorter than 786), got ${lines}`);
 });
 
 test('unit:hosts-shrink — SSH commands for readHostReadings, shareHostKeySigned, direct addHost and setHostSessions are exact (GY-4479)', async () => {

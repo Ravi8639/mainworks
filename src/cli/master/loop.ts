@@ -1,4 +1,5 @@
 // Concern: `mainworks master run` — wiring the durable loop to its effects.
+import { configuredHostReadings, readHosts } from '../../hosts.js';
 import { insideMasterConfinement } from '../../master/confinement.js';
 import { parseArgs } from 'node:util';
 import { liveMasterConfig } from '../../master/config.js';
@@ -73,14 +74,14 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     const where = await loopWhereReport(root, master);
     const stepFailureLine = (failure: Parameters<typeof encodeLoopCheckoutTrust>[0] | undefined) => failure ? encodeLoopCheckoutTrust(failure) : 'off';
     // GY-3407, GY-3528: the hosts the loop read, with their heavy-job slots; GY-3704: and each one's last check fallback, for the Workers page.
-    const hostsHeader = () => {
-      if (!state.hosts.length) return 'off';
+    const hostsHeader = async () => {
+      const hosts = configuredHostReadings(state.hosts, await readHosts());
       const fallbacks = lastHostFallbacks(root);
-      return encodeLoopHosts(hostsWithSlots(state.hosts, heavyJobBudget(heavyJobsDirectory())).map(host => ({ ...host, fallback: fallbacks.get(host.host) })));
+      return encodeLoopHosts(hostsWithSlots(hosts, heavyJobBudget(heavyJobsDirectory())).map(host => ({ ...host, fallback: fallbacks.get(host.host) })));
     };
-    const coordinationSnapshot = (timeoutMs?: number) => {
+    const coordinationSnapshot = async (timeoutMs?: number) => {
       const cycleFailure = cycleFailureIncident(state.failures);
-      return masterApi('work-snapshot', masterToken, timeoutMs, { [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: String(loopInterval()), [loopSupervisionHeader]: current().supervision ?? 'autonomous', [loopPanesHeader]: loopHerdrReport(current().hostId, state.master.pane), [loopAlertsHeader]: current().run.alertUrl ? String(alertMinutesOf(current().run)) : 'off', [loopCheckoutTrustHeader]: state.actions[checkoutTrustKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[checkoutTrustKey]!.detail) : 'off', [loopWorkerGrowthHeader]: state.actions[workerGrowthKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[workerGrowthKey]!.detail) : 'off', [loopStepFailureHeader]: stepFailureLine(standingStepFailures(state)[0]), [loopFetchRefusalHeader]: state.actions[fetchRefusalKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[fetchRefusalKey]!.detail) : 'off', [loopStallAlarmHeader]: state.actions[stallAlarmKey] ? encodeLoopCheckoutTrust(state.actions[stallAlarmKey]!.detail) : 'off', [loopCycleFailureHeader]: cycleFailure ? encodeLoopCheckoutTrust(cycleFailure) : 'off', ...(where ? { [loopWhereHeader]: encodeLoopWhere(where) } : {}), [loopCpuHeader]: state.cpuPressure ? encodeLoopCpu({ avg60: state.cpuPressure.avg60, steal: state.cpuPressure.steal, celsius: state.cpuPressure.celsius, testBudget: state.cpuPressure.testBudget, trialCap: state.cpuPressure.trialCap, waiting: cpuWaiting(state) !== null }) : 'off', [loopHostsHeader]: hostsHeader(), [loopSessionsHeader]: state.sessions.length ? encodeLoopSessions(state.sessions) : 'off' });
+      return masterApi('work-snapshot', masterToken, timeoutMs, { [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: String(loopInterval()), [loopSupervisionHeader]: current().supervision ?? 'autonomous', [loopPanesHeader]: loopHerdrReport(current().hostId, state.master.pane), [loopAlertsHeader]: current().run.alertUrl ? String(alertMinutesOf(current().run)) : 'off', [loopCheckoutTrustHeader]: state.actions[checkoutTrustKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[checkoutTrustKey]!.detail) : 'off', [loopWorkerGrowthHeader]: state.actions[workerGrowthKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[workerGrowthKey]!.detail) : 'off', [loopStepFailureHeader]: stepFailureLine(standingStepFailures(state)[0]), [loopFetchRefusalHeader]: state.actions[fetchRefusalKey]?.state === 'failed' ? encodeLoopCheckoutTrust(state.actions[fetchRefusalKey]!.detail) : 'off', [loopStallAlarmHeader]: state.actions[stallAlarmKey] ? encodeLoopCheckoutTrust(state.actions[stallAlarmKey]!.detail) : 'off', [loopCycleFailureHeader]: cycleFailure ? encodeLoopCheckoutTrust(cycleFailure) : 'off', ...(where ? { [loopWhereHeader]: encodeLoopWhere(where) } : {}), [loopCpuHeader]: state.cpuPressure ? encodeLoopCpu({ avg60: state.cpuPressure.avg60, steal: state.cpuPressure.steal, celsius: state.cpuPressure.celsius, testBudget: state.cpuPressure.testBudget, trialCap: state.cpuPressure.trialCap, waiting: cpuWaiting(state) !== null }) : 'off', [loopHostsHeader]: await hostsHeader(), [loopSessionsHeader]: state.sessions.length ? encodeLoopSessions(state.sessions) : 'off' });
     };
     // GY-3850: each snapshot also reads the owner its merges, reverts, kept work and launched workers author commits with; a failed read keeps the last one.
     // GY-3912: it also rewrites the file running local sessions read their author from at each commit.

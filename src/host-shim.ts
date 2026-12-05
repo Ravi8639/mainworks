@@ -662,8 +662,8 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "verbs ${hostShimVerbs.join(' ')}"
     [ -n "$MAINWORKS_SIGNERS" ] || echo "migrated 1"
     echo "user $(id -u) $(id -Gn)"
-    echo "compose $(timeout 4 docker compose version --short 2>/dev/null)"
 ${hostProbeScript.split('\n').map(line => `    ${line}`).join('\n')}
+    echo "compose $(timeout 4 docker compose version --short 2>/dev/null)"
     case "$(id -un)@$(uname -n | cut -d. -f1)" in gy-compute@${Object.keys(shippedShares).join('|gy-compute@')}) run_verbs "$@" ;; esac
     [ ! -f "$HOME/.graphyard/shares.json" ] || run_verbs "$@"
     ;;

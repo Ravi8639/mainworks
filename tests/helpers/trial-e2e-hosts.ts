@@ -43,6 +43,8 @@ for last; do :; done
 for arg; do case "$arg" in *@*) target="$arg";; esac; done
 host="\${target#*@}"; dir="${hosts.root}/hosts/$host"
 if [ ! -d "$dir" ] || [ -e "$dir.down" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
+# GY-4812: every verb each host is asked for, in order (host, tab, verb), for a test to read.
+printf '%s\\t%s\\n' "$host" "$last" >> "${hosts.root}/ssh-commands.log"
 cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" GRAPHYARD_HOST_FLOOR_GB=0
 case "$host" in
 ${Object.entries(shims).map(([name, shim]) => `  ${name}) shim="${shim}" ;;`).join('\n')}
@@ -91,15 +93,21 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
   };
   const restore = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_STANDIN_NODE_MODULES: join(repository, 'node_modules'), PATH: `${hosts.bin}:${process.env.PATH}` });
 
-  /** One merge trial of the repository's head with `proofs`, the hosts `targets` read with `adjust` applied (ready, 8 free cores and cool by default). */
-  const trial = async (targets: string[], proofs: string[], adjust: (reading: HostReading) => Partial<HostReading> = () => ({})) => {
+  /** Every verb `target` was asked for so far, in order. */
+  const commands = async (target: string): Promise<string[]> => {
+    const log = join(hosts.root, 'ssh-commands.log'), name = target.replace(/^.*@/, '');
+    return existsSync(log) ? (await readFile(log, 'utf8')).split('\n').filter(line => line.startsWith(`${name}\t`)).map(line => line.slice(name.length + 1)) : [];
+  };
+  /** One merge trial of the repository's head with `proofs`, the hosts `targets` read with `adjust` applied (ready, 8 free cores and cool by default);
+   * without `targets` the trial reads the machine's recorded hosts (hosts.json), as the merge writer's does. */
+  const trial = async (targets: readonly string[] | undefined, proofs: string[], adjust: (reading: HostReading) => Partial<HostReading> = () => ({})) => {
     await rm(ranLog, { force: true });
     const heatWaits: number[] = [];
     const result = await runTrial({
       root, base: await temporaryDirectory(`${label}-base`), mergeSha: sha, changedFiles: tests, timeoutMs: 240_000, cores: 2, run, retries: 0, secretScan: false,
       e2eProofs: proofs,
       remote: {
-        hosts: targets,
+        ...(targets ? { hosts: [...targets] } : {}),
         heatSleep: async ms => { heatWaits.push(ms); },
         read: async (named, transport) => (await readShardHosts(named, run, 2, transport)).map((reading, index) => index === 0
           ? { ...reading, cores: 2, busy: 2, steal: 0, celsius: null }
@@ -111,5 +119,5 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
     const where = (id: string) => ran.filter(entry => entry.id === id).map(entry => /\/hosts\/([^/]+)\//.exec(entry.cwd)?.[1] ?? 'here');
     return { result, ran, where, heatWaits, latest: readRemoteShardRuns(root).at(-1), root };
   };
-  return { hosts, trial, restore, root };
+  return { hosts, trial, commands, restore, root };
 }

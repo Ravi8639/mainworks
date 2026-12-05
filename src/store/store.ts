@@ -81,6 +81,7 @@ export class BackgroundLane {
 }
 
 export class Store {
+  private readonly settledFleet = new Map<string, { version: string; number: string; document: Work }>();
   pool: pg.Pool;
   /** Lease commands only (pools.ts `leaseCommands`); `background` bounds the tick to half the main pool; `reportPool` serves report reads only (report-pool.ts). */
   leasePool: pg.Pool; readonly background: BackgroundLane; reportPool: pg.Pool;
@@ -162,16 +163,30 @@ export class Store {
    * settled delivery as the work index's stored summary, as the coordination snapshot reads them, so
    * no settled document is read at all. `list()` read all of them (20.7 MB, ~23 s in production) on
    * every observation claim, status and board read. `limit` keeps the first items by number;
-   * `reports` reads on the report pool.
+   * `reports` reads on the report pool. Settled rows are reused while their index xmin is unchanged,
+   * as in boundedSnapshot: status and board otherwise transfer the entire settled fleet every poll.
    */
   async fleet(options: { limit?: number; reports?: boolean } = {}): Promise<Work[]> {
     const client = await (options.reports ? this.reportPool : this.pool).connect(), limit = options.limit ?? null;
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const settled = (await client.query('SELECT number, summary AS document FROM work_index WHERE settled ORDER BY number LIMIT $1', [limit])).rows;
+      const versions: { id: string; version: string }[] = (await client.query('SELECT id, xmin::text AS version FROM work_index WHERE settled ORDER BY number LIMIT $1', [limit])).rows;
+      const settled = new Map<string, { version: string; number: string; document: Work }>();
+      const stale: string[] = [];
+      for (const { id, version } of versions) {
+        const cached = this.settledFleet.get(id);
+        if (cached?.version === version) settled.set(id, cached);
+        else stale.push(id);
+      }
+      if (stale.length) for (const { id, ...row } of (await client.query('SELECT id, xmin::text AS version, number, summary AS document FROM work_index WHERE id = ANY($1::uuid[]) AND settled', [stale])).rows) {
+        this.settledFleet.set(id, row); settled.set(id, row);
+      }
+      if (limit === null) for (const id of this.settledFleet.keys()) if (!settled.has(id)) this.settledFleet.delete(id);
       const live = (await client.query('SELECT w.number, w.document FROM work_items w WHERE NOT EXISTS (SELECT 1 FROM work_index i WHERE i.id = w.id AND i.settled) ORDER BY w.number LIMIT $1', [limit])).rows;
       await client.query('COMMIT');
-      const rows = [...settled, ...live].sort((a, b) => Number(a.number) - Number(b.number));
+      // A caller may modify its result. Keep cached documents private, and retain this transaction
+      // snapshot even when another concurrent read refreshes the shared cache.
+      const rows = [...structuredClone([...settled.values()]), ...live].sort((a, b) => Number(a.number) - Number(b.number));
       return (limit === null ? rows : rows.slice(0, limit)).map(row => row.document);
     } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
     finally { client.release(); }

@@ -7,7 +7,7 @@ import { Refusal } from '../model/refusal.js';
 import type { Services } from './routes.js';
 import type { WorkerVerificationResult } from '../cli/worker-verification.js';
 import { workerVerificationTimeoutMs, type WorkerVerificationInput } from '../merge-writer/worker-verification.js';
-import type { WorkerCheckResult } from '../merge-writer/worker-check.js';
+import type { BuilderTrialResult, WorkerCheckResult } from '../merge-writer/worker-check.js';
 
 export interface WorkerVerificationJob {
   id: string; host: string; branch: string; work: Work; input: WorkerVerificationInput; baseBranch: string;
@@ -17,8 +17,8 @@ interface Pending {
   /** The host's launcher lines so far (GY-3332): what the waiting worker's `verify` prints. */
   lines: string[];
   /** GY-3525: what every caller asking for this same verification awaits. */
-  identity: string; result: Promise<WorkerVerificationResult | WorkerCheckResult>;
-  resolve: (result: WorkerVerificationResult | WorkerCheckResult) => void; reject: (error: Error) => void;
+  identity: string; result: Promise<WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult>;
+  resolve: (result: WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult) => void; reject: (error: Error) => void;
 }
 const queues = new WeakMap<Services, Map<string, Pending>>();
 function queue(services: Services) {
@@ -34,14 +34,14 @@ const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value as object).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])])) : value;
 const identityOf = (job: Omit<WorkerVerificationJob, 'id'>) => JSON.stringify(canonical(
   [job.work.id, job.work.criteria, job.host, job.branch, job.baseBranch, { ...job.input, preserves: job.input.preserves?.length ? job.input.preserves : undefined }]));
-export async function dispatchWorkerVerification<Result extends WorkerVerificationResult | WorkerCheckResult = WorkerVerificationResult>(services: Services, job: Omit<WorkerVerificationJob, 'id'>): Promise<Result> {
+export async function dispatchWorkerVerification<Result extends WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult = WorkerVerificationResult>(services: Services, job: Omit<WorkerVerificationJob, 'id'>): Promise<Result> {
   const pending = queue(services);
   const identity = identityOf(job);
   let entry = [...pending.values()].find(candidate => candidate.identity === identity);
   if (!entry) {
     const id = randomUUID();
     let resolve!: Pending['resolve'], reject!: Pending['reject'];
-    const result = new Promise<WorkerVerificationResult | WorkerCheckResult>((yes, no) => { resolve = yes; reject = no; });
+    const result = new Promise<WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult>((yes, no) => { resolve = yes; reject = no; });
     result.catch(() => undefined); // Every caller may have given up before it settles.
     entry = { job: { ...job, id }, requestedAt: Date.now(), lines: [], identity, result, resolve, reject };
     pending.set(id, entry);
@@ -93,7 +93,7 @@ export function takeWorkerVerifications(services: Services, actor: Principal, bo
 }
 export function finishWorkerVerification(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator returns worker verification', 403);
-  const input = z.object({ id: z.string().uuid(), result: z.custom<WorkerVerificationResult | WorkerCheckResult>().optional(), error: z.string().optional() }).strict().parse(body);
+  const input = z.object({ id: z.string().uuid(), result: z.custom<WorkerVerificationResult | WorkerCheckResult | BuilderTrialResult>().optional(), error: z.string().optional() }).strict().parse(body);
   const pending = queue(services).get(input.id);
   demand(pending && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
   demand(!!input.result !== !!input.error, 'Return a result or a runner error', 400);

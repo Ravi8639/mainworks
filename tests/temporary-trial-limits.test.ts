@@ -3,9 +3,10 @@ import { patchEnv, withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { heavyRunLabel } from './helpers/run-tests.js';
@@ -109,17 +110,36 @@ async function host() {
   const scratch = await temporaryDirectory('strict-cap'), data = join(scratch, 'data'), log = join(scratch, 'runs.log'), go = join(scratch, 'go');
   const root = join(scratch, 'app'), managed = join(scratch, 'managed');
   mkdirSync(managed); writeFileSync(log, '');
-  await gitRepo({ root, message: 'fixture', files: {
-    'package.json': JSON.stringify({ name: 'fixture', scripts: { 'test:affected': 'node job.mjs', test: 'node job.mjs' } }),
-    'job.mjs': `import { appendFileSync } from 'node:fs'; appendFileSync(process.env.RUN_LOG, 'start ' + process.env.JOB_ID + '\\nend ' + process.env.JOB_ID + '\\n');\n`,
-  } });
+  const fakeBin = join(scratch, 'bin'), launcherDir = join(scratch, 'launcher'), compiledLauncher = join(launcherDir, 'heavy-job-launcher.mjs');
+  mkdirSync(fakeBin, { recursive: true });
+  mkdirSync(launcherDir, { recursive: true });
+  symlinkSync(join(import.meta.dirname, '..', 'node_modules'), join(launcherDir, 'node_modules'));
+  writeFileSync(join(fakeBin, 'npm'), '#!/bin/sh\nprintf \'start %s\\nend %s\\n\' "$JOB_ID" "$JOB_ID" >> "$RUN_LOG"\n', { mode: 0o755 });
+  const launcherSource = join(import.meta.dirname, 'helpers', 'heavy-job-launcher.ts');
+  const { build } = await import('esbuild');
+  await Promise.all([
+    gitRepo({ root, message: 'fixture', files: {
+      'package.json': JSON.stringify({ name: 'fixture', scripts: { 'test:affected': 'node job.mjs', test: 'node job.mjs' } }),
+      'job.mjs': `import { appendFileSync } from 'node:fs'; appendFileSync(process.env.RUN_LOG, 'start ' + process.env.JOB_ID + '\\nend ' + process.env.JOB_ID + '\\n');\n`,
+    } }),
+    build({
+      entryPoints: [launcherSource], outdir: launcherDir, outExtension: { '.js': '.mjs' }, bundle: true, splitting: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external',
+      logLevel: 'warning', define: { 'import.meta.url': '__moduleUrl', 'import.meta.dirname': '__moduleDir' },
+      plugins: [{ name: 'source-paths', setup(context) {
+        context.onLoad({ filter: /\.(ts|mjs|js)$/ }, async ({ path }) => ({
+          contents: `const __moduleUrl = ${JSON.stringify(pathToFileURL(path).href)}; const __moduleDir = ${JSON.stringify(dirname(path))};\n${await readFile(path, 'utf8')}`,
+          loader: path.endsWith('.ts') ? 'ts' : 'js',
+        }));
+      } }],
+    }),
+  ]);
   // GY-3852: the strict cap's heat wait reads these sensors, not the host's: a hot trial host held every queued job for a minute.
   const sensors = join(scratch, 'hwmon'), celsius = (value: number) => writeFileSync(join(sensors, 'hwmon0', 'temp1_input'), `${value * 1000}\n`);
   mkdirSync(join(sensors, 'hwmon0'), { recursive: true });
   writeFileSync(join(sensors, 'hwmon0', 'name'), 'coretemp\n');
   writeFileSync(join(sensors, 'hwmon0', 'temp1_label'), 'Package id 0\n');
   celsius(60);
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, GRAPHYARD_DATA_HOME: data, GRAPHYARD_HWMON: sensors, RUN_GO: go, RUN_LOG: log };
+  const env = { PATH: `${fakeBin}:${process.env.PATH ?? ''}`, HOME: process.env.HOME, GRAPHYARD_DATA_HOME: data, GRAPHYARD_HWMON: sensors, GRAPHYARD_VERIFICATION_POLL_MS: '15', RUN_DWELL_MS: '15', RUN_GO: go, RUN_LOG: log };
   const started: ChildProcess[] = [], restoreEnv = patchEnv({ GRAPHYARD_HWMON: sensors });
   after(() => {
     for (const child of started) child.kill('SIGKILL');
@@ -131,13 +151,12 @@ async function host() {
     started.push(child);
     return { id, stderr: () => stderr, closed: once(child, 'close').then(([code]) => code as number | null) };
   };
-  const launcher = join(import.meta.dirname, 'helpers', 'heavy-job-launcher.ts');
   const events = () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => line.split(' ') as [string, string]);
   return {
     directory: hostHeavyJobsDirectory(env), managed, events, sensors, celsius, go: () => writeFileSync(go, ''),
     ran: (id: string) => events().some(([event, job]) => event === 'start' && job === id),
     session: (id: string, args: string[], project = 'acme/app') => track(id, spawn('npm', args, { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env: { ...env, ...verificationEnvironment(project, env), JOB_ID: id } })),
-    launch: (mode: string, id: string, project = 'acme/app') => track(id, spawn(process.execPath, ['--import', 'tsx', launcher, mode, id, root, managed], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...env, FIXTURE_PROJECT: project } })),
+    launch: (mode: string, id: string, project = 'acme/app') => track(id, spawn(process.execPath, [compiledLauncher, mode, id, root, managed], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...env, FIXTURE_PROJECT: project } })),
   };
 }
 const waiting = /waits for a host heavy-job slot|waiting for a host heavy-job slot|strict heavy-job cap/;
@@ -189,8 +208,8 @@ test('integration:temporary-trial-limits — a host-wide strict cap of 1 seriali
 
   // At its expiry the strict cap lifts on its own: the ordinary limit, reservation and exemptions return.
   assert.ok(readStrictCap(yard.directory, Date.parse(cap.until) + 1000) === null);
-  setStrictCap(yard.directory, { value: 1, until: iso(Date.now() + 300) }, 'graphyard-master-app');
-  await sleep(400);
+  const expired = Date.now() - 1000;
+  setStrictCap(yard.directory, { value: 1, until: iso(expired) }, 'graphyard-master-app', new Date(expired - 1000));
   assert.equal(heavyJobLimit(yard.directory), 2);
   const holders = [yard.launch('hold', 'GY-5', 'acme/app'), yard.launch('hold', 'HK-5', 'huck/app')];
   await until(() => yard.ran('GY-5') && yard.ran('HK-5'), 'two jobs hold both ordinary slots again', 60_000, 25);

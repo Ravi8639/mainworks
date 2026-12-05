@@ -1,0 +1,46 @@
+import type pg from 'pg';
+import type { Work } from '../model.js';
+import { dashboardCounts } from '../model/dashboard-snapshot.js';
+import { noRelease, type ReleaseView } from '../model/release.js';
+import { recentSessionsSql } from './closed-sql.js';
+
+/** Board fields; the whole observation, launch, trial and histories belong to the item read. */
+export function dashboardWork(work: Work): Work {
+  const { description, why, simplest, containedFailures, productReview, validation, observation, reviewLaunch, reviewLaunches, mergeLedger, evidence, pipeline, gates, autoDispatch, actionQueue, sessions, ...rest } = work;
+  return { ...rest, summary: true,
+    observation: observation && { source: observation.source, merged: observation.merged, mergedAt: observation.mergedAt, mergeSha: observation.mergeSha, at: observation.at },
+    mergeLedger: mergeLedger && { key: mergeLedger.key, state: mergeLedger.state, head: mergeLedger.head, refusal: mergeLedger.refusal, intentAt: mergeLedger.intentAt, pushedAt: mergeLedger.pushedAt, trialStep: mergeLedger.trialStep, trial: mergeLedger.trial && { head: mergeLedger.trial.head } },
+    evidence: (evidence ?? []).map(({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped }) => ({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped })),
+    gates: (gates ?? []).map(({ name, passed, reasons }) => ({ name, passed, reasons })),
+    pipeline: pipeline && { submittedAt: pipeline.submittedAt, resubmittedAt: pipeline.resubmittedAt, reworkRounds: pipeline.reworkRounds, attempts: pipeline.attempts.slice(-1).map(({ epoch, owner, claimedAt, endedAt, end }) => ({ epoch, owner, claimedAt, endedAt, end })) },
+    autoDispatch: autoDispatch && { ...autoDispatch, history: [] },
+    actionQueue: actionQueue && { actions: actionQueue.actions.map(({ history, ...row }) => ({ ...row, history: [] })), history: [] },
+    sessions: sessions?.map(({ outcome, ...session }) => session),
+  } as unknown as Work;
+}
+
+// Done items come from the work index alone: their board fields and the pipeline fields the counts
+// read are stored there at write time (closed-sql.ts), so a poll never reads a done row's document.
+const closedSql = (sessions: boolean) => `SELECT ${sessions ? `i.closed || jsonb_build_object('sessions', ${recentSessionsSql(`COALESCE(i.sessions, '[]'::jsonb)`)})` : 'i.closed'} AS document FROM work_index i
+  WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`;
+
+export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; sessions?: boolean; after?: string | null; dayStart?: number; visible?: readonly string[]; release?: ReleaseView } = {}) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const visible = options.visible ?? null;
+    const closed = (await client.query(closedSql(!!options.sessions), [visible])).rows.map(r => r.document as Work);
+    const open = options.closed ? [] : (await client.query(`SELECT w.document FROM work_index i JOIN work_items w ON w.id = i.id
+      WHERE i.stage <> 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`, [visible])).rows.map(r => r.document as Work);
+    const now = (await client.query('SELECT statement_timestamp() AS now')).rows[0].now as Date;
+    const jobs = options.closed ? [] : (await client.query(`SELECT work_id, available_at, locked_until, error, deferred_reason, unobserved FROM jobs WHERE work_id = ANY($1::uuid[])`, [open.map(w => w.id)])).rows;
+    await client.query('COMMIT');
+    const after = options.after ? Date.parse(options.after) : Number.NaN;
+    return { work: options.closed ? closed.filter(w => !Number.isFinite(after) || Date.parse(w.delivery?.mergedAt ?? w.closure?.at ?? w.updatedAt) >= after) : open.map(dashboardWork),
+      counts: dashboardCounts([...open, ...closed], now.getTime(), options.dayStart ?? new Date(now).setUTCHours(0, 0, 0, 0), options.release ?? noRelease),
+      now: now.toISOString(), jobs, cursor: now.toISOString(), view: options.closed ? 'closed' : 'dashboard' };
+    // Each poll is an authoritative open set. An old/unknown since cursor safely resets it,
+    // including removals when an item closes, without retaining a closed ledger in the browser.
+  } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+  finally { client.release(); }
+}

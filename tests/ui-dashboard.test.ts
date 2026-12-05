@@ -12,7 +12,7 @@ import { classify, groupLabel, groupWithin, mergedAt, nextActor, timedGroups } f
 import { groupOf, groups, humanOnlyIds } from '../src/model/board.js';
 import { prSteps, stateIds } from '../src/model/pr-steps.js';
 import { noRelease } from '../src/model/release.js';
-import WorkPage, { workFilters } from '../web/pages/work.js';
+import WorkPage, { WorkList, workFilters } from '../web/pages/work.js';
 import WorkDetails from '../web/pages/work-details.js';
 import GuidePage from '../web/pages/guide.js';
 import WorkersPage, { SessionPanel, roleWords, shortShas } from '../web/pages/workers.js';
@@ -65,7 +65,7 @@ test('unit:ui-one-classification — every open item has one row under its board
   };
   for (const filter of workFilters) {
     let chosen: string | null = null;
-    const tree = WorkPage(dashboard({ setFilter: (value: any) => { chosen = value; } }));
+    const tree = WorkList(dashboard({ setFilter: (value: any) => { chosen = value; } }));
     const button = elements(tree).find(element => element.props?.['data-filter'] === filter);
     assert.ok(button, `a filter for ${filter}`);
     button.props.onClick();

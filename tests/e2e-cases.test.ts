@@ -494,6 +494,30 @@ test('unit:e2e-command-step-runs — a command step runs through the shell in th
   assert.deepEqual(lastLines(''), []); assert.deepEqual(lastLines('a\r\nb\n\n'), ['a', 'b']);
 });
 
+test('unit:e2e-command-timeout-reports-tail — a timed-out command step includes the last 2 KB of redacted stdout and stderr in its failing-step reason', async () => {
+  const dir = await repository({});
+  await secretsFile(dir, 'any', 'API_KEY=secret-val-999\n');
+  const script = [
+    `process.stdout.write('EARLY-MARKER ' + 'a'.repeat(3000) + '\\n');`,
+    `process.stderr.write('PHASE-WAITING secret-val-999\\n');`,
+    `setInterval(() => {}, 1000);`,
+  ].join('\n');
+  await writeFile(join(dir, 'hang.cjs'), script);
+  const cases = await loadCases(await repository({
+    'hang.json': commandCase('hang', `${JSON.stringify(process.execPath)} hang.cjs`, {
+      secrets: ['API_KEY'],
+      steps: [{ kind: 'command', run: `${JSON.stringify(process.execPath)} hang.cjs`, timeoutSeconds: 1 }],
+    }),
+  }));
+  const report = await runCases(cases, generalOptions(dir));
+  const reason = report.cases[0].failingStep!.reason;
+  assert.match(reason, /the command did not finish within 1 s/);
+  assert.match(reason, /PHASE-WAITING \[secret:API_KEY\]/, `last 2 KB of stderr is included and redacted; got: ${JSON.stringify(report.cases[0].attemptResults[0].steps)}`);
+  assert.doesNotMatch(reason, /EARLY-MARKER/, 'output older than the last 2 KB is excluded');
+  assert.doesNotMatch(reason, /secret-val-999/, 'secrets are never leaked in timeout reasons');
+  assert.ok(reason.length <= 2120, `timeout reason stays bounded (${reason.length})`);
+});
+
 test('unit:e2e-command-child-error — the reproduced initdb locale failure names the child error instead of its final Pipe stack frame', async () => {
   const dir = await repository({});
   const error = 'Error: Postgres init script failed (code: 1, signal: null). ERROR OUTPUT: initdb: error: invalid locale settings; check LANG and LC_* environment variables';

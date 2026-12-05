@@ -1,3 +1,4 @@
+import type { Services } from '../src/server/routes.js';
 import { installedMaster } from './helpers/installed-master.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import { Store } from '../src/store.js';
 import { server } from '../src/server.js';
 import type { Principal, Work } from '../src/model.js';
 import { reconcileAutoDispatch } from '../src/model-boundary/dispatch.js';
-import { launchTokenActor } from '../src/server/review-verdict.js';
+import { launchTokenSql } from '../src/server/review-verdict.js';
 import { runDispatchTick } from '../src/dispatch/tick.js';
 import { emptyDispatchCursor } from '../src/dispatch/cursor.js';
 import { loadMasterConfig } from '../src/master/config.js';
@@ -29,7 +30,7 @@ const hashOf = (token: string) => createHash('sha256').update(token, 'utf8').dig
 const freshToken = () => randomBytes(32).toString('hex');
 const now = () => new Date().toISOString();
 /** Whether a standing launch still authorizes this bearer. */
-const tokenRegistered = async (services: Parameters<typeof launchTokenActor>[0], tokenHash: string) => !!await launchTokenActor(services, tokenHash);
+const tokenRegistered = async (services: Services, tokenHash: string) => !!(await services.engine.store.pool.query(launchTokenSql, [tokenHash])).rows[0];
 
 const repository = 'owner/project';
 const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };

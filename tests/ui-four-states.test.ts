@@ -114,7 +114,7 @@ test('unit:ui-four-states-board — the board API and the Work page list only To
   }
   // The filters count the rows: no open filter counts a merged item.
   const count = (filter: string) => Number(new RegExp(`data-filter="${filter}">[^<]*<span class="count">(\\d+)</span>`).exec(page)?.[1]);
-  assert.equal(count('stuck'), served.groups.blocked.length);
+  assert.equal(count('blocked'), served.groups.blocked.length);
   assert.equal(count('up-next'), served.groups['up-next'].length);
   assert.equal(count('in-flight'), served.groups['needs-you'].length + served.groups.blocked.length + served.groups.moving.length);
 

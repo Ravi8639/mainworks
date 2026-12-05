@@ -22,7 +22,7 @@ test('unit:work-replaces-now-and-shipped — the old routes redirect to Work wit
   assert.deepEqual(route('#now', ''), { view: 'work', filter: 'in-flight' });
   assert.deepEqual(route('#shipped', ''), { view: 'work', filter: 'shipped-today' });
   assert.deepEqual(route('#work', ''), { view: 'work', filter: null });
-  assert.deepEqual(route('#work', '?filter=stuck'), { view: 'work', filter: 'stuck' });
+  assert.deepEqual(route('#work', '?filter=blocked'), { view: 'work', filter: 'blocked' });
   assert.deepEqual(route('#work', '?filter=up-next'), { view: 'work', filter: 'up-next' });
   assert.deepEqual(route('#costs', ''), { view: 'costs', filter: null });
   assert.deepEqual(views.filter(view => ['now', 'shipped'].includes(view.id)), []);

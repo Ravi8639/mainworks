@@ -14,8 +14,6 @@ import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist from '../components/home-checklist';
 import TaskKey from '../components/task-key';
-import { normaliseFailureLine } from '../../src/model/incidents';
-import { plainStatus } from '../../src/model/plain-status';
 import { reworkCapHeld } from '../../src/model/rework-ground';
 import type { FlowReport } from '../../src/server/flow';
 
@@ -28,26 +26,19 @@ interface BottleneckGroup {
   oldestAt: number;
 }
 
-/** A group's cause in its first item's own words, first clause only (the full sentence lives on the task page, GY-4949); the key that names only that item stays off, since the item is listed under it. */
-const cause = (raw: string, key: string) => { const short = raw.split(';')[0]!; return short.replace(new RegExp(`\\b${key}\\b`), '').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || short; };
-
-/** Group blocked items by shared normalised root-cause blocker so repeated faults collapse into one line. */
+/** Group blocked items by their short Work status (Held, Needs Lead, Blocked); each item's own explanation lives on its task page (GY-4949). */
 function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
   const groups = new Map<string, BottleneckGroup>();
   for (const item of items) {
-    // A parked or capped item reads as its Work status, not its hold note (GY-4949).
-    const raw = item.hold ? 'Held' : reworkCapHeld(item) ? 'Needs Lead' : item.blocker?.trim() || plainStatus(item, now).blocking || 'Blocked';
-    const cleaned = normaliseFailureLine(raw).replace(/\(\s*\)\s*$/, '').trim();
-    const label = cause(raw, item.key);
-    const key = (cleaned || raw).toLowerCase();
+    const label = item.hold ? 'Held' : reworkCapHeld(item) ? 'Needs Lead' : 'Blocked';
     const at = Date.parse(item.blockedAt ?? item.stageEnteredAt);
     const ts = Number.isFinite(at) ? at : now;
-    const existing = groups.get(key);
+    const existing = groups.get(label);
     if (existing) {
       existing.items.push(item);
       if (ts < existing.oldestAt) existing.oldestAt = ts;
     } else {
-      groups.set(key, { key, label, items: [item], oldestAt: ts });
+      groups.set(label, { key: label, label, items: [item], oldestAt: ts });
     }
   }
   return [...groups.values()].sort((a, b) => b.items.length - a.items.length || a.oldestAt - b.oldestAt);

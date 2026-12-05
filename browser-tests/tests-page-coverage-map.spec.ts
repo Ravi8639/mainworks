@@ -131,10 +131,10 @@ test('e2e:tests-page-coverage-map — Coverage Overview renders Contract Outcome
     await expect(replayTile).toBeVisible();
     await expect(replayTile).toContainText('Uncovered');
 
-    // Both cases visible before filtering
+    // Before filtering the failing case is listed and the passing one waits behind its group's line (GY-4829)
     const matrix = page.getByRole('table', { name: 'Where each case runs' });
-    await expect(matrix.locator('tr[data-case="work-board"]')).toBeVisible();
     await expect(matrix.locator('tr[data-case="tests-page-check"]')).toBeVisible();
+    await expect(matrix.locator('tr[data-case="work-board"]')).toHaveCount(0);
 
     // Clicking Work tile filters the list below to Work's cases
     await workTile.click();
@@ -146,6 +146,7 @@ test('e2e:tests-page-coverage-map — Coverage Overview renders Contract Outcome
     await workTile.click();
     await expect(workTile).toHaveAttribute('aria-pressed', 'false');
     await expect(matrix.locator('tr[data-case="tests-page-check"]')).toBeVisible();
+    await expect(matrix.locator('tr[data-case="work-board"]')).toHaveCount(0);
 
     // No horizontal scroll at 1280px
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

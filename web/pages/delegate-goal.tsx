@@ -26,7 +26,7 @@ export default function DelegateGoal({ busy, setBusy, setDelegating, setView, ap
     } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); }
   };
   return <Dialog onClose={close}><section className="modal" role="dialog" aria-modal="true" aria-label="Delegate goal"><button className="close" aria-label="Close form" onClick={close}>×</button><h2>Delegate goal</h2>
-    {!preview || !draft ? <form onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); setDraft({ outcome: String(f.get('outcome')).trim(), criterion: String(f.get('criterion')).trim(), priority: Number(f.get('priority')) }); setPreview(true); }}>
+    {!preview || !draft ? <form onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); setError(''); setDraft({ outcome: String(f.get('outcome')).trim(), criterion: String(f.get('criterion')).trim(), priority: Number(f.get('priority')) }); setPreview(true); }}>
       <label>Outcome<input name="outcome" required maxLength={120} defaultValue={draft?.outcome} placeholder="What should be true for users?"/></label>
       <label>Success criterion<textarea name="criterion" required maxLength={300} rows={3} defaultValue={draft?.criterion} placeholder="How we know it worked"/></label>
       <label>Priority<select name="priority" defaultValue={draft?.priority ?? 2}>{priorities.map((label, n) => <option key={n} value={n}>{label}</option>)}</select></label>
@@ -35,7 +35,7 @@ export default function DelegateGoal({ busy, setBusy, setDelegating, setView, ap
       <dl className="goal-facts"><dt>Outcome</dt><dd>{draft.outcome}</dd><dt>Success criterion</dt><dd>{draft.criterion}</dd><dt>Priority</dt><dd>{priorities[draft.priority]}</dd></dl>
       <ol className="goal-steps">{steps.map(step => <li key={step}>{step}</li>)}</ol>
       {error && <p role="alert" className="amber">{error}</p>}
-      <div className="goal-plan-actions"><button type="button" disabled={busy} onClick={() => void confirm()}>{busy ? 'Delegating…' : 'Delegate'}</button><button type="button" className="text-button" onClick={() => setPreview(false)}>Edit</button></div>
+      <div className="goal-plan-actions"><button type="button" disabled={busy} onClick={() => void confirm()}>{busy ? 'Delegating…' : 'Delegate'}</button><button type="button" className="text-button" onClick={() => { setError(''); setPreview(false); }}>Edit</button></div>
     </section>}
   </section></Dialog>;
 }

@@ -72,6 +72,11 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     await expect(dialog).toBeVisible();
     expect(await filed()).toHaveLength(0);
     await page.unroute('**/api/work');
+    // Edit clears the stale alert; Preview again starts clean before Delegate.
+    await plan.getByRole('button', { name: 'Edit' }).click();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Preview plan' }).click();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
 
     // Confirm files it through the work route under the operator's own session.
     await plan.getByRole('button', { name: 'Delegate', exact: true }).click();
@@ -174,6 +179,10 @@ function crowdedProject() {
   const goalItem = item(99, 'Faster trials', { goal: 'Faster trials', createdAt: at(-40 * hour), stage: 'ready', stageEnteredAt: at(-40 * hour), why: trialsTarget });
   const stuck = Array.from({ length: 25 }, (_, n) => item(100 + n, `Not moving ${n + 1}`, { goal: n % 2 ? 'Faster trials' : 'Factory clarity', stage: n % 3 ? 'test' : 'build', stageEnteredAt: at(-(n + 2) * hour), blocker: 'Trial host unreachable', blockedAt: at(-(n + 2) * hour) }));
   const held = Array.from({ length: 5 }, (_, n) => item(200 + n, `Held ${n + 1}`, { stage: 'ready', stageEnteredAt: at(-3 * hour), hold: true, holdReason: 'Waiting for goal order' }));
+  // Extra open goals so the Goals list is longer than five rows and must collapse.
+  const extraGoals = Array.from({ length: 5 }, (_, n) => item(400 + n, `Extra goal ${n + 1}`, {
+    goal: `Extra goal ${n + 1}`, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour), createdAt: at(-(n + 1) * hour),
+  }));
   // Failed: the item that checks the goal's target failed its trusted check on its current head.
   const failed = item(300, 'Shorten the browser check', {
     goal: 'Faster trials', stage: 'test', stageEnteredAt: at(-18 * hour), candidate: { sha: sha('f'), createdAt: at(-18 * hour) },
@@ -190,7 +199,7 @@ function crowdedProject() {
     goal: 'Factory clarity', stage: 'done', stageEnteredAt: at(-n * minute), delivery: { mergedAt: at(-n * minute), mergeSha: sha(String(n % 10)), authorizationRevision: 1 },
     ...(n % 4 ? {} : { releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: at(-n * minute + 5 * minute), interval: { from: at(-n * minute), to: at(0) } }] }),
   }));
-  return { open: [goalItem, ...stuck, ...held, failed, stale], delivered };
+  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale], delivered };
 }
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
@@ -230,33 +239,44 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(await page.locator('[role="alert"]:visible').count(), `${label} shows at most one alert`).toBeLessThanOrEqual(1);
         await noSideScroll(page, `${label} at ${viewport.width}px`);
       };
-      // The list: one short row per open goal, its verified-live count, never a sentence.
-      const rows = page.locator('.goal-rows .goal-row');
-      await expect(rows).toHaveCount(2, { timeout: 15_000 });
-      await expect(page.locator('.goal-row[data-goal="Factory clarity"]')).toContainText('1000/4014 verified live');
-      await expect(page.locator('.goal-row[data-goal="Faster trials"]')).toContainText('0/14 verified live');
+      // The list: five short rows by default, then a count that expands; never a sentence.
+      const goalsList = page.getByRole('region', { name: 'Open goals' });
+      const rows = goalsList.locator('.goal-row');
+      await expect(rows).toHaveCount(5, { timeout: 15_000 });
+      await expect(goalsList.getByRole('button', { name: 'Show 2 more', exact: true })).toBeVisible();
       for (const text of await rows.allTextContents()) expect(text, 'a goal row is a name and a count').toMatch(/^[^.]+\d+\/\d+ verified live ›$/);
       await check('Goals');
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
+      await goalsList.getByRole('button', { name: 'Show 2 more', exact: true }).click();
+      await expect(rows).toHaveCount(7);
+      await expect(page.locator('.goal-row[data-goal="Factory clarity"]')).toContainText('1000/4014 verified live');
+      await expect(page.locator('.goal-row[data-goal="Faster trials"]')).toContainText('0/14 verified live');
 
-      // A goal with 4,000 delivered: verified live and merged are separate numbers; the list stays short.
+      // A goal with 4,000 delivered: verified live and merged are separate numbers; items start at five.
       await page.locator('.goal-row[data-goal="Factory clarity"]').click();
       const facts = page.getByRole('region', { name: 'Goal', exact: true });
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('1000 of 4014 changes');
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not measured');
-      const items = page.getByRole('region', { name: 'Goal items' }).locator('.goal-row');
-      expect(await items.count()).toBeLessThanOrEqual(20);
+      const goalItems = page.getByRole('region', { name: 'Goal items' });
+      const items = goalItems.locator('.goal-row');
+      await expect(items).toHaveCount(5);
+      await expect(goalItems.getByRole('button', { name: /^Show \d+ more$/ })).toBeVisible();
       for (const text of await items.allTextContents()) expect(text, 'an item row is a title, a short status and an age').toMatch(/(Not started|Waiting|Building|Testing|In review|Merging|Merged, not live yet|Live|Live and verified|Done) · \d+ ?[a-z]+/);
       await expect(page.locator('.more-details')).not.toHaveAttribute('open', '');
       await check('Factory clarity');
       const box = (await facts.boundingBox())!;
       expect(box.y, 'the goal facts start above the fold').toBeLessThan(viewport.height);
       await page.screenshot({ path: `${shots}/goal-delivered-${viewport.width}.png`, fullPage: true });
+      const remaining = Number((await goalItems.getByRole('button', { name: /^Show \d+ more$/ }).textContent())!.match(/\d+/)![0]);
+      expect(remaining).toBeGreaterThan(0);
+      await goalItems.getByRole('button', { name: `Show ${remaining} more`, exact: true }).click();
+      await expect(items).toHaveCount(5 + remaining);
 
       // The failed state: the item checking the target failed, so the outcome check says so beside 0 verified live.
       await page.getByRole('button', { name: '← All goals' }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 2 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Faster trials"]').click();
       await expect(facts).toContainText(trialsTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');

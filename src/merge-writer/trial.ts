@@ -481,9 +481,19 @@ export function slowestFile(records: string): { file: string; durationMs: number
 interface TrialCounts { passed: number; failed: number; files: number; slowest?: { file: string; durationMs: number } }
 export interface TrialStepReport { output?: string; tests?: TrialCounts }
 export const runnerDiagnosticTailLength = 1200;
+/** GY-4773: the test files a per-file runner's output (tests/helpers/bounded-tests.mjs) shows started and not ended. */
+export function runningFiles(out: string): string[] {
+  const running = new Set<string>();
+  for (const line of out.split('\n')) {
+    const mark = /^mainworks: test file (started|ended): (.+)$/.exec(line.trim());
+    if (mark?.[1] === 'started') running.add(mark[2]!); else if (mark) running.delete(mark[2]!);
+  }
+  return [...running];
+}
 export class TrialTimeoutError extends Error {
-  constructor(readonly phase: 'install' | 'build' | 'selection' | 'tests', readonly durationMs: number, readonly logTail: string) {
-    super(`The trial timed out during its ${phase} after ${Math.round(durationMs / 1000)}s`); this.name = 'TrialTimeoutError';
+  /** `running`: each test file still running at the deadline, as `file (shard N on host)` (GY-4773). */
+  constructor(readonly phase: 'install' | 'build' | 'selection' | 'tests', readonly durationMs: number, readonly logTail: string, readonly running: readonly string[] = []) {
+    super(`The trial timed out during its ${phase} after ${Math.round(durationMs / 1000)}s${running.length ? `; still running at the deadline: ${running.join(', ')}` : ''}`); this.name = 'TrialTimeoutError';
   }
 }
 export class TrialRunnerError extends Error {
@@ -880,7 +890,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const phases: TrialPhaseDurations = { install: 0, build: 0, selection: 0, tests: 0 };
   let phase: TrialPhase = 'install', phaseAt = startedAt;
   const enter = (next: TrialPhase = phase) => { const at = now(); phases[phase] += Math.max(0, at - phaseAt); phase = next; phaseAt = at; return { ...phases }; };
-  const timeoutError = (targetPhase: TrialPhase = phase, detail = tail()) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail);
+  const timeoutError = (targetPhase: TrialPhase = phase, detail = tail(), running: readonly string[] = []) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail, running);
   // GY-2963: report step starts and log each step's duration. GY-4881: run beside the test checks, the e2e lane's step is kept in e2eStep and written when that lane ends.
   const hostSteps = hostTrialSteps(input.slotsDirectory ?? setting(slotsDirectoryVariable), input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), input.trialHost, setting(projectVariable), AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(input.timeoutMs)]), input.onStep, input.yieldHost?.retake);
   let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false, e2eStep = { label: '', at: startedAt };
@@ -900,7 +910,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel, hostYielded = false;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
   const firstRemoteStepIndex = 9001, firstStepLaneIndex = 7001;
-  let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname());
+  let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname()), shardTransport: ShardSshSession | undefined; // GY-4839: the tests step's shard transport, closed by the trial too when the step throws before its own end
   const stepLabelFor = (label: string, localOnly = false) => remoteTrial && !localOnly ? `${label} on ${remoteTrial.shortHost}` : label;
   const onRemoteLog = (line: string) => { log.push(line); input.onLog?.(line); };
   const readHostsFor = (transport: ShardSshSession, cores = cpu.cores(), hostsFile?: string) =>
@@ -1627,7 +1637,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const cores = cpu.cores(), wholeRemote = remoteTrial && !localOnly ? remoteTrial : null;
     const localReading = (name = hostname()): HostReading => ({ name, cores, busy: 0, steal: 0, celsius: null, limit: Infinity, away: false });
     const hosts = localOnly ? [] : wholeRemote ? [wholeRemote.host] : (input.remote?.hosts ?? await shardHosts());
-    const transport = wholeRemote ? wholeRemote.transport : hosts.length ? shardSshSession(run) : undefined;
+    const transport = shardTransport = wholeRemote ? wholeRemote.transport : hosts.length ? shardSshSession(run) : undefined;
     const readHosts = transport ? readHostsFor(transport, cores, input.remote?.hostsFile) : null;
     if (wholeRemote) wholeRemote.reading = (await readHosts!([wholeRemote.host]))[1] ?? wholeRemote.reading;
     const initialReadings = wholeRemote ? [localReading(), wholeRemote.reading] : hosts.length ? await readHosts!(hosts) : [];
@@ -1657,6 +1667,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const settledShards: ({ group: TrialGroup; entries: string[]; unattributed: TrialRunnerError | null; passed: string[]; records: string; machine: string; durationMs: number; finishedAt: number } | undefined)[] = [];
     const localMachine = machineName(readings[0]?.name ?? hostname()), dropped = new Map<string, HostDroppedError>();
     let stopped: unknown = null, outputShown = false;
+    const running: string[] = [];
     const session = wholeRemote ? wholeRemote.session : hosts.length
       ? openRemoteSession(transport, readings, { readHost: async target => (await readHosts!([target]))[1] ?? null, onLog: onRemoteLog })
       : null;
@@ -1701,6 +1712,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         if (error instanceof HostBusyError) throw error;
         if (error instanceof HostDroppedError) { if (!dropped.has(error.host)) dropped.set(error.host, error); throw error; }
         log.push(...entries);
+        if (isTimedOut(error) || error instanceof TrialTimeoutError) running.push(...runningFiles(`${entries.join('\n')}\n${output(error)}`).map(file => `${file} (shard ${index + 1} on ${remote ? machineName(remote) : localMachine})`));
         stopped ??= isTimedOut(error) ? timeoutError('tests') : error;
       }
     };
@@ -1776,7 +1788,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const ran = settledShards.filter(shard => shard !== undefined);
     for (const shard of ran) log.push(...shard.entries);
     log.push(...[...dropped.values()].map(error => `[remote] ${error.message}; its shard runs on another host`));
-    if (stopped instanceof TrialTimeoutError) throw timeoutError('tests');
+    if (stopped instanceof TrialTimeoutError) throw timeoutError('tests', tail(), running);
     if (stopped !== null) throw stopped;
     const groups = ran.map(shard => shard.group), passedFiles = ran.flatMap(shard => shard.passed);
     if (dependencies && passedFiles.length) await recordPasses(caches, [...resultKeys(passedFiles).values()]).catch(() => {});
@@ -1839,7 +1851,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const cpu = trialCpuMonitor(input.cpu, input.cores);
   let settled: { verdict: TrialRun } | { error: unknown };
   try { settled = { verdict: await trial() }; } catch (error) { settled = { error }; } finally {
-    cpu.close(); closeStep(); await closeRemoteTrial();
+    cpu.close(); closeStep(); await closeRemoteTrial(); await shardTransport?.close().catch(() => {});
     const activeFallback = localFallbackSlot as HeldSlot | null;
     if (activeFallback) { activeFallback.release(); localFallbackSlot = null; }
   }

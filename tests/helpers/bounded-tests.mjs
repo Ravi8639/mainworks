@@ -24,6 +24,7 @@ const reporter = flags.some(flag => flag.startsWith('--test-reporter=')) ? [] : 
 const files = args.filter(arg => !arg.startsWith('-'));
 const compiled = JSON.parse(process.env.COMPILED_LAUNCH_TESTS ?? '{}');
 if (durations) writeFileSync(durations, '');
+const fileStarted = 'mainworks: test file started: ', fileEnded = 'mainworks: test file ended: ';
 const children = new Set();
 const kill = child => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already exited */ } };
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
@@ -36,6 +37,8 @@ await Promise.all(Array.from({ length: Math.min(breadth, files.length) }, async 
     await gate();
     if (next >= files.length) break;
     const file = files[next++], built = compiled[resolve(file)], started = Date.now();
+    // GY-4773: start and end lines let a trial that hits its deadline name the files still running.
+    console.log(`${fileStarted}${file}`);
     // The bound is named to the file it bounds, so a test whose execution cannot fit it (the
     // slow-tick receipt's twenty sequential runs) defers to an unbounded run instead of dying at
     // the deadline.
@@ -55,6 +58,7 @@ await Promise.all(Array.from({ length: Math.min(breadth, files.length) }, async 
     children.delete(child);
     const passed = code === 0 && !timedOut;
     process.stdout.write(output);
+    console.log(`${fileEnded}${file}`);
     if (!passed) {
       process.exitCode = 1;
       console.log(`not ok - ${file}\n  test at ${file}:1:1\n  ${timedOut ? `test file timed out after ${timeoutMs}ms` : 'test file failed'}`);

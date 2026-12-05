@@ -13,7 +13,7 @@ import { gateWorld, passingTrial as passing } from './helpers/gate-world.js';
 // and never created its trial; nothing deployed. A gate revert now starts its trial within its
 // start bound of taking the slot, or gives the slot back and says what it was waiting on.
 
-const check = 'test:tests/a.test.ts', startMs = 1_000;
+const check = 'build', startMs = 1_000;
 const culprit = { id: 'w2', key: 'GY-2', title: 'change', description: 'change', type: 'feature', priority: 2, criteria: [{ id: 'AC-1', text: 'works', proofs: ['unit:works'] }], mergeLedger: null } as unknown as Work;
 
 const holders = (directory: string) => heldSlots(directory).filter(entry => entry.slot < declarationSlot).map(entry => entry.owner?.label);

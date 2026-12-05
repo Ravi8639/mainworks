@@ -41,7 +41,8 @@ const stepFile = (name: string, run: string) => JSON.stringify({ kind: 'command'
 type Loop = ReturnType<typeof pipelineLoop>;
 type Gate = () => NonNullable<ReturnType<typeof readGateRecord>>;
 /** One trial the loop ran: its item key (the gate's and the diagnostics' are `batch-gate`), its commit and the e2e cases it was asked for. */
-interface Trial { key: string; commit: string; proofs: string[] }
+/** `verdict`: a check of the gate's verdict, which runs under the gate's signal; the post-verify sweep's trials run without one. */
+interface Trial { key: string; commit: string; proofs: string[]; verdict: boolean }
 
 /** The loop's cycles until `done`, failing naming the journal; a head the merge writer refused is an outcome here, not an error. */
 async function cycles(loop: Loop, what: string, done: () => boolean | Promise<boolean>) {
@@ -54,7 +55,7 @@ async function cycles(loop: Loop, what: string, done: () => boolean | Promise<bo
 }
 
 /** The gate's trials since `mark` on `commit`: the e2e cases each was asked for. */
-const gateTrials = (trials: readonly Trial[], mark: number, commit: string) => trials.slice(mark).filter(run => run.key === 'batch-gate' && run.commit === commit);
+const gateTrials = (trials: readonly Trial[], mark: number, commit: string) => trials.slice(mark).filter(run => run.key === 'batch-gate' && run.verdict && run.commit === commit);
 
 /**
  * This install's lead checkout: the world's checkout holding the lead's own `.graphyard/master.json`,
@@ -109,7 +110,7 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     const trials: Trial[] = [];
     const watch = (reads: MergeWriterReads): MergeWriterReads => ({
       ...reads, trial: async (mergeSha, files, asked, ...rest) => {
-        trials.push({ key: asked.key, commit: mergeSha, proofs: asked.criteria.flatMap(criterion => criterion.proofs).filter(name => name.startsWith('e2e:')) });
+        trials.push({ key: asked.key, commit: mergeSha, proofs: asked.criteria.flatMap(criterion => criterion.proofs).filter(name => name.startsWith('e2e:')), verdict: !!rest[5] });
         return reads.trial(mergeSha, files, asked, ...rest);
       },
     });
@@ -149,7 +150,7 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     const off = await gated('A clean change under gateSmoke=off', 'off.txt');
     assert.equal(off.item.mergeLedger!.trial, undefined, "approved heads now land without an automatic per-item trial");
     assert.deepEqual(gateTrials(trials, off.mark, off.tip).map(run => run.proofs), [Object.keys(otherCases).map(id => `e2e:${id}`)], "the gate's case list is every other case, without e2e:smoke");
-    assert.ok(trials.slice(off.mark).filter(run => run.key === 'batch-gate').every(run => !run.proofs.includes(smokeProof)), 'no gate trial asked for smoke: not on the batch, the verified commit or a prefix');
+    assert.ok(trials.slice(off.mark).filter(run => run.key === 'batch-gate' && run.verdict).every(run => !run.proofs.includes(smokeProof)), 'no gate trial asked for smoke: not on the batch, the verified commit or a prefix');
     assert.deepEqual(casesOf(off.record), otherCases, 'every other case ran as before');
     assert.equal(off.record.lastOutcome!.reason, skipped, 'the recorded outcome reads that smoke was skipped by the owner setting');
     assert.ok(off.line.endsWith(`: Batch gate on ${off.tip.slice(0, 12)}: verified: ${skipped}`), `the loop's outcome line says so too: ${off.line}`);
@@ -163,7 +164,7 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     const day = gate();
     assert.equal(day.diagnosticsRun?.outcome, 'failed');
     assert.match(day.diagnosticsRun?.reason ?? '', new RegExp(smokeProof));
-    assert.ok(gateTrials(trials, dayMark, day.verified!).some(run => run.proofs.includes(smokeProof)), 'the daily run asked for smoke');
+    assert.ok(trials.slice(dayMark).filter(run => run.key === 'batch-gate' && run.commit === day.verified).some(run => run.proofs.includes(smokeProof)), 'the daily run asked for smoke');
     assert.match(day.diagnosticFailures?.[smokeProof]?.detail ?? '', /step 1 smoke-health/, 'the failing step is kept');
     assert.equal(filed(`diagnostic:${smokeProof}`).length, 1, 'the step is filed');
     assert.match((await world.work()).find(entry => entry.faultKey === `diagnostic:${smokeProof}`)!.description!, /step 1 smoke-health/, 'the filing names the failing step');

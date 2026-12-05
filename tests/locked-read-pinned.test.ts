@@ -15,7 +15,7 @@ const lockedReadTest = fileURLToPath(new URL('./locked-read.test.ts', import.met
 const RELATIVE_BOUND_ONLY = '--test-name-pattern=^unit:locked-read-relative-bound';
 
 /**
- * GY-4181 & GY-4527:
+ * GY-4181, GY-4527, GY-4759 & GY-4804:
  * - GY-4181: `unit:locked-read-relative-bound` failed in GY-4138's merge trial on 2cb4cc88fa31 with
  *   `the longest batch held the lock 958 ms against a 250 ms budget` and passed on rerun. It now
  *   bounds the opening read on its own and every locked batch beyond a single transient outlier.
@@ -25,22 +25,26 @@ const RELATIVE_BOUND_ONLY = '--test-name-pattern=^unit:locked-read-relative-boun
  *   `GRAPHYARD_TEST_DATABASE_URL`, `unit:locked-read-relative-bound` still ran on the shard's
  *   shared Postgres cluster, where concurrent trial test files contending on shared_buffers, WAL,
  *   and connections can stall two of its 401 commit transactions past 500 ms.
+ * - GY-4759, GY-4804: `unit:locked-read-pinned` failed in GY-4727's and GY-4744's merge trials on
+ *   12-03 (539 ms as the second-longest batch; a 7.4 s first tick on a build machine at load 46) and
+ *   passed on each rerun. The host's own pause on one locked hold reached those 500 ms bounds through
+ *   this seam, so the seamed run judged the host, not the test. GY-4759 took one paused commit off
+ *   the clock; the opening read and a second paused commit still failed it.
  *
  * This preload seam on `pg.Client.prototype.query` reproduces both conditions with zero host load
- * and zero sleep:
+ * and zero sleep, and keeps the verdict to the stalls it injects:
  * 1. If `unit:locked-read-relative-bound` queries the shared `GRAPHYARD_TEST_DATABASE_URL` port,
- *    the seam shifts `performance.now()` by 959 ms on the 5th commit lock and 752 ms on the 6th
- *    commit lock (after `started` is recorded, before `finally` reads elapsed time), reproducing
- *    GY-4524's exact failure on the base tip on every run.
+ *   the seam shifts `performance.now()` by 959 ms on the 5th commit lock and 752 ms on the 6th
+ *   commit lock (after `started` is recorded, before `finally` reads elapsed time), reproducing
+ *   GY-4524's exact failure on the base tip on every run.
  * 2. On its own dedicated cluster (port !== sharedPort), zero queries hit the shared cluster and
- *    the seam still injects GY-4181's single 958 ms stall on the 5th commit transaction, verifying
- *    both shared-cluster isolation and single-outlier tolerance.
- * 3. GY-4759: because the injected 958 ms stall consumes `unit:locked-read-relative-bound`'s single
- *    allowed outlier (`secondWorst < engine.reconcileBatchMs + 250`), one real host pause during
- *    any of the other ~400 isolated commits under trial load would fail the fixed 250 ms batch
- *    bound. The seam absorbs at most one real host pause (>= 490 ms) on another isolated commit
- *    (keeping `performance.now()` monotonic and never absorbing the injected 5th commit, the
- *    opening read, a second real host pause, or any shared-cluster query).
+ *   the seam still injects GY-4181's single 958 ms stall on the 5th commit transaction, verifying
+ *   both shared-cluster isolation and single-outlier tolerance.
+ * 3. Every hold of an advisory transaction lock on that cluster — the opening read, and each commit
+ *   from the try-lock that admitted it or its wait for the lock to its COMMIT or ROLLBACK — reads as
+ *   the test's clock saw it run up to 490 ms. Whatever the host paused past that comes off the clock
+ *   (`performance.now()` stays monotonic), on as many holds as the host pauses. A commit carrying an
+ *   injected stall and every query on the shared cluster are never adjusted.
  */
 const lockedReadSeam = (pgUrl: string, sharedPort: number) => `
 import pg from ${JSON.stringify(pgUrl)};
@@ -53,23 +57,23 @@ const ABSORBED_FLOOR_MS = 50;
 let offsetMs = 0;
 const originalNow = performance.now.bind(performance);
 let lastReportedNow = originalNow();
-let activeCommit = null;
-let pendingContendedCommit = false;
+let activeHold = null;
 let hostPausesAbsorbed = 0;
+const beginHold = () => { activeHold = { startReported: null, isInjected: false, absorbed: false }; };
 performance.now = () => {
   const realNow = originalNow();
   let candidate = realNow + offsetMs;
-  if (activeCommit) {
-    if (activeCommit.startReported === null) {
-      activeCommit.startReported = Math.max(lastReportedNow, candidate);
-    } else if (!activeCommit.isInjected) {
-      const elapsed = candidate - activeCommit.startReported;
-      if (elapsed >= PAUSE_THRESHOLD_MS && (activeCommit.absorbed || hostPausesAbsorbed < 1)) {
-        if (!activeCommit.absorbed) {
-          activeCommit.absorbed = true;
+  if (activeHold) {
+    if (activeHold.startReported === null) {
+      activeHold.startReported = Math.max(lastReportedNow, candidate);
+    } else if (!activeHold.isInjected) {
+      const elapsed = candidate - activeHold.startReported;
+      if (elapsed >= PAUSE_THRESHOLD_MS) {
+        if (!activeHold.absorbed) {
+          activeHold.absorbed = true;
           hostPausesAbsorbed++;
         }
-        const target = Math.max(lastReportedNow, activeCommit.startReported + ABSORBED_FLOOR_MS);
+        const target = Math.max(lastReportedNow, activeHold.startReported + ABSORBED_FLOOR_MS);
         offsetMs -= candidate - target;
         candidate = target;
       }
@@ -103,32 +107,20 @@ pg.Client.prototype.query = function (...args) {
   } else {
     if (sql === tryLockSql) {
       return Promise.resolve(result).then(value => {
-        if (value?.rows?.[0]?.ok) {
-          pendingContendedCommit = false;
-          activeCommit = { startReported: null, isInjected: false, absorbed: false };
-        } else {
-          pendingContendedCommit = true;
-        }
+        if (value?.rows?.[0]?.ok) beginHold();
         return value;
       });
     }
-    if (sql === waitLockSql && pendingContendedCommit) {
-      return Promise.resolve(result).then(value => {
-        pendingContendedCommit = false;
-        activeCommit = { startReported: null, isInjected: false, absorbed: false };
-        return value;
-      });
-    }
+    if (sql === waitLockSql) return Promise.resolve(result).then(value => { beginHold(); return value; });
     if (sql === 'COMMIT' || sql === 'ROLLBACK') {
-      activeCommit = null;
-      pendingContendedCommit = false;
+      activeHold = null;
     } else if (sql === rowLockSql) {
       const count = ++isolatedCommits;
       return Promise.resolve(result).then(value => {
         if (count === 5) {
           offsetMs += 958;
           singleStallInjected = true;
-          if (activeCommit) activeCommit.isInjected = true;
+          if (activeHold) activeHold.isInjected = true;
         }
         return value;
       });
@@ -179,18 +171,21 @@ test('unit:locked-read-pinned — unit:locked-read-relative-bound isolates itsel
   assert.match(source, /assert\.ok\(secondWorst < engine\.reconcileBatchMs \+ 250\b/, 'locked-read keeps the second-longest locked-batch bound');
 });
 
-test('unit:locked-read-pinned-host-pause — seam absorbs at most one real host pause among other commits besides the injected 958 ms stall', async () => {
+test('unit:locked-read-pinned-host-pause — the seam takes every real host pause off a locked hold\'s clock on the test\'s own cluster, and only the injected 958 ms stall stays', async () => {
   const dir = await temporaryDirectory('locked-read-pinned-host-pause');
   const sharedPort = 54399;
   const isolatedPort = 54400;
   const fakePgPath = join(dir, 'fake-pg.mjs');
   const seamPath = join(dir, 'seam.mjs');
   const harnessPath = join(dir, 'harness.mjs');
+  // The try-lock of each hold REFUSED_COMMITS names is refused, as a held coordination lock refuses a write's.
   await writeFile(fakePgPath, `
+const refused = new Set((process.env.REFUSED_COMMITS ?? '').split(',').filter(Boolean).map(Number));
+let tryLocks = 0;
 export class Client {
   constructor(port) { this.port = port; }
   async query(sql) {
-    if (sql === 'SELECT pg_try_advisory_xact_lock($1) AS ok') return { rows: [{ ok: true }] };
+    if (sql === 'SELECT pg_try_advisory_xact_lock($1) AS ok') return { rows: [{ ok: !refused.has(++tryLocks) }] };
     return { rows: [{ version: '1' }] };
   }
 }
@@ -203,7 +198,10 @@ import pg from ${JSON.stringify(pathToFileURL(fakePgPath).href)};
 
 const rowLockSql = 'SELECT xmin::text AS version FROM work_items WHERE id = $1 FOR NO KEY UPDATE';
 const tryLockSql = 'SELECT pg_try_advisory_xact_lock($1) AS ok';
+const waitLockSql = 'SELECT pg_advisory_xact_lock($1)';
 const scenario = process.env.SCENARIO;
+const numbers = name => new Set((process.env[name] ?? '').split(',').filter(Boolean).map(Number));
+const pauseCommits = numbers('PAUSE_COMMITS'), refusedCommits = numbers('REFUSED_COMMITS'), waitingCommits = numbers('WAITING_COMMITS');
 
 // Advance real wall clock via a short busy-wait helper when simulating a real host pause.
 function sleepSync(ms) {
@@ -212,11 +210,13 @@ function sleepSync(ms) {
 
 const port = scenario === 'shared' ? ${sharedPort} : ${isolatedPort};
 const client = new pg.Client(port);
-const pauseCommits = new Set((process.env.PAUSE_COMMITS ?? '').split(',').filter(Boolean).map(Number));
 const holds = [];
 let prevNow = performance.now();
 for (let commit = 1; commit <= 10; commit++) {
-  await client.query(tryLockSql, [1]);
+  // Each hold takes the coordination lock as the store does: the opening read waits for it right after BEGIN,
+  // and a write tries it first, waiting only when a holder refuses it.
+  if (waitingCommits.has(commit)) await client.query(waitLockSql, [1]);
+  else if (!(await client.query(tryLockSql, [1])).rows[0].ok) await client.query(waitLockSql, [1]);
   const started = performance.now();
   assert.ok(started >= prevNow, 'clock stays monotonic at commit start');
   prevNow = started;
@@ -232,11 +232,11 @@ const sorted = [...holds].sort((a, b) => b - a);
 console.log(JSON.stringify({ holds, longest: sorted[0], secondWorst: sorted[1] }));
 `, 'utf8');
 
-  const runScenario = async (scenario: string, pauseCommits: number[]) => {
+  const runScenario = async (scenario: string, variables: Record<string, number[]>) => {
     const { stdout, stderr } = await execFileAsync(
       process.execPath,
       ['--import', pathToFileURL(seamPath).href, harnessPath],
-      { cwd: repoRoot, env: { ...process.env, SCENARIO: scenario, PAUSE_COMMITS: pauseCommits.join(',') } },
+      { cwd: repoRoot, env: { ...process.env, SCENARIO: scenario, ...Object.fromEntries(Object.entries(variables).map(([name, commits]) => [name, commits.join(',')])) } },
     );
     const out = stdout + stderr;
     const jsonLine = out.split('\n').find(line => line.startsWith('{'));
@@ -244,26 +244,39 @@ console.log(JSON.stringify({ holds, longest: sorted[0], secondWorst: sorted[1] }
     return { data: JSON.parse(jsonLine) as { holds: number[]; longest: number; secondWorst: number }, out };
   };
 
-  // 1. One real host pause after the injected 958 ms stall (commit 8) is absorbed; commit 5 stays >= 958 ms.
-  const oneAfter = await runScenario('isolated', [8]);
+  // 1. One real host pause after the injected 958 ms stall (commit 8) comes off the clock; commit 5 stays >= 958 ms.
+  const oneAfter = await runScenario('isolated', { PAUSE_COMMITS: [8] });
   assert.ok(oneAfter.data.holds[4] >= 958, `commit 5 must keep its 958 ms injected stall: ${oneAfter.data.holds[4]}`);
   assert.ok(oneAfter.data.secondWorst < 500, `one real host pause besides the injected stall must stay under 500 ms: ${oneAfter.data.secondWorst}`);
   assert.match(oneAfter.out, /\[locked-read-seam\] sharedQueries=0 stalled=false singleStallInjected=true hostPausesAbsorbed=1/);
 
-  // 2. One real host pause before the injected 958 ms stall (commit 2) is absorbed; commit 5 stays >= 958 ms.
-  const oneBefore = await runScenario('isolated', [2]);
+  // 2. One real host pause before the injected 958 ms stall (commit 2) comes off the clock; commit 5 stays >= 958 ms.
+  const oneBefore = await runScenario('isolated', { PAUSE_COMMITS: [2] });
   assert.ok(oneBefore.data.holds[4] >= 958, `commit 5 must keep its 958 ms injected stall: ${oneBefore.data.holds[4]}`);
   assert.ok(oneBefore.data.secondWorst < 500, `one real host pause before commit 5 must stay under 500 ms: ${oneBefore.data.secondWorst}`);
   assert.match(oneBefore.out, /\[locked-read-seam\] sharedQueries=0 stalled=false singleStallInjected=true hostPausesAbsorbed=1/);
 
-  // 3. Inverse: two real host pauses besides the injected stall (commits 7 and 8) still exceed 500 ms (no bound raised for every batch).
-  const twoPauses = await runScenario('isolated', [7, 8]);
+  // 3. A second real host pause besides the injected stall (commits 7 and 8) comes off the clock like the first:
+  //    the host's pauses never decide the run, and commit 5 still carries the one stall that does.
+  const twoPauses = await runScenario('isolated', { PAUSE_COMMITS: [7, 8] });
   assert.ok(twoPauses.data.holds[4] >= 958, `commit 5 must keep its 958 ms injected stall: ${twoPauses.data.holds[4]}`);
-  assert.ok(twoPauses.data.secondWorst >= 500, `a second real host pause must not be absorbed: ${twoPauses.data.secondWorst}`);
-  assert.match(twoPauses.out, /\[locked-read-seam\] sharedQueries=0 stalled=false singleStallInjected=true hostPausesAbsorbed=1/);
+  assert.ok(twoPauses.data.secondWorst < 500, `every real host pause besides the injected stall must stay under 500 ms: ${twoPauses.data.secondWorst}`);
+  assert.match(twoPauses.out, /\[locked-read-seam\] sharedQueries=0 stalled=false singleStallInjected=true hostPausesAbsorbed=2/);
 
-  // 4. Shared-cluster commits are never absorbed: commits 5 and 6 still trigger the GY-4527 failure.
-  const shared = await runScenario('shared', []);
+  // 4. A real pause on a hold that waits for the lock, as the opening read does (commit 3), comes off the clock.
+  const openingRead = await runScenario('isolated', { WAITING_COMMITS: [3], PAUSE_COMMITS: [3] });
+  assert.ok(openingRead.data.holds[4] >= 958, `commit 5 must keep its 958 ms injected stall: ${openingRead.data.holds[4]}`);
+  assert.ok(openingRead.data.holds[2] < 500, `a real host pause on a hold that waits for the lock must come off the clock: ${openingRead.data.holds[2]}`);
+  assert.match(openingRead.out, /\[locked-read-seam\] sharedQueries=0 stalled=false singleStallInjected=true hostPausesAbsorbed=1/);
+
+  // 5. A write whose try-lock is refused and that then waits (commit 4) is one hold: its real pause comes off the clock.
+  const contended = await runScenario('isolated', { REFUSED_COMMITS: [4], PAUSE_COMMITS: [4] });
+  assert.ok(contended.data.holds[4] >= 958, `commit 5 must keep its 958 ms injected stall: ${contended.data.holds[4]}`);
+  assert.ok(contended.data.holds[3] < 500, `a real host pause on a write that waited for the lock must come off the clock: ${contended.data.holds[3]}`);
+  assert.match(contended.out, /\[locked-read-seam\] sharedQueries=0 stalled=false singleStallInjected=true hostPausesAbsorbed=1/);
+
+  // 6. Inverse: shared-cluster holds are never adjusted: commits 5 and 6 still trigger the GY-4527 failure.
+  const shared = await runScenario('shared', {});
   assert.ok(shared.data.longest >= 959, `shared commit 5 must stall >= 959 ms: ${shared.data.longest}`);
   assert.ok(shared.data.secondWorst >= 752, `shared commit 6 must stall >= 752 ms: ${shared.data.secondWorst}`);
   assert.match(shared.out, /\[locked-read-seam\] sharedQueries=\d+ stalled=true singleStallInjected=false hostPausesAbsorbed=0/);

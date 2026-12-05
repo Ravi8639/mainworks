@@ -193,7 +193,11 @@ function App() {
         if (target === 'work') setFilter(route(location.hash, location.search).filter ?? (redirects[page] ?? null));
       }
     };
-    addEventListener('hashchange', follow); return () => removeEventListener('hashchange', follow);
+    addEventListener('hashchange', follow);
+    // GY-4813: an address change that landed before this listener (a script or a fast click) still opens its page.
+    const missed = requestedView(location.hash, [...allRouteIds, ...Object.keys(redirects)]).view;
+    if (missed && resolveViewId(missed) !== view) follow();
+    return () => removeEventListener('hashchange', follow);
   }, []);
   // GY-3415: #GY-N is an item's address, so the link the master hands an owner opens that item with its Answer.
   const [linked, setLinked] = useState(() => itemLink(location.hash));

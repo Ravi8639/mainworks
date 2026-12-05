@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { liveRun } from '../src/runner/registry.js';
 import { transcriptRun } from '../src/model/sessions.js';
 import type { Work } from '../src/model.js';
-import { contractKinds, headlessWorkerKindTest, headlessWorkers, type HeadlessWorkers } from './helpers/headless-workers.js';
+import { contractKinds, headlessWorkerKindTest, headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
 
 // GY-3259: workers run through the headless runner; this file holds the matrix's built-in contract
 // kinds and the account-handoff behaviour, and tests/headless-workers-registry-kinds.test.ts holds
@@ -32,11 +32,7 @@ describe('headless-workers', { concurrency: true }, () => {
     test('e2e:headless-workers — a limit exit hands the item to the next account within ONE dispatch invocation; both run logs stay readable', async () => {
       const work = await workers.readyItem('GY-9650');
       const successorStarted = join(workers.homes.get('successor')!, 'started.json');
-      const launched = await workers.dispatch(work, ({ account }) => account !== 'successor' ? 5000 : new Promise<void>(resolve => {
-        const deadline = Date.now() + 5000;
-        const poll = () => existsSync(successorStarted) || Date.now() >= deadline ? resolve() : setTimeout(poll, 10).unref();
-        poll();
-      }), { accounts: ['spent', 'successor'] });
+      const launched = await workers.dispatch(work, startupOn(account => account === 'successor' ? successorStarted : null), { accounts: ['spent', 'successor'] });
       // Before dispatch returned: the first run ended, its work and hold were recorded, and the successor runs under a new epoch.
       assert.equal(await readFile(join(workers.homes.get('spent')!, 'starts'), 'utf8'), '1');
       assert.ok(await workers.started('successor'), 'the successor started before dispatch returned');
@@ -82,7 +78,7 @@ describe('headless-workers', { concurrency: true }, () => {
 
     test('e2e:headless-workers — no eligible account left: the item stays queued with the cause recorded', async () => {
       const work = await workers.readyItem('GY-9660');
-      await assert.rejects(workers.dispatch(work, undefined, { agentName: 'eng-exhausted', accounts: ['last-a', 'last-b'] }), /no further account|could be launched/);
+      await assert.rejects(workers.dispatch(work, startupOn(), { agentName: 'eng-exhausted', accounts: ['last-a', 'last-b'] }), /no further account|could be launched/);
       const item = await workers.stored(work.id);
       assert.equal(item.lease, null, 'nothing holds the item');
       assert.equal(item.ready, true);

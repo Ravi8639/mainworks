@@ -101,7 +101,6 @@ exec "$@"
 `, 'utf8');
     await chmod(fakeBwrap, 0o755);
 
-    const submittedMarker = join(binDir, 'submitted.marker');
     const startedRefusedMarker = join(binDir, 'refused-started.marker');
 
     // Stand-in claude: in submit mode, submits the item then stays alive until the supervisor stops it;
@@ -123,7 +122,6 @@ if (mode === 'submit') {
       body: JSON.stringify({ epoch: Number(process.env.TEST_EPOCH), head: process.env.TEST_HEAD }),
     });
     if (!res.ok) { console.error(await res.text()); process.exit(2); }
-    fs.writeFileSync(${JSON.stringify(submittedMarker)}, 'submitted');
   })();
 } else if (mode === 'hang') {
   fs.writeFileSync(${JSON.stringify(startedRefusedMarker)}, 'started');
@@ -170,7 +168,13 @@ setTimeout(() => {}, 30_000);
       });
     });
 
-    await until(() => existsSync(submittedMarker), 'worker submitted its head', 10_000, 50);
+    // Renewal can stop the worker after the commit but before its submit response arrives.
+    // Observe the committed submission, not a marker the stopped worker might never write.
+    await until(async () => {
+      if (submittedRunResult && !submittedRunResult.ok) throw submittedRunResult.error;
+      const current = (await api(url, coordinator.token, `work/${submittedWork.key}`)).body as Work;
+      return current.submission?.epoch === submittedEpoch;
+    }, 'worker submitted its head', 10_000, 50);
     await until(() => submittedRunResult !== null, 'supervisor stopped the submitted worker', 15_000, 50);
 
     // Allow post-exit settleHeadless to finish before checking server state and master status.

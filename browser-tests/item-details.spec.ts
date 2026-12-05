@@ -20,12 +20,11 @@ test('integration:item-details — an item page opens on its plain summary and f
   const item = page.locator('article.item-page');
   await expect(item.locator('[data-plain-summary="true"]')).toHaveText('The signup API answers.');
   await item.getByRole('tab', { name: 'Details' }).click();
+  // GY-4955: requirements read in the Details tab; the description folds above them.
   const details = item.locator('.item-details-fold');
   await expect(details).toBeVisible();
-  await expect(details).not.toHaveAttribute('open', '');
   await expect(details.locator('.item-description')).toBeHidden();
-  await details.locator(':scope > summary').click();
-  await expect(details).toHaveAttribute('open', '');
+  await details.locator('.item-description-fold > summary').click();
   await expect(details.locator('.item-description')).toHaveText('Full API detail.');
   await expect(details.getByRole('region', { name: 'Requirements' })).toContainText('API works');
   // GY-3551: each criterion shows with its id, so an operator can follow each criterion's repair.

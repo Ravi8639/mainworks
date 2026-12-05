@@ -57,6 +57,7 @@ export function HomeStatus({ work, counts, status, now, flow, setView, setSelect
         <div className="kpi-sub">{line.machines.configured ? `${line.machines.ready} of ${line.machines.configured} test machines ready` : 'Tests run on the main machine'}</div>
       </article>
     </section>
+    {status?.setup?.pinnedCli && <p data-pinned-cli role="status" style={{ overflowWrap: 'anywhere' }}>{status.setup.pinnedCli}</p>}
     {status?.releaseCheck?.note && !incidents.some(incident => incident.kind === 'release-check') && <p className="muted" data-release-check-note>{status.releaseCheck.note}</p>}
     <HomeIncidents incidents={incidents} setView={setView} setSelected={setSelected}/>
   </>;

@@ -1,6 +1,0 @@
-{
-  "kind": "command",
-  "name": "the flow groups Lead rework by recorded reason, item keys and commits folded, largest first with up to three item keys, and the planner prompt shows them (GY-4842)",
-  "run": "node --import tsx tests/helpers/run-tests.ts tests/lead-rework-reasons.test.ts",
-  "timeoutSeconds": 120
-}

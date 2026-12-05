@@ -3,6 +3,10 @@ import type { ActionWait } from './action-account.js';
 import { automatableProof, dispatchIneligibility } from './mechanical-proofs.js';
 import { currentEvidence } from './evidence.js';
 import { inheritedObligations } from './bootstrap.js';
+import { actingGate } from './gates.js';
+
+/** The proof a gate filing owes once the batch gate passes again; the loop records it itself (GY-3443). */
+export const repairedProof = 'manual:batch-gate-repaired';
 
 /**
  * The `manual:` proofs only the master's attestation satisfies (GY-521), or none: proofs no producer
@@ -13,7 +17,7 @@ import { inheritedObligations } from './bootstrap.js';
  */
 export function unproducedManualProofs(work: Work, all: Work[], now: Date): string[] {
   if (!work.candidate || work.violations.length || dispatchIneligibility(work)) return [];
-  const failing = work.gates.find(gate => !gate.passed);
+  const failing = actingGate(work.gates);
   if (failing?.name !== 'acceptance' || !failing.reasons.length) return [];
   const requested = new Set((work.autoDispatch?.producers ?? []).filter(request => request.state === 'requested').flatMap(request => request.proofs ?? []));
   // Every proof the item could be required to hold, its lane unapplied: the acceptance gate's own
@@ -38,5 +42,7 @@ const attestationOwner = 'master';
 /** The wait an item holding only such proofs is in: the master's attestation, never a person's step. */
 export function attestationWait(work: Work, all: Work[], now: Date): ActionWait | null {
   const proofs = unproducedManualProofs(work, all, now);
+  if (proofs.length && proofs.every(proof => proof === repairedProof))
+    return { kind: 'session', on: 'batch-gate', detail: `${work.key} waits for the batch gate to pass again: the loop records ${repairedProof} on ${work.candidate!.sha.slice(0, 12)} once the gate verifies main's tip` };
   return proofs.length ? { kind: 'session', on: attestationOwner, detail: `${work.key} waits on the master's attestation of ${proofs.join(', ')} on ${work.candidate!.sha.slice(0, 12)}: mainworks master attest ${work.key} ${proofs[0]} REASON once it verifies the criterion on that head` } : null;
 }

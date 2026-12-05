@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 type Truthy<T> = Exclude<T, false | 0 | '' | null | undefined>;
@@ -12,3 +14,7 @@ export async function until<T>(condition: () => T | Promise<T>, what: string, ti
     await sleep(pollMs);
   }
 }
+
+/** GY-4716: waits until `file` holds content and returns it; a writer creates the file before it writes, so existence alone can read ''. */
+export const untilWritten = (file: string, what: string, timeoutMs = 10_000, pollMs = 20) =>
+  until(async () => existsSync(file) && await readFile(file, 'utf8'), what, timeoutMs, pollMs);

@@ -80,7 +80,7 @@
       "name": "open the full Needs you page",
       "action": "click",
       "role": "button",
-      "text": "Every request and answer",
+      "text": "Human requests",
       "exact": false
     },
     {

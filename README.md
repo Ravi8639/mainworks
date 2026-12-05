@@ -46,6 +46,10 @@ Mainworks surrounds the agent:
 5. **Deploy** — verified main runs `delivery.deploy.uat`, UAT cases, then `delivery.deploy.production` (`~/.config/mainworks/<install>/deploy.env`, mode 0600).
 6. **Watch** — failed releases roll back and reopen.
 
+## Release check without smoke
+
+`mainworks lead config gateSmoke=off` leaves the shared smoke case out of each release check on this install. The daily run still covers smoke and files each failing step. `mainworks lead config gateSmoke=on` runs smoke in the release check again.
+
 ## Try it
 
 Requires a Linux server with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account.

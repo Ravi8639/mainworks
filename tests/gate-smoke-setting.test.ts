@@ -23,7 +23,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // case list, runs every other case as before and its outcome says smoke was skipped by the owner
 // setting; unset or on, it runs smoke as today. Under off, the daily diagnostics still run smoke and
 // file its failing step, and a merge that changes a smoke step still runs smoke in its own trial.
-// The reference names the setting in one short paragraph.
+// The README names the setting in one short paragraph.
 
 const proof = 'integration:gate-smoke-setting';
 const smoke = smokeProof.slice(4);
@@ -83,7 +83,7 @@ async function leadInstall(world: World) {
   return { write, stored, config, status };
 }
 
-test(`${proof} — gateSmoke=off through lead config leaves smoke out of the batch gate's case list, which says so in its outcome; unset or on, the gate runs smoke as before; the setting changes only by an operator identity, each change stays in its history with who and when, lead status shows it under batchGate, and the reference names the setting in one short paragraph`, { timeout: 280_000 }, async () => {
+test(`${proof} — gateSmoke=off through lead config leaves smoke out of the batch gate's case list, which says so in its outcome; unset or on, the gate runs smoke as before; the setting changes only by an operator identity, each change stays in its history with who and when, lead status shows it under batchGate, and the README names the setting in one short paragraph`, { timeout: 280_000 }, async () => {
   // The base commit already fails smoke's first step, as main does while the owner waits for a fix.
   const world = await pipelineWorld('gate-smoke-setting', { [`e2e/cases/${smoke}.json`]: smokeCase, broken: 'yes\n' });
   const gateFile = gateRecordPath(world.checkout), gate: Gate = () => readGateRecord(gateFile)!;
@@ -192,8 +192,8 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     assert.deepEqual(gateTrials(trials, on.mark, on.tip).map(run => run.proofs), [Object.keys(casesOf(unset.record)).map(id => `e2e:${id}`)], 'the case list is the unset one again, smoke included');
     assert.deepEqual(casesOf(on.record), { ...otherCases, [smoke]: 'pass' }, 'the gate judged smoke: it passes now that main is fixed');
 
-    // AC-4: the reference names the setting in one paragraph: what it skips, that the daily run still covers smoke, and how to turn it back on.
-    const reference = readFileSync(join(import.meta.dirname, '..', 'docs', 'reference.md'), 'utf8').split('## Release check without smoke\n')[1]?.split('\n## ')[0] ?? '';
+    // AC-4: the README names the setting in one paragraph: what it skips, that the daily run still covers smoke, and how to turn it back on.
+    const reference = readFileSync(join(import.meta.dirname, '..', 'README.md'), 'utf8').split('## Release check without smoke\n')[1]?.split('\n## ')[0] ?? '';
     assert.ok(!reference.includes('\n- '), reference);
     assert.match(reference, /lead config gateSmoke=off` leaves the shared smoke case out of each release check/);
     assert.match(reference, /The daily run still covers smoke/);

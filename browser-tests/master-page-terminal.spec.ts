@@ -8,6 +8,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
 import { serveXterm } from './xterm';
+import { openSetting } from './settings-row';
 
 // This spec proves motion, so it asks for it over the suite's reduced-motion default.
 test.use({ reducedMotion: 'no-preference' });
@@ -79,7 +80,7 @@ test('e2e:master-page-terminal — the operator types into the master pane live;
 
     // The operator leaves for Workers: the page detaches, Herdr is released, and no pane is closed.
     await operator.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-    await operator.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+    await openSetting(operator, 'workers');
     await expect.poll(async () => (await calls()).some(entry => entry.pane === 'w1:master' && entry.command?.type === 'terminal.release'), settled).toBe(true);
     expect((await calls()).some(entry => entry.args?.[0] === 'pane' && entry.args?.[1] === 'close')).toBe(false);
 

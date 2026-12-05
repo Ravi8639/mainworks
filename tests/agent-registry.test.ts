@@ -30,7 +30,8 @@ import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { chooseSession, emptyRegistry, fleetRoles, fleetView, foldObservation, launchGraceMs, proposedRuntimes, sessionEnded, settleSessions, type AgentRegistry as Registry, type FleetSession, type FleetView } from '../src/model/registry.js';
 import type { Principal, Work } from '../src/model.js';
 import { AccountCard, FleetOverview, FleetReference, pastesCredential } from '../web/pages/fleet.js';
-import { views, visibleViews } from '../web/pages/index.js';
+import { views } from '../web/pages/index.js';
+import { settingRows } from '../web/pages/settings.js';
 import { startedAtOnce } from './helpers/launch-shell.js';
 import { recordedRuns } from './helpers/headless-runs.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -240,7 +241,8 @@ test('integration:agent-registry-model — the control plane stores runtimes wit
   assert.equal(pastesCredential(formOf({ tools: 'Read, Grep', reason: 'Rotated sk-ant-api03-abcdefghijklmnop out of the old home' })), false, 'a secret-shaped audit reason is still accepted');
   assert.equal(pastesCredential(formOf({ tools: 'Read, Grep', reason: 'Plain reason' })), false);
   for (const path of posted) assert.ok(served.some(route => typeof route === 'string' ? route === path : route.test(path)), `${path} is served`);
-  assert.ok(visibleViews({ status: { actor: { role: 'admin' } }, features: {} } as any).some(view => view.id === 'agents') && !visibleViews({ status: { actor: { role: 'worker' } }, features: {} } as any).some(view => view.id === 'agents'));
+  const accountsRow = settingRows.find(row => row.id === 'agents')!;
+  assert.ok(accountsRow.visible!({ status: { actor: { role: 'admin' } }, features: {} } as any) && !accountsRow.visible!({ status: { actor: { role: 'worker' } }, features: {} } as any));
   assert.ok(views.some(view => view.id === 'agents'));
   // What the role form submits, as the signed-in admin's browser sends it.
   await ok('agent-registry/roles', operator, { role: { name: 'worker', accounts: ['claude-a', 'codex-a', 'aider-a'], concurrency: 3 }, reason: 'Prefer Claude, then Codex, then the newcomer' });

@@ -3,6 +3,7 @@ import { boardFromStatus } from '../src/model/board';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { FIXTURE_TOKEN, installApiFixture, signIn } from './signed-in';
 import { dashboardScenarioCases } from './dashboard-scenarios';
+import { openSetting } from './settings-row';
 
 // GY-4066: a sign-in may take as long as the page itself allows it (VERIFY_TIMEOUT_MS), so each test's
 // budget covers one sign-in and the test after it.
@@ -89,8 +90,7 @@ async function sidebarEntry(page: Page, entry: string) {
     await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
   } else if (entry === 'Workers') {
-    await mainNav.getByRole('link', { name: 'Settings', exact: true }).click();
-    await tabs.getByRole('button', { name: 'Workers', exact: true }).click();
+    await openSetting(page, 'workers');
   }
 }
 async function openPage(page: Page, section: 'Work' | 'Tests' | 'Settings', tab: string) {
@@ -189,7 +189,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     expect(boxes.heading!.top).toBeGreaterThanOrEqual(boxes.bar!.bottom - 1);
     void overlap;
     // A destination with pages: its tab row sits in the same header, below the bar and above the heading.
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Delivery/ }).click();
     await expect(tabs).toBeVisible();
     expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
     const settings = await page.evaluate(() => ({ top: document.querySelector('header.main-top-bar')!.getBoundingClientRect().bottom, tabs: document.querySelector('nav.tabs')!.getBoundingClientRect(), heading: document.querySelector('.main h1')!.getBoundingClientRect().top }));

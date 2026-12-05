@@ -78,7 +78,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await expect(page.locator('.host-cpu')).toHaveText('Machine: 8% busy · 79°C');
     await expect(main).not.toContainText('Building means an agent is writing the change');
     await expect(main).not.toContainText('Merge trials send test shards to added hosts too');
-    const machine = main.locator('details', { has: page.locator('summary', { hasText: 'Machine details' }) });
+    const machine = main.locator('details:not(.settings-row)', { has: page.locator('summary', { hasText: 'Machine details' }) });
     await expect(machine).toHaveCount(1);
     await expect(machine).not.toHaveAttribute('open', /.*/);
     await expect(machine.getByRole('table', { name: 'Session usage', includeHidden: true })).toBeHidden();

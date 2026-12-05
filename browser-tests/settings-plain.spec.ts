@@ -99,7 +99,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await openTab(page, 'Setup', 'Set up Mainworks');
   await expect(main.locator('[data-alerts] p').first()).toHaveText('Stall alerts: off');
   await expect(main.getByText('run.alertUrl')).toBeHidden();
-  const terminal = main.locator('details', { hasText: 'Watch agents in a terminal' });
+  const terminal = main.locator('details:not(.settings-row)', { hasText: 'Watch agents in a terminal' });
   await expect(terminal).not.toHaveAttribute('open', '');
   await expect(main.locator('[data-herdr-command]').first()).toBeHidden();
   await plain(page, 'Setup');

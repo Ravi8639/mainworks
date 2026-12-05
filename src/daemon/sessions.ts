@@ -5,6 +5,7 @@ import type { Work } from '../model.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { newestVersion, pinnedInstall, versionEntry, versionName, type AgentRegistry, type CanaryOffer, type FleetRuntime } from '../model/registry.js';
 import { resumeExitWindowMs } from '../master/session-resume.js';
+import { detectLoggedOut } from '../master/runtime-prompt.js';
 import { type WorkerProfile } from '../master/profiles.js';
 import type { DaemonState } from './state.js';
 
@@ -64,11 +65,29 @@ export const repeatedLaunchFailures = (state: Pick<DaemonState, 'launchBackoff'>
 export function clearLaunchFailures(state: DaemonState, runtime: string, item: Pick<Work, 'id'>) {
   delete state.launchBackoff[backoffKey(runtime, item)];
   delete state.launchBackoff[backoffKey(anyRuntime, item)];
+  delete state.launchBackoff[signedOutKey(runtime)];
 }
+/**
+ * A runtime whose own sign-in is gone on this machine (Cursor's "Authentication required. Please
+ * run 'agent login' first") fails every launch the same way, whatever the item or account. Its
+ * launches wait an hour for every item, then one is tried again; a useful launch on it clears this.
+ */
+export const signedOutHoldMs = 3_600_000;
+const signedOutKey = (runtime: string) => `${runtime}:signed-out`;
+/** Hold `runtime` off every item when `failure` is its sign-in refusal; true when it was one. */
+export function recordSignedOut(state: DaemonState, runtime: string | null, failure: string, now: number) {
+  if (!runtime || !detectLoggedOut(failure)) return false;
+  state.launchBackoff[signedOutKey(runtime)] = { failures: (state.launchBackoff[signedOutKey(runtime)]?.failures ?? 0) + 1, reason: boundReason(failure), until: new Date(now + signedOutHoldMs).toISOString() };
+  return true;
+}
+/** The runtimes held for a lost sign-in, with the command the runtime itself names to sign in again, for master status. */
+export const signedOutRuntimes = (state: Pick<DaemonState, 'launchBackoff'>, now: number) => Object.entries(state.launchBackoff)
+  .filter(([key, entry]) => key.endsWith(':signed-out') && Date.parse(entry.until) > now)
+  .map(([key, entry]) => ({ runtime: key.slice(0, -':signed-out'.length), ...entry, login: /\brun ['`"]?([\w-]+(?: auth)? login|\/login)\b/i.exec(entry.reason)?.[1] ?? null }));
 /** The back-off holding `runtime` off `item`, or null when it may launch. */
 export function launchBackoff(state: DaemonState, runtime: string, item: Pick<Work, 'id'>, now: number) {
   const live = (key: string) => { const entry = state.launchBackoff[key]; return entry && Date.parse(entry.until) > now ? entry : null; };
-  return live(backoffKey(runtime, item)) ?? live(backoffKey(anyRuntime, item));
+  return live(backoffKey(runtime, item)) ?? live(backoffKey(anyRuntime, item)) ?? live(signedOutKey(runtime));
 }
 /**
  * The worker accounts whose runtime backs off `item`, which its launch excludes from selection, and

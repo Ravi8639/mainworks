@@ -161,3 +161,25 @@ test('unit:runtime-canary-and-backoff — launch failures back off per runtime a
   await reset.cycle(t0);
   assert.deepEqual(Object.keys(reset.state.launchBackoff), ['opencode:z'], 'a successful launch of the runtime resets its back-off for that item');
 });
+
+test('unit:runtime-canary-and-backoff — a runtime whose sign-in is gone is held off every item for an hour, then tried again, and status names its login command', async () => {
+  const { recordSignedOut, signedOutRuntimes, signedOutHoldMs, clearLaunchFailures } = await import('../src/daemon/sessions.js');
+  const refusal = "GY-10 epoch 1: worker exited unsuccessfully (code 1) within 60s without submitting or committing: Error: Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.";
+  const held = harness([work('x', 'GY-10'), work('y', 'GY-11')]);
+  assert.equal(recordSignedOut(held.state, 'opencode', 'opencode TUI exited', t0), false, 'an ordinary early exit holds only its own item');
+  assert.equal(recordSignedOut(held.state, 'opencode', refusal, t0), true);
+  assert.deepEqual(signedOutRuntimes(held.state, t0).map(entry => [entry.runtime, entry.login]), [['opencode', 'agent login']]);
+  held.behave.dispatch = async () => ({ epoch: 1 });
+  await held.cycle(t0 + 1_000);
+  assert.deepEqual(held.launches.map(launch => [launch.key, launch.exclude]), [['GY-10', ['oc-a']], ['GY-11', ['oc-a']]], 'every item launches on another runtime while the signed-out one is held');
+
+  const later = harness([work('x', 'GY-10')]);
+  later.state.launchBackoff = { ...held.state.launchBackoff };
+  later.behave.dispatch = async () => ({ epoch: 1 });
+  await later.cycle(t0 + signedOutHoldMs + 1);
+  assert.deepEqual(later.launches.map(launch => [launch.key, launch.exclude]), [['GY-10', []]], 'after the hold the runtime is tried again');
+  assert.deepEqual(signedOutRuntimes(later.state, t0 + signedOutHoldMs + 1), []);
+
+  clearLaunchFailures(held.state, 'opencode', { id: 'x' });
+  assert.deepEqual(signedOutRuntimes(held.state, t0), [], 'a useful launch on the runtime clears the hold');
+});

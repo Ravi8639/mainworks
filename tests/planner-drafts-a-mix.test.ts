@@ -84,10 +84,10 @@ test(`${proof} — renders brief bets and open questions, top 5 growing source f
   assert.ok(prompt.includes('expected 200, got 503'), 'includes diagnostic detail');
   assert.ok(prompt.includes('e2e:create-work-item'), 'includes failing e2e diagnostic');
 
-  // One-test-speed-draft rule tying other drafts by name to a bet, open question or growing source file.
+  // One-test-speed-draft rule tying other drafts to a bet, open question or growing source file, named in the why (GY-4788).
   assert.match(
     prompt,
-    /at most one test-speed or flake .* per pass.*by name to a .*bet.*open question.*growing source file/i,
+    /at most one test-speed or flake .* per pass.*to a .*bet.*open question.*growing source file.*naming .*in its "why"/i,
     `prompt states the one-test-speed-draft mix rule:\n${prompt}`,
   );
 

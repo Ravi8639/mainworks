@@ -21,7 +21,10 @@ test('e2e:ui-overview — real Overview opens state details and unfinished onboa
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('No changes.');
     await page.unroute('**/api/work-snapshot?view=closed');
     await page.locator('.overview-more summary').click();
+    const guide = page.getByRole('button', { name: 'Manager guide', exact: true });
+    expect(await guide.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await page.locator('.overview-stations button').first().evaluate(el => getComputedStyle(el).backgroundColor));
     await page.getByText('Onboarding', { exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Onboarding', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('[data-first-run-step]')).toBeVisible();
   } finally { await plane.close(); }
 });
@@ -67,10 +70,19 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
         await page.getByRole('button', { name: new RegExp(`^\\d+ ${label}$`) }).click();
         await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText(label);
         const expectedRows: Record<string, number> = { Building: 1, 'In review': 0, Queued: 25, Held: 5, 'Awaiting release': 4000 };
-        await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(expectedRows[label]);
+        const panel = page.getByRole('region', { name: 'Details', exact: true });
+        await expect(panel.locator('.overview-items > li')).toHaveCount(Math.min(5, expectedRows[label]));
+        if (expectedRows[label] > 5) {
+          await panel.getByRole('button', { name: `Show ${expectedRows[label] - 5} more`, exact: true }).click();
+          await expect(panel.locator('.overview-items > li')).toHaveCount(expectedRows[label]);
+          await panel.getByRole('button', { name: 'Show fewer', exact: true }).click();
+          await expect(panel.locator('.overview-items > li')).toHaveCount(5);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
       await page.locator('[data-goal="Reliable delivery"]').click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
+      await page.getByRole('button', { name: 'Show 4026 more', exact: true }).click();
       await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(4031);
       await page.locator('[data-overview-alert]').click();
       await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Recovery ownerLead');
@@ -81,7 +93,14 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await page.getByRole('button', { name: 'Incidents and health' }).click();
       await expect(page.getByRole('region', { name: 'Factory health' })).toBeVisible();
       await page.getByRole('button', { name: 'Activity since last visit' }).click();
-      await expect(page.getByRole('region', { name: 'Since you last looked' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).getByRole('region', { name: 'Since you last looked' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Activity since last visit' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: 'Incidents and health' })).toHaveAttribute('aria-pressed', 'false');
+      for (const [width, height] of [[1280, 800], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`overview-activity-${token}-${width}.png`), fullPage: true });
+      }
       const form = page.getByRole('form', { name: 'Tell the Lead' });
       if (token === 'test-human-operator') {
         await page.getByRole('button', { name: 'Ask why', exact: true }).first().click();
@@ -121,6 +140,10 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
       await page.locator('.overview-more summary').click();
       await page.getByRole('button', { name: 'Work lists', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
+      await page.getByRole('button', { name: 'Show 26 more', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(31);
+      await page.getByRole('button', { name: 'Show fewer', exact: true }).click();
       await page.getByRole('button', { name: 'View active work', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
       await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
@@ -255,7 +278,8 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await page.getByRole('button', { name: 'Refresh status', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Machine setup', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Machine setup', exact: true }).click();
-    await expect(page.locator('[data-host-action="test-update"]')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('[data-host-action="test-update"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Machine setup', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('[data-host-action="test-update"]')).toContainText('mainworks host add YOU@test-update');
     await expect(page.locator('[data-host-owner-add]')).toContainText('mainworks host add owner@test-owner-add');
     await page.getByRole('button', { name: 'Incidents and health' }).click();

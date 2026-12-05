@@ -372,8 +372,12 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     return [file, ...stems.flatMap(base => ['ts', 'tsx', 'mts', 'cts', 'js', 'mjs', 'cjs'].flatMap(extension => [`${base}.${extension}`, `${base}/index.${extension}`]))].find(path => owner.has(path)) ?? null;
   };
   const flagsWithValue = new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--env-file', '--tsconfig', '-C', '--conditions']);
+  // The entry modules a command starts; `ran` keeps the innermost command and `started` the package directories its scripts ran in.
+  let ran = '';
+  const started = new Set<string>();
   const entriesOf = (command: string, cwd: string, depth = 0): string[] => {
     let dir = cwd;
+    const found: string[] = [];
     for (const segment of command.split(/&&|\|\||;/)) {
       const parts = words(segment.trim());
       while (parts[0] && (/^\w+=/.test(parts[0]) || ['exec', 'npx', 'pnpx', 'env'].includes(parts[0]))) parts.shift();
@@ -389,20 +393,22 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
           else if (!word.startsWith('-') && !['run', 'run-script'].includes(word) && script === null) script = word;
         }
         const body = (pkgDir === '.' ? rootManifest : packages.find(entry => entry.dir === pkgDir)?.manifest ?? json(`${pkgDir}/package.json`))?.scripts?.[script ?? 'start'];
-        if (typeof body === 'string' && depth < 4) return entriesOf(body, pkgDir, depth + 1);
+        started.add(pkgDir);
+        if (typeof body === 'string' && depth < 4) found.push(...entriesOf(body, pkgDir, depth + 1));
         continue;
       }
+      ran = dir === '.' ? segment.trim() : `${segment.trim()}\` in \`${dir}`;
       const runner = ['node', 'tsx', 'ts-node', 'bun', 'deno', 'nodemon'].includes(tool);
       for (let index = runner ? 1 : 0; index < parts.length; index++) {
         const word = parts[index]!;
         if (flagsWithValue.has(word)) { index++; continue; }
         if (word.startsWith('-') || (runner && ['run', 'watch'].includes(word))) continue;
         const file = moduleOf(posix.normalize(posix.join(dir, word)));
-        if (file) return [file];
+        if (file) { found.push(file); break; }
         if (runner) break;
       }
     }
-    return [];
+    return found;
   };
   // Reachability over imports: relative, and bare imports of workspace packages by manifest name.
   const packageEntry = (pkg: typeof packages[number], subpath: string): string[] => {
@@ -430,10 +436,11 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   const unitDrafts = new Map<Unit, Draft>();
   for (const unit of resolved) {
     const rename = overrides.components.find(entry => entry.service === unit.name)?.name ?? unit.name;
+    ran = '';
     const entries = unit.entries ?? (unit.command ? entriesOf(unit.command, unit.cwd ?? '.') : []);
     const kind: Component['kind'] = unit.storage ? 'storage' : unit.kind ?? (unit.serves ? 'service' : 'job');
     if (!unit.storage && !entries.length) {
-      unknown.push({ subject: rename, reason: unit.command ? `${unit.rule} runs \`${unit.command}\`, which starts no module of this repository` : `${unit.rule} names no command and its image none`, evidence: unit.evidence });
+      unknown.push({ subject: rename, reason: unit.command ? `${unit.rule} runs \`${unit.command}\`${ran && ran !== unit.command ? ` (\`${ran}\`)` : ''}, which names no module of this repository` : `${unit.rule} names no command and its image none`, evidence: unit.evidence });
       continue;
     }
     const name = unit.storage ?? rename;
@@ -495,10 +502,10 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     const routes = [...new Set([...owner].filter(([, entry]) => entry === draft).flatMap(([path]) => source(path).catchAll.map(route => `\`${route.path}\``)))];
     unknown.push({ subject: draft.name, reason: `serves a catch-all route ${routes.join(', ')}; the routes behind it cannot be listed statically`, evidence });
   }
-  const started = [...runtimes.values()].flatMap(draft => draft.deploy!.entries);
+  const entries = [...runtimes.values()].flatMap(draft => draft.deploy!.entries);
   for (const pkg of packages) {
     const name = pkg.manifest.name ?? pkg.dir;
-    if (!/(^|\/)apps\//.test(pkg.dir) || started.some(entry => under(entry, pkg.dir)) || !drafts.get(name)?.modules.length) continue;
+    if (!/(^|\/)apps\//.test(pkg.dir) || started.has(pkg.dir) || entries.some(entry => under(entry, pkg.dir)) || !drafts.get(name)?.modules.length) continue;
     unknown.push({ subject: name, reason: 'no deploy file, start script or bin starts a module of this app', evidence: [{ path: `${pkg.dir}/package.json`, line: 1, text: (text(`${pkg.dir}/package.json`) ?? '').split('\n')[0]!.trim() }] });
   }
 

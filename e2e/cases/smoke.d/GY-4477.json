@@ -1,5 +1,0 @@
-{
-  "kind": "command",
-  "name": "placement reads each case's own .d files once and never the whole catalog per case, and the e2e catalog fits its bound (GY-4477, GY-4538)",
-  "run": "node --import tsx tests/helpers/run-tests.ts tests/e2e-catalog-fits-bound.test.ts"
-}

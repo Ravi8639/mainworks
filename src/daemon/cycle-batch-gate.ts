@@ -469,10 +469,8 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       async handle => { gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } }; await checkpoint().catch(() => undefined); }, progress, true)
       .then(result => { if (!stopped.has(cycle.state) && gated.inFlight?.run?.commit === sha && gated.inFlight.run.input === input) { gated.inFlight = { ...gated.inFlight, run: undefined, progress: undefined }; void checkpoint().catch(() => undefined); } return result; }));
   };
-  const ports = batchGatePorts({ ...reading, git, trial }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state);
-  // GY-4960: every batch a flight cuts reads the setting as the cycle that reloaded it, so gateSmoke=off reaches a flight already retrying.
-  live.runsSmoke = () => cycle.config?.run.gateSmoke?.enabled !== false;
-  ports.runsSmoke = () => live.runsSmoke!();
+  const ports = { ...batchGatePorts({ ...reading, git, trial }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state), runsSmoke: () => live.runsSmoke!() };
+  live.runsSmoke = () => cycle.config?.run.gateSmoke?.enabled !== false; // GY-4960: every batch a flight cuts reads the setting as the cycle that reloaded it, so gateSmoke=off reaches a flight already retrying
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).
   ports.waiting = () => heavyWait || (!!gated.inFlight && trialStartWaiting('gate', gate.slots, trialStartOwner(gate.root, gated.inFlight.tip)));
   const note = (key: string, state: 'done' | 'failed', detail: string) => standingLine(cycle, key, 'merge', state, detail.slice(0, 1900));

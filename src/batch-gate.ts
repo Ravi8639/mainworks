@@ -85,8 +85,7 @@ export interface GateRecord {
   inFlight: {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     whole?: boolean; step?: string; progress?: string; waitedMs?: number; seenAt?: string;
-    run?: { commit: string; input: string; directory: string }; newestFails?: Record<string, number>;
-    smokeOff?: boolean; // GY-4960: cut with the owner's gateSmoke=off, so the outcome says smoke was skipped however the setting stands when the batch settles
+    run?: { commit: string; input: string; directory: string }; newestFails?: Record<string, number>; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
   attempt: { recuts: number; timeouts: number };
@@ -153,8 +152,7 @@ export interface GatePorts {
   /** GY-4436: current machine load and reachability readings for flake-burst reporting. */
   machines?(): readonly FlakeBurstMachine[];
   /** GY-4726: the Mainworks commit this loop runs; a master-fault hold records it (as `held.serving`) and reruns once it changes. */
-  servingCommit?(): string | null;
-  runsSmoke?(): boolean; // GY-4960: whether this gate runs the shared smoke; false while the owner's `lead config gateSmoke=off` stands
+  servingCommit?(): string | null; runsSmoke?(): boolean; // GY-4960: `runsSmoke` is false while the owner's `lead config gateSmoke=off` stands
   publish?(commit: string): Promise<void>;
   codeSize?(commit: string): Promise<{ source: number; tests: number } | null>;
   checkpoint?(): Promise<void>;
@@ -258,22 +256,21 @@ function boundCases(record: Pick<GateRecord, 'merges'>, landings: readonly Serve
     landing.item?.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(proof => ({ id: proof.slice(4), item: landing.item!.key }))) ?? []);
 }
 
-/** Checks one batch runs: build, E2E cases (whole catalog when it fits, else bound + core; skipping deleted bound cases with one note) and affected. GY-4960: with the owner's gateSmoke=off, the shared smoke is left out, from the catalog and gate.core alike. */
-export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, record: Pick<GateRecord, 'merges' | 'notes'>, tip: string, landings: readonly ServeLanding[], whole: boolean, smokeOff = false): Promise<string[]> {
+/** Checks one batch runs: build, E2E cases (whole catalog when it fits, else bound + core; skipping deleted bound cases with one note) and affected. */
+export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, record: Pick<GateRecord, 'merges' | 'notes'>, tip: string, landings: readonly ServeLanding[], whole: boolean): Promise<string[]> {
   const catalog = await ports.catalog(tip), bound: string[] = [];
   if (record.notes?.length) record.notes = record.notes.filter(note => !isSkippedCaseNote(note));
   for (const { id, item } of boundCases(record, landings)) {
     if (catalog.includes(id)) bound.push(id);
     else setGateNote(record, id, `${item} bound this case; it is gone from the catalog, so the gate skips it`);
   }
-  const cases = [...new Set([...(whole ? catalog : bound), ...await ports.core(tip)])].filter(id => !smokeOff || id !== smokeProof.slice(4));
+  const cases = [...new Set([...(whole ? catalog : bound), ...await ports.core(tip)])];
   return ['build', ...cases.map(id => `e2e:${id}`), 'affected'];
 }
 
 export function gateOutcomeReason(outcome: GateOutcome): string | null {
   if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.fallback ? ` (${outcome.fallback})` : ''}`;
   if (outcome.outcome === 'timeout') return `past ${minutes(outcome.boundMs)} minutes`;
-  // GY-4960: a batch that left smoke out by the owner's setting says so, beside any flaky check that kept it.
   if (outcome.outcome === 'verified') return [outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null, outcome.smokeOff ? `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)` : null].filter(Boolean).join('; ') || null;
   return 'reason' in outcome ? outcome.reason : null;
 }
@@ -311,8 +308,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const at = () => iso(ports.now());
   const landings = await ports.landings(verified, tip), files = adopted?.files?.length ? adopted.files : await ports.files(verified, tip);
   const whole = adopted?.checks?.length ? adopted.whole ?? false : catalogFits(record, ports.now());
-  const smokeOff = adopted ? !!adopted.smokeOff : ports.runsSmoke?.() === false; // GY-4960: a batch adopted after a restart keeps the case list it was cut with, and says so if that list left smoke out
-  const checks = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings, whole, smokeOff);
+  const cut = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings, whole);
+  // GY-4960: with the owner's gateSmoke=off, the shared smoke is left out of the batch's checks, and the outcome says so; a batch adopted after a restart keeps the list it was cut with.
+  const smokeOff = adopted ? !!adopted.smokeOff : ports.runsSmoke?.() === false && cut.includes(smokeProof), checks = smokeOff && !adopted ? cut.filter(id => id !== smokeProof) : cut;
   const finished: Record<string, string[]> = adopted?.results ?? {};
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
   record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, whole, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };

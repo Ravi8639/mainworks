@@ -5,37 +5,20 @@ import { currentEvidence, evidenceIndependenceRefusals } from '../model/evidence
 import { evidenceProves, attestedProof } from '../model/mechanical-proofs.js';
 import { inheritedObligations } from '../model/bootstrap.js';
 import { evidenceBindsCandidate } from '../model/carry.js';
-import { smokeProof } from '../model/proof.js';
 import type {  } from './merge-ledger.js';
 /**
- * GY-1528. The acceptance family of a control-plane candidate. The merge writer's trial is the
- * judge of the tests, not a producer: each criterion's `unit:`/`integration:`/`e2e:` proof needs
- * executed > 0 and failed = 0 in `work.mergeLedger.trial.proofs` for the current head (GY-2965: an
- * `e2e:` proof's counts are its bound case's run against the served head; a missing or failing case
- * refuses the head at the trial itself); a declared merge-time `manual:` attestation is always required.
- * Mechanical producer evidence is ignored; manual evidence retains its binding and independence checks.
+ * GY-1528. The acceptance family of a control-plane candidate: a declared merge-time `manual:`
+ * attestation is required before the merge. No trial runs a head before it lands: its `unit:`,
+ * `integration:`, `e2e:` and `check:` proofs are judged on main's tip by the batch gate, which
+ * reverts a merge that fails them. Mechanical producer evidence is ignored; manual evidence retains
+ * its binding and independence checks.
  */
 function controlPlaneAcceptance(work: Work, all: Work[], now: Date): (LandabilityReason & { proof?: string })[] {
-  const head = work.candidate?.sha.toLowerCase() ?? null, trial = work.mergeLedger?.trial ?? null;
-  const tried = !!head && trial?.head.toLowerCase() === head ? trial : null;
   const refusal = (proof: string): string | null => {
     // A declared post-deploy proof (GY-1660) is observed on the serving release after delivery, never gating the merge.
-    if (postDeployProof(proof)) return null;
-    const family = proof.slice(0, Math.max(0, proof.indexOf(':')));
-    if (family === 'unit' || family === 'integration' || family === 'e2e' || family === 'check') {
-      const counts = tried?.proofs[proof];
-      // GY-4900: smoke the merge trial left to the batch gate is met by the gate's verdict on a commit holding the merge, never before it.
-      if (proof === smokeProof && !counts) return null;
-      if (counts && counts.executed > 0 && counts.failed === 0) return null;
-      const seen = !head ? 'there is no candidate' : !tried ? `the merge writer has not trialled ${head.slice(0, 12)}` : !counts ? 'the trial counted none of its cases' : `the trial ran ${counts.executed} and ${counts.failed} failed`;
-      return `${proof} needs executed > 0 and failed = 0 in the merge writer's trial of this candidate; ${seen}`;
-    }
-    if (family === 'manual') {
-      const evidence = currentEvidence(work, proof, now);
-      return evidence && evidenceProves(proof, evidence) ? null : `${proof} needs trusted passing evidence, with skipped = 0, for this candidate and policy`;
-    }
-    // `e2e:` runs in release validation; any other family was a producer's, whose evidence this mode ignores.
-    return null;
+    if (postDeployProof(proof) || !proof.startsWith('manual:')) return null;
+    const evidence = currentEvidence(work, proof, now);
+    return evidence && evidenceProves(proof, evidence) ? null : `${proof} needs trusted passing evidence, with skipped = 0, for this candidate and policy`;
   };
   const reasons: (LandabilityReason & { proof?: string })[] = [];
   for (const ac of work.criteria.filter(criterion => !criterion.bootstrap)) for (const proof of ac.proofs) {

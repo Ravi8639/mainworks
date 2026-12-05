@@ -109,8 +109,6 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:48731a248d1897eaf283d34986a63a849a0b7e46a0d803827e9658aaecfa2960',
   // GY-4828: goals that named a brief entry as Bet N take the entry's plain title, once, now the brief's mirror exists.
   'sha256:a70da1a854075abf65e39df62da04947c0555dbfe5d08632e34b56663e0ae944',
-  // GY-4732: PNG screenshots captured for completed E2E test runs (test_run_screenshots).
-  'sha256:8855c660366ebbc8c46c50d07ce2c87e41ff2c5a05070da462062ed28fff5f6c',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

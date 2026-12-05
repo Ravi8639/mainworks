@@ -4,7 +4,7 @@ import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '.
 import { releaseView } from '../../src/model/release';
 import { assignment } from '../../src/model/assignment';
 import { formatDuration } from '../../src/model/duration';
-import { CandidatePr } from '../candidate';
+import { CandidatePr, CandidateSha } from '../candidate';
 import TaskKey from '../components/task-key';
 import { stepHeld } from '../../src/model/pr-steps';
 import { Agent, BuildLine, failedTrial } from '../fun';
@@ -200,14 +200,15 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
       const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
       const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
       // Without a PR column the revision is the change's commit, beside the Builder (GY-4949).
-      const commit = !showPr && (item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : 'No commit');
+      const commit = !showPr && (item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/>
+        : item.delivery?.mergeSha ? <CandidateSha repository={status?.repository} sha={item.delivery.mergeSha} workKey={item.key}/> : 'No commit');
       return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
         <td data-col="task"><small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span className="goal-tag" data-goal-tag={item.goal} title={item.goal}>{item.goal}</span> : 'No goal'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
           <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
         <td data-col="now">{age}</td>
         <td data-col="builder"><Builder item={item} now={now}/>{commit && <> · {commit}</>}</td>
-        {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>}
+        {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : item.delivery?.mergeSha ? <CandidateSha repository={status?.repository} sha={item.delivery.mergeSha} workKey={item.key}/> : '—'}</td>}
       </tr>; })}
     </tbody>
   </table></>;

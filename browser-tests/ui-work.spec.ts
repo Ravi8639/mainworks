@@ -23,6 +23,7 @@ const principals = [
 const filters = ['In flight', 'Blocked', 'Up next', 'Shipped today', 'All'] as const;
 const tabs = ['Checks and diff', 'Live session', 'Lead', 'Details'] as const;
 
+const main = (page: Page) => page.locator('main.main');
 const filterTab = (page: Page, name: string) => page.getByRole('group', { name: 'Filter work' }).getByRole('button', { name: new RegExp(`^${name}(\\s+\\d+)?$`) });
 
 async function noSideScroll(page: Page, label: string) {
@@ -116,10 +117,13 @@ for (const width of [1280, 390]) {
       await form.getByRole('button', { name: /File|Create|Submit/ }).last().click();
       await expect(form).toHaveCount(0, { timeout: 15_000 });
       await expect.poll(async () => ((await (await call('test-human-operator', 'work')).json()) as { title: string }[]).some(item => item.title === `Filed from Work at ${width}`), { timeout: 15_000 }).toBe(true);
+      // Filing opens the new item; Back returns to Work.
+      await expect(page.locator('article.item-page h1')).toHaveText(`Filed from Work at ${width}`, { timeout: 15_000 });
+      await page.getByRole('button', { name: '← Back' }).click();
       // Request history: the Human requests row opens every request and answer.
       await page.getByRole('button', { name: /^Human requests/ }).click();
       await expect(page.getByRole('heading', { name: 'Needs you', level: 1 })).toBeVisible({ timeout: 15_000 });
-      await page.evaluate(() => { location.hash = '#work'; });
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Work/ }).click();
       await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
 
       // The item: one click on its row, then one on a tab.
@@ -161,7 +165,7 @@ for (const width of [1280, 390]) {
       await page.getByRole('searchbox', { name: 'Search work' }).fill('');
       await page.getByRole('button', { name: /^Human requests/ }).click();
       await expect(page.getByRole('heading', { name: 'Needs you', level: 1 })).toBeVisible({ timeout: 15_000 });
-      await page.evaluate(() => { location.hash = '#work'; });
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Work/ }).click();
       await page.locator(`[data-row="${listed.key}"] .card-open`).click();
       for (const name of tabs) { await article.getByRole('tab', { name }).click(); await expect(article.getByRole('tabpanel', { name })).toBeVisible(); }
       for (const section of ['Requirements', 'Review and gates', 'Deployment']) await expect(article.getByRole('region', { name: section })).toBeVisible();
@@ -198,7 +202,7 @@ function crowdedProject() {
   const held = Array.from({ length: 5 }, (_, n) => item(200 + n, `Held ${n + 1}`, { stage: 'ready', stageEnteredAt: at(-3 * hour), hold: true, heldAt: at(-3 * hour), holdReason: 'Waiting for goal order' }));
   const failed = item(300, 'Shorten the browser check', {
     goal: 'Faster trials', stage: 'test', stageEnteredAt: at(-18 * hour),
-    candidate: { sha: sha('4'), pr: 0, branch: 'graphyard/gy-300-1', createdAt: at(-19 * hour) }, observation: { source: 'control-plane', sha: sha('4') },
+    candidate: { sha: sha('4'), baseSha: sha('b'), pr: 0, branch: 'graphyard/gy-300-1', createdAt: at(-19 * hour) }, observation: { source: 'control-plane', candidate: { sha: sha('4'), baseSha: sha('b') }, mergeSha: null, observedAt: at(-18 * hour) },
     gates: [{ name: 'test', passed: false, reasons: ['Merge trial failed: local browser check'] }],
     lastAssignment: { owner: 'worker-a', epoch: 1, displayName: 'Hopper', runtime: 'claude', claimedAt: at(-19 * hour) },
   });
@@ -207,7 +211,7 @@ function crowdedProject() {
     stage: 'build', stageEnteredAt: at(-26 * hour), lease: { owner: 'worker-b', epoch: 1, expiresAt: at(-24 * hour) },
     sessions: [{ id: 's-301', owner: 'worker-b', state: 'running', lastActivityAt: at(-25 * hour) }],
   });
-  const delivered = Array.from({ length: 4000 }, (_, n) => item(1000 + n, `Shipped ${n + 1}`, { goal: 'Factory clarity', stage: 'done', stageEnteredAt: at(-n * minute), delivery: { mergedAt: at(-n * minute), mergeSha: `${String(n).padStart(4, '0')}${sha('e').slice(4)}`, authorizationRevision: 1 } }));
+  const delivered = Array.from({ length: 4000 }, (_, n) => item(1000 + n, `Shipped ${n + 1}`, { goal: 'Factory clarity', stage: 'done', stageEnteredAt: at(-n * minute), delivery: { mergedAt: at(-n * minute), mergeSha: `f${String(n).padStart(4, '0')}${sha('e').slice(5)}`, authorizationRevision: 1 } }));
   return { open: [...stuck, ...held, failed, stale], delivered };
 }
 
@@ -218,6 +222,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
     expect(counts.delivered).toBeGreaterThanOrEqual(4000);
     await page.setViewportSize(viewport);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.stack ?? error.message));
     // A real control plane answers every read and write; the crowded workload is laid over the work, board and status reads.
     const { url, close } = await openLivePlane(context, `ui_work_crowd_${viewport.width}_${Date.now()}`, { principals: principals as never });
     await serveXterm(context);
@@ -233,7 +239,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const real = await (await route.fetch({ url: `${url}/api/status` })).json();
         return route.fulfill({ json: { ...real, now: at(0), live: { commit: sha('c'), waiting: ['GY-1000'] }, production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
       }
-      if (/^work\/GY-300$/.test(path)) return route.fulfill({ json: open.find(entry => entry.key === 'GY-300') });
+      const opened = /^work\/([^/]+)$/.exec(path) && open.find(entry => entry.key === path.slice(5) || entry.id === path.slice(5));
+      if (opened && route.request().method() === 'GET') return route.fulfill({ json: opened });
       return route.fallback();
     });
     try {
@@ -243,6 +250,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       mkdirSync(shots, { recursive: true });
       for (const name of filters) {
         await filterTab(page, name).click();
+        await expect(filterTab(page, name)).toHaveAttribute('aria-pressed', 'true');
+        // A filter with nothing in it says so in one line.
+        if (/\s0$/.test((await filterTab(page, name).innerText()).trim())) { await expect(main(page).getByText('Nothing here right now; clear a filter to see other tasks.')).toBeVisible(); continue; }
         await expect(page.locator('[data-row]').first()).toBeVisible();
         const rows = await assertRows(page);
         expect(rows.length, `${name} shows one page of rows`).toBeLessThanOrEqual(50);
@@ -262,14 +272,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       if (await page.locator('[data-flow-details]').count()) await expect(page.locator('[data-flow-details] [data-flow-attempts]')).toBeHidden();
       await page.screenshot({ path: `${shots}/work-${viewport.width}.png`, fullPage: true });
       // Search by commit finds a delivered item among the 4,000.
-      await page.getByRole('searchbox', { name: 'Search work' }).fill('3999');
+      await page.getByRole('searchbox', { name: 'Search work' }).fill('f3999');
       await expect(page.locator('[data-row="GY-4999"]')).toBeVisible({ timeout: 15_000 });
       await expect(page.locator('[data-row]')).toHaveCount(1);
       await page.getByRole('searchbox', { name: 'Search work' }).fill('');
       // The failed item opens on Checks and diff; every tab fits the width; Details holds the rest.
       await page.locator('[data-row="GY-300"] .card-open').click();
       const article = page.locator('article.item-page');
-      await expect(article.locator('h1')).toHaveText('Shorten the browser check');
+      await expect(article.locator('h1'), errors.join('\n')).toHaveText('Shorten the browser check');
       await expect(article.getByRole('tab', { name: 'Checks and diff' })).toHaveAttribute('aria-selected', 'true');
       const title = (await article.locator('h1').boundingBox())!;
       expect(title.y + title.height, 'item title above the fold').toBeLessThanOrEqual(viewport.height);

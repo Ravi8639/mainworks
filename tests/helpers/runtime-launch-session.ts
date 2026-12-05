@@ -16,6 +16,13 @@ export function resolverEnvironment(expected: 'fail' | 'succeed', env: NodeJS.Pr
   return { ...env, RES_OPTIONS: expected === 'fail' ? 'attempts:1 timeout:1' : 'attempts:3 timeout:5' };
 }
 
+/**
+ * GY-5001: the installed runtime starts under the production start bounds (agentStartTimeoutMs,
+ * agentStartCeilingMs), never a tighter test-only one: cold, Codex's 300 MB binary on a loaded
+ * build machine printed nothing for over 10 s before its banner.
+ */
+export const recoveredLaunchBounds = { pollMs: 25 } as const;
+
 /** Runs inside the fixture's systemd-resolved-style host namespace. */
 export async function runtimeLaunchSession(base: string, resolver: boolean) {
   const root = join(base, 'repo'), worktree = join(root, 'assigned'), home = join(base, 'operator');
@@ -85,7 +92,7 @@ export async function runtimeLaunchSession(base: string, resolver: boolean) {
         const request = `First request for ${role}: preserve exact apostrophe ' and newline\nrequest-marker-${role}`;
         const launched = await startAgentSession(`recovered-${role}`, 'codex', 'pty', launch.args, request, recovered.run, {
           directory: worktree, coordinatorRoot: root, cwd: worktree, secretsBus: null, credentialMask, environment: selected,
-          timeoutMs: 5000, ceilingMs: 10_000, pollMs: 25, keyringWarning: async () => null,
+          ...recoveredLaunchBounds, keyringWarning: async () => null,
         });
         assert.equal(launched.started.state, 'started');
         await recovered.until(() => JSON.stringify(provider.requests).includes(`request-marker-${role}`), 'installed runtime first provider request');

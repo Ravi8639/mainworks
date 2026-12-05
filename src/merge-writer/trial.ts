@@ -31,7 +31,7 @@ import { shellQuote } from '../shell-quote.js';
 import { recordTestSelection, selectionCounts } from './test-selection.js';
 import { supportsCheckImages, supportsNetworkedE2e } from '../host-shim.js';
 import type { HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, readShardHosts, recordHeatFallback, rereadHotHosts, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, hostNotReadyReason, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, readShardHosts, recordHeatFallback, rereadHotHosts, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, hostNotReadyReason, type HostReading, type PlacedHost } from './remote-shards.js';
 import { repositoryTrialImage, trialDockerfile, TrialRepositoryImageError } from './repository-trial-image.js';
 import { addressPoolsSpent, checkServiceVariables, dockerEnvironment, previewNetworkCount, startCheckServices, tcpAcceptProbe, type CheckServices } from '../compose-preview.js';
 import { diskFloorBytes, gateTrialKey, trialFileTimeoutMs, heatWaitSeconds, TrialHeatError, trialContainerFault, missingImageFault, trialLoad, trialShardLanes, trialStartOwner } from './trial-load.js';
@@ -659,7 +659,7 @@ export interface RunTrialInput {
   services?: typeof startCheckServices;
   reporter?: { args: readonly string[]; output: (out: string) => void };
   only?: string;
-  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; hostsFile?: string };
+  remote?: { hosts?: readonly string[]; read?: (hosts: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>; transport?: ShardSshSession; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; silenceMs?: number; silencePollMs?: number; selectionTimeoutMs?: number; hostsFile?: string };
   trialHost?: string;
   slotsDirectory?: string;
   onHostCheck?: (entry: { check: string; host: string; fallback?: string }) => void;
@@ -894,7 +894,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const timeoutError = (targetPhase: TrialPhase = phase, detail = tail()) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail);
   // GY-2963: report step starts and log each step's duration.
   let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false;
-  const closeStep = () => { if (!stepClosed) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
+  const closeStep = () => { if (!stepClosed && !stepLabel.startsWith('waiting for ')) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
   const stepSeconds = (ms: number) => `${Math.round(ms / 100) / 10}s`;
   input.onStep?.(stepLabel);
   const imageWait = (reason: string | null) => { if (reason) log.push(`[remote] ${reason}`); input.onStep?.(reason ?? stepLabel); };
@@ -975,17 +975,16 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const slots = await import('../master/verification-slots.js');
     await slotGate(async () => {
       if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
-      localFallbackPreviousStep = stepLabel; enterStep(`${step} on this machine`);
+      localFallbackPreviousStep = stepLabel;
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
-        let waited = false;
         localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal) : await slots.acquireVerificationSlot({
           directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
-          onWait: () => { const reason = slots.waitStep(directory); if (remoteTrial) log.push(`[remote] local part waiting: ${reason}`); else { waited = true; input.onStep?.(reason); } },
+          onWait: () => enterStep(slots.waitStep(directory)),
           signal: input.signal, drainable: true,
         });
-        if (waited) input.onStep?.(stepLabel);
       }
+      enterStep(`${step} on this machine`);
       localFallbackSlotDepth++;
     });
     try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); } // a nested heavy job takes no second slot
@@ -1137,7 +1136,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     return listing.split('\n').some(line => line.trim() === path);
   };
   const remoteEnded = (ended: { ok: boolean; out: string; status: number | null }): Ended => ({ ok: ended.ok, out: ended.out, status: ended.status, signal: null, cause: undefined });
-  const remoteStep = async (stepPhase: TrialTimeoutError['phase'], argv: readonly string[], extraEnv?: Record<string, string>, options?: { network?: boolean }): Promise<Ended> => {
+  const remoteStep = async (stepPhase: TrialTimeoutError['phase'], argv: readonly string[], extraEnv?: Record<string, string>, options?: { network?: boolean; timeoutMs?: number }): Promise<Ended> => {
     const active = remoteTrial!;
     const fullArgv = extraEnv && Object.keys(extraEnv).length ? ['/usr/bin/env', ...Object.entries(extraEnv).map(([k, v]) => `${k}=${v}`), ...argv] : argv;
     for (;;) {
@@ -1150,6 +1149,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return remoteEnded(ended);
       } catch (error) {
         if (error instanceof HostBusyError) { if (now() >= deadline) throw timeoutError(stepPhase); await new Promise(done => setTimeout(done, 250)); continue; }
+        if (isTimedOut(error) && options?.timeoutMs !== undefined && now() < deadline) throw error;
         if (isTimedOut(error) || now() >= deadline) throw timeoutError(stepPhase);
         throw error;
       }
@@ -1546,47 +1546,45 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         const baseSelector = await readBaseSelector();
         return baseSelector !== null && await gitShow(selectorScript).catch(() => null) !== baseSelector;
       })());
-      const selection = runSelectorRemotely
-        ? await remoteStep('selection', [selector[0]!, ...selectorArgs, ...input.changedFiles], selectionEnv, { network: true })
-        : await runLocalFallback(false, input.e2eFrom ? 'reproduce on base' : 'local-only selection', async () => {
-            let selectorDirectory: string | null = null;
-            const baseSelector = selectorScript ? await readBaseSelector() : null;
-            if (selectorScript && baseSelector !== null) {
-              const segments = selectorScript.split('/').filter(part => part && part !== '.');
-              let safeInTree = segments.length > 0;
-              for (let depth = 1; safeInTree && depth <= segments.length; depth++) {
-                const info = await lstat(join(worktree, ...segments.slice(0, depth))).catch(() => null);
-                safeInTree = !!info && !info.isSymbolicLink() && (depth < segments.length ? info.isDirectory() : info.isFile());
-              }
-              if (!(safeInTree && await readFile(join(worktree, ...segments), 'utf8').catch(() => null) === baseSelector)) {
-                selectorDirectory = await mkdtemp(join(temporary!, 'selector-'));
-                for (let depth = 0; depth < segments.length; depth++) {
-                  const sourceDirectory = join(worktree, ...segments.slice(0, depth)), targetDirectory = join(selectorDirectory, ...segments.slice(0, depth));
-                  await mkdir(targetDirectory, { recursive: true });
-                  if (!(await lstat(sourceDirectory).catch(() => null))?.isDirectory()) continue;
-                  for (const entry of await readdir(sourceDirectory).catch(() => [] as string[])) if (entry !== segments[depth]) await symlink(join(sourceDirectory, entry), join(targetDirectory, entry));
-                }
-                const copiedSelector = join(selectorDirectory, ...segments);
-                await writeFile(copiedSelector, baseSelector, 'utf8');
-                selectorArgs[selectorIndex] = copiedSelector;
-              }
+      const runSelectionLocally = (reason: string) => runLocalFallback(false, reason, async () => {
+        let selectorDirectory: string | null = null;
+        const baseSelector = selectorScript ? await readBaseSelector() : null;
+        if (selectorScript && baseSelector !== null) {
+          const segments = selectorScript.split('/').filter(part => part && part !== '.');
+          let safeInTree = segments.length > 0;
+          for (let depth = 1; safeInTree && depth <= segments.length; depth++) {
+            const info = await lstat(join(worktree, ...segments.slice(0, depth))).catch(() => null);
+            safeInTree = !!info && !info.isSymbolicLink() && (depth < segments.length ? info.isDirectory() : info.isFile());
+          }
+          if (!(safeInTree && await readFile(join(worktree, ...segments), 'utf8').catch(() => null) === baseSelector)) {
+            selectorDirectory = await mkdtemp(join(temporary!, 'selector-'));
+            for (let depth = 0; depth < segments.length; depth++) {
+              const sourceDirectory = join(worktree, ...segments.slice(0, depth)), targetDirectory = join(selectorDirectory, ...segments.slice(0, depth));
+              await mkdir(targetDirectory, { recursive: true });
+              if ((await lstat(sourceDirectory).catch(() => null))?.isDirectory()) for (const entry of await readdir(sourceDirectory).catch(() => [] as string[])) if (entry !== segments[depth]) await symlink(join(sourceDirectory, entry), join(targetDirectory, entry));
             }
-            try { return await child('selection', selector[0]!, [...selectorArgs, ...input.changedFiles], selectionEnv ? { wrapper: unqueued, env: { ...env, ...selectionEnv } } : { wrapper: unqueued }); }
-            finally { if (selectorDirectory) await rm(selectorDirectory, { recursive: true, force: true }).catch(() => {}); }
-          });
+            await writeFile(selectorArgs[selectorIndex] = join(selectorDirectory, ...segments), baseSelector, 'utf8');
+          }
+        }
+        try { return await child('selection', selector[0]!, [...selectorArgs, ...input.changedFiles], selectionEnv ? { wrapper: unqueued, env: { ...env, ...selectionEnv } } : { wrapper: unqueued }); }
+        finally { if (selectorDirectory) await rm(selectorDirectory, { recursive: true, force: true }).catch(() => {}); }
+      });
+      const selectionTimeoutMs = input.remote?.selectionTimeoutMs ?? remoteSelectionTimeoutMs;
+      const selection = runSelectorRemotely
+        ? await remoteStep('selection', [selector[0]!, ...selectorArgs, ...input.changedFiles], selectionEnv, { network: true, timeoutMs: selectionTimeoutMs }).catch(error => {
+            if (!isTimedOut(error) || now() >= deadline) throw error;
+            const { stdout, stderr } = error as { stdout?: unknown; stderr?: unknown }, hostOut = `${typeof stdout === 'string' ? stdout : ''}${typeof stderr === 'string' ? stderr : ''}`.trim().slice(-1000);
+            onRemoteLog(`[remote] selection on ${remoteTrial!.shortHost} did not finish within ${Math.max(1, Math.round(selectionTimeoutMs / 1000))}s; falling back to local selection${hostOut ? ` — last output:\n${hostOut}` : ' (no output)'}`);
+            return runSelectionLocally('selection fallback');
+          })
+        : await runSelectionLocally(input.e2eFrom ? 'reproduce on base' : 'local-only selection');
       if (hostEnded(selection)) throw runnerFailure('selection', selection);
       if (!selection.ok) return null;
       const counts = narrow ? selectionCounts(selection.out.split('\n')[0] ?? '') : null;
       let selected = selection.out.split('\n').map(line => line.trim()).filter(line => pattern.test(line));
-      if (counts) {
-        const all = (await gitRoot(['ls-tree', '-r', '--name-only', input.mergeSha]).catch(() => '')).split('\n').filter(line => pattern.test(line)).length;
-        await recordTestSelection(input.root, { ...counts, ...(all ? { all } : {}), key: input.key, files: selected }).catch(() => {});
-      }
+      if (counts) await recordTestSelection(input.root, { ...counts, ...(await gitRoot(['ls-tree', '-r', '--name-only', input.mergeSha]).catch(() => '').then(out => { const all = out.split('\n').filter(line => pattern.test(line)).length; return all ? { all } : {}; })), key: input.key, files: selected }).catch(() => {});
       const cached = dependencies ? cachedPasses(caches, resultKeys(selected)) : new Set<string>();
-      if (cached.size) {
-        log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`);
-        selected = selected.filter(file => !cached.has(file));
-      }
+      if (cached.size) { log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`); selected = selected.filter(file => !cached.has(file)); }
       return { selected, cached };
     };
     const given = input.files?.filter(file => pattern.test(file));

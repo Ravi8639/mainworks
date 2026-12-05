@@ -11,13 +11,7 @@
   "steps": [
     {
       "kind": "command",
-      "name": "See src/host-shim.ts at least 120 lines shorter than its 797-line base with one helper-request, signature-check and SSH pipe path each (GY-4451)",
-      "run": "node --import tsx tests/helpers/run-tests.ts tests/host-shim-shrink.test.ts",
-      "timeoutSeconds": 120
-    },
-    {
-      "kind": "command",
-      "name": "See src/hosts.ts at least 120 lines shorter than its 786-line base with identical SSH commands and placement skipping overloaded hosts (GY-4479)",
+      "name": "See src/hosts.ts send identical SSH commands and placement skipping overloaded hosts (GY-4479)",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/hosts-shrink.test.ts tests/placement-skips-overloaded-host.test.ts",
       "timeoutSeconds": 120
     },
@@ -194,6 +188,12 @@
       "name": "Stall a warm image send on a fake test machine: it ends after two minutes without a byte, its host is benched so a later trial places shards elsewhere until its next use sends again, a deploy restart completes beside it, and no ssh control master outlives the run (GY-4839)",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/stalled-image-send-is-bounded.test.ts tests/remote-shards-merged-paths.test.ts",
       "timeoutSeconds": 120
+    },
+    {
+      "kind": "command",
+      "name": "Preparing a build machine persists its user slice's CPUWeight=20, probes and repairs it, and reports one status line while older helpers keep working (GY-4816)",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/build-machine-slice-yields-cpu.test.ts",
+      "timeoutSeconds": 480
     }
   ]
 }

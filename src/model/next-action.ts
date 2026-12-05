@@ -1,7 +1,7 @@
 import { type NextAction, type NextActionInputs, type NextActionKind, nextActionLlmRoles } from './action-kinds.js';
 import { type Work, observationWindowHold } from './work.js';
 import type { ActionAccount, ActionWait } from './action-account.js';
-import { mergeWriterRefusal, mergeWriterTrialPattern, mergeWriterPushPattern } from './gates.js';
+import { actingGate, mergeWriterRefusal, mergeWriterTrialPattern, mergeWriterPushPattern } from './gates.js';
 import { humanProofWaiting } from './human-proof.js';
 import { proofStep } from './action-proof-step.js';
 import { attestationWait } from './unproduced-attestation.js';
@@ -125,7 +125,7 @@ export function computeAccount(work: Work, all: Work[], now: Date): Computed {
       { kind: 'reclaim', epoch: lease.epoch, owner: lease.owner, leaseExpiresAt: lease.expiresAt }, `lease:${lease.epoch}:${lease.expiresAt}`);
   }
 
-  const first = work.gates.find(gate => !gate.passed);
+  const first = actingGate(work.gates);
   // GY-1606: a failed required check owes a new head that no review judgement can withdraw or refuse, so it is the rework named
   // over a review change request owing one too: on GY-1598 the review gate named a capped review rework its approver had refused,
   // and the master was asked to answer that refusal by hand while the failed-check rework the loop owed went unnamed.
@@ -290,6 +290,8 @@ const refusalRules: { gate: string | null; match: RegExp; kind: NextActionKind }
   // answers both. No remote check, mergeability or protection refuses a gate any more.
   { gate: 'test', match: mergeWriterTrialPattern, kind: 'merge' },
   { gate: 'test', match: /^The merge writer has not observed the current candidate$/, kind: 'resync' },
+  // acceptance: a missing proof is its producer's dispatch, else the attestation that records it.
+  { gate: 'acceptance', match: /needs trusted passing evidence/, kind: 'dispatch' },
   { gate: 'merge', match: mergeWriterPushPattern, kind: 'merge' },
   // merge
   // Nothing gates the merge on the observation's age (GY-1235): only a reading of the current head.

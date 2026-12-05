@@ -18,6 +18,15 @@ export const mergeWriterPushPattern = /^merge writer has not pushed \S{1,12}$/;
 /** Whether `refusal` of `gate` is one the merge writer itself answers (GY-2010). */
 export const mergeWriterRefusal = (gate: string, refusal: string) => gate === 'test' ? mergeWriterTrialPattern.test(refusal) : gate === 'merge' && mergeWriterPushPattern.test(refusal);
 /**
+ * The first refusing gate the item acts on. A gate refusing only for the merge writer's trial or
+ * push is passed over while acceptance refuses: the writer takes no head whose acceptance proofs are
+ * missing (`awaitsMerge`), so those proofs, and whoever produces them, are what the item waits on.
+ */
+export function actingGate<G extends { name: string; passed: boolean; reasons: string[] }>(gates: readonly G[]): G | undefined {
+  const acceptance = gates.some(gate => gate.name === 'acceptance' && !gate.passed);
+  return gates.find(gate => !gate.passed && !(acceptance && gate.reasons.length && gate.reasons.every(reason => mergeWriterRefusal(gate.name, reason))));
+}
+/**
  * The two control-plane refusals for `candidate` (GY-1523), read from the item's folded merge
  * ledger (model/merge-ledger.ts, GY-1519) alone. The writer records `merge.intent` for a head only
  * after its trial merge onto the base tip built and passed the fast tests, so a ledger state naming

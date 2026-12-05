@@ -185,7 +185,16 @@ export async function runAutonomyCommand(root: string, config: MasterConfig, id:
     return id === 'release' ? write(work) : unblockWithRetry(work, write, item);
   }
   // GY-3298: hold a released item out of dispatch (release resumes it); message whichever worker holds it.
-  if (id === 'hold') { const work = await item(args[0]); return call(await operator(), `work/${work.id}/hold`, { expectedRevision: work.revision, reason: reason(args.slice(1)) }); }
+  // GY-4917: --until-item GY-N, --until-deployed SHA or --until ISO names the condition the loop releases it on.
+  if (id === 'hold') {
+    const work = await item(args[0]), rest = args.slice(1), flags = { '--until-item': 'item', '--until-deployed': 'deployed', '--until': 'time' } as const;
+    const at = rest.findIndex(arg => arg in flags), flag = rest[at] as keyof typeof flags | undefined, value = rest[at + 1];
+    if (flag && !value) throw new Error(`Use master hold GY-N ${flag} VALUE REASON`);
+    if (flag && rest.slice(at + 2).some(arg => arg in flags)) throw new Error('A hold takes one release condition');
+    const kind = flag && flags[flag];
+    const until = kind === 'item' ? { kind, key: (await item(value)).key } : kind === 'deployed' ? { kind, sha: value! } : kind === 'time' ? { kind, at: value! } : undefined;
+    return call(await operator(), `work/${work.id}/hold`, { expectedRevision: work.revision, reason: reason(flag ? [...rest.slice(0, at), ...rest.slice(at + 2)] : rest), ...(until ? { until } : {}) });
+  }
   if (id === 'message') { const work = await item(args[0]); return call(await operator(), `work/${work.id}/message`, { text: reason(args.slice(1)) }); }
   if (id === 'defer') {
     // GY-1740: an unleased post-deploy follow-up held on the instant its reading can first exist; its blocker cleared in the same write.

@@ -60,6 +60,7 @@ import { leftoversStep, tallyLeftovers } from './leftovers.js';
 import { yardAlertStep } from './yard-alerts.js';
 import { deliveryAlertStep } from './delivery-alerts.js';
 import { recordStallAlarm, stallAlarm } from './stall-alarm.js';
+import { clearedHolds } from './hold-release.js';
 import { plannerStep } from './planner.js';
 import { isReadyOrReleasedUnclaimed, isReleasedInFlight, recordSupplyReading } from './supply-history.js';
 import { controlPlaneStep } from './control-plane.js';
@@ -582,6 +583,15 @@ async function dispatchStep(cycle: Cycle) {
   } catch (error) {
     const available = config.workers.filter(profile => profile.mode === 'launch').length;
     await note(cycle, workerGrowthKey, 'attention', null, 'failed', `Could not add worker profiles for the ${allowed} workers the registry worker role allows: ${available} of ${allowed} worker profiles exist, ${runningWorkers()} running. ${message(error)}`);
+  }
+  // GY-4917: release each typed hold whose condition now holds.
+  if (effects.release) for (const { item, reason } of await clearedHolds(snapshot.work, clock, effects.deployed)) {
+    await tryNote(cycle, `hold-release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
+      const released = await effects.release!(item, reason) as Work | undefined;
+      const index = snapshot.work.findIndex(entry => entry.id === item.id);
+      if (index >= 0 && released && typeof released === 'object' && 'ready' in released) snapshot.work[index] = released;
+      return `Released ${item.key}: ${reason}`;
+    }, `Could not release ${item.key} from its hold`, config.operatorAgent?.id ?? null);
   }
   if (effects.release) {
     let pipelineRoom = allowed - snapshot.work.filter(item => inPipeline(item, snapshot.work, clock)).length;

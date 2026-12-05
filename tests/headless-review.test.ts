@@ -149,6 +149,9 @@ test('integration:headless-review — a review request is one headless run whose
   assert.match(prompt, /Answer in one JSON object/);
   assert.doesNotMatch(prompt, /review post --event/, 'the run posts nothing itself');
   assert.equal(child!.cwd, launched.checkout);
+  assert.ok(prompt.includes(`git show ${head}:<repo-relative-path>`));
+  assert.ok(prompt.includes(`git grep -n -e <symbol> ${head}`));
+  assert.equal(execFileSync('git', ['show', head + ':feature.ts'], { cwd: child!.cwd, encoding: 'utf8' }), 'export const flag = "headless-diff-marker";\n');
   assert.ok(!JSON.stringify(child).includes(token), 'the child never holds the verdict token');
   assert.equal(child!.env.GRAPHYARD_REVIEW, undefined);
   open();

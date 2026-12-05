@@ -247,6 +247,8 @@ const reclaimStale = async (path: string) => Boolean(await withFileLock(join(pat
     return true;
   } catch { return false; }
 }));
+/** Reclaim one slot directory if its kernel lock is no longer held. */
+export const reclaimStaleSlot = (directory: string, slot: number) => reclaimStale(slotPath(directory, slot));
 
 /** Reclaim dead slots matching `match` and return the current held slots. */
 async function reclaimStaleSlots(directory: string, match: (entry: HeldEntry) => boolean = () => true): Promise<HeldEntry[]> {
@@ -427,6 +429,25 @@ async function liveWaiters(directory: string, drained: boolean) {
     await withFileLock(path, 'r', (fd, locked) => { if (locked) rmSync(path, { force: true }); else waiters.push({ name, project: readFileSync(fd, 'utf8') }); });
   }
   return waiters;
+}
+/** GY-4908: a build machine's trial slot for a Builder's `check trial`, only while one is free, nothing is drained and no job (a merge trial) waits for a slot; never queues. */
+export async function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string) {
+  mkdirSync(queueDirectory(directory), { recursive: true });
+  if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return null;
+  return tryTakeHostTrialSlot(directory, label, project, 'builder trial check');
+}
+/** GY-4908: a slot on this machine for a `check trial`'s local part, taken only while one is free, nothing is drained and no job waits; it never queues. */
+export async function takeIdleSlot(directory: string, label: string, project?: string, signal?: AbortSignal, pollMs = 1000): Promise<HeldSlot> {
+  mkdirSync(queueDirectory(directory), { recursive: true });
+  for (;;) {
+    if (signal?.aborted) throw signal.reason;
+    if (!readHeavyDrain(directory) && !(await liveWaiters(directory, false)).length) {
+      const limit = heavyJobLimit(directory);
+      const held = await tryTake(directory, limit, makeOwner(label, { project, step: 'builder trial check' }), 0, async () => (await running(directory)).length <= limit && !(await liveWaiters(directory, false)).length);
+      if (held) return held;
+    }
+    await sleep(pollMs);
+  }
 }
 /** The projects queued now, oldest first, read without locking: only for the line a waiting job prints. */
 const queuedProjects = (directory: string) =>

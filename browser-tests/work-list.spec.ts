@@ -107,6 +107,8 @@ for (const width of [1280, 390]) {
     // GY-4955: a request is its own row reading Needs you; Human requests below the list counts it and opens the inbox.
     await expect(page.locator('[data-row="GY-105"] [data-col="state"]')).toHaveText('Needs you');
     await expect(page.getByRole('button', { name: /^Human requests/ })).toContainText('1 waiting');
+    await expect(page.locator('[data-row="GY-105"] .card-open')).toHaveText(seats);
+    await expect(page.locator('[data-row="GY-105"] [data-col="now"]')).toHaveText('2h');
     const filters = page.getByRole('group', { name: 'Filter work' });
     await expect(filters).toBeVisible();
 

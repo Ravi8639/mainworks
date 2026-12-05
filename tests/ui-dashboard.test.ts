@@ -128,7 +128,8 @@ test('unit:ui-needs-you-and-timers — a human-only decision is listed once, und
   // GY-4955: Work lists it as one row reading Needs you, and the Human requests row opens every request and answer.
   assert.match(rowOf(page, 'GY-20'), /data-col="state">Needs you</, 'its row reads Needs you');
   assert.match(page, /data-human-requests[^>]*><span>Human requests<\/span><span>1 waiting ›<\/span>/, 'Human requests counts it');
-  // The item page answers it in place, from the same human-only rule table.
+  // The item page names the one thing needed and answers it in place, from the same human-only rule table.
+  assert.ok(itemPage('GY-20').includes(parked.humanRequest!.needed), 'the item page names the one thing needed');
   assert.match(itemPage('GY-20'), /Answer and resume GY-20/);
   // No overdue timer on parked, backlog or not-yet-started work, however long it has waited.
   const stale = (item: Work) => ({ ...item, stageEnteredAt: new Date(NOW - 50 * hour).toISOString(), createdAt: new Date(NOW - 90 * 24 * hour).toISOString() }) as Work;

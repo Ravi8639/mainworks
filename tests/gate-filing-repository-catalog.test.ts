@@ -62,8 +62,9 @@ test('e2e:gate-filing-repository-catalog — a known red the gate files in a man
     trial: async () => (mergeTrialRunFixture({ tests: { passed: 1, failed: ['tests/slow.test.ts'], files: 1 }, e2e: [{ proof: 'e2e:fixture-red', executed: 1, failed: 1, missing: false, failingStep: null, output: [] }] } as never)) as unknown as MergeTrialRun,
     createWork: async (item, key) => { filings.push({ item: item as ReturnType<typeof gateFiledItem>, key }); return { key: 'GY-101' }; },
   }) as MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> };
-  // A catalog the diagnostics measured cheap runs whole, so its catalog-only case is a check too.
-  const outcome = await runGate(batchGatePorts(reads, []), { ...yard.bootstrap(), catalogMs: 60_000 });
+  // A batch cut with its catalog case and affected tests before they left the verdict, adopted after a restart.
+  const inFlight = { tip, startedAt: new Date(Date.parse('2030-04-01T00:00:00Z')).toISOString(), checks: ['build', 'e2e:fixture-red', 'affected'] };
+  const outcome = await runGate(batchGatePorts(reads, []), { ...yard.bootstrap(), inFlight });
   assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
   assert.deepEqual(filings.map(entry => entry.key).sort(), ['known-red:e2e:fixture-red', 'known-red:test:tests/slow.test.ts'], 'each known red is filed once');
 

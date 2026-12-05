@@ -79,6 +79,8 @@ test('integration:builder-web-lesson AC-2 — the sentence is the five findings\
   assert.match(lesson, /every disclosure expanded/, 'GY-4732: the doubled numbers were inside a closed disclosure');
   assert.match(lesson, /narrowest width a criterion names/, 'GY-4762: the bar wrapped at 1024 px, which the proof never opened');
   assert.match(lesson, /every action you added clicked/, 'GY-4761: Re-login changed nothing on screen');
+  assert.match(lesson, /trace changed labels and keyboard focus through every browser-tests\/ consumer/, 'GY-4689: GY-4652 missed state-label expectations; GY-4653 missed the new copy button in the keyboard path');
+  assert.match(lesson, /preserving each assertion's meaning/, 'update the intended label or focus path without weakening its check');
 });
 
 test('integration:builder-web-lesson AC-2 — a diff that changes no web/ file gets no lesson; a deleted or moved web/ file does', async t => {

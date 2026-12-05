@@ -23,12 +23,18 @@ const sessionDirectory = '/tmp/mainworks-session', marker = '\u001emainworks-', 
 /** Container boot process: installs handed-over files in tmpfs, relays calls/work frames over stderr, and returns changed login files. */
 export const sessionBoot = String.raw`import base64, json, os, shutil, subprocess, sys, threading, time
 session = '${sessionDirectory}'
+received = bytearray()
 def line():
-    data = b''
-    while (byte := os.read(0, 1)):
-        if byte == b'\n': return data
-        data += byte
-    return data or None
+    while (end := received.find(b'\n')) < 0:
+        chunk = os.read(0, 65536)
+        if not chunk:
+            data = bytes(received)
+            received.clear()
+            return data or None
+        received.extend(chunk)
+    data = bytes(received[:end])
+    del received[:end + 1]
+    return data
 handover = json.loads(line())
 files = {path: base64.b64decode(text) for path, text in handover['files'].items()}
 for path, data in files.items():

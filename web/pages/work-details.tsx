@@ -434,8 +434,10 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
       {overlap && <p className="overlap-line">{overlap}. Coordinate the changes; this warning does not establish a semantic conflict.</p>}
       <h3>Code review</h3><p>Independent reviewer session</p>
       <h3>Next action</h3>
-      {item.nextAction && <p className="next-action"><strong>Next:</strong> <code>{item.nextAction.kind}</code></p>}
-      {item.nextAction
+      {item.nextAction && item.nextAction.kind !== 'wait' && <p className="next-action"><strong>Next:</strong> <code>{item.nextAction.kind}</code></p>}
+      {item.nextAction?.kind === 'wait'
+        ? <p>Waiting: {shortShas(unechoed(item.nextAction.reason))}</p>
+        : item.nextAction
         ? <p>The control plane computes <code>{item.nextAction.kind}</code> for this item{item.nextAction.gate ? <> from the <strong>{item.nextAction.gate}</strong> gate’s refusal “{shortShas(unechoed(item.nextAction.refusal ?? ''))}”</> : ''}: {shortShas(unechoed(item.nextAction.reason))}. {item.nextAction.llmRole ? `The action starts a session whose judgment is ${item.nextAction.llmRole}; running the action itself needs no model.` : 'Running it needs no language model at all.'}</p>
         : <p className="muted">The control plane has no outstanding action for this item.</p>}
       {actions.map(row => <div className="criterion" key={row.id}><strong>{row.kind} · {row.state}{row.claim ? ` · ${row.claim.executor} on ${row.claim.host}` : ''}</strong>

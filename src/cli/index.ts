@@ -23,6 +23,7 @@ import { infraCommands } from './infra.js';
 import { pathsCommands } from './paths.js';
 import { reproCommands } from './repro.js';
 import { trialCommands } from './trial.js';
+import { architectureCommands } from './architecture.js';
 import { COMMAND_NAME, PRODUCT_NAME } from '../model/product.js';
 
 /**
@@ -33,7 +34,7 @@ export const commands: readonly CliCommand[] = [
   ...accountsCommands, ...installCommands, ...pathsCommands, ...dbCommands, ...masterCommands, ...workCommands, ...briefCommands, ...askCommands, ...admissionAuditCommands, ...policyCommands,
   ...deliveryCommands, ...scenarioCommands,
   ...operatorAgentCommands, ...leaseCommands, ...workspaceCommands,
-  ...reviewCommands, ...guideCommands, ...versionCommands, ...upgradeCommands, ...hostCommands, ...benchCommands, ...infraCommands, ...reproCommands, ...trialCommands,
+  ...reviewCommands, ...guideCommands, ...versionCommands, ...upgradeCommands, ...hostCommands, ...benchCommands, ...infraCommands, ...reproCommands, ...trialCommands, ...architectureCommands,
 ];
 
 export function renderHelp() {

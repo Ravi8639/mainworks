@@ -1,5 +1,5 @@
 import { observationWindowHold, type Work } from './work.js';
-import { mergeWriterRefusal } from './gates.js';
+import { actingGate, mergeWriterRefusal } from './gates.js';
 import { currentMergeStep, type MergeLedgerState } from './merge-ledger.js';
 import { mergeQueue } from './merge-queue.js';
 import { plainReason } from './plain-status.js';
@@ -43,7 +43,7 @@ export function actionlessCards(work: Work[], now: number): ActionlessCard[] {
   // difference is the whole signal, so nothing here treats the two as the same absence.
   return work.filter(item => item.ready && item.stage !== 'done' && item.nextAction === null)
     .map(item => {
-      const failing = item.gates.find(gate => !gate.passed);
+      const failing = actingGate(item.gates);
       const reasons = failing?.reasons ?? [];
       const refusal = reasons.find(reason => !deferredRefusal(reason)) ?? reasons[0];
       const live = !!item.lease && Date.parse(item.lease.expiresAt) > now;

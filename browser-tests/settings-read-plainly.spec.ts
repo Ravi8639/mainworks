@@ -74,7 +74,8 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   await expect(page.getByRole('button', { name: 'Invite', exact: true })).toHaveCount(0);
 
   // AC-5: the brief renders headings and list items; no visible line starts with '#' or '- '.
-  await openTab(page, 'Lead', 'Product', 'Product');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Lead(\s+\d+)?$/ }).click();
+  await page.getByRole('tablist', { name: 'Lead views' }).getByRole('tab', { name: 'Product', exact: true }).click();
   const article = main.locator('.product-brief');
   await expect(article.getByRole('heading', { name: 'Problem' })).toBeVisible();
   await expect(article.getByRole('listitem').filter({ hasText: 'a bullet' }).first()).toBeVisible();

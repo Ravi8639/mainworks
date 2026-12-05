@@ -7,7 +7,6 @@ import MasterPage from './master';
 import ScenarioLibrary from '../scenarios';
 import ReleasesView from '../releases';
 import TestsPage from './tests';
-import ProductPage from './product';
 import GoalsPage from './goals';
 import SettingsPage, { settingRows } from './settings';
 import { requestedView } from '../../src/model/setup-checklist';
@@ -63,7 +62,8 @@ export const views: readonly View[] = [
   { id: 'releases', icon: '⇈', label: 'Releases', section: 'delivery', visible: dashboard => configured(dashboard.features.releases), render: dashboard => <ReleasesView api={dashboard.api} work={dashboard.work}/> },
   { id: 'scenarios', icon: '✓', label: 'Test cases', section: 'delivery', visible: dashboard => role(dashboard) === 'admin' || configured(dashboard.features.scenarios), render: dashboard => <ScenarioLibrary api={dashboard.api} canEdit={role(dashboard) === 'admin'}/> },
   { id: 'lead', icon: '▶', label: 'Lead', section: 'lead', render: dashboard => <MasterPage {...dashboard}/> },
-  { id: 'product', icon: '◎', label: 'Product', section: 'lead', render: dashboard => <ProductPage api={dashboard.api}/> },
+  // GY-4958: the old Product page is the Lead's Product tab; #product opens it there.
+  { id: 'product', icon: '◎', label: 'Product', section: 'lead', inlineOnly: true, render: dashboard => <MasterPage {...dashboard}/> },
   // GY-4959: Settings is one page with five tabs; each old Settings page's route opens its row there.
   { id: 'settings', icon: '⛭', label: 'Settings', section: 'settings', render: dashboard => <SettingsPage {...dashboard}/> },
   ...settingRows.map(row => ({ id: row.id, icon: '⛭', label: row.label, section: 'settings' as const, inlineOnly: true, render: (dashboard: Dashboard) => <SettingsPage {...dashboard}/> })),

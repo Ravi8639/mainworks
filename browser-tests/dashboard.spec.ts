@@ -189,7 +189,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     expect(boxes.heading!.top).toBeGreaterThanOrEqual(boxes.bar!.bottom - 1);
     void overlap;
     // A destination with pages: its tab row sits in the same header, below the bar and above the heading.
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Lead/ }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Delivery/ }).click();
     await expect(tabs).toBeVisible();
     expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
     const settings = await page.evaluate(() => ({ top: document.querySelector('header.main-top-bar')!.getBoundingClientRect().bottom, tabs: document.querySelector('nav.tabs')!.getBoundingClientRect(), heading: document.querySelector('.main h1')!.getBoundingClientRect().top }));

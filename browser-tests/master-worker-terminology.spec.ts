@@ -19,8 +19,8 @@ test('e2e:master-worker-terminology — navigation, the Lead heading and its acc
   await menu.nth(4).click();
   await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Conversation with the Lead' })).toBeVisible();
-  const tabs = page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button');
-  await expect(tabs).toHaveText(['Lead', 'Product']);
+  // GY-4958: Product is a tab of the Lead page, beside the conversation.
+  await expect(page.getByRole('tablist', { name: 'Lead views' }).getByRole('tab')).toHaveText(['Conversation', 'Live session', 'History', 'Product']);
 
   // Workers remains Workers: its own tab under Settings and its own heading.
   await menu.nth(5).click();

@@ -15,6 +15,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { e2eCpuShares, trialAdmission, trialContainerWaiting, trialCpuShares, trialFaultLine, type TrialLoad } from './trial-load.js';
 import { appArmorEnabled, trialAppArmorProfile } from './trial-apparmor.js';
 import { setting } from '../setting.js';
+import { timedDocker } from '../helper-docker.js';
 import { allowedCpus } from '../reserved-cpus.js';
 import { stateDirectory } from '../install/layout.js';
 
@@ -36,6 +37,8 @@ export const harnessModules = dirname(dirname(fileURLToPath(import.meta.resolve(
 export const trialLauncher = String.raw`
 import fcntl, glob, json, math, os, re, select, signal, subprocess, sys, time, uuid
 spec = json.loads(sys.argv[1])
+${timedDocker}
+if spec.get('dockerHung'): time_docker(spec['dockerHung'], spec['dockerSeconds'])
 container_name = 'mainworks-trial-' + uuid.uuid4().hex
 if os.getuid() == 0:
     sys.exit('Mainworks trials require a nonroot launcher')

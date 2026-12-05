@@ -37,6 +37,8 @@ test('unit:selection-skips-meta-readers — a new test file, a new e2e case and 
     'tests/test-list.test.ts': "import { readdirSync } from 'node:fs';\nreaddirSync('tests');\n",
     'tests/case-list.test.ts': "import { readdirSync } from 'node:fs';\nreaddirSync('e2e/cases');\n",
     'tests/case-reader.test.ts': "import { readFileSync, readdirSync } from 'node:fs';\nreaddirSync('e2e/cases');\nreadFileSync('e2e/cases/new.json');\n",
+    // A directory URL is a listing, never a load of every file in it.
+    'tests/source-grep.test.ts': "import { execFileSync } from 'node:child_process';\nexecFileSync('grep', ['-rl', 'a', new URL('../src/', import.meta.url).pathname]);\n",
   } });
   await write(root, { 'src/a.ts': 'export function a() { return 2; }\n', 'tests/new.test.ts': "import { a } from '../src/a.js';\na();\n", 'e2e/cases/new.json': '{}\n' });
   git(root, 'add', '.');
@@ -44,7 +46,7 @@ test('unit:selection-skips-meta-readers — a new test file, a new e2e case and 
   const changed = ['src/a.ts', 'tests/new.test.ts', 'e2e/cases/new.json'];
   const gate = selectAffected(changed, map, tests).files, trial = selectAffected(changed, map, tests, changedDeclarations(changed, 'HEAD', root)).files;
   // Before: the listing tests ride along with every added file. After: only the trial's own tests and a test naming the new case.
-  assert.deepEqual(gate, ['tests/a.test.ts', 'tests/case-list.test.ts', 'tests/case-reader.test.ts', 'tests/new.test.ts', 'tests/test-list.test.ts'], 'the batch gate runs the listing tests');
+  assert.deepEqual(gate, ['tests/a.test.ts', 'tests/case-list.test.ts', 'tests/case-reader.test.ts', 'tests/new.test.ts', 'tests/source-grep.test.ts', 'tests/test-list.test.ts'], 'the batch gate runs the listing tests');
   assert.deepEqual(trial, ['tests/a.test.ts', 'tests/case-reader.test.ts', 'tests/new.test.ts'], 'an item\'s trial skips tests whose only link is a listing');
   // An edit to a listing test still selects it.
   await write(root, { 'tests/test-list.test.ts': "import { readdirSync } from 'node:fs';\nreaddirSync('tests').sort();\n" });

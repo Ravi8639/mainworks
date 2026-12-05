@@ -1,0 +1,18 @@
+{
+  "id": "architecture-extract-fixture",
+  "title": "The architecture command maps a repository into components and evidence-backed links",
+  "description": "On a fixture repository shaped like Mainworks (src/ directories, root modules with a barrel, web/ pages and components, tests), mainworks architecture run through the real launcher writes a JSON document with one component per source directory, root modules, external packages, module lists without tests, responsibilities with the rule that produced them, and import edges with file:line evidence; an unknown revision fails with its name.",
+  "tags": [
+    "architecture"
+  ],
+  "target": "any",
+  "required": false,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "run mainworks architecture on the fixture repository and check the document",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/architecture-extract-fixture.test.ts",
+      "timeoutSeconds": 180
+    }
+  ]
+}

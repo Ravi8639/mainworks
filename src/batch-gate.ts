@@ -85,7 +85,7 @@ export interface GateRecord {
   inFlight: {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     whole?: boolean; step?: string; progress?: string; waitedMs?: number; seenAt?: string;
-    run?: { commit: string; input: string; directory: string }; newestFails?: Record<string, number>;
+    run?: { commit: string; input: string; directory: string }; newestFails?: Record<string, number>; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
   attempt: { recuts: number; timeouts: number };
@@ -152,7 +152,7 @@ export interface GatePorts {
   /** GY-4436: current machine load and reachability readings for flake-burst reporting. */
   machines?(): readonly FlakeBurstMachine[];
   /** GY-4726: the Mainworks commit this loop runs; a master-fault hold records it (as `held.serving`) and reruns once it changes. */
-  servingCommit?(): string | null;
+  servingCommit?(): string | null; runsSmoke?(): boolean; // GY-4960: `runsSmoke` is false while the owner's `lead config gateSmoke=off` stands
   publish?(commit: string): Promise<void>;
   codeSize?(commit: string): Promise<{ source: number; tests: number } | null>;
   checkpoint?(): Promise<void>;
@@ -227,7 +227,7 @@ export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null,
 
 export type GateOutcome =
   | { outcome: 'idle' }
-  | { outcome: 'verified'; tip: string; checks: string[]; flakes: string[]; knownRed: string[]; knownFlaky?: { check: string; item: string }[] }
+  | { outcome: 'verified'; tip: string; checks: string[]; flakes: string[]; knownRed: string[]; knownFlaky?: { check: string; item: string }[]; smokeOff?: true }
   | { outcome: 'reverted'; tip: string; check: string; culprit: string; revertSha: string; fallback?: string }
   | { outcome: 'timeout'; tip: string; boundMs: number }
   | { outcome: 'retry'; tip: string; reason: string }
@@ -271,7 +271,7 @@ export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, rec
 export function gateOutcomeReason(outcome: GateOutcome): string | null {
   if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.fallback ? ` (${outcome.fallback})` : ''}`;
   if (outcome.outcome === 'timeout') return `past ${minutes(outcome.boundMs)} minutes`;
-  if (outcome.outcome === 'verified' && outcome.knownFlaky?.length) return `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}`;
+  if (outcome.outcome === 'verified') return [outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null, outcome.smokeOff ? `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)` : null].filter(Boolean).join('; ') || null;
   return 'reason' in outcome ? outcome.reason : null;
 }
 
@@ -308,10 +308,12 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const at = () => iso(ports.now());
   const landings = await ports.landings(verified, tip), files = adopted?.files?.length ? adopted.files : await ports.files(verified, tip);
   const whole = adopted?.checks?.length ? adopted.whole ?? false : catalogFits(record, ports.now());
-  const checks = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings, whole);
+  const cut = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings, whole);
+  // GY-4960: with the owner's gateSmoke=off, the shared smoke is left out of the batch's checks, and the outcome says so; a batch adopted after a restart keeps the list it was cut with.
+  const smokeOff = adopted ? !!adopted.smokeOff : ports.runsSmoke?.() === false && cut.includes(smokeProof), checks = smokeOff && !adopted ? cut.filter(id => id !== smokeProof) : cut;
   const finished: Record<string, string[]> = adopted?.results ?? {};
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
-  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, whole, step: undefined, progress: undefined };
+  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, whole, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
   if (adopted?.seenAt) patchFlight({ seenAt: at(), waitedMs: (adopted.waitedMs ?? 0) + Math.max(0, ports.now() - Date.parse(adopted.seenAt)) });
   await ports.checkpoint?.();
   const step = async (label: string) => { patchFlight({ step: label.slice(0, 200) }); await ports.checkpoint?.(); };
@@ -535,7 +537,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       const reading = await ports.codeSize!(tip);
       if (reading) record.codeSize = recordCodeSize(record.codeSize, { day: record.verifiedAt!.slice(0, 10), commit: tip, ...reading });
     });
-    return { outcome: 'verified', tip, checks, flakes, knownRed, ...(knownFlaky.length ? { knownFlaky } : {}) };
+    return { outcome: 'verified', tip, checks, flakes, knownRed, ...(knownFlaky.length ? { knownFlaky } : {}), ...(smokeOff ? { smokeOff: true } : {}) };
   } catch (error) {
     if (error instanceof SwitchTip) { record.inFlight = null; return gateFlight(ports, record, keepInFlight, error.tip, visitedTips); }
     if (error instanceof BisectCapped) {
@@ -550,7 +552,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     }
     if (error instanceof TrialHeatError && error.files.length) {
       const rerunChecks = [...new Set(error.files.map(file => `test:${file}`))];
-      record.inFlight = { tip, startedAt: at(), files, ...(mainKey in finished ? { checks, results: finished, whole } : { checks: rerunChecks, results: {}, whole: false }) };
+      record.inFlight = { tip, startedAt: at(), files, ...(smokeOff ? { smokeOff: true } : {}), ...(mainKey in finished ? { checks, results: finished, whole } : { checks: rerunChecks, results: {}, whole: false }) };
       keepInFlight();
     }
     if (error instanceof EnvironmentFault || (error instanceof TrialHeatError && error.files.length)) return { outcome: 'retry', tip, reason: error.message };
@@ -600,11 +602,12 @@ export function revertRate(record: Pick<GateRecord, 'merges'> | null) {
   return { reverted, merges: merges.length, rate: merges.length ? reverted / merges.length : 0 };
 }
 
-/** What master status shows of the gate. */
-export function gateSummary(record: GateRecord | null) {
+/** What master status shows of the gate; GY-4960: `gateSmoke` is the install's setting, shown with who last changed it and when, and the earlier changes. */
+export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: boolean; by: string; at: string; history?: { enabled: boolean; by: string; at: string }[] }) {
   if (!record) return null;
   const rate = revertRate(record);
   return {
+    smoke: { on: gateSmoke?.enabled !== false, ...(gateSmoke ? { by: gateSmoke.by, at: gateSmoke.at, ...(gateSmoke.history?.length ? { history: gateSmoke.history } : {}) } : {}) },
     verified: record.verified ? short(record.verified) : null, verifiedAt: record.verifiedAt,
     inFlight: gateInFlightSummary(record.inFlight),
     lastOutcome: record.lastOutcome ? { ...record.lastOutcome, tip: record.lastOutcome.tip ? short(record.lastOutcome.tip) : null } : null,

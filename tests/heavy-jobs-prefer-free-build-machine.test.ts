@@ -55,15 +55,18 @@ test('integration:heavy-jobs-prefer-free-build-machine — with the Lead machine
 
 test('integration:heavy-jobs-prefer-free-build-machine — with the Lead machine over its cores, a builder trial check takes the build machine at once', async () => {
   let host: string | undefined;
+  const lines: string[] = [];
   const repo = await gitRepo({ label: 'heavy-jobs-builder-check', files: { 'a.txt': 'a\n' } });
   const result = await runBuilderTrial({
     root: repo.root, base: repo.root, baseBranch: 'main', head: repo.head, slots, pollMs: 15,
     work: { key: 'GY-4946', criteria: [] },
-    onWait: line => { throw new Error(`the builder trial check waited: ${line}`); },
+    // GY-4969: the check says where it runs; any waiting line means it did not take the build machine at once.
+    onWait: line => { if (/^waiting/.test(line)) throw new Error(`the builder trial check waited: ${line}`); lines.push(line); },
     trial: async input => { host = input.trialHost; return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, logTail: '', e2e: [] } as unknown as MergeTrialRun; },
   });
   assert.equal(host, omarchy, 'the check runs on omarchypc-compute');
   assert.equal(result.host, omarchy);
+  assert.deepEqual(lines, [`running on ${omarchy}`]);
 });
 
 test('integration:heavy-jobs-prefer-free-build-machine — steps that must run locally still do: the batch gate keeps its Lead slot, and a Lead machine under its cores keeps trials while the build machine is full', async () => {

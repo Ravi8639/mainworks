@@ -28,6 +28,7 @@ import type { GateCheck } from '../model/delivery-policy.js';
 import { containerTrialE2e, trialContainerBoundary, trialContainerDependencies, trialImage } from './trial-container.js';
 import { cachedPasses, commitDependencies, dependencyKey, recordPasses, testResultKeys, testResultKeysFromGit, warmDependencies } from './trial-caches.js';
 import { shellQuote } from '../shell-quote.js';
+import { smokeProof } from '../model/proof.js';
 import { recordTestSelection, selectionCounts } from './test-selection.js';
 import { supportsCheckImages, supportsNetworkedE2e } from '../host-shim.js';
 import type { HeldSlot } from '../master/verification-slots.js';
@@ -886,7 +887,7 @@ export async function runTrial(given: RunTrialInput): Promise<TrialRun> {
  */
 export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const run = input.run ?? defaultChildRun, now = input.now ?? Date.now, startedAt = now(), deadline = startedAt + input.timeoutMs;
-  const log: string[] = [], e2e: TrialE2eCase[] = [];
+  let signal = input.signal, joined: Promise<void> | undefined; const log: string[] = [], e2e: TrialE2eCase[] = []; // GY-4881: the gate's lanes share one signal, and its verdict awaits `joined`, the e2e lane's end
   let e2eDone = false, e2eShare: { cases: number; remote: number } | undefined, testCache = { cached: 0, ran: 0 };
   const remaining = () => Math.max(1000, deadline - now()), tail = () => log.join('\n').slice(-tailLength);
   const isTimedOut = (error: unknown) => !!(error as { timedOut?: boolean }).timedOut;
@@ -894,13 +895,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let phase: TrialPhase = 'install', phaseAt = startedAt;
   const enter = (next: TrialPhase = phase) => { const at = now(); phases[phase] += Math.max(0, at - phaseAt); phase = next; phaseAt = at; return { ...phases }; };
   const timeoutError = (targetPhase: TrialPhase = phase, detail = tail()) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail);
-  // GY-2963: report step starts and log each step's duration.
-  let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false;
+  // GY-2963: report step starts and log each step's duration. GY-4881: run beside the test checks, the e2e lane's step is kept in e2eStep and written when that lane ends.
+  let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false, e2eStep = { label: '', at: startedAt };
   const closeStep = () => { if (!stepClosed && !stepLabel.startsWith('waiting for ')) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
   const stepSeconds = (ms: number) => `${Math.round(ms / 100) / 10}s`;
   input.onStep?.(stepLabel);
   const imageWait = (reason: string | null) => { if (reason) log.push(`[remote] ${reason}`); input.onStep?.(reason ?? stepLabel); };
-  const enterStep = (label: string) => { const at = now(); log.push(`[step] ${stepLabel} took ${stepSeconds(at - stepAt)}`); closeStep(); stepClosed = false; stepLabel = label; stepAt = at; input.onStep?.(label); };
+  const enterStep = (label: string) => { const at = now(); if (stepLabel) log.push(`[step] ${stepLabel} took ${stepSeconds(at - stepAt)}`); closeStep(); stepClosed = false; stepLabel = label; stepAt = at; input.onStep?.(label); };
   let checkout: Awaited<ReturnType<typeof allocateSessionCheckout>> | null = null;
   const roots = input.temporaryRoots ?? trialTemporaryRoots();
   let home: string | null = null, temporary: string | null = null, place: string | null = null, worktree = '', guarded: string | null = null;
@@ -911,14 +912,14 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const slotGate = makeGate(), readyGate = makeGate();
   let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel, hostYielded = false;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
-  const firstRemoteStepIndex = 9001;
+  const firstRemoteStepIndex = 9001, firstStepLaneIndex = 7001;
   let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname());
   const stepLabelFor = (label: string, localOnly = false) => remoteTrial && !localOnly ? `${label} on ${remoteTrial.shortHost}` : label;
   const onRemoteLog = (line: string) => { log.push(line); input.onLog?.(line); };
   const readHostsFor = (transport: ShardSshSession, cores = cpu.cores(), hostsFile?: string) =>
     (named: readonly string[]) => (input.remote?.read ?? ((targets, shared) => readShardHosts(targets, run, cores, shared, hostsFile)))(named, transport);
   const rereadHot = (readHosts: (named: readonly string[]) => Promise<HostReading[]>, initial: readonly HostReading[], eligible?: (reading: HostReading) => boolean) =>
-    rereadHotHosts(initial, async named => (await readHosts(named)).slice(1), { delayMs: input.remote?.heatRereadMs, sleep: input.remote?.heatSleep, ...(eligible ? { eligible } : {}), signal: input.signal });
+    rereadHotHosts(initial, async named => (await readHosts(named)).slice(1), { delayMs: input.remote?.heatRereadMs, sleep: input.remote?.heatSleep, ...(eligible ? { eligible } : {}), signal });
   const readRemoteHost = async (transport: ShardSshSession, target: string, shortHost: string, extra?: (reading: HostReading) => string | null): Promise<{ reading: HostReading } | { why: string }> => {
     const reading = (await readHostsFor(transport)([target]))[1];
     const why = !reading ? 'away' : !readyHost(reading) ? hostNotReadyReason(reading) : extra?.(reading) ?? null;
@@ -927,7 +928,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     return { why };
   };
   const openRemoteSession = (transport: ShardSshSession | undefined, hosts: HostReading[], extra: Partial<Parameters<typeof remoteShardSession>[0]> = {}) =>
-    remoteShardSession({ root: input.root, sha: input.mergeSha, baseTip: input.baseTip, image: runImage ?? trialImage(), run, deadline, signal: input.signal, transport, hosts, onWait: imageWait, silenceMs: input.remote?.silenceMs, silencePollMs: input.remote?.silencePollMs, hostsFile: input.remote?.hostsFile, ...extra });
+    remoteShardSession({ root: input.root, sha: input.mergeSha, baseTip: input.baseTip, image: runImage ?? trialImage(), run, deadline, signal, transport, hosts, onWait: imageWait, silenceMs: input.remote?.silenceMs, silencePollMs: input.remote?.silencePollMs, hostsFile: input.remote?.hostsFile, ...extra });
   const recordHeat = (kind: 'check' | 'shard', count: number, hosts: string[]) =>
     recordHeatFallback(input.root, { kind, count, at: new Date().toISOString(), hosts }).catch(() => {});
   const gitAt = (cwd: string, args: string[], signal?: AbortSignal) =>
@@ -960,7 +961,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     e2eOverlay = input.e2eProofs?.length ? await diffFromE2e(input.root, ['e2e/', 'tests/']) : [];
     proofOverlay = await editedProofFiles(input.root);
     needsExclusive = e2eOverlay.length > 0 || proofOverlay.length > 0;
-    let waited = false; const held = await acquireKeptBaseBuild({ base: input.base, sha: keptSha!, entry: keptEntry!, needsExclusive, deadline, now, signal: input.signal, nearRoot: nearCheckoutRoot, gitAt, gitRoot, onTimeout: detail => timeoutError('install', detail), onWait: () => { if (!waited) { waited = true; input.onStep?.('waiting for base build'); } } });
+    let waited = false; const held = await acquireKeptBaseBuild({ base: input.base, sha: keptSha!, entry: keptEntry!, needsExclusive, deadline, now, signal, nearRoot: nearCheckoutRoot, gitAt, gitRoot, onTimeout: detail => timeoutError('install', detail), onWait: () => { if (!waited) { waited = true; input.onStep?.('waiting for base build'); } } });
     if (waited) input.onStep?.(stepLabel);
     if (!held) { needsExclusive = false; e2eOverlay = []; proofOverlay = []; return false; }
     ({ tree: worktree, reused, releaseLock: releaseKeptLock, releaseUse: releaseKeptUse } = held);
@@ -980,11 +981,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       localFallbackPreviousStep = stepLabel;
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
-        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal, undefined,
+        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), signal, undefined,
           { onWait: line => { if (!hostYielded && input.yieldHost) { hostYielded = true; input.yieldHost.release(line); } } }) : await slots.acquireVerificationSlot({
           directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
           onWait: () => enterStep(slots.waitStep(directory)),
-          signal: input.signal, drainable: true,
+          signal, drainable: true,
         });
       }
       enterStep(`${step} on this machine`);
@@ -1017,7 +1018,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     if (!keptEntry || !await enterKeptTree()) {
       const near = await nearCheckoutRoot();
       if (near) { place = await mkdtemp(join(near, trialCheckoutPrefix)); await writeTempOwner(place); worktree = join(place, 'checkout'); }
-      await gitRoot(['worktree', 'add', '--detach', worktree, input.mergeSha], input.signal);
+      await gitRoot(['worktree', 'add', '--detach', worktree, input.mergeSha], signal);
     }
     localPrepared = true;
   };
@@ -1070,8 +1071,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const child = async (phase: TrialTimeoutError['phase'], command: string, args: string[], options: { env?: NodeJS.ProcessEnv; entries?: string[]; wrapper?: string[]; imageResent?: boolean } = {}): Promise<Ended> => {
     const entries = options.entries ?? log, cpuBefore = cpu.sample();
     let out: string;
-    if (input.signal?.aborted) throw input.signal.reason;
-    try { out = String(await run(command, args, { group: true, cwd: worktree, env: (options.env ?? env) as Record<string, string>, timeoutMs: remaining(), ...(options.wrapper ?? wrapper ? { wrapper: options.wrapper ?? wrapper } : {}), ...(input.signal ? { signal: input.signal } : {}) })); }
+    if (signal?.aborted) throw signal.reason;
+    try { out = String(await run(command, args, { group: true, cwd: worktree, env: (options.env ?? env) as Record<string, string>, timeoutMs: remaining(), ...(options.wrapper ?? wrapper ? { wrapper: options.wrapper ?? wrapper } : {}), ...(signal ? { signal } : {}) })); }
     catch (error) {
       const out = output(error), ended = endedOf(error, out);
       const timedOut = isTimedOut(error) || now() >= deadline || repositoryCheckFailure(out).timedOut || /Timed out waiting \d+ms from config\.webServer|file timed out|file timeout/i.test(out);
@@ -1118,15 +1119,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   };
   const runnerFailure = (phase: TrialRunnerError['phase'], ended: Ended, files: string[] = [], finished = 0) =>
     new TrialRunnerError(phase, ended.status, ended.signal, files, finished, failureTail([`${ended.out}\n${ending(ended)}`], runnerDiagnosticTailLength), input.mergeSha, Math.max(0, now() - startedAt));
-  const finish = (build: TrialRun['build'], tests: TrialRun['tests'], runnerExit: number | null = null, groups?: TrialGroup[], logTail?: string, detail?: { failingCase?: string | null; timedOut?: boolean }): TrialRun => {
-    closeStep();
-    const closed = enter(), line = `[step] ${stepLabel} took ${stepSeconds(now() - stepAt)}`;
-    log.push(line);
+  const finish = async (build: TrialRun['build'], tests: TrialRun['tests'], runnerExit: number | null = null, groups?: TrialGroup[], logTail?: string, detail?: { failingCase?: string | null; timedOut?: boolean }): Promise<TrialRun> => {
+    const last = stepLabel || e2eStep.label, line = stepLabel ? `[step] ${stepLabel} took ${stepSeconds(now() - stepAt)}` : ''; closeStep(); await joined; const closed = enter(); if (line) log.push(line); // GY-4881: the lane run beside is in before the verdict; its own last step wrote its line when it ended
     const failedE2e = e2e.some(entry => entry.failed > 0 || entry.missing || entry.executed === 0);
     const heat = build === 'fail' || tests.failed.length ? heatWaitSeconds(log.join('\n')) : 0;
-    if (heat > 60) throw new TrialHeatError(stepLabel, heat, build === 'fail' || failedE2e ? [] : tests.failed);
+    if (heat > 60) throw new TrialHeatError(last, heat, build === 'fail' || failedE2e ? [] : tests.failed);
     const cpuLines = trialCpuLines(log);
-    return { build, tests, durationMs: Math.max(0, now() - startedAt), logTail: logTail === undefined ? tail() : `${logTail}\n${line}`, runnerExit, ...(groups ? { groups } : {}), phases: closed, host: remoteTrial?.shortHost ?? trialRunHost, ...(cpuLines.length ? { cpu: cpuLines } : {}),
+    return { build, tests, durationMs: Math.max(0, now() - startedAt), logTail: logTail === undefined ? tail() : `${logTail}${line ? `\n${line}` : ''}`, runnerExit, ...(groups ? { groups } : {}), phases: closed, host: remoteTrial?.shortHost ?? trialRunHost, ...(cpuLines.length ? { cpu: cpuLines } : {}),
       ...(detail?.failingCase ? { failingCase: detail.failingCase } : {}), ...(detail?.timedOut ? { timedOut: true } : {}), ...(testCache.cached + testCache.ran ? { testCache } : {}), ...(e2e.length ? { e2e } : {}) };
   };
   const failBuild = (failed: string[] = [], detail?: { failingCase?: string | null; timedOut?: boolean }) =>
@@ -1150,7 +1149,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const active = remoteTrial!;
     const fullArgv = extraEnv && Object.keys(extraEnv).length ? ['/usr/bin/env', ...Object.entries(extraEnv).map(([k, v]) => `${k}=${v}`), ...argv] : argv;
     for (;;) {
-      if (input.signal?.aborted) throw input.signal.reason;
+      if (signal?.aborted) throw signal.reason;
       try {
         const ended = await active.session.step(active.host, active.stepIndex++, fullArgv, Math.max(1, Math.floor(active.reading.cores)), options);
         log.push(`$ [${active.shortHost}] ${argv.join(' ')}\n${ended.out}`);
@@ -1454,42 +1453,65 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     }
   };
   const runChecks = async (checks: RepositoryTrialCheck[]): Promise<TrialRun> => {
-    if (input.e2eProofs?.length && !e2eDone) {
-      enter('tests');
-      enterStep(stepLabelFor('tests: e2e'));
-      const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']);
-      const cpuBefore = cpu.sample();
-      const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
+    const cases = async () => { if (input.e2eProofs?.length && !e2eDone) { enter('tests'); enterStep(stepLabelFor('tests: e2e')); e2eStep = { label: stepLabel, at: stepAt };
+      const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']), cpuBefore = cpu.sample();
+      const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, GRAPHYARD_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
-        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal,
+        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
+      // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
+      const hereOnLanes = async (proofs: readonly string[], hosts: readonly string[]) => {
+        const ownTransport = !input.remote?.transport, transport = input.remote?.transport ?? shardSshSession(run);
+        let session: ReturnType<typeof remoteShardSession> | null = null, index = firstStepLaneIndex;
+        try {
+          // A machine that cannot be read or prepared gets no lane; smoke runs here all the same.
+          const readings = (await readHostsFor(transport)(hosts).catch(error => { log.push(`[remote] smoke steps stay on this machine: ${errorMessage(error)}`); return []; }))
+            .slice(1).filter(reading => readyHost(reading) && realFreeCores(reading) >= 4);
+          session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
+          const opened = session;
+          const prepared = (await Promise.all(readings.map(reading => opened.ready(reading.name).then(() => reading, error => { log.push(`[remote] ${reading.name} takes no smoke steps: ${errorMessage(error)}`); return null; })))).filter(reading => reading !== null);
+          return await here(proofs, prepared.map(reading => ({ name: reading.name, slots: Math.floor(realFreeCores(reading) / 4), step: async (command: string, timeoutMs: number) => {
+            const ended = await opened.step(reading.name, index++, ['sh', '-c', `VITEST_MAX_WORKERS=4 timeout -s KILL ${Math.max(1, Math.ceil(timeoutMs / 1000))} sh -c ${shellQuote(command)}`], 4);
+            return { code: ended.status, output: ended.out, timedOut: ended.status === 124 || ended.status === 137 };
+          } })));
+        } finally { await (session ? session.close() : ownTransport ? transport.close() : Promise.resolve()).catch(() => {}); }
+      };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const hosts = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
         const hostable: string[] = [], stay: string[] = [];
         for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
-        if (!hostable.length) return await here(input.e2eProofs!);
+        const laned = !remoteTrial && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
+        if (!hostable.length && !laned.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
-          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
+          !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
           here(stay),
         ]);
+        // Local-only cases stay off the lanes; smoke runs after them, so one served head at a time.
+        if (laned.length) local.push(...await hereOnLanes(laned, hosts));
         e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
         for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
         for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);
-        if (input.signal?.aborted) throw input.signal.reason; else local.push(...await here(remote.here));
+        if (signal?.aborted) throw signal.reason; else local.push(...await here(remote.here));
         const order = new Map(input.e2eProofs!.map((proof, index) => [proof, index]));
         return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
       });
       const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
       const failures = ran.filter(entry => entry.failed);
-      if (!ran.length || ran.some(entry => !entry.host)) cpu.finish(stepLabel, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
+      if (!ran.length || ran.some(entry => !entry.host)) cpu.finish(e2eStep.label, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
       const host = ran.find(entry => entry.hostFailure);
       if (host && !ran.some(entry => entry.executed && entry.failed)) throw runnerFailure('tests', { ok: false, out: '', status: null, signal: null, cause: `e2e case ${host.case}: ${host.failingStep}` });
       e2e.push(...ran.filter(entry => !entry.hostFailure).map(entry => entry.failingStep ? { ...entry, failingStep: entry.failingStep.slice(0, input.keepGoing ? 8000 : 2000) } : entry));
       e2eDone = true;
-    }
-    const edited = kept ? proofOverlay : await editedProofFiles(localPrepared ? worktree : input.root);
-    return !edited.length ? testChecks(checks) : withLocalFallbackSlot('reproduce on base', () => withRestoredOverlay(edited, needsExclusive, () => testChecks(checks, true)));
+    } };
+    const sweep = async () => { const edited = kept ? proofOverlay : await editedProofFiles(localPrepared ? worktree : input.root); return !edited.length ? testChecks(checks) : withLocalFallbackSlot('reproduce on base', () => withRestoredOverlay(edited, needsExclusive, () => testChecks(checks, true))); };
+    // GY-4881: the batch gate's trial runs its e2e cases lane beside its test checks — the browser suite, the selection and the sweep, in their order — so the gate takes about the longer lane, not their sum. The first lane to fail ends the other and is the attempt's own failure; a reproduce run, a trial host or a Compose check keeps the lanes one after the other, as every merge trial does.
+    if (input.key !== gateTrialKey || !input.e2eProofs?.length || e2eDone || input.e2eFrom || input.trialHost || checks.some(check => check.services?.length)) return cases().then(sweep);
+    const stop = new AbortController(); signal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    const running = cases(); stepLabel = ''; stepClosed = true; let first: { error: unknown } | undefined;
+    const watched = <T>(lane: Promise<T>): Promise<{ run: T } | { error: unknown }> => lane.then(run => ({ run }), (error: unknown) => { if (!first) { first = { error }; stop.abort(error); } return { error }; });
+    const e2eLane = watched(running.finally(() => { log.push(`[step] ${e2eStep.label} took ${stepSeconds(now() - e2eStep.at)}`); input.onTiming?.(e2eStep.label, Math.max(0, now() - e2eStep.at)); })); joined = e2eLane.then(() => undefined);
+    const [, swept] = await Promise.all([e2eLane, watched(sweep())]); if (first) throw first.error; if ('error' in swept) throw swept.error; return swept.run;
   };
   const testChecks = async (checks: RepositoryTrialCheck[], localOnly = false): Promise<TrialRun> => {
     if (!checks.length) {
@@ -1752,7 +1774,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         for (const host of placement.ran) { const name = host === 'local' ? hostname() : host; shardsPerHost[name] = (shardsPerHost[name] ?? 0) + 1; }
         input.onMetrics({ shardsPerHost, hostTemperatures: readings.length ? Object.fromEntries(readings.map(reading => [reading.name, reading.celsius])) : {}, fileDurations });
       }
-      if (hosts.length) {
+      if (hosts.length) { await joined; // GY-4881: the run's record is written once the lane beside it ended, so its wall time and e2e share are the trial's
         const hotHosts = [...readings.slice(1).filter(reading => !reading.away && !underHeatLimit(reading)).map(reading => reading.name),
           ...[...dropped.entries()].filter(([, error]) => /CPU sensor|too hot/i.test(error.reason)).map(([name]) => name)];
         if (hotHosts.length) {

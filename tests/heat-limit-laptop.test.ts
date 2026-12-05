@@ -42,12 +42,10 @@ test('e2e:heat-limit-laptop — with a fixture hwmon reporting package 95C and c
   const report = await masterStatusReport(root, config, async path => { if (path === 'work-snapshot') return snapshot; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
   assert.equal(report.cpuPressure?.celsius, 96, 'the reading is the hottest package or core sensor, not the cooler one master status once showed');
   assert.equal(report.cpuPressure?.waiting, null, 'master status shows no launch held by the heat');
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 2, full: 4 }, 'master status shows the trial cap halved');
 
   // The loop's coordination read carries both to the Workers page.
   const carried = loopCpu(encodeLoopCpu({ avg60: state.cpuPressure!.avg60, steal: state.cpuPressure!.steal, celsius: state.cpuPressure!.celsius, testBudget: state.cpuPressure!.testBudget, trialCap: state.cpuPressure!.trialCap, waiting: false }));
   assert.equal(carried?.celsius, 96);
-  assert.deepEqual(carried?.trialCap, { now: 2, full: 4 });
   assert.equal(carried?.waiting, null, 'the read carries no launches-waiting word');
 });
 

@@ -27,7 +27,8 @@ import { budgetLine, fallbackLine, machineLine, machineName, mergeFactories, str
 import { lastHostFallbacks } from '../merge-writer/trial-run.js';
 import { standingLimit } from '../master/profiles.js';
 import { attemptBoundSummary } from '../master/attempt-bound.js';
-import { mergeWriterSummary, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
+import { mergeWriterSummary, quietedBaseFailures, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
+import { baseFailureName } from '../merge-writer/base-failure-revert.js';
 import { leadRepairAttention } from '../daemon/lead-repair.js';
 import { servingReport, controlPlaneRecordPath, controlPlaneSummary, controlPlaneUpdateAttention, deployWatchStatus, readControlPlaneRecord } from '../deploy-watch.js';
 import { deployLines } from '../deploy-commands.js';
@@ -226,7 +227,11 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     return run?.kind === 'lease' && failureHeld(run)
       ? [{ subject: item.key, text: repeatedFailureCause(run)!.detail, next: `Diagnose the lease loss, then mainworks master rework ${item.key} REASON` }] : [];
   });
-  const stalled = stalledDelivery(open);
+  // GY-4779: a base failure the merge writer's own revert answered or is answering is no stall: the hold lifts by itself.
+  const searching = state?.mergeWriter.baseRevert?.searching, inFlightRevert = state?.mergeWriter.inFlight?.revert;
+  const stalled = stalledDelivery(open, quietedBaseFailures(state?.mergeWriter));
+  const reverting = searching ? { tip: searching.tip, files: searching.files }
+    : inFlightRevert && 'failureTip' in inFlightRevert ? { tip: inFlightRevert.failureTip, files: inFlightRevert.failingFiles } : null;
   const launched = await Promise.all(open.map(item => readAttemptLaunch(root, item.key)));
   // GY-3105: delivery speed from the event ledger for the last merged items, computed now.
   const merged: MergedItem[] = unreachable ? [] : await Promise.all(snapshot.work.filter(item => item.stage === 'done' && (item.delivery?.mergedAt ?? item.observation?.mergedAt))
@@ -438,6 +443,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       // GY-4899: whether the running Lead is sandboxed, and what its next launch changes.
       ...((sandbox) => sandbox ? { sandbox } : {})(leadSandboxLine(root, master.run.leadSandbox)) },
     delivery: stalled.length ? { state: 'stalled', reason: stalled.map(cause => cause.detail).join('\n'), nextAction: stalledDeliveryAction }
+      // GY-4779: the merge writer is finding or landing the revert itself; nothing is left for the Lead.
+      : reverting ? { state: 'reverting', reason: `Main fails ${baseFailureName(reverting)} on ${reverting.tip.slice(0, 12)}; the merge writer is reverting the merge that turned it red`,
+        nextAction: 'Wait: the revert lands on its own and the held items resume after it' }
       : { state: state?.mergeWriter.inFlight ? 'validating' : 'no shared base failure', reason: null, nextAction: null },
     deliverySpeed: deliverySpeed(merged, open, now),
     flow: flow ? {
@@ -456,13 +464,15 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     workerVerifications: snapshot.workerVerifications ?? [],
     items: open.map((item, index) => itemLine(item, now, launched[index])),
     ...(personalScopes > 0 ? { personalScopes: `${personalScopes} items in personal scopes` } : {}),
-    mergeWriter: (({ queue, inFlight, inFlights, lastMergeAt, untrialledLandings, refusals, serveRevert, trials, stepMedians, pushHold }) => ({ queue, inFlight, ...(inFlights ? { inFlights } : {}), lastMergeAt,
+    mergeWriter: (({ queue, inFlight, inFlights, lastMergeAt, untrialledLandings, refusals, serveRevert, baseRevert, trials, stepMedians, pushHold }) => ({ queue, inFlight, ...(inFlights ? { inFlights } : {}), lastMergeAt,
       // GY-4020: the pushes a pending batch gate revert holds, and why.
       ...(pushHold ? { pushHold } : {}),
       // GY-3881: landings that went onto a moved tip without a second trial.
       untrialledLandings: untrialledLandings ?? 0, trials: trials ?? [], stepMedians: stepMedians ?? {}, lastRefusal: refusals.at(-1) ?? null,
       // GY-2990: a revert that failed its own trial is held here, with the serve and reason that held it.
-      serveRevert: serveRevert?.held ?? null }))(mergeWriterSummary(state?.mergeWriter, now)),
+      serveRevert: serveRevert?.held ?? null,
+      // GY-4779: the last base failure this writer answered itself: the revert it landed and whether its item went back to rework, or why none landed.
+      baseRevert: baseRevert?.answered.at(-1) ?? null }))(mergeWriterSummary(state?.mergeWriter, now)),
     trialTests,
     // GY-3412: test shards run on other hosts over the last 20 trials — the share run remotely, trial
     // wall time, waits while a host idled, this machine's peak CPU temperature and each host's latest probe (GY-3517).

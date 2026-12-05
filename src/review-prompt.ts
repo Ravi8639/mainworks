@@ -45,7 +45,7 @@ export function postDeployReviewSection(criteria?: readonly ReviewCriterion[]) {
 }
 /**
  * Review a criterion pinned to one input for generality through code and coverage, within the
- * reviewer's read-only role. Execution belongs to the automated merge trial.
+ * reviewer's read-only role. Execution belongs to the batch gate on main.
  * Empty when no criterion pins one, so every other review request stays byte-identical.
  */
 export function singleCaseReviewSection(criteria?: readonly ReviewCriterion[]) {
@@ -87,7 +87,7 @@ export function criteriaRuleSection(key: string, sha: string, criteria: ReviewCr
     + `Every feature or bug needs at least one proof that fails without the change. Judge every criterion met or unmet at head ${sha} from code and test coverage, including bound E2E cases`;
 }
 /** What a verdict-posting reviewer adds to the criteria rule: nothing here is a worker's to do. */
-export const criteriaVerdictRule = '; state each judgement in the review body. Do not run builds, tests or servers. Post APPROVE or REQUEST_CHANGES before the automated merge trial: missing later trusted results do not block review; missing or inadequate test implementation can. The merge writer must pass every required exact-head test/E2E proof before updating main. Never waive gates or ask workers for trusted evidence; no human step. ';
+export const criteriaVerdictRule = '; state each judgement in the review body. Do not run builds, tests or servers. Post APPROVE or REQUEST_CHANGES before merge: missing later trusted results do not block review; missing or inadequate test implementation can. An approved head lands on main with no trial; the batch gate then runs its test/E2E proofs on main and reverts it if they fail. Never waive gates or ask workers for trusted evidence; no human step. ';
 
 /** The paths whose changes run on every loop cycle (GY-404), shared with the scope rule's soak companion (GY-1892). */
 export const repeatingPaths = loopRepeatingPaths;

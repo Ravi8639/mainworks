@@ -11,6 +11,8 @@ import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 export { earlyExitKey };
+/** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
+export const silentLaunchMs = 5 * 60_000;
 
 /** Read before the session closes: diagnose crashes and workers that stopped on a lease refusal. */
 export async function workerLaunchHealth(cycle: Cycle, item: Work, session: SessionHandle): Promise<string | null> {
@@ -31,7 +33,13 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   if (previous?.epoch != null && previous.epoch >= epoch) return previous.epoch === epoch ? previous.detail : null;
   const leaseMissing = !item.lease || item.lease.epoch !== epoch || Date.parse(item.lease.expiresAt) <= clock;
   const exited = ended || session.state === 'finished' || session.observed === 'ended';
-  if (!exited) return epoch === item.epoch && state.failureRuns[item.id]?.kind !== 'lease' && age >= resumeExitWindowMs ? recovered() : null;
+  if (!exited) {
+    if (epoch === item.epoch && state.failureRuns[item.id]?.kind !== 'lease' && age >= resumeExitWindowMs) {
+      const hasLog = await Promise.resolve().then(() => effects.sessionHasLog?.(session)).catch(() => null);
+      if (hasLog !== false) return recovered();
+    }
+    return null;
+  }
   const screen = await Promise.resolve().then(() => effects.sessionScreen?.(session)).catch(() => null) ?? '';
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.
@@ -40,6 +48,9 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   // end, so this one's is unknown here, not lost.
   const endedAtLaunch = !end && !!session.endedAt && Date.parse(session.endedAt) - Date.parse(session.startedAt) < launchStartMs(config);
   if ((leaseMissing && !endedAtLaunch && end?.end !== 'released' && end?.end !== 'submitted') || /Lease missing, expired, or superseded/.test(screen)) {
+    // A newer attempt already claimed or submitted the item: this one was replaced, not lost; nothing to wake the Lead for.
+    const newest = Math.max(item.epoch, item.submission?.epoch ?? 0);
+    if (epoch < newest) return `${item.key} attempt ${epoch} superseded by attempt ${newest}`;
     const reason = `${item.key} epoch ${epoch}: ${leaseLossReason}`;
     await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
       attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);

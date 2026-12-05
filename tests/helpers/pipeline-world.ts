@@ -12,7 +12,6 @@ import { apiOk } from './api.js';
 import { deployPorts } from './deploy-ports.js';
 import { until } from './until.js';
 import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord, type GateRecord } from '../../src/batch-gate.js';
-import { fileFlakeBurst, fileFlakyCheck } from '../../src/daemon/control-plane.js';
 import { defaultChildRun, type ChildRun } from '../../src/child-runner.js';
 import { runCycle } from '../../src/daemon/cycle.js';
 import { mergeWriterReads, type MergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
@@ -20,7 +19,7 @@ import type { DaemonEffects } from '../../src/daemon/effects.js';
 import { emptyDaemonState, type DaemonState } from '../../src/daemon/state.js';
 import { deployOnce, deployRecordPath, type DeployWatchPorts } from '../../src/deploy-watch.js';
 import { Engine } from '../../src/engine.js';
-import { mergeCandidateHoldCause, mergeOpeningHold, openFlakyItem, runMergeTrial } from '../../src/merge-writer/executor.js';
+import { mergeCandidateHoldCause, runMergeTrial } from '../../src/merge-writer/executor.js';
 import { runTrialE2eGroup } from '../../src/merge-writer/e2e-trial.js';
 import { gitRunnerFor } from '../../src/merge-writer/local-observation.js';
 import { masterConfigSchema, type MasterConfig } from '../../src/master/profiles.js';
@@ -190,9 +189,7 @@ const post = (url: string, token: string, path: string, body: unknown, key: stri
 export function loopReads(where: Where, options: { gate: boolean; attribute?: boolean }): MergeWriterReads {
   const reads = mergeWriterReads(where.config, where.checkout, fixtureRun, {
     base: where.trials,
-    // GY-3164: the build gate alone opens a flight (the trial runs beside review); both gates land it.
     hold: async work => mergeCandidateHoldCause((await where.snapshot()).find(item => item.id === work.id), work),
-    holdOpening: async work => mergeOpeningHold((await where.snapshot()).find(item => item.id === work.id), work),
     // The trial reports a verdict at once: a failure is not re-run or attributed on the base, unless `attribute` asks for production's rerun (GY-3735).
     trial: input => runMergeTrial({ ...input, retries: 0, attribute: options.attribute ?? false, secretScan: false, remote: { hosts: [] } }),
     record: (work, event) => post(where.url, coordinatorToken, `work/${work.id}/merge-record`, event, randomUUID()),
@@ -208,10 +205,7 @@ export function loopReads(where: Where, options: { gate: boolean; attribute?: bo
     return post(where.url, adminToken, 'work', input, key);
   };
   return { ...reads, trial, cores: 8,
-    flaky: async check => openFlakyItem(await where.snapshot(), check),
     note, createWork,
-    fileFlaky: async (check, text) => fileFlakyCheck({ ...reads, createWork, note }, where.config.repository, await where.snapshot(), check, text),
-    fileFlakeBurst: async (trial, checks, machines) => fileFlakeBurst({ ...reads, createWork, note }, where.config.repository, await where.snapshot(), { trial, checks, machines }),
     // The gate record this loop keeps is its own managed repository's (GY-3199: a world may gate Mainworks itself).
     ...(options.gate ? { gate: { root: where.checkout, repository: where.config.repository } } : {}) };
 }

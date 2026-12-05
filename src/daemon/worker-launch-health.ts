@@ -11,6 +11,8 @@ import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 export { earlyExitKey };
+/** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
+export const silentLaunchMs = 5 * 60_000;
 
 /** Read before the session closes: diagnose crashes and workers that stopped on a lease refusal. */
 export async function workerLaunchHealth(cycle: Cycle, item: Work, session: SessionHandle): Promise<string | null> {
@@ -31,7 +33,13 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   if (previous?.epoch != null && previous.epoch >= epoch) return previous.epoch === epoch ? previous.detail : null;
   const leaseMissing = !item.lease || item.lease.epoch !== epoch || Date.parse(item.lease.expiresAt) <= clock;
   const exited = ended || session.state === 'finished' || session.observed === 'ended';
-  if (!exited) return epoch === item.epoch && state.failureRuns[item.id]?.kind !== 'lease' && age >= resumeExitWindowMs ? recovered() : null;
+  if (!exited) {
+    if (epoch === item.epoch && state.failureRuns[item.id]?.kind !== 'lease' && age >= resumeExitWindowMs) {
+      const hasLog = await Promise.resolve().then(() => effects.sessionHasLog?.(session)).catch(() => null);
+      if (hasLog !== false) return recovered();
+    }
+    return null;
+  }
   const screen = await Promise.resolve().then(() => effects.sessionScreen?.(session)).catch(() => null) ?? '';
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.

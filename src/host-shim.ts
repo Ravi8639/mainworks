@@ -541,7 +541,8 @@ else:
         load_spec = {'slots': os.path.join(base_home, '.gy', 'trial-slots'), 'cap': cap, 'order': ${trialStartOrder.merge}, 'hotCelsius': ${trialHotCelsius}, **({'cpuShares': ${e2eCpuShares}} if verb == 'run-e2e' else {}),
                      'floorBytes': float(os.environ.get('GRAPHYARD_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': ${trialPressureBoundSeconds}}
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
-        spec = {'image': run_image, 'mounts': [[run, run, False], *extra_mounts], 'network': network,
+        scratch = tempfile.mkdtemp(prefix='var-tmp-', dir=run); os.chmod(scratch, 0o1777)
+        spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
                 'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
                 'limits': {'cpus': max(min(4, cores) if verb == 'run-e2e' else 1, min(cpus, cores)), 'pids': 4096},
                 'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}

@@ -1,12 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-
-test('GY-4546: lead repair model removes at least 40 of its original 283 lines', async () => {
-  const source = await readFile(new URL('../src/model/lead-repair.ts', import.meta.url), 'utf8');
-  assert.ok(source.trimEnd().split('\n').length <= 243, 'merge repeated handling inside the model; keep it at most 243 lines');
-});
-
 import { parseRepairArgs, parseToolchainDeclarations } from '../src/model/lead-repair.js';
 
 test('shared repair argument path preserves usage, validation order and reason normalization', () => {

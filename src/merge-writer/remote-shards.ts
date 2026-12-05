@@ -46,7 +46,7 @@ export const readyHost = (reading: HostReading) => underHeatLimit(reading) && un
 export const hostNotReadyReason = (reading: HostReading) => reading.away ? reading.reason ?? 'away'
   : !underHeatLimit(reading) ? `too hot (${reading.sensor ? `${reading.sensor} ` : ''}${reading.celsius}°C, limit ${reading.limit}°C)` : overloadedHostReason(reading);
 const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(reading);
-export const heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
+export const heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
 const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;
 const sleepMs = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
@@ -441,14 +441,14 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
   };
   const ready = new Map<string, Promise<string>>(), ensureReady = (target: string) => ready.get(target) ?? ready.set(target, prepare(target)).get(target)!;
   const readHost = input.readHost ?? (async (name: string) => (await readRemoteHosts([name], input.run, transport, undefined, input.hostsFile))[0] ?? null);
-  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean): Promise<RemoteShardEnd> => {
-    const run = await ensureReady(target), nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null;
-    const request = JSON.stringify({ files, argv, cpus, deadline: input.deadline, ...(nonce ? { nonce } : {}), ...hotOverride(target) });
+  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean, timeoutMs?: number): Promise<RemoteShardEnd> => {
+    const run = await ensureReady(target), nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null, stepTimeoutMs = timeoutMs === undefined ? remainingMs(input.deadline) : Math.min(remainingMs(input.deadline), Math.max(1, timeoutMs));
+    const request = JSON.stringify({ files, argv, cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
     const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
     const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
     let end: Omit<RemoteShardEnd, 'records'>;
     try {
-      const opts = watcher ? { timeoutMs: remainingMs(input.deadline), ...watcher.opts } : { timeoutMs: remainingMs(input.deadline), ...(input.signal ? { signal: input.signal } : {}) };
+      const opts = watcher ? { timeoutMs: stepTimeoutMs, ...watcher.opts } : { timeoutMs: stepTimeoutMs, ...(timeoutMs !== undefined ? { group: true } : {}), ...(input.signal ? { signal: input.signal } : {}) };
       end = { ok: true, out: String(await transport.session(target, words => input.run('sh', ['-c', sshPipe(`printf '%s' ${shellQuote(request)}`, words, `${verb} ${run} ${id}`, false)], opts))), status: 0 };
     } catch (error) {
       if (watcher?.reason() != null) throw new HostDroppedError(target, watcher.reason()!);
@@ -478,10 +478,10 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
     ready: ensureReady,
     run: (target: string, index: number, files: readonly string[], argv: (list: string, records: string) => string[], cpus: number, verb: 'run-shard' | 'run-e2e' = 'run-shard'): Promise<RemoteShardEnd> =>
       executeRemote(target, verb, index + 1, files, argv('{list}', '{records}'), cpus, 'shard', true),
-    async step(target: string, index: number, argv: readonly string[], cpus: number, options?: { network?: boolean }): Promise<RemoteStepEnd> {
+    async step(target: string, index: number, argv: readonly string[], cpus: number, options?: { network?: boolean; timeoutMs?: number }): Promise<RemoteStepEnd> {
       const network = options?.network === true;
       if (network && !supportsNetworkedE2e(verbsOf(target))) throw new HostDroppedError(target, 'host helper lacks run-e2e:1 for networked trial steps');
-      const { ok, out, status, verdictError } = await executeRemote(target, network ? 'run-e2e' : 'run-shard', index, ['-'], [...argv], cpus, 'step', false);
+      const { ok, out, status, verdictError } = await executeRemote(target, network ? 'run-e2e' : 'run-shard', index, ['-'], [...argv], cpus, 'step', false, options?.timeoutMs);
       return verdictError ? { ok, out, status, verdictError } : { ok, out, status };
     },
     async check(target: string, check: { file: string; services: { service: string; port: number }[]; argv: string[]; cpus: number }): Promise<RemoteCheckEnd> {

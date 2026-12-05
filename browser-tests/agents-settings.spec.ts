@@ -76,6 +76,13 @@ async function open(page: Page) {
 }
 
 // What a pasted credential looks like anywhere on the page: provider keys, tokens, a bearer header, a PEM block, a JWT.
+/** Open a Settings row and wait for the registry read its page makes (late under BROWSER_BURST_LATE_LOAD_MS). */
+async function openRead(page: Page, id: string) {
+  const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry' && response.request().method() === 'GET');
+  await openSetting(page, id);
+  await read;
+}
+
 const secretShaped = /\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|github_pat_|\bxox[abp]-|Bearer\s+[A-Za-z0-9._-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|browser-fixture/;
 
 test('integration:agents-settings-page — Settings › Agents renders every runtime, account, role mapping and policy from the registry, the account of each running session, and no secret', async ({ page }) => {
@@ -83,14 +90,14 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   const main = page.getByRole('main');
 
   // Runtimes, each with its launch contract, under Workers › Fleet and hosts (GY-4959).
-  await openSetting(page, 'fleet');
+  await openRead(page, 'fleet');
   await expect(main.locator('[data-runtime]')).toHaveCount(3);
   for (const runtime of ['claude', 'codex', 'pi']) await expect(main.locator(`[data-runtime="${runtime}"] strong`)).toHaveText(new RegExp(`^${runtime}`));
   await expect(main.locator('[data-runtime="pi"]')).toContainText('account home in PI_CODING_AGENT_DIR');
   await expect(main.locator('[data-runtime="pi"]')).toContainText('tools flag --tools');
 
   // Every account: host, credential home, login, quota state and reset time, under Accounts.
-  await openSetting(page, 'agents');
+  await openRead(page, 'agents');
   const resetShown = await page.evaluate(iso => new Date(iso).toLocaleString(), resetsAt);
   const account = (name: string) => main.locator(`[data-account="${name}"]`);
   await expect(account('claude-a')).toContainText('Credential by reference: /home/agent/.coding_agents/claude-a on agent-host-1');
@@ -103,7 +110,7 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(account('pi-b')).toContainText('Login: not observed');
 
   // The role mapping and each role's launch policy.
-  await openSetting(page, 'fleet');
+  await openRead(page, 'fleet');
   const role = (name: string) => main.locator(`[data-role="${name}"]`);
   await expect(role('worker')).toContainText('Preference order: claude-a → claude-b → codex');
   await expect(role('worker')).toContainText('Launch policy: flags --permission-mode bypassPermissions · every tool the runtime allows · each account\'s own model');
@@ -123,7 +130,7 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   // No secret-shaped string anywhere on either page, rendered or in its markup.
   expect(await main.innerText()).not.toMatch(secretShaped);
   expect(await page.content()).not.toMatch(secretShaped);
-  await openSetting(page, 'agents');
+  await openRead(page, 'agents');
   expect(await main.innerText()).not.toMatch(secretShaped);
   expect(await page.content()).not.toMatch(secretShaped);
 

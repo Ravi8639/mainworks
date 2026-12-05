@@ -139,3 +139,11 @@ The detail the [getting-started guide](setup.md) leaves out.
 ```
 
 - An entry without `paths` only sets the responsibility of the component with that name.
+- `{ "name": "control-plane server", "service": "server" }` renames the service a deploy file calls `server`.
+- Deploy files add `service`, `job` and `storage` components. Each ecosystem is one extractor file in `src/architecture/extractors/`: `compose`, `dockerfile`, `railway`, `systemd`, `package-bin`, `sql`, `drizzle`.
+- A service's entry comes from its command: `node`, `tsx`, `pnpm --filter X start`, or a Dockerfile CMD run in its WORKDIR. A `dist/` path maps back to `src/`.
+- A service owns the modules only its entries reach. Components holding modules that two or more services reach are listed as its `libraries`.
+- A healthcheck or published port makes a `service`; without one it is a `job`, with one wing per `…Loop(` or `setInterval(` call in its entry.
+- `storage` lists tables from `CREATE TABLE` strings and drizzle `pgTable`. Responsibility rules: `deploy-command` for services and jobs, `tables` for storage.
+- More edge kinds: `deploy` (compose `depends_on`, or a URL naming another service), `data` (a query or drizzle call on a table), and inferred `event` (a table one service inserts into and another polls with `SKIP LOCKED`).
+- `unknown` lists what cannot be read statically, with the reason: a catch-all route, an app under `apps/` that nothing starts, a deploy command that starts no module.

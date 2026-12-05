@@ -131,6 +131,8 @@ export function criteriaChanges(previous: readonly Criterion[], revised: readonl
   return [...lines, ...removed].filter((line): line is string => line !== null).map(line => line.slice(0, 500));
 }
 export interface Gate { name: string; passed: boolean; reasons: string[] }
+/** GY-4917: a hold's release condition: another item done, a commit served, or an instant passed. */
+export type HoldUntil = { kind: 'item'; key: string } | { kind: 'deployed'; sha: string } | { kind: 'time'; at: string };
 export interface Work extends Create {
   /** GY-3344: the reporter principal that filed the item; that reporter reads it back and no other item. */
   reportedBy?: string;
@@ -160,6 +162,8 @@ export interface Work extends Create {
   releasedBy?: string; releaseReason?: string;
   /** GY-3298: why a released item is held out of dispatch (`hold`), and by whom; release clears both. */
   holdReason?: string; heldBy?: string;
+  /** GY-4917: when the hold was placed, and the condition the loop releases it on; an untyped hold older than 24 h raises the stall alarm. */
+  heldAt?: string; holdUntil?: HoldUntil;
   /** GY-3298: master messages to the item's worker, read and acknowledged at its sync. */
   messages?: WorkerMessage[];
   epoch: number; lease: Lease | null; lastAssignment?: AssignmentIdentity; workspaces: Workspace[]; candidate: Candidate | null;

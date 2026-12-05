@@ -41,8 +41,10 @@ export async function launchTestFiles(): Promise<string[]> {
 // Compile the tail files in one esbuild call before the shard starts them. Each still
 // owns a Node test process and the same deadline; only repeated tsx loading is removed.
 // Keep each module's source paths so launchers, fixtures and source checks run unchanged.
-export async function buildLaunchTests(directory: string): Promise<Record<string, string>> {
-  const files = await launchTestFiles();
+// Given the run's SELECTED arguments, only the launch tests among them are compiled (GY-4733): a
+// two-file smoke step bundled all of them, which cost more than the tsx loading it saved.
+export async function buildLaunchTests(directory: string, selected?: string[]): Promise<Record<string, string>> {
+  const files = (await launchTestFiles()).filter(file => !selected || selected.some(arg => arg.endsWith(file)));
   const outdir = join(directory, 'launch-tests');
   await mkdir(outdir, { recursive: true });
   await symlink(fileURLToPath(new URL('../../node_modules', import.meta.url)), join(outdir, 'node_modules'));

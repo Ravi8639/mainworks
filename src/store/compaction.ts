@@ -29,7 +29,7 @@ export const compactionStatementTimeoutMs = 4_500;
 const vacuumAfterRows = 1_000, vacuumAfterBytes = 50 * 1e6, vacuumStatementTimeoutMs = 30_000;
 const maxDependents = 100, deleteEventsChunk = 25;
 const ledgerCompactionBudgetMs = 60_000, ledgerCompactionBatches = 20, ledgerCompactionPauseMs = 100;
-const expiringBatch = 1_000, rewriteAfterBytes = 1e9;
+const expiringBatch = 1_000;
 const bookkeepingKinds = ['loop-state.saved', 'loop-state.migrated'] as const;
 const boundedSet = new Set<string>(boundedKinds);
 // Clear delta-only routine kinds before reconciled so expired deltas go before their whole bases.
@@ -101,7 +101,6 @@ type Target = { kind: string; retentionMs: number; unowned: boolean };
 
 let lastRun: CompactionRun | null = null;
 let lastFailure: { at: string; message: string } | null = null;
-let freedSinceRewrite = 0;
 export const lastCompaction = () => lastRun;
 const size = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e3).toFixed(1)} KB`;
 
@@ -340,14 +339,14 @@ export async function compactLedger(pool: pg.Pool, options: CompactionOptions = 
     });
     const cutoff = new Date(res.nowMs - retentionMs).toISOString();
     if (res.busy) return { removed: res.removed, total: res.total, batches: res.ran, cutoff, cursor: Number(res.lastSeq), skipped: 'busy' };
-    let rewritten = false;
     if (!res.stoppedEarly) {
       const expired = await expireEvents(pool, { pauseMs });
       addTotals(res.removed, expired.removed); addTotals(res.bytes, expired.bytes);
       res.total += expired.total; res.totalBytes += Object.values(expired.bytes).reduce((sum, n) => sum + n, 0);
-      rewritten = expired.rewritten;
     }
-    const vacuumed = !rewritten && (res.total >= Math.max(1, Math.floor(options.vacuumAfterRows ?? vacuumAfterRows)) || res.totalBytes >= vacuumAfterBytes)
+    // GY-4918: the one vacuum is the bounded online one. The table rewrite a large catch-up ran instead
+    // took an ACCESS EXCLUSIVE lock on events, and every events write waited behind it for its duration.
+    const vacuumed = res.total >= Math.max(1, Math.floor(options.vacuumAfterRows ?? vacuumAfterRows)) || res.totalBytes >= vacuumAfterBytes
       ? await vacuumEvents(pool, options.vacuumTimeoutMs ?? vacuumStatementTimeoutMs)
       : false;
     recordRun(res.removed, res.bytes, res.total, res.totalBytes, vacuumed);
@@ -358,8 +357,8 @@ export async function compactLedger(pool: pg.Pool, options: CompactionOptions = 
   }
 }
 
-/** Delete expired `expiringKinds` (and, after 14 days, `agent-registry.selected`) rows in short audited batches; rewrites the events table once a large catch-up finishes. */
-export async function expireEvents(pool: pg.Pool, options: { retentionMs?: number; batch?: number; batches?: number; pauseMs?: number; rewriteAfterBytes?: number } = {}) {
+/** Delete expired `expiringKinds` (and, after 14 days, `agent-registry.selected`) rows in short audited batches. */
+export async function expireEvents(pool: pg.Pool, options: { retentionMs?: number; batch?: number; batches?: number; pauseMs?: number } = {}) {
   const expiringMs = options.retentionMs ?? expiringRetentionMs;
   const res = await runBoundedBatches(pool, [
     ...expiringKinds.map(kind => ({ kind, retentionMs: expiringMs, unowned: true })),
@@ -369,12 +368,5 @@ export async function expireEvents(pool: pg.Pool, options: { retentionMs?: numbe
     maxBatches: options.batches ?? ledgerCompactionBatches,
     budgetMs: Infinity, pauseMs: options.pauseMs ?? ledgerCompactionPauseMs, actor: 'graphyard',
   });
-  freedSinceRewrite += res.totalBytes;
-  const done = !res.stoppedEarly;
-  let rewritten = false;
-  if (done && freedSinceRewrite >= (options.rewriteAfterBytes ?? rewriteAfterBytes)) {
-    rewritten = await runVacuum(pool, 'VACUUM (FULL, ANALYZE) events', '0', 'table rewrite');
-    freedSinceRewrite = 0;
-  }
-  return { removed: res.removed, bytes: res.bytes, total: res.total, done, rewritten };
+  return { removed: res.removed, bytes: res.bytes, total: res.total, done: !res.stoppedEarly };
 }

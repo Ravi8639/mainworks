@@ -64,7 +64,7 @@ import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/pro
 import { backedOffProfiles, readDispatchCursor, standingHostCauses, type DispatchCursor } from '../dispatch/cursor.js';
 import { liveReviewRequest } from '../model/dispatch.js';
 import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
-import { readHosts, sessionCooldown } from '../hosts.js';
+import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
 import { builderSessionCounts } from '../remote-session.js';
 import { readReviewLedger, staleReviewReason, type ReviewRecord } from '../reviewer.js';
 import { allowanceSentence, allowanceWarning } from '../model/allowance.js';
@@ -358,7 +358,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const listedHosts = await readHosts().catch(() => []);
   const listedMachines = new Set(listedHosts.map(host => machineName(host.target)));
   const factoriesByMachine = new Map<string, readonly string[]>(listedHosts.map(host => [machineName(host.target), host.factories ?? []]));
-  const stateHosts = (state?.hosts ?? []).map(host => {
+  const stateHosts = configuredHostReadings(state?.hosts ?? [], listedHosts).map(host => {
     const factories = host.local ? [] : mergeFactories(host.factories, factoriesByMachine.get(machineName(host.host)));
     return factories.length ? { ...host, factories } : host;
   });

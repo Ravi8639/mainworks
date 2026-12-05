@@ -28,15 +28,31 @@ const selfGit = (...args: string[]) => {
  * Builder here, on the real diff, before complete: the UX standard's rule in one sentence, with
  * the page read as the product reviewer reads it.
  */
-const webChangeLesson = 'Your diff changes web/, which is judged on the page as it renders, not on a passing spec: show nothing twice on it, and before complete open each changed page as your own head serves it at 390 px, 1280 px and the narrowest width a criterion names, with every disclosure expanded and every action you added clicked, fixing anything clipped, overflowing or unchanged after a click.';
+// GY-4689: GY-4652 missed old label assertions; GY-4653 missed the copy button in the Tab path.
+// Make the existing consumer-tracing instruction concrete here, without changing review or trial rules.
+const webChangeLesson = 'Your diff changes web/, which is judged on the page as it renders, not on a passing spec: show nothing twice on it, and before complete open each changed page as your own head serves it at 390 px, 1280 px and the narrowest width a criterion names, with every disclosure expanded and every action you added clicked, fixing anything clipped, overflowing or unchanged after a click; trace changed labels and keyboard focus through every browser-tests/ consumer, preserving each assertion\'s meaning.';
+
+/**
+ * GY-4893: what `review self` adds for every Builder checking criteria before complete. Of the
+ * five 'criterion unmet' review refusals in the 24 h before 2026-12-04 17:50Z, three missed
+ * boundary/error states because tests only exercised the nominal fixture or schema parse:
+ * GY-4782 (throwing/non-executing base probe retried unboundedly; failure.items[0] collided with
+ * live inFlights), GY-4779 (unprefixed failing test title -> un-landable unit:<file>; culprit
+ * absent from 24 h snapshot -> missing e2e: proof refused by POST /api/work every cycle), and
+ * GY-4785 product review (0-account !fleet.managed fresh install returned early before reporting
+ * machine logins). The launch brief is at its 450-word budget (GY-3489), so the rule reaches the
+ * Builder here, right where it checks each criterion before complete.
+ */
+const criterionBoundaryLesson = 'Before complete, check each criterion on its empty, absent and failed-call states (0 items/accounts, missing lookup, unprefixed/unmatched input, throwing or refused call on a second cycle) through the real endpoint—not only the nominal fixture or schema parse.';
 
 /**
  * `review self` (GY-1987): the worker judges its own diff by the standard the independent reviewer
  * will apply, before it submits. It reads the item through the worker's connection, as `status`
  * does (criteria, documentation obligation, base branch), takes head as this
  * worktree's HEAD and base as the merge-base with origin/BASE, and prints reviewStandard for that
- * diff, followed by the web/ lesson (GY-4837) when the diff changes web/. It runs no model, posts
- * nothing and records nothing: both reads are GETs, and the command always exits 0.
+ * diff, followed by the criterion-boundary lesson (GY-4893) when the item carries criteria and
+ * the web/ lesson (GY-4837) when the diff changes web/. It runs no model, posts nothing and
+ * records nothing: both reads are GETs, and the command always exits 0.
  */
 async function reviewSelf({ api, args }: CliContext) {
   const [{ defaultChildRun }, { reviewStandard }, { extractChangedAssertions }, { readVerificationMaps }, { resolveWork }] = await Promise.all([
@@ -54,6 +70,7 @@ async function reviewSelf({ api, args }: CliContext) {
   const standard = reviewStandard({ key: work.key, head, base }, work.criteria, null, { maps, paths: files }, { changedAssertions });
   console.log('Judge your own diff exactly as the independent reviewer will; fix every finding you would mark BLOCKING before you run complete.');
   console.log(standard);
+  if (work.criteria?.length) console.log(criterionBoundaryLesson);
   if (files.some(file => file.startsWith('web/'))) console.log(webChangeLesson);
 }
 

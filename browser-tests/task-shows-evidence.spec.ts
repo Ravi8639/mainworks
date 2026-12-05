@@ -72,8 +72,9 @@ for (const width of [1280, 390]) {
 
     // AC-1: title, state with time in state, pull request, Builder, diff stats and one action; the model, key and commit sit in Details (GY-3962).
     await expect(header.getByRole('heading', { level: 1 })).toHaveText(item.title);
-    // Its time in state counts from when the trial failed, two minutes ago, not from when the change was handed in; the badge says it is stuck.
-    await expect(header.locator('[data-task-state]')).toHaveText(/^Stuck\s*Test merge failed · 2m$/);
+    // Its time in state counts from when the trial failed, two minutes ago, not from when the change was handed in; the badge says it is blocked.
+    await expect(header.locator('[data-task-state]')).toHaveText(/^Blocked\s*Test merge failed · 2m$/);
+    await expect(header.locator('[data-task-state]')).not.toContainText('Stuck');
     await expect(header.getByRole('link', { name: /PR #412/ })).toHaveAttribute('href', 'https://github.com/fixture/repository/pull/412');
     await expect(header.locator('[data-builder]')).toHaveText(`Builder ${friendlyName(builder)}`);
     await expect(header.locator('[data-model], [data-task-ids]')).toHaveCount(0);
@@ -81,7 +82,7 @@ for (const width of [1280, 390]) {
     await expect(header.locator('.page-actions').getByRole('button')).toHaveCount(1);
     await expect(header.getByRole('button', { name: 'Hold task' })).toBeVisible();
     await expect(header.locator('[data-task-key="GY-3588"]')).toHaveText('GY-3588');
-    // Stuck: one sentence why, one on what happens next.
+    // Blocked: one sentence why, one on what happens next.
     // The why gives the counts; the failing output is shown once, under Checks.
     await expect(task.locator('[data-stuck-why]')).toHaveText('Why: Its merge trial failed: 1 of 40 test files failed.');
     await expect(task.locator('[data-stuck-next]')).toHaveText(/^Next: It goes back to a Builder/);
@@ -183,7 +184,7 @@ test('e2e:task-shows-evidence — a running trial shows its test output, counts 
     steps: [...timings.trial.steps.slice(0, 3), { step: 'tests', durationMs: 17 * 60_000, result: 'running' }] } });
   const task = page.locator('article.item-page');
   await expect(task.locator('[data-task-state]')).not.toContainText('Test merge failed');
-  await expect(task.locator('[data-task-state]')).toHaveText(/^Moving Testing · 30m$/);
+  await expect(task.locator('[data-task-state]')).toHaveText(/^Queued for testing · 30m$/);
   const checks = task.getByRole('region', { name: 'Checks' });
   await expect(checks.locator('[data-check="tests"]')).toHaveText(/tests.*running.*17 min/);
   await expect(checks.getByLabel('Test output')).toHaveText(sofar);
@@ -202,7 +203,7 @@ for (const width of [1280, 390]) {
       sessions: [{ ...item.sessions[0]!, state: 'ended', observed: 'ended', endedAt: at(12), updatedAt: at(12) }] };
     await open(page, width, sentBack as unknown as typeof item);
     const task = page.locator('article.item-page');
-    await expect(task.locator('[data-task-state]')).toHaveText(/^Up next\s*Waiting · 12m$/);
+    await expect(task.locator('[data-task-state]')).toHaveText(/^Blocked\s*Waiting · 12m$/);
     await expect(task.locator('[data-stuck-why]')).toHaveText('Why: Its merge trial failed: 1 of 40 test files failed.');
     await expect(task.locator('[data-stuck-next]')).toHaveText(/^Next: Mainworks \(assigns a builder\) — Hands it to the next free builder agent$/);
     await expect(task.getByText(/It goes back to a Builder/)).toHaveCount(0);
@@ -232,7 +233,7 @@ test('e2e:task-shows-evidence — a moving task held past the bound is marked ov
     pipeline: { ...item.pipeline, submittedAt: at(31), resubmittedAt: at(31) } };
   await open(page, 390, late, { ...timings, trial: { ...timings.trial, steps: timings.trial.steps.map(step => ({ ...step, result: 'passed' })) } });
   const state = page.locator('article.item-page [data-task-state]');
-  await expect(state).toHaveText(/^Moving Testing · ▲ 31m overdue$/);
+  await expect(state).toHaveText(/^Queued for testing · ▲ 31m overdue$/);
   expect(await state.locator('.status-age.overdue').count()).toBe(1);
   expect(await noSideScroll(page)).toBe(true);
 });

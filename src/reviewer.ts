@@ -352,9 +352,11 @@ export function serveStarter(serve: E2eServe, url: string, port: string, build: 
   const quote = (word: string) => `'${word.replace(/'/g, "'\\''")}'`;
   return ['sh', '-c', `command=$0 url=$1 seconds=$2; shift 2
 ${build ? `${build.map(quote).join(' ')} >&2 || exit 1
-` : ''}(PORT=${port} MAINWORKS_SERVE_PORT=${port} GRAPHYARD_E2E_SERVE_PORT=${port} exec sh -c "$command" </dev/null >&2) & served=$!
-node -e ${quote(wait)} "$url" "$seconds" >&2 || { kill $served 2>/dev/null; exit 1; }
-"$@"; status=$?; kill $served 2>/dev/null; exit $status`, serve.command, url, String(serve.readySeconds)];
+` : ''}PORT=${port} MAINWORKS_SERVE_PORT=${port} GRAPHYARD_E2E_SERVE_PORT=${port} setsid sh -c "$command" </dev/null >&2 & served=$!
+trap 'kill -TERM -"$served" 2>/dev/null; wait "$served" 2>/dev/null' EXIT
+trap 'exit 143' HUP INT TERM
+node -e ${quote(wait)} "$url" "$seconds" >&2 || exit 1
+"$@"; exit $?`, serve.command.replaceAll('{port}', port), url, String(serve.readySeconds)];
 }
 
 export async function headServeDeclaration(root: string, sha: string, run: ChildRun = defaultChildRun): Promise<E2eServe | null> {
@@ -767,7 +769,7 @@ export async function launchReview(root: string, work: Work, profileName: string
                 return serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, env, refuseTurn: dependencies.refuseServeTurn });
               };
               if (host) {
-                const port = String(await freePort()), target = new URL(declared.url);
+                const port = String(await freePort()), target = new URL(declared.url.replace('{port}', port));
                 target.port = port;
                 remoteServe = { url: target.origin, prefix: serveStarter(declared, target.href, port, await reviewBuildArgv(checkout.worktree)), prepareLocal: prepareLocalServe };
               } else serving = await prepareLocalServe();

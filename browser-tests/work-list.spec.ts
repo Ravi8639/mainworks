@@ -95,7 +95,7 @@ test('e2e:work-list — sign-in reads the board while the work snapshot is still
   } finally { releaseSnapshot(); }
   await dashboardShown;
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
-  await expect(page.locator('[data-goal="Six merges an hour"] [data-row]')).toHaveCount(3);
+  await expect(page.locator('[data-goal-tag="Six merges an hour"]')).toHaveCount(3);
 });
 
 for (const width of [1280, 390]) {
@@ -116,22 +116,20 @@ for (const width of [1280, 390]) {
     for (const [filter, count] of [['In flight', 5], ['Stuck', 1], ['Up next', 1], ['Shipped today', 1]] as const)
       await expect(filters.getByRole('button', { name: `${filter} ${count}`, exact: true })).toBeVisible();
 
-    // Rows grouped under their goal, shipped/total with a bar; the stuck row tinted and first in its group.
-    const speedGroup = page.locator('[data-goal="Six merges an hour"]'), plainGroup = page.locator('[data-goal="A dashboard anyone understands"]');
-    await expect(speedGroup.getByRole('heading', { name: speed })).toBeVisible();
-    await expect(speedGroup.locator('[data-goal-progress]')).toHaveText('1/3 shipped');
-    await expect(speedGroup.locator('progress')).toHaveAttribute('value', '1');
-    await expect(plainGroup.locator('[data-goal-progress]')).toHaveText('0/3 shipped');
-    expect(await rowKeys(page, speedGroup)).toEqual(['GY-102', 'GY-101', 'GY-103']);
-    expect(await rowKeys(page, plainGroup)).toEqual(['GY-105', 'GY-106', 'GY-104']);
-    await expect(speedGroup.locator('[data-row="GY-102"]')).toHaveAttribute('data-stuck', 'true');
-    await expect(speedGroup.locator('[data-row="GY-101"]')).not.toHaveAttribute('data-stuck', 'true');
-    expect(await speedGroup.locator('[data-row="GY-102"]').evaluate(row => getComputedStyle(row).backgroundColor))
-      .not.toBe(await speedGroup.locator('[data-row="GY-101"]').evaluate(row => getComputedStyle(row).backgroundColor));
+    // Bets/goals render as compact filter chips with shipped/total counts and inline tags on one dense table; stuck rows sit first and are tinted.
+    const goalFilters = page.getByRole('group', { name: 'Filter by goal' });
+    await expect(goalFilters.getByRole('button', { name: `${speed} 1/3`, exact: true })).toBeVisible();
+    await expect(goalFilters.getByRole('button', { name: `${plain} 0/3`, exact: true })).toBeVisible();
+    expect(await rowKeys(page)).toEqual(['GY-102', 'GY-105', 'GY-101', 'GY-106', 'GY-107', 'GY-104', 'GY-103']);
+    await expect(page.locator('[data-row="GY-102"]')).toHaveAttribute('data-stuck', 'true');
+    await expect(page.locator('[data-row="GY-101"]')).not.toHaveAttribute('data-stuck', 'true');
+    expect(await page.locator('[data-row="GY-102"]').evaluate(row => getComputedStyle(row).backgroundColor))
+      .not.toBe(await page.locator('[data-row="GY-101"]').evaluate(row => getComputedStyle(row).backgroundColor));
 
-    // Each column of a row: state, key + title linking to the Task page on one line, what it is doing now, Builder and model, PR, time in state.
-    const row = speedGroup.locator('[data-row="GY-101"]');
+    // Each column of a row: state, key + title linking to the Task page on one line + goal tag, what it is doing now, Builder and model, PR, time in state.
+    const row = page.locator('[data-row="GY-101"]');
     await expect(row.locator('[data-col="state"]')).toHaveText('In review');
+    await expect(row.locator('[data-goal-tag]')).toHaveText(speed);
     const rowKey = row.locator('[data-col="task"] [data-task-key="GY-101"]');
     await expect(rowKey).toHaveText('GY-101');
     expect(await rowKey.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(20);
@@ -155,20 +153,18 @@ for (const width of [1280, 390]) {
     await expect(row.locator('[data-col="builder"]')).toHaveText('Juniper · Claude');
     await expect(row.locator('[data-col="pr"] a')).toHaveAttribute('href', 'https://github.com/fixture/repository/pull/401');
     await expect(row.locator('[data-col="time"]')).toHaveText('12m');
-    await expect(speedGroup.locator('[data-row="GY-102"] [data-col="state"]')).toHaveText('Stuck');
-    await expect(speedGroup.locator('[data-row="GY-102"] [data-col="now"]')).toHaveText('Blocked 41m: a fault blocks it; the master agent clears it.');
-    await expect(speedGroup.locator('[data-row="GY-103"] [data-col="state"]')).toHaveText('Shipped');
+    await expect(page.locator('[data-row="GY-102"] [data-col="state"]')).toHaveText('Stuck');
+    await expect(page.locator('[data-row="GY-102"] [data-col="now"]')).toHaveText('Blocked 41m: a fault blocks it; the master agent clears it.');
+    await expect(page.locator('[data-row="GY-103"] [data-col="state"]')).toHaveText('Shipped');
     // At 390 px a row is a compact three-line grid, not a stack of six cells; the search box shows its whole placeholder.
     expect(await row.evaluate(r => getComputedStyle(r).display)).toBe(width === 390 ? 'grid' : 'table-row');
     expect(await page.getByLabel('Search work').evaluate((input: HTMLInputElement) => input.clientWidth >= 240)).toBe(true);
 
-    // The task with no goal sits in a collapsed 'No goal' group.
-    const none = page.locator('details[data-goal="none"]');
-    await expect(none).not.toHaveAttribute('open', /.*/);
-    await expect(none.locator('summary')).toContainText('No goal');
-    await expect(none.locator('[data-row="GY-107"]')).toBeHidden();
-    await none.locator('summary').click();
-    await expect(none.locator('[data-row="GY-107"]')).toBeVisible();
+    // Goal filter chip narrows the dense table to that goal; clicking again restores all rows (including tasks with no goal).
+    await goalFilters.getByRole('button', { name: `${speed} 1/3`, exact: true }).click();
+    expect(await rowKeys(page)).toEqual(['GY-102', 'GY-101', 'GY-103']);
+    await goalFilters.getByRole('button', { name: `${speed} 1/3`, exact: true }).click();
+    await expect(page.locator('[data-row="GY-107"]')).toBeVisible();
     await noSideScroll(page);
 
     // Each filter narrows the list to exactly its count, and is a query parameter.
@@ -206,7 +202,7 @@ for (const width of [1280, 390]) {
 
   test(`e2e:work-list — at ${width}px with no open request the Needs you strip is absent`, async ({ page }) => {
     await open(page, width, { request: false });
-    await expect(page.locator('[data-goal="A dashboard anyone understands"] [data-row="GY-105"]')).toBeVisible();
+    await expect(page.locator('[data-row="GY-105"]')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
     await expect(page.locator('[data-need]')).toHaveCount(0);
     await expect(page.locator('[data-work-header]')).toHaveText('0.2 merges/hour (6h) · 1h 40m median review to live');

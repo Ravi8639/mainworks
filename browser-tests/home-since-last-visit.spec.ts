@@ -89,7 +89,8 @@ test('e2e:home-since-last-visit — the second visit counts exactly the merge in
 
     // Active goals with progress, what is being built now, and the box that sends its text to the Lead.
     await expect(page.getByRole('region', { name: 'Active goals' }).locator('[data-goal="Six merges an hour"]')).toHaveText('Six merges an hour 1 of 3 tasks shipped');
-    await expect(page.locator('[data-building-now]')).toHaveText('Now: Rows are one line');
+    await expect(page.locator('[data-home-active]')).toContainText('Rows are one line');
+    await expect(page.locator('[data-building-now]')).toHaveCount(0);
     for (const width of [390, 1280]) { await page.setViewportSize({ width, height: 900 }); expect(await noSideScroll(page)).toBe(true); }
     await box.fill('Prioritise the release check.');
     await page.getByRole('form', { name: 'Tell the Lead' }).getByRole('button', { name: 'Send' }).click();

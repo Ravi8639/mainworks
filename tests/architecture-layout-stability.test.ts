@@ -353,6 +353,7 @@ test('integration:architecture-layout-stability — Mainworks and workspace layo
     components: [],
     edges: [],
     retired: [],
+    unknown: [],
     warnings: [],
     stats: { blobs: 0, blobs_read: 0, blobs_cached: 0 },
   };

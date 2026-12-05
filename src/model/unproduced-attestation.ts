@@ -4,9 +4,9 @@ import { automatableProof, dispatchIneligibility } from './mechanical-proofs.js'
 import { currentEvidence } from './evidence.js';
 import { inheritedObligations } from './bootstrap.js';
 import { actingGate } from './gates.js';
+import { repairedProof } from './post-merge-proofs.js';
 
-/** The proof a gate filing owes once the batch gate passes again; the loop records it itself (GY-3443). */
-export const repairedProof = 'manual:batch-gate-repaired';
+export { repairedProof };
 
 /**
  * The `manual:` proofs only the master's attestation satisfies (GY-521), or none: proofs no producer

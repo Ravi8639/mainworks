@@ -15,6 +15,7 @@ import { trialHotCelsius } from './merge-writer/trial-load.js';
 import { conversationPaths, injectMemoryHomeIntoBwrap, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
+import { noSessionSlotExit } from './host-shim.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
@@ -187,7 +188,8 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
   return [...new Set(paths)];
 }
 
-class SessionPreparationError extends Error {}
+/** `cool: false` when the host is only full: this attempt starts here, and the host stays open to the next placement. */
+class SessionPreparationError extends Error { constructor(message: string, readonly cool = true) { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
 export async function runRemoteSession(input: RemoteSession): Promise<number> {
@@ -197,9 +199,12 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
-    if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
-    (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
+    if (!error.cool) (input.errors ?? process.stderr).write(`${input.target} has no free session slot. Starting this attempt on this machine.\n`);
+    else {
+      if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
+      if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
+      (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
+    }
     input.onLocal?.();
     if (input.noLocal) return remoteFallbackExit;
     const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
@@ -368,7 +373,8 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       onClose: (status, signal) => { startup.clear(); exitStatus = status; exitSignal = signal; },
       beforeClose: () => queue,
     }));
-    startup.clear(); if (startup.timedOut() && !agentStarted && !printed) throw new SessionPreparationError('the remote session wrote no output before startup timeout');
+    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError('no free session slot', false);
+    if (startup.timedOut() && !agentStarted && !printed) throw new SessionPreparationError('the remote session wrote no output before startup timeout');
     const tail = stdoutTail.trim().slice(-300), helperReason = `helper ${exitSignal ? `killed by ${exitSignal}` : `exited ${exitStatus ?? code}`} before the agent started${tail ? ` (stdout: ${tail})` : ''}`;
     if (code !== 0 && (!agentStarted || (!printed && code !== droppedExit))) throw new SessionPreparationError(preparationError.trim() || (agentStarted ? `the agent exited ${code} before writing any output` : helperReason));
     if (code === droppedExit) errors.write(`The session on ${input.target} ended: the host dropped, so the attempt ends and the item returns to the queue\n`);

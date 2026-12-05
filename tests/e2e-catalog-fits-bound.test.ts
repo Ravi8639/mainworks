@@ -123,8 +123,10 @@ test('integration:e2e-catalog-fits-bound — the whole catalog ends inside 45 mi
 test('integration:e2e-catalog-fits-bound — this machine\'s lanes are dealt by the timing baseline: no case in the heavier lane can move without widening the gap', async () => {
   const { files: baseline } = JSON.parse(text('tests/helpers/timing-baseline.json')) as { files: Record<string, number> };
   const recorded = Object.values(baseline).sort((a, b) => a - b), median = recorded[recorded.length >> 1]!;
-  // A case weighs its start and the baseline's time for the tests it names; a test the baseline lacks counts as the median.
-  const weighs = (proof: string) => 5_000 + [...new Set(text(`e2e/cases/${proof.slice(4)}.json`).match(/tests\/[\w./-]+\.[cm]?[jt]s/g) ?? [])].reduce((sum, file) => sum + (baseline[file] ?? median), 0);
+  // A case weighs its start and the baseline's time for the tests it names, across its own file and its `<case>.d/` fragments,
+  // as the placement weighs it (catalog-shards.ts); a test the baseline lacks counts as the median.
+  const caseText = (name: string) => [text(`e2e/cases/${name}.json`), ...catalogExtraFiles.filter(file => file.startsWith(`e2e/cases/${name}.d/`)).map(file => text(file))].join('\n');
+  const weighs = (proof: string) => 5_000 + [...new Set(caseText(proof.slice(4)).match(/tests\/[\w./-]+\.[cm]?[jt]s/g) ?? [])].reduce((sum, file) => sum + (baseline[file] ?? median), 0);
   const { ran } = await placed([reading('gy-compute@vish-msi-compute', 24, 13.3)]);
   const lanes = ran.filter(shard => shard.host === 'local').map(shard => ({ cases: shard.cases, ms: shard.cases.reduce((sum, proof) => sum + weighs(proof), 0) })).sort((a, b) => b.ms - a.ms);
   assert.ok(lanes.length > 1, 'this machine runs its own cases in more than one lane');

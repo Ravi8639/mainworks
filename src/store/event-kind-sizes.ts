@@ -21,16 +21,23 @@ export interface LargestEventKindsReport {
 const exactSql = `SELECT kind, count(*)::bigint AS rows, COALESCE(sum(pg_column_size(payload)), 0)::bigint AS bytes, min(created_at) AS oldest
   FROM events GROUP BY kind ORDER BY bytes DESC, rows DESC, kind ASC LIMIT 5`;
 
+// Each kind's sampled share is scaled to the planner's row count (`reltuples`), which a block sample
+// of a few pages estimates far better than 100/percent; a never-counted table falls back to that.
 const sampledSql = (percent: number) => `WITH sampled AS (
     SELECT kind, count(*)::bigint AS sampled_rows, COALESCE(sum(pg_column_size(payload)), 0)::bigint AS sampled_bytes
     FROM events TABLESAMPLE SYSTEM(${percent})
-    GROUP BY kind ORDER BY sampled_bytes DESC, sampled_rows DESC, kind ASC LIMIT 5
+    GROUP BY kind
+  ), scale AS (
+    SELECT CASE WHEN c.reltuples > 0 AND t.n > 0 THEN c.reltuples / t.n ELSE 100.0 / ${percent} END AS f
+    FROM pg_class c, (SELECT sum(sampled_rows) AS n FROM sampled) t WHERE c.oid = 'events'::regclass
+  ), top AS (
+    SELECT * FROM sampled ORDER BY sampled_bytes DESC, sampled_rows DESC, kind ASC LIMIT 5
   )
   SELECT s.kind,
-    round(s.sampled_rows * (100.0 / ${percent}))::bigint AS rows,
-    round(s.sampled_bytes * (100.0 / ${percent}))::bigint AS bytes,
+    round(s.sampled_rows * scale.f)::bigint AS rows,
+    round(s.sampled_bytes * scale.f)::bigint AS bytes,
     (SELECT min(e.created_at) FROM events e WHERE e.kind = s.kind) AS oldest
-  FROM sampled s
+  FROM top s, scale
   ORDER BY bytes DESC, rows DESC, kind ASC`;
 
 const samplePercents = [1, 0.2] as const;

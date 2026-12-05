@@ -110,7 +110,7 @@ test('e2e:lead-conversation-above-fold — failed history read stays in the head
       }
       return route.fallback();
     });
-    await signInWithLink(page, plane.url, 'settings');
+    await signInWithLink(page, plane.url, 'fleet');
     await expect(page.getByText(/No role is configured yet/)).toBeVisible();
     failHistory = true;
     const failedHistory = page.waitForResponse(response => response.url().includes('view=closed') && response.status() === 503);

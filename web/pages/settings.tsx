@@ -82,7 +82,7 @@ export default function SettingsPage(dashboard: Dashboard) {
   const show = (id: string) => { setView(id); address(id); };
   const shown = rows.filter(entry => entry.tab === tab);
   return <section className="settings-page" aria-label="Settings">
-    <div className="page-heading"><div><h1>Settings</h1></div></div>
+    <h1 className="settings-title">Settings</h1>
     <div className="tabs settings-tabs" role="tablist" aria-label="Settings view">
       {settingTabs.map(name => <button key={name} type="button" role="tab" aria-selected={name === tab} className={name === tab ? 'tab active' : 'tab'}
         onClick={() => { setTab(name); if (opened && opened.tab !== name) show('settings'); }}>{name}</button>)}

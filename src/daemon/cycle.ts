@@ -911,7 +911,8 @@ async function masterSession(cycle: Cycle, open: Work[]) {
   const master = state.master, handle = herdr.agents.find(agent => agent.name === (master.agentName ?? config.masterAgentName));
   const recoveryKey = masterKey(config, 'master:continuity');
   let recoveryFailed = false, recoveryError: string | undefined;
-  if ((!master.continuity && sessions.initialize && (handle || master.startedAt || master.account)) || (!handle && master.continuity)) {
+  // GY-4966: an agy master records no native conversation, so there is none to recover.
+  if ((!master.continuity && sessions.initialize && (handle || master.startedAt || master.account) && (master.runtime ?? handle?.agent) !== 'agy') || (!handle && master.continuity)) {
     try {
       if (master.continuity) await captureConversation(master.continuity.current);
       else master.continuity = await sessions.initialize!(master, handle, Object.values(state.actions).filter(action => action.kind === 'wake' && action.state === 'done').map(action => action.detail));

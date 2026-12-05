@@ -9,7 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
 // GY-1962: `mainworks upgrade` moves CLI, server, loop and managed files to one release, in order.
-const order = ['backup', 'checkout', 'npm-ci', 'redeploy', 'restart', 'refresh', 'health'];
+const order = ['checks', 'backup', 'checkout', 'npm-ci', 'redeploy', 'restart', 'refresh', 'health'];
 const releaseSource = (generations: string[]) => `export const schemaGenerations: readonly (string | null)[] = [\n  ${generations.join(', ')},\n];\n`;
 type Entry = InstallRecord['principals'][number];
 const principal = (id: string, role: Entry['role'], extra: Partial<Entry> = {}): Entry => ({ id: `acme-app-${id}`, role, fingerprint: 'f'.repeat(12), ...extra });
@@ -25,11 +25,11 @@ function inputs(overrides: Partial<UpgradeInputs> = {}): UpgradeInputs {
 test('unit:upgrade-command-plan — the plan lists the ordered steps without acting, and refuses a target older than the database\'s schema', async () => {
   const plan = upgradePlan(inputs());
   assert.deepEqual(plan.steps.map(step => step.id), order);
-  assert.match(plan.steps[1].command, /git -C "\/opt\/graphyard" checkout --detach b{40}/);
-  assert.match(plan.steps[2].command, /^npm ci/);
-  assert.match(plan.steps[3].command, /install --repo acme\/app --provider compose --base-branch main --server-name graphyard --review-policy agent --workers 1 --image ghcr\.io\/cryptob1\/graphyard:2026\.10\.17 --source-root \/opt\/graphyard --plan && .*install --repo acme\/app .* --source-root \/opt\/graphyard --apply$/, 'the install preview runs before the apply, both building from the checkout the upgrade checked out (GY-2168)');
-  assert.match(plan.steps[4].command, /master restart$/);
-  assert.match(plan.steps[5].command, /init --scan --url https:\/\/gy\.example && .*init --scan --apply --url https:\/\/gy\.example$/, 'the scan refreshes the stored proposal before it is applied');
+  assert.match(plan.steps[2].command, /git -C "\/opt\/graphyard" checkout --detach b{40}/);
+  assert.match(plan.steps[3].command, /^npm ci/);
+  assert.match(plan.steps[4].command, /install --repo acme\/app --provider compose --base-branch main --server-name graphyard --review-policy agent --workers 1 --image ghcr\.io\/cryptob1\/graphyard:2026\.10\.17 --source-root \/opt\/graphyard --plan && .*install --repo acme\/app .* --source-root \/opt\/graphyard --apply$/, 'the install preview runs before the apply, both building from the checkout the upgrade checked out (GY-2168)');
+  assert.match(plan.steps[5].command, /master restart$/);
+  assert.match(plan.steps[6].command, /init --scan --url https:\/\/gy\.example && .*init --scan --apply --url https:\/\/gy\.example$/, 'the scan refreshes the stored proposal before it is applied');
   assert.equal(plan.rollback, 'mainworks upgrade --to 2026.10.16');
   assert.match(renderPlan(plan), /^upgrade 2026\.10\.16 -> 2026\.10\.17/);
   assert.match(upgradePlan(inputs({ current: { version: 'unreleased aaaaaaaaaaaa', revision: 'a'.repeat(40), released: false } })).rollback, /checkout --detach a{40}/, 'an unreleased previous rolls back by commit');
@@ -90,8 +90,8 @@ test('unit:upgrade-command-run — steps run in order, the previous release is r
 
   calls.length = 0;
   const stopped = await runUpgrade(plan, effects('redeploy'));
-  assert.deepEqual(stopped, { ok: false, steps: ['backup', 'checkout', 'npm-ci'], failed: 'redeploy', error: 'redeploy broke', rollback: 'mainworks upgrade --to 2026.10.16' });
-  assert.deepEqual(calls.slice(1), ['backup', 'checkout', 'npm-ci', 'redeploy'], 'nothing runs after the failing step');
+  assert.deepEqual(stopped, { ok: false, steps: ['checks', 'backup', 'checkout', 'npm-ci'], failed: 'redeploy', error: 'redeploy broke', rollback: 'mainworks upgrade --to 2026.10.16' });
+  assert.deepEqual(calls.slice(1), ['checks', 'backup', 'checkout', 'npm-ci', 'redeploy'], 'nothing runs after the failing step');
 
   // Once a migrating redeploy has run, the previous release refuses the database, so the failure names the roll forward instead.
   const migrating = upgradePlan(inputs({ target: { version: '2026.10.18', revision: 'd'.repeat(40), schema: 5 } }));

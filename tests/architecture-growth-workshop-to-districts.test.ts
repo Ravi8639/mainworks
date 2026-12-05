@@ -128,6 +128,12 @@ test('e2e:architecture-growth-workshop-to-districts — seven revisions through 
   assert.equal(corePanel.counts.modules, 20);
   assert.ok(corePanel.size_summary.includes('20'));
 
+  // --tidy compacts placements cleanly through the CLI
+  const l7Tidy = await runRevision(7, repo.git('rev-parse', 'HEAD'), true);
+  assert.equal(l7Tidy.tidied, true);
+  const srcSlots = l7Tidy.placements.filter(p => p.district === 'src').map(p => p.slot).sort((a, b) => a - b);
+  assert.deepEqual(srcSlots, Array.from({ length: srcSlots.length }, (_, i) => i));
+
   // Malformed anchors file fails clearly naming the file
   const brokenAnchors = join(outDir, 'broken-anchors.json');
   writeFileSync(brokenAnchors, '{ not valid json');

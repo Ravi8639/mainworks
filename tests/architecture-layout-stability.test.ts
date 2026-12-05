@@ -344,4 +344,21 @@ test('integration:architecture-layout-stability — Mainworks and workspace layo
   }
   assert.match(mainworksLayout1.decorations_note, /seed/i);
   assert.match(mainworksLayout1.decorations_note, /never.*edge|not.*edge/i);
+
+  // 5. Empty document (0 components, 0 edges) lays out cleanly as workshop with seed decorations
+  const emptyDoc: ArchitectureDocument = {
+    schema: 'mainworks.architecture/1',
+    revision: '0000000000000000000000000000000000000000',
+    previous_revision: null,
+    components: [],
+    edges: [],
+    retired: [],
+    warnings: [],
+    stats: { blobs: 0, blobs_read: 0, blobs_cached: 0 },
+  };
+  const emptyLayout = layoutArchitecture(emptyDoc, null, { seed: 'mainworks' });
+  assert.equal(emptyLayout.campus.style, 'workshop');
+  assert.deepEqual(emptyLayout.placements, []);
+  assert.deepEqual(emptyLayout.lots, []);
+  assert.deepEqual(emptyLayout.decorations, mainworksLayout1.decorations, 'empty document still gets identical seed decorations');
 });

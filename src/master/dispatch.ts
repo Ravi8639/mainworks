@@ -302,7 +302,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     }
   } finally { await keepAlive?.stop(); }
   async function checkStoppedLimit(output: string, ok: boolean) {
-    const notice = detectHeadlessExhaustion(output, launch.kind!, Date.now(), ok);
+    const login = !ok ? detectLoggedOut(output) : null;
+    const notice = login ? { reason: login, resetsAt: null as string | null } : detectHeadlessExhaustion(output, launch.kind!, Date.now(), ok);
     if (!notice || !launch.account) return null;
     const checkedAt = Date.now();
     const hold = await recordObservedExhaustion(config, launch.account, { at: new Date(checkedAt).toISOString(), reason: notice.reason, resetsAt: notice.resetsAt,
@@ -332,7 +333,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         return containedStep ? attachContainedStep(error, { ...containedStep, step: 'worker', error: error.message }) : error;
       };
       const notice = await check();
-      if (notice) throw exit(`stopped at once on its provider's limit notice: ${notice.reason}`, true);
+      if (notice) throw exit(detectLoggedOut(notice.reason) ? `exited at once: ${notice.reason}` : `stopped at once on its provider's limit notice: ${notice.reason}`, true);
       if (!ok) {
         const loggedOut = detectLoggedOut(output);
         throw exit(loggedOut ? `exited at once: ${loggedOut}` : `exited at once${output.trim() ? `: ${output.trim().slice(-300)}` : ' without output'}`, Boolean(loggedOut));

@@ -1,3 +1,4 @@
+import { detectLoggedOut } from './runtime-prompt.js';
 import { PRODUCT_NAME } from '../model/product.js';
 import { registryToolsArgs } from '../registry-tools.js';
 // Concern: agent environments and accounts — discovery, health, quota, selection and the launch plan.
@@ -225,6 +226,10 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   report?: { registry?: Pick<FleetClient, 'observe'> & Partial<Pick<FleetClient, 'document'>>; fetch?: typeof fetch; smoke?: FleetProbe['smoke'] }) {
   const registry = report?.registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }, report?.fetch ?? fetch) : null);
   if (!registry?.observe || !config.hostId) throw new Error('Reporting account exhaustion requires the control-plane registry');
+  if (detectLoggedOut(observed.reason)) {
+    await recordLoggedOut(config, environment, observed.reason, registry, now);
+    return { ...observed, available: false, until: new Date(now + accountCheckIntervalMs).toISOString() };
+  }
   const document = registry.document ? await registry.document() : null;
   const account = document?.accounts.find(account => account.name === environment && account.credential.host === config.hostId);
   const runtime = document?.runtimes.find(runtime => runtime.name === account?.runtime);
@@ -240,6 +245,13 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   // the account's own event stays on the record while the hold's bound stays the recheck window.
   return { ...observed, available: quota.state === 'available', at: quota.since ?? new Date(now).toISOString(), reason: quota.fault ?? quota.reason ?? 'The live request passed', resetsAt: quota.session === 'guessed' ? observed.resetsAt ?? null : quota.resetsAt, until: quota.state === 'broken' ? new Date(nextLiveCheck(quota)).toISOString() : quota.resetsAt ?? new Date(now).toISOString() };
 }
+/** Hold a refused login until a newer live check or explicit account update restores it. */
+export async function recordLoggedOut(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, account: string, reason: string, registry?: Pick<FleetClient, 'observe'>, now = Date.now()) {
+  const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
+  if (!client?.observe || !config.hostId) throw new Error('Holding a logged-out account requires the control-plane registry');
+  await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: reason.slice(0, 500), session: 'login', since: new Date(now).toISOString() } }] });
+}
+
 /** Current exhaustion is read from the registry, never from the executor's environment log. */
 export async function observedExhaustions(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, now = Date.now(), registry?: Pick<FleetClient, 'document'>): Promise<Record<string, ObservedExhaustion>> {
   const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);

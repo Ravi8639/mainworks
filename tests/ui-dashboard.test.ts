@@ -248,7 +248,7 @@ test('unit:ui-pr-steps — every moving item shows the four states from its gate
   // The Work list row shows short state and age (GY-4949), and the item page draws the four states.
   for (const key of ['GY-14', 'GY-15', 'GY-16', 'GY-21', 'GY-22']) {
     const row = rowOf(home(), key);
-    assert.match(row, /data-col="now">(\d+d( \d+h)?|\d+h( \d+m)?|\d+m)<\/td>/, `${key} row Now shows age only: ${row}`);
+    assert.match(row, /data-col="now">(<span class="status-age[^"]*"[^>]*>)?(\d+d( \d+h)?|\d+h( \d+m)?|\d+m)(<\/span>)?<\/td>/, `${key} row Now shows age only: ${row}`);
     const detail = firstScreen(itemPage(key));
     // GY-3599: the item page shows the pipeline row, one stage current.
     assert.match(detail, /aria-label="Pipeline"/);

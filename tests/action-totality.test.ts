@@ -252,7 +252,7 @@ test('unit:actionless-item-visible — an item with no action and nothing moving
   const row = (key: string) => markup.slice(markup.indexOf(`data-row="${key}"`), markup.indexOf('</tr>', markup.indexOf(`data-row="${key}"`)));
   assert.match(row('GY-MUTE'), /data-stuck="true"/);
   assert.match(row('GY-MUTE'), /data-col="state">Blocked<\/td>/, 'the page marks it Blocked');
-  assert.match(row('GY-MUTE'), /data-col="now">3h<\/td>/, 'Now shows its status age only');
-  assert.match(row('GY-MUTE'), /data-col="time">(<span[^>]*>)*(<span[^>]*>▲ <\/span>)?3h/, 'and how long it has held its gate');
+  assert.match(row('GY-MUTE'), /data-col="now">(<span class="status-age[^"]*"[^>]*>)?3h(<\/span>)?<\/td>/, 'Now shows its status age only');
+  assert.doesNotMatch(row('GY-MUTE'), /data-col="time"/, 'the age shows once, under Now');
   for (const key of ['GY-DEP', 'GY-BUILD', 'GY-BACKLOG']) assert.match(row(key), /data-stuck="false"/, `${key} is counted apart from the items nothing is moving`);
 });

@@ -312,6 +312,10 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
   // AC-4: capture full-page screenshot at 390x844 with no horizontal scroll.
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'no horizontal scroll at 390x844').toBe(0);
+  // Product review: every card shows a readable title, and the age appears once (no Time column).
+  const narrowTitles = await page.locator('[data-row] [data-col="task"] a').evaluateAll(links => links.filter(a => a.getBoundingClientRect().width < 120).map(a => a.closest('[data-row]')?.getAttribute('data-row')));
+  expect(narrowTitles, 'task titles keep at least 120px at 390x844').toEqual([]);
+  await expect(page.locator('[data-row] [data-col="time"]')).toHaveCount(0);
   const shot390 = join(testInfo.outputDir, 'work-rows-short-status-390x844.png');
   await page.screenshot({ path: shot390, fullPage: true });
   await testInfo.attach('work-rows-short-status-390x844', { path: shot390, contentType: 'image/png' });

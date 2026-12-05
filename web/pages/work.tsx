@@ -9,10 +9,9 @@ import { trialRefusalHeld } from '../../src/model/merge-queue';
 import { reworkCapHeld } from '../../src/model/rework-ground';
 import { formatDuration } from '../../src/model/duration';
 import { CandidatePr } from '../candidate';
-import StatusAge from '../components/status-age';
 import TaskKey from '../components/task-key';
-import Term from '../components/term';
 import { stepHeld } from '../../src/model/pr-steps';
+import Term from '../components/term';
 import { Agent, BuildLine, failedTrial } from '../fun';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
@@ -205,14 +204,16 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
     return group === 'up-next' ? 'Up next' : 'Backlog';
   };
   const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
-    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}<th scope="col">Time</th></tr></thead>
+    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
     <tbody>{list.map(row => {
       const { item, group, entry } = row;
       const state = rowState(row);
       const since = group === 'shipped' ? mergedAt(item)
         : state === 'Held' && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
         : Date.parse(entry?.since ?? item.stageEnteredAt);
-      const age = minutes(since, now);
+      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
+      const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for test' ? { overdue: false } : {}) } : null;
+      const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
       const inlineCommit = !showPr && group === 'shipped' && item.candidate && item.observation?.source === 'control-plane';
       return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={state === 'Blocked'} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
@@ -221,8 +222,6 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
         {/* Without a PR column a shipped control-plane row links its merge commit beside the builder; Now stays the age alone (GY-4949). */}
         <td data-col="builder"><Builder item={item} now={now}/>{inlineCommit && <> · <CandidatePr repository={status?.repository} candidate={item.candidate!} workKey={item.key} observation={item.observation as never}/></>}</td>
         {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>}
-        {/* Moving and blocked rows carry the step's clock; a head queued for its merge is never overdue for that wait. */}
-        <td data-col="time">{timedGroups.has(group) ? <StatusAge held={{ ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for test' ? { overdue: false } : {}) }}/> : group === 'up-next' && entry?.who !== 'Nobody yet' ? '—' : age}</td>
       </tr>; })}
     </tbody>
   </table></>;

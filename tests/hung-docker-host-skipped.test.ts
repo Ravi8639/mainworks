@@ -101,6 +101,22 @@ test(`${proof} — a probe whose Docker does not answer at all reports the host 
   } finally { await hang(null); }
 });
 
+test(`${proof} — a Docker that answers info but hangs on ps is reported down by the probe itself, before any helper call times out or a shard is placed`, { timeout: 60_000 }, async () => {
+  await rm(hungMarker(), { force: true });
+  await hang('hang');
+  try {
+    const down = await readings();
+    assert.ok(down.ms < 15_000, `the probe answered within its timeout (took ${down.ms} ms)`);
+    assert.equal(down.box.away, true, 'the probe itself reports the host down');
+    assert.match(down.box.reason ?? '', /^gy-compute@box: Docker not answering; restart it there: sudo systemctl --user -M gy-compute@ restart docker$/);
+    assert.equal(readyHost(down.box), false, 'no shard is placed on it');
+    assert.equal(down.ok.away, false, 'the other build machine still takes shards');
+    assert.equal(existsSync(hungMarker()), false, 'no helper call ran, so nothing left the mark');
+  } finally { await hang(null); }
+  const back = await readings();
+  assert.equal(back.box.away, false, `a later probe that gets an answer readmits the host: ${back.box.reason}`);
+});
+
 const fixtureProcesses = (tag: string) => readdirSync('/proc').filter(pid => /^\d+$/.test(pid)).filter(pid => {
   try { return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`HUNG_DOCKER_FIXTURE=${tag}`); } catch { return false; }
 });

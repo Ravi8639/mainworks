@@ -24,8 +24,10 @@ export const hostProbeScript = [
   'echo "load $(cut -d " " -f 1 /proc/loadavg)"',
   'head -n 1 /proc/stat',
   `_s=; _sn=; _sl=; _i=0; _n=5; [ "\${GRAPHYARD_PROBE_SAMPLE_SECONDS:-0.5}" = 0 ] && _n=1; while [ $_i -lt $_n ]; do _m=; for d in /sys/class/hwmon/hwmon*; do n=$(cat "$d/name" 2>/dev/null); for t in "$d"/temp*_input; do [ -r "$t" ] || continue; v=$(cat "$t" 2>/dev/null); [ $_i -eq 0 ] && echo "temp $n $v"; case "$n" in ${cpuSensorNames.join('|')}) case "$v" in ''|*[!0-9]*) ;; *) v=$((v / 1000)); if [ -z "$_m" ] || [ "$v" -gt "$_m" ]; then _m=$v; l=$(cat "\${t%_input}_label" 2>/dev/null); _lim=${trialHotCelsius}; [ "$n" = k10temp ] && [ "$l" = Tctl ] && _lim=${k10tempTctlHotCelsius}; for _k in _crit _max; do _cv=$(cat "\${t%_input}$_k" 2>/dev/null); case "$_cv" in ''|*[!0-9]*) ;; *) if [ "$_cv" -gt 0 ]; then _c=$((_cv / 1000 - 3)); [ "$_c" -lt "$_lim" ] && _lim=$_c; break; fi ;; esac; done; _sl=$_lim; _sn="\${l:+$n $l}"; _sn="\${_sn:-$n}"; fi ;; esac ;; esac; done; done; [ -n "$_m" ] || break; _s="$_s$_m\\n"; _i=$((_i + 1)); [ $_i -lt $_n ] && sleep "\${GRAPHYARD_PROBE_SAMPLE_SECONDS:-0.5}"; done; if [ -n "$_s" ]; then echo "temp-median $(printf "$_s" | sort -n | sed -n "$(((_i + 1) / 2))p")"; echo "temp-limit $_sl $_sn"; fi`,
-  'echo "runs $(timeout 4 docker ps -q --filter name=^mainworks-trial- | wc -l)"',
-  'timeout 4 docker ps --filter name=^mainworks-trial- --format "container {{.Names}} {{.CreatedAt}}"', // GY-4833: each trial container with its start, for lead diagnose; GY-4884: timed like every other Docker call. // GY-4833: each trial container with its start, for lead diagnose.
+  // GY-4884: a `ps` that does not answer in time says so at once, so a Docker that hangs (even one whose `info` answers) costs one probe, never a placed shard.
+  '_runs=$(timeout 4 docker ps -q --filter name=^mainworks-trial-); if [ $? = 124 ]; then echo docker-hung; echo graphyard-no-docker; exit 0; fi; echo "runs $(printf "%s\\n" "$_runs" | grep -c .)"',
+  // GY-4833: each trial container with its start, for lead diagnose; GY-4884: timed like every other Docker call.
+  'timeout 4 docker ps --filter name=^mainworks-trial- --format "container {{.Names}} {{.CreatedAt}}"',
   // GY-4111: whether this user may make the user and mount namespaces the confined runtime sandbox (bwrap) needs.
   'unshare -Urm true >/dev/null 2>&1 && echo "sandbox 1"',
   // GY-4008: whether turbo (intel_pstate) or boost (cpufreq) is off now; no line on a CPU with neither.

@@ -1,3 +1,4 @@
+import { detectPaneLoggedOut } from '../master/runtime-prompt.js';
 import { type ChildRun } from '../child-runner.js';
 import { herdrErrorCode, SessionStartError, sessionWords, type StartBounds } from '../master/launch.js';
 import { detectExhaustion, type ExhaustionSignal } from '../model/capacity.js';
@@ -29,6 +30,7 @@ const instantExitRelaunchLimit = 4;
 export interface InstantExitWatch {
   /** The launcher's Herdr calls, with each read of the pane it typed the launch into remembered. */
   run: ChildRun;
+  loginReason: () => string | null;
   /** The launcher's pause between polls of that pane: a pane already showing the notice is refused here, never waited out. */
   start: StartBounds;
   /** A refusal the launcher raised at its bound, classified from the pane's last read; any other error as it came. */
@@ -42,13 +44,17 @@ export interface InstantExitWatch {
  */
 export function watchInstantExit(run: ChildRun, now: () => number = Date.now): InstantExitWatch {
   let pane: string | null = null, screen: string | null = null, missing: unknown = null;
-  const exit = () => { const notice = pane && screen !== null ? detectExhaustion(screen, now()) : null; return notice ? new InstantExitError({ pane: pane!, words: sessionWords(screen), notice }, missing) : null; };
+  const exit = () => { const notice = pane && screen !== null ? (detectPaneLoggedOut(screen) ?? detectExhaustion(screen, now())) : null; return notice ? new InstantExitError({ pane: pane!, words: sessionWords(screen), notice }, missing) : null; };
   return {
+    loginReason: () => screen === null ? null : detectPaneLoggedOut(screen)?.reason ?? null,
     run: (command, given, options) => {
       // The instance's `--session NAME` (GY-1511) is not part of what the watch reads.
       const herdr = isHerdrCommand(command), args = herdr ? herdrSubcommand(given) : given;
       if (herdr && args[0] === 'pane' && args[1] === 'run') { pane = args[2] ?? null; screen = null; missing = null; }
-      const read = (result: string) => { if (herdr && pane && args[0] === 'pane' && args[1] === 'read' && args[2] === pane) screen = String(result); return result; };
+      const read = (result: string) => { if (herdr && pane && args[0] === 'pane' && args[1] === 'read' && args[2] === pane) {
+        screen = String(result);
+        try { const parsed = JSON.parse(screen); if (typeof (parsed.result?.text ?? parsed.text ?? parsed.result) === 'string') screen = parsed.result?.text ?? parsed.text ?? parsed.result; } catch { /* Herdr also returns plain pane text. */ }
+      } return result; };
       const refused = (error: unknown): never => { if (herdr && pane && args[0] === 'agent' && args[1] === 'get' && args[2] === pane && herdrErrorCode(error) === 'agent_not_found') missing = error; throw error; };
       // The runner's answer is passed on as it came: a test's table answers at once, the process's
       // bounded runner (GY-125) answers on the event loop, and the watch notes the read either way.

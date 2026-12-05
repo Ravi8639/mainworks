@@ -7,7 +7,7 @@ import { launchStartMs } from '../master/launch.js';
 import { redactString } from '../redaction.js';
 import type { Cycle } from './cycle.js';
 import { record } from './effects.js';
-import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
+import { clearLaunchFailures, recordLaunchFailure, recordSignedOut } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 export { earlyExitKey };
@@ -72,6 +72,7 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const tail = redactString(safe.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').slice(-20).join('\n')).trim();
   const reason = `${item.key} epoch ${epoch}: worker exited unsuccessfully (${exit[1]}) within ${resumeExitWindowMs / 1000}s without submitting or committing${tail ? `: ${tail}` : ''}`.slice(0, 500);
   recordLaunchFailure(state, runtime, item, reason, clock);
+  recordSignedOut(state, runtime, reason, clock);
   await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
     attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);
   return reason;

@@ -17,17 +17,17 @@ test('unit:verification-uses-remote-hosts-pinned — the fixture owns its hosts\
   assert.match(override, /away: false/, 'a probe failure never reads a fixture host away: the pinned reading is ready');
 });
 
-test('unit:verification-uses-remote-hosts-pinned — a host read away takes its shards onto this machine, which is why the fixture pins readiness', async () => {
+test('unit:verification-uses-remote-hosts-pinned — hosts read away take their shards onto this machine, which is why the fixture pins readiness', async () => {
   const reading = (name: string, away = false): HostReading => ({ name, cores: 8, busy: 0, steal: 0, celsius: null, limit: 85, away });
   const local: PlacedHost<string> = { name: 'here', room: 2, reading: { ...reading('here'), cores: 2, busy: 2 } };
-  const place = async (hostBAway: boolean) => {
+  const place = async (hostsAway: boolean) => {
     const hosts: PlacedHost<string>[] = [local,
-      { name: 'host-a', remote: 'host-a', room: 8, reading: reading('host-a') },
-      { name: 'host-b', remote: 'host-b', room: 8, reading: reading('host-b', hostBAway) }];
+      { name: 'host-a', remote: 'host-a', room: 8, reading: reading('host-a', hostsAway) },
+      { name: 'host-b', remote: 'host-b', room: 8, reading: reading('host-b', hostsAway) }];
     return (await runShardsOnHosts({ count: 10, hosts, breadth: 1, run: async () => {} })).ran;
   };
   const ready = await place(false);
   assert.deepEqual(new Set(ready), new Set(['host-a', 'host-b']), 'with both hosts ready every shard runs on them');
   const away = await place(true);
-  assert.ok(away.includes('here'), `a host read away pushes its shards onto this machine: ${away.join(', ')}`);
+  assert.deepEqual(new Set(away), new Set(['here']), `hosts read away push their shards onto this machine: ${away.join(', ')}`);
 });

@@ -113,10 +113,10 @@ for (const width of [1280, 390]) {
     expect((await needs.boundingBox())!.y).toBeLessThan((await filters.boundingBox())!.y);
 
     // Each filter with its count.
-    for (const [filter, count] of [['In flight', 5], ['Stuck', 1], ['Up next', 1], ['Shipped today', 1]] as const)
+    for (const [filter, count] of [['In flight', 5], ['Blocked', 1], ['Up next', 1], ['Shipped today', 1]] as const)
       await expect(filters.getByRole('button', { name: `${filter} ${count}`, exact: true })).toBeVisible();
 
-    // Bets/goals render as compact filter chips with shipped/total counts and inline tags on one dense table; stuck rows sit first and are tinted.
+    // Bets/goals render as compact filter chips with shipped/total counts and inline tags on one dense table; blocked rows sit first and are tinted.
     const goalFilters = page.getByRole('group', { name: 'Filter by goal' });
     await expect(goalFilters.getByRole('button', { name: `${speed} 1/3`, exact: true })).toBeVisible();
     await expect(goalFilters.getByRole('button', { name: `${plain} 0/3`, exact: true })).toBeVisible();
@@ -128,7 +128,7 @@ for (const width of [1280, 390]) {
 
     // Each column of a row: state, key + title linking to the Task page on one line + goal tag, what it is doing now, Builder and model, PR, time in state.
     const row = page.locator('[data-row="GY-101"]');
-    await expect(row.locator('[data-col="state"]')).toHaveText('In review');
+    await expect(row.locator('[data-col="state"]')).toHaveText('Waiting for review');
     await expect(row.locator('[data-goal-tag]')).toHaveText(speed);
     const rowKey = row.locator('[data-col="task"] [data-task-key="GY-101"]');
     await expect(rowKey).toHaveText('GY-101');
@@ -170,8 +170,8 @@ for (const width of [1280, 390]) {
 
     // Each filter narrows the list to exactly its count, and is a query parameter.
     const shown = async () => (await rowKeys(page)).sort();
-    await filters.getByRole('button', { name: 'Stuck 1', exact: true }).click();
-    await expect(page).toHaveURL(/[?&]filter=stuck/);
+    await filters.getByRole('button', { name: 'Blocked 1', exact: true }).click();
+    await expect(page).toHaveURL(/[?&]filter=blocked/);
     expect(await shown()).toEqual(['GY-102']);
     await filters.getByRole('button', { name: 'Up next 1', exact: true }).click();
     await expect(page).toHaveURL(/[?&]filter=up-next/);

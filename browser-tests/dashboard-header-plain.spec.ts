@@ -82,9 +82,9 @@ for (const width of [1280, 390]) {
         if (label !== 'Work') await expect(page.locator('.top-bar .activity-strip')).toContainText('0 merged');
       }
 
-      // Delivery is a Settings tab, and says there is no deploy.
-      await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Delivery', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible();
+      // Environments is a Settings tab, and says there is no deploy.
+      await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Environments', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Environments', exact: true, level: 1 })).toBeVisible();
       await expect(page.locator('[data-deploy="none"]')).toContainText('No deploy configured');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     } finally { await page.close(); await close(); }

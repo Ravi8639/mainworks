@@ -3,7 +3,7 @@ import { firstDashboardLoad, openSignedIn } from './signed-in';
 
 // GY-3598: the four places. Settings holds Agents, Workers, Costs, Setup, Delivery and Help, with
 // Operator automation behind an Advanced fold for the admin alone; Product sits under Lead and
-// Test cases under Work → Advanced. Each is reached by click and by keyboard at 1280px and 390px,
+// Test cases under Delivery. Each is reached by click and by keyboard at 1280px and 390px,
 // the old direct links still open, and nothing scrolls sideways.
 
 // This journey starts in Work; an address without a fragment opens Home.
@@ -29,10 +29,10 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await open(page, 'admin');
     await heading(page, 'Work');
 
-    // Settings holds Agents, Workers, Costs, Slack, Release, Setup, Delivery, Help, and Operator automation behind Advanced.
+    // Settings holds Agents, Workers, Costs, Slack, Release, Setup, Environments, Help, and Operator automation behind Advanced.
     await entry(page, 'Settings');
     await heading(page, 'Agents');
-    await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help']);
+    await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help']);
     await expect(tabs(page).getByText('Advanced', { exact: true })).toBeVisible();
     await expect(tabs(page).getByRole('button', { name: 'Operator automation', includeHidden: true })).toBeHidden();
     await tabs(page).getByRole('button', { name: 'Setup', exact: true }).click();
@@ -41,15 +41,14 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await tabs(page).getByRole('button', { name: 'Operator automation' }).click();
     await heading(page, 'Operator automation');
 
-    // Product under Lead, Costs under Settings, Test cases under Work → Advanced.
+    // Product under Lead, Costs under Settings, Test cases under Delivery.
     await entry(page, 'Lead');
     await tabs(page).getByRole('button', { name: 'Product', exact: true }).click();
     await heading(page, 'Product');
     await entry(page, 'Settings');
     await tabs(page).getByRole('button', { name: 'Costs', exact: true }).click();
     await heading(page, 'Costs');
-    await entry(page, 'Work');
-    await tabs(page).getByText('Advanced', { exact: true }).click();
+    await entry(page, 'Delivery');
     await tabs(page).getByRole('button', { name: 'Test cases', exact: true }).click();
     await heading(page, 'Test-case library');
 
@@ -93,7 +92,7 @@ test('e2e:settings-navigation — identities without the permission gain no conf
   await heading(page, 'Work');
   await entry(page, 'Settings');
   await heading(page, 'Agents');
-  await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Delivery', 'Help']);
+  await expect(tabs(page).getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Environments', 'Help']);
   await expect(page.getByText('Advanced', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Open the first-run Setup checklist' })).toHaveCount(0);
   await tabs(page).getByRole('button', { name: 'Costs', exact: true }).click();
@@ -105,8 +104,7 @@ test('e2e:settings-navigation — a worker has no admin configuration controls',
   await heading(page, 'Work');
   await entry(page, 'Settings');
   await expect(tabs(page).getByRole('button')).toHaveText(['Workers', 'Costs', 'Help']);
-  await entry(page, 'Work');
-  await heading(page, 'Work');
+  await entry(page, 'Delivery');
   // An empty test-case library is the admin's to fill, so a worker sees no Test cases tab (GY-3485).
   await expect(tabs(page).getByRole('button', { name: 'Test cases', exact: true, includeHidden: true })).toHaveCount(0);
 });

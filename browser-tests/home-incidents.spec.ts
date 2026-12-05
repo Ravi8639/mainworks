@@ -59,8 +59,8 @@ test('e2e:home-incidents — the status line and both incident cards at 1280 and
   await page.setViewportSize({ width: 1280, height: 900 });
   await openSignedIn(page, { work, now: NOW_ISO, status: { ...status, now: NOW_ISO } });
   await expect(page.locator('header.main-top-bar')).toBeVisible();
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Home(\s+\d+)?$/ }).click();
-  await expect(page).toHaveURL(/#home$/);
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Overview(\s+\d+)?$/ }).click();
+  await expect(page).toHaveURL(/#overview$/);
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
   for (const width of [1280, 390]) await homeAt(page, width);
 });

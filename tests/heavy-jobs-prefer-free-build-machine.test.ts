@@ -66,7 +66,8 @@ test('integration:heavy-jobs-prefer-free-build-machine — with the Lead machine
   });
   assert.equal(host, omarchy, 'the check runs on omarchypc-compute');
   assert.equal(result.host, omarchy);
-  assert.deepEqual(lines, [`running on ${omarchy}`]);
+  // GY-4983: a check that takes the machine at once reports nothing; "running on" follows a wait or a retake only.
+  assert.deepEqual(lines, []);
 });
 
 test('integration:heavy-jobs-prefer-free-build-machine — steps that must run locally still do: the batch gate keeps its Lead slot, and a Lead machine under its cores keeps trials while the build machine is full', async () => {

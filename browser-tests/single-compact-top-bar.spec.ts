@@ -11,8 +11,8 @@ import { stateDirectory } from '../src/install/layout';
 import { openLivePlane } from './signed-in';
 
 // e2e:single-compact-top-bar — GY-4762: one global bar, at most 56 px tall on desktop, holds the
-// brand, the repository pill with the live commit, the four places, one status pill and Pause
-// team; this week's reverts and the release line sit in Work's own page header, never in the bar.
+// brand, the repository pill with the live commit, one status pill and Pause
+// team (GY-4953 moved the six destinations to a sidebar); this week's reverts and the release line sit in Work's own page header, never in the bar.
 // Every page stays within two clicks of the bar and old hash routes still land, with no sideways
 // scroll at 1280 or 390 px. Over a real control plane managing a repository whose deploy serves
 // the commit before main and whose batch gate reverted one change this week.
@@ -47,7 +47,7 @@ async function plane(context: BrowserContext, root: string) {
 const noSidewaysScroll = async (page: Page, where: string) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${where} scrolls sideways`).toBeLessThanOrEqual(0);
 
-// Every item in the bar sits inside it on one row, and the four places share that row, at each desktop width.
+// Every item in the bar sits inside it on one row at each desktop width; the destinations sit in the sidebar, not the bar.
 async function oneRow(page: Page, where: string) {
   const size = page.viewportSize()!;
   for (const width of [1024, 1080, 1200, 1280]) {
@@ -63,7 +63,7 @@ async function oneRow(page: Page, where: string) {
       expect(item.bottom, `${where} at ${width}px: ${item.name} ends inside the bar`).toBeLessThanOrEqual(bar.bottom);
       expect(item.right, `${where} at ${width}px: ${item.name} fits the width`).toBeLessThanOrEqual(width);
     }
-    expect(new Set(links.map(link => Math.round(link.top))).size, `${where} at ${width}px: the four places share one row`).toBe(1);
+    expect(links, `${where} at ${width}px: no destination link sits in the bar`).toHaveLength(0);
     await noSidewaysScroll(page, `${where} at ${width}px`);
   }
   await page.setViewportSize(size);
@@ -91,7 +91,7 @@ for (const width of [1024, 1280, 390]) {
       await expect(bar.locator('.brand-name')).toHaveText(/mainworks/i);
       await expect(bar.locator('.repo-pill .project-name')).toHaveText('fixture/shop');
       await expect(bar.locator('.repo-pill .repo-sha')).toHaveText(live.slice(0, 8), { timeout: 15_000 });
-      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(4);
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(6);
       await expect(bar.locator('.caretaker-pill')).toContainText(/Caretaker/);
       await expect(bar.locator('.caretaker-pill .activity-strip')).toHaveAttribute('data-on-shift', '0');
       await expect(bar.getByRole('button', { name: /Pause team|Resume team/ })).toBeVisible();
@@ -110,9 +110,9 @@ for (const width of [1024, 1280, 390]) {
       expect((await header.boundingBox())!.y).toBeGreaterThanOrEqual((await bar.boundingBox())!.y + (await bar.boundingBox())!.height - 1);
       await noSidewaysScroll(page, 'Work');
 
-      // Every page: a place in the bar, then its tab — two clicks; Advanced pages are one click in the menu.
+      // Every page: a destination, then its tab — two clicks; Advanced pages are one click in the menu.
       const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-      for (const label of ['Home', 'Work', 'Lead', 'Settings']) {
+      for (const label of ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']) {
         await place(page, label).click();
         await expect(place(page, label)).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.week-line')).toHaveCount(label === 'Work' ? 1 : 0);
@@ -131,7 +131,6 @@ for (const width of [1024, 1280, 390]) {
       await expect(menu.locator('.signed-in')).toHaveText('Avery · Owner');
       await expect(menu.getByRole('button', { name: 'Sign out' })).toBeVisible();
       const more = await menu.locator('[data-menu-view]').allTextContents();
-      expect(more, 'Test cases is one click in the menu').toContain('Test cases');
       for (const name of more) {
         if ((await menu.getAttribute('open')) === null) await menu.locator('summary').click();
         await menu.getByRole('button', { name, exact: true }).click();
@@ -140,7 +139,7 @@ for (const width of [1024, 1280, 390]) {
       }
 
       // Old hash routes still land in their place.
-      for (const [hash, label] of [['#master', 'Lead'], ['#settings', 'Settings'], ['#start', 'Home'], ['#shipped', 'Work'], ['#now', 'Work'], ['#costs', 'Settings'], ['#delivery', 'Settings']] as const) {
+      for (const [hash, label] of [['#master', 'Lead'], ['#settings', 'Settings'], ['#start', 'Overview'], ['#shipped', 'Work'], ['#now', 'Work'], ['#costs', 'Settings'], ['#delivery', 'Delivery'], ['#environments', 'Settings']] as const) {
         await page.evaluate(h => { location.hash = h; }, hash);
         await expect(place(page, label), `${hash} lands on ${label}`).toHaveAttribute('aria-current', 'page');
         await noSidewaysScroll(page, hash);

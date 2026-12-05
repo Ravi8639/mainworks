@@ -33,7 +33,7 @@ async function trialProcess(mode: 'complete' | 'cancel' | 'timeout') {
   });
   let out = '';
   child.stdout!.on('data', chunk => { out += String(chunk); });
-  const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
+  const exited = new Promise<void>(resolve => child.once('close', () => resolve()));
   let held: string[] = [];
   if (mode !== 'complete') {
     await until(() => existsSync(ready), 'the stand-in trial reached its hanging step', 60_000, 50);
@@ -54,7 +54,7 @@ for (const mode of ['complete', 'cancel', 'timeout'] as const) {
   test(`integration:trial-checkout-removed — a trial that ends by ${mode} leaves no checkout or .owner under ~/.gy/trials`, { timeout: 120_000 }, async () => {
     const ended = await trialProcess(mode);
     if (mode !== 'complete') assert.ok(ended.held.some(name => name.startsWith(trialCheckoutPrefix)) && ended.held.some(name => name.endsWith('.owner')), `the running trial held its checkout and owner: ${ended.held.join(', ')}`);
-    assert.match(ended.out, mode === 'complete' ? /verdict/ : mode === 'cancel' ? /^(ended: .*)?$/ : /TrialTimeoutError/);
+    assert.match(ended.out, mode === 'complete' ? /verdict/ : mode === 'cancel' ? /^(ended: \w+\n)?$/ : /TrialTimeoutError/);
     assert.deepEqual(ended.left, [], `after ${mode} the trials folder holds ${ended.left.join(', ')}`);
   });
 }

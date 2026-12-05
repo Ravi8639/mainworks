@@ -258,7 +258,7 @@ const trialNetworkPrefix = `${composeProjectPrefix}trial-`;
 /**
  * GY-3188: what every ended job leaves, taken back by the loop's sweep: trial temporary, home and
  * checkout directories and worker verification allocations whose owner marker names a process
- * that is gone (a running one's are kept), stopped `mainworks-trial-` containers with their
+ * that is gone (a running one's are kept) — in the trials folder also unowned checkouts an hour old (GY-4971) —, stopped `mainworks-trial-` containers with their
  * anonymous volumes, preview and trial Compose projects whose owner is gone, trial networks no container uses, and Mainworks's own
  * build cache older than a day, split between the default and dedicated trial builders. What was removed, by name.
  */

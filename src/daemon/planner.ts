@@ -14,7 +14,6 @@ import { readTrialTimings, trialCriticalPath, type TrialCriticalPath } from '../
 import { isOpenUnheld, isReadyOrReleasedUnclaimed, starvedShare, supplyLowWater } from './supply-history.js';
 import { headlessRunMs } from '../headless-session.js';
 import { liveRun } from '../runner/registry.js';
-
 const minuteMs = 60_000, hourMs = 60 * minuteMs;
 const plannerHoldMs = 30 * minuteMs, plannerCooldownMs = 2 * hourMs, plannerMaxBackoffMs = 24 * hourMs, deliveredWindowMs = 7 * 24 * hourMs;
 const plannerKey = 'planner', maxPlannerDrafts = 3, maxSlotPlannerDrafts = 8, openTitleMax = 120, openSectionMax = 24_000;
@@ -23,20 +22,17 @@ const plannerBackoffMs = (failures: number) => failures <= 1 ? plannerHoldMs : M
 /** GY-4601: asks for and keeps up to min(free builder slots + 2, 8) drafts when freeSlots is given, else 3. */
 export const plannerDraftLimit = (freeSlots?: number): number =>
   freeSlots === undefined || !Number.isFinite(freeSlots) ? maxPlannerDrafts : Math.min(Math.max(0, Math.floor(freeSlots)) + 2, maxSlotPlannerDrafts);
-
 export interface PlannerDraft { title: string; why: string; simplest: string; goal?: string; type?: 'feature' | 'bug' | 'chore'; priority?: number }
-export interface PlannerInput { brief: string | null; openTitles: string[]; deliveredTitles?: string[]; closedDrafts?: string[]; starvedShare6h?: number | null; starvedShare24h?: number | null; freeSlots?: number }
+export interface PlannerInput { brief: string | null; openTitles: string[]; deliveredTitles?: string[]; closedDrafts?: string[]; closedItems?: string[]; starvedShare6h?: number | null; starvedShare24h?: number | null; freeSlots?: number }
 export type PlannerOutcome = { skipped: string } | { interrupted: string } | { filed: string[]; result: string; failed?: boolean };
 export type PlannerTestSelection = ReturnType<typeof testSelectionSummary>;
 export interface GrowingSourceFile { file: string; netLines: number }
-
 const isPlannerDraft = (item: Pick<Work, 'origin'>) => item.origin === 'planner';
 const isPlannerDraftAwaitingCriteria = (item: Pick<Work, 'stage' | 'origin' | 'ready' | 'criteria'>) =>
   item.stage !== 'done' && isPlannerDraft(item) && !item.ready && !item.criteria.length;
 const itemLabel = (item: Pick<Work, 'key' | 'title'>) => `${item.key}: ${item.title}`;
 const ago = (at: string | number, now: number) => `${formatAge(at, now)} ago`;
 const note = (text?: string | null) => text ? ` (${text})` : '';
-
 /** GY-3835: open unreleased planner drafts awaiting criteria from the Lead. */
 export const plannerDraftAttention = (open: readonly Work[]) => open.filter(isPlannerDraftAwaitingCriteria).map(item => ({
   subject: item.key, text: `Planner draft awaiting Lead review (${item.key}): ${item.title}`,
@@ -44,21 +40,22 @@ export const plannerDraftAttention = (open: readonly Work[]) => open.filter(isPl
 }));
 export const plannerTrialCriticalPath = (root: string): TrialCriticalPath | null => trialCriticalPath(readTrialTimings(root));
 export const plannerTestSelection = (root: string): PlannerTestSelection => testSelectionSummary(readTestSelections(root));
-
-const recentDone = (work: readonly Work[], now: number, keep: (item: Work) => boolean, at: (item: Work) => string | null | undefined, suffix: (item: Work, parsed: number) => string) =>
+const recentDone = (work: readonly Work[], now: number, keep: (item: Work) => boolean, at: (item: Work) => string | null | undefined, suffix: (item: Work, parsed: number) => string, windowMs = deliveredWindowMs) =>
   work.filter(item => item.stage === 'done' && keep(item))
     .map(item => ({ item, at: Date.parse(at(item) ?? item.stageEnteredAt ?? item.updatedAt) }))
-    .filter(entry => Number.isFinite(entry.at) && now - entry.at <= deliveredWindowMs)
+    .filter(entry => Number.isFinite(entry.at) && now - entry.at <= windowMs)
     .sort((a, b) => b.at - a.at)
     .map(({ item, at: parsed }) => `${itemLabel(item)}${suffix(item, parsed)}`);
-
 /** GY-3845: keys and titles of items delivered in the last seven days with how long ago each merged (GY-4069), newest first. */
 export const recentlyDeliveredTitles = (work: readonly Work[], now: number): string[] =>
   recentDone(work, now, item => !item.closure, item => item.delivery?.mergedAt ?? item.observation?.mergedAt, (_, at) => ` (merged ${ago(at, now)})`);
-
 /** GY-3911: planner-origin drafts closed in the last seven days with their close reasons, newest first. */
 export const recentlyClosedDrafts = (work: readonly Work[], now: number): string[] =>
   recentDone(work, now, item => isPlannerDraft(item) && !!item.closure, item => item.closure?.at, item => item.closure!.reason.trim() ? ` — ${item.closure!.reason.trim()}` : '');
+
+/** All items closed in the last 24 hours, regardless of origin. */
+export const recentlyClosedItems = (work: readonly Work[], now: number): string[] =>
+  recentDone(work, now, item => !!item.closure, item => item.closure?.at, item => ` — ${item.closure!.reason.trim()}`, 24 * hourMs);
 
 /** Recorded main outcomes only; an affected run's absent file is not a pass. */
 function mainCheck(check: string, main: GateRecord | null | undefined) {
@@ -79,6 +76,7 @@ const flowLines = (hours: number, flow: FlowNumbers | null, now: number, main?: 
   ? [
       `${hours}-hour flow: ${flow.mergesPerHour.toFixed(1)} merges/h (${flow.merges} merges), ${flow.attemptsPerHour.toFixed(1)} attempts/h (${flow.attempts} attempts), first-pass yield ${percent(flow.firstPassYield)}, trials ${flow.trials}, flaky ${flow.flaky} (${percent(flow.flakyRate)}), reverts ${flow.reverts}, starved ${percent(flow.starvedShare ?? null)}.`,
       `Rework causes (${hours}h): ${reworkCauses.map(cause => `${cause}: ${flow.rework[cause] ?? 0}`).join(', ')}; top review reasons: ${flow.reviewReasons?.length ? flow.reviewReasons.map(r => `${r.label} (${r.count})`).join(', ') : 'none'}.`,
+      ...checkLine(`Lead rework reasons (${hours}h)`, flow.leadReasons?.slice(0, 5), r => `${r.reason.length > 160 ? `${r.reason.slice(0, 159)}…` : r.reason} (${r.count}: ${r.keys.join(', ')})`),
       ...checkLine(`Failing checks (${hours}h)`, flow.trialFailures, f => {
         const m = mainCheck(f.check, main);
         return `${f.check} ${f.count}, last failed ${ago(f.lastFailedAt, now)}, ${m.scope}; newest ${f.newest?.key ?? 'unavailable'} head ${f.newest?.head ?? 'unavailable'} base ${f.newest?.base ?? 'unavailable'}; latest main ${m.latest}${note(f.assertion)}`;
@@ -117,7 +115,7 @@ export interface PlannerPromptContext {
   brief: string | null; flow6h: FlowNumbers | null; flow24h?: FlowNumbers | null;
   trialCriticalPath?: TrialCriticalPath | null; slowestTrialFiles?: readonly { file: string; seconds: number }[];
   growingSourceFiles?: readonly GrowingSourceFile[]; testSelection?: PlannerTestSelection;
-  openTitles: readonly string[]; deliveredTitles?: readonly string[]; closedDrafts?: readonly string[];
+  openTitles: readonly string[]; deliveredTitles?: readonly string[]; closedDrafts?: readonly string[]; closedItems?: readonly string[];
   now?: number; main?: GateRecord | null; freeSlots?: number;
 }
 function compactOpenTitles(titles: readonly string[]): string[] {
@@ -167,9 +165,11 @@ export function plannerPrompt(context: PlannerPromptContext): string {
     ...section('Five source files that grew most in 7 days:', top5(context.growingSourceFiles, e => `${e.file} (+${e.netLines} lines)`)),
     ...bullets('Latest daily-diagnostics failures:', diagnosticFailureLines(context.main, now)),
     ...criticalPath,
+    'Skip a draft if an open item or an item closed in the last 24 hours covers its subject.',
     ...bullets('Currently open items (do not duplicate):', compactOpenTitles(context.openTitles)),
+    ...bullets('Items closed in the last 24 hours (do not redraft):', context.closedItems),
     ...bullets('Delivered in the last 7 days (do not redraft):', context.deliveredTitles),
-    ...bullets('Planner drafts closed in the last 7 days (do not re-propose):', context.closedDrafts),
+    ...bullets('Planner drafts closed in the last 7 days (do not re-propose):', context.closedDrafts?.filter(entry => !context.closedItems?.includes(entry))),
   ].join('\n');
 }
 
@@ -274,7 +274,7 @@ export function plannerStep(
   if (open.length > wipCap) { void finish(at, priorFiledAt, priorFailures, { skipped: `open WIP ${open.length} exceeds cap ${wipCap}` }, runRequest?.requestedBy); return; }
   const input: PlannerInput = {
     brief: state.projectMemory.brief?.markdown ?? null, openTitles: open.map(itemLabel),
-    deliveredTitles: recentlyDeliveredTitles(work, clock), closedDrafts: recentlyClosedDrafts(work, clock),
+    deliveredTitles: recentlyDeliveredTitles(work, clock), closedDrafts: recentlyClosedDrafts(work, clock), closedItems: recentlyClosedItems(work, clock),
     starvedShare6h: starvedShare(state.supplyHistory, 6, clock), starvedShare24h: starvedShare(state.supplyHistory, 24, clock),
     freeSlots: Math.max(0, freeSlots),
   };

@@ -188,9 +188,9 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
   const showPr = !work.some(item => item.observation?.source === 'control-plane');
   // GY-4955 (docs/design/factory-ui): one line per item — key and goal, the title, Builder and revision small under it; a status of at most three words and its age on the right.
-  // GY-4955 (docs/design/factory-ui): each row reads as one card — key and goal, the title, and Builder with revision under it; a status of at most three words and its age on the right. The table keeps its header for screen readers.
+  // GY-4955 (docs/design/factory-ui): each row reads as one card — key and goal, the title, and Builder with revision under it; a status of at most three words and its age on the right. The card needs no header row, so the table's header is not drawn.
   const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
-    <thead className="sr-only"><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
+    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
     <tbody>{list.map(row => {
       const { item, group, entry, state, blocked } = row;
       const since = group === 'shipped' ? mergedAt(item)

@@ -736,7 +736,7 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .work-table-panel{padding:8px 10px 4px;gap:2px}
 .work-table-panel h2{padding:0 8px}
 .sessions-table.work-table{display:block;width:100%;border:0;font-size:var(--type-small);color:var(--text)}
-.sessions-table.work-table tbody{display:grid;gap:6px}
+.sessions-table.work-table thead{display:none}.sessions-table.work-table tbody{display:grid;gap:6px}
 .sessions-table.work-table tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"task task task state" "builder pr . now";gap:1px var(--space-3);align-items:baseline;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);cursor:pointer;min-width:0}
 .sessions-table.work-table tr:hover{border-color:var(--text-3)}
 .sessions-table.work-table tr[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,var(--surface))}
@@ -744,10 +744,10 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .sessions-table.work-table td::before{content:none}
 .sessions-table.work-table [data-col=task]{grid-area:task;display:flex;flex-direction:column}
 .sessions-table.work-table [data-col=state]{grid-area:state;text-align:right;color:var(--text-2)}
-.sessions-table.work-table [data-col=now]{grid-area:now;text-align:right;color:var(--text-3);font-size:var(--type-tiny)}
-.sessions-table.work-table [data-col=builder]{grid-area:builder;color:var(--text-3);font-size:var(--type-tiny)}
-.sessions-table.work-table [data-col=pr]{grid-area:pr;color:var(--text-3);font-size:var(--type-tiny)}
-.sessions-table.work-table .row-top{color:var(--text-3);font-size:var(--type-tiny);overflow:hidden;text-overflow:ellipsis}
+.sessions-table.work-table [data-col=now]{grid-area:now;text-align:right;color:var(--text-2);font-size:var(--type-tiny)}
+.sessions-table.work-table [data-col=builder]{grid-area:builder;color:var(--text-2);font-size:var(--type-tiny)}
+.sessions-table.work-table [data-col=pr]{grid-area:pr;color:var(--text-2);font-size:var(--type-tiny)}
+.sessions-table.work-table .row-top{color:var(--text-2);font-size:var(--type-tiny);overflow:hidden;text-overflow:ellipsis}
 .sessions-table.work-table .row-top .task-key{font-size:inherit}
 .sessions-table.work-table .goal-tag{all:unset}
 .sessions-table.work-table .card-open{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);font-size:var(--type-body)}

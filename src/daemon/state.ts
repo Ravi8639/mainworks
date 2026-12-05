@@ -34,7 +34,7 @@ const daemonActionSchema = z.object({
   epoch: z.number().int().min(0).nullable().default(null),
   cycle: z.number().int().min(0),
   at: z.string(),
-  /** Set on a refused merge (GY-831): when the guarded merge first gave the refusal this detail names, unchanged since. */
+  /** When a dispatch began, or a guarded merge first gave the refusal this detail names. */
   since: z.string().optional(),
   /** Set on an owed launch coordinate (GY-1895): the exact write to send again — the item and the launch's own handle — so a restarted loop resends it, never retiring it unsent. */
   owed: z.object({ work: z.object({ id: z.string(), key: z.string() }).strict(), handle: z.record(z.string(), z.unknown()) }).strict().optional(),

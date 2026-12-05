@@ -278,8 +278,8 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
 }
 
 /** Shared step-bookkeeping helpers: record/note actions, run fallible per-stage actions, close panes, and patch session handles. */
-const recordAction = (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, extra: { principal?: string | null; epoch?: number | null; attempts?: number; cycle?: number } = {}) =>
-  record(cycle.state, key, { kind, work, principal: extra.principal ?? null, state: outcome, detail, attempts: extra.attempts ?? (cycle.state.actions[key]?.attempts ?? 0) + 1, ...(extra.epoch !== undefined ? { epoch: extra.epoch } : {}), cycle: extra.cycle ?? cycle.state.cycle }, cycle.now(), cycle.effects.persist);
+const recordAction = (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, extra: { principal?: string | null; epoch?: number | null; attempts?: number; cycle?: number; since?: string } = {}) =>
+  record(cycle.state, key, { kind, work, principal: extra.principal ?? null, state: outcome, detail, attempts: extra.attempts ?? (cycle.state.actions[key]?.attempts ?? 0) + 1, ...(extra.epoch !== undefined ? { epoch: extra.epoch } : {}), ...(extra.since ? { since: extra.since } : {}), cycle: extra.cycle ?? cycle.state.cycle }, cycle.now(), cycle.effects.persist);
 const note = async (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, principal: string | null = null) =>
   cycle.performed.push(await recordAction(cycle, key, kind, work, outcome, detail, { principal }));
 async function tryNote(cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, run: () => Promise<string>, failed: string, principal: string | null = null, skipDone = false): Promise<boolean> {
@@ -332,7 +332,10 @@ async function closeStep(cycle: Cycle) {
     }
     if (!here || session.kind !== 'implementation') return;
     // GY-4719: a launched Builder session that writes no run log line within 5 minutes is ended as a failed launch.
-    const launchStartedAt = session.runtimeStartedAt ?? session.startedAt;
+    // Launch preparation belongs to the silence window; completing it must not restart the clock.
+    const dispatch = state.actions[`dispatch:${item.id}:${epoch - 1}`];
+    const launchStartedAt = dispatch?.state === 'done' && dispatch.principal === session.principal
+      ? dispatch.since ?? dispatch.at : session.runtimeStartedAt ?? session.startedAt;
     const launchAge = clock - Date.parse(launchStartedAt);
     if (effects.sessionHasLog && effects.endSilentLaunch && Number.isFinite(launchAge) && launchAge >= silentLaunchMs) {
       const hasLog = await Promise.resolve(effects.sessionHasLog(session)).catch(() => null);
@@ -759,8 +762,8 @@ async function dispatchStep(cycle: Cycle) {
             else state.canaries[offer.runtime] = { ...claimed, epoch: epoch ?? item.epoch + 1, startedAt: startedAt ?? iso(cycle.now()), inconclusive: null };
           }
         };
-        const attempts = (state.actions[key]?.attempts ?? 0) + 1;
-        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts });
+        const attempts = (state.actions[key]?.attempts ?? 0) + 1, since = iso(cycle.now());
+        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts, since });
         await entry('started', `Dispatching ${item.key} to ${profile.name}`);
         try {
           const onRun = async (run: WorkerRun) => effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, run));

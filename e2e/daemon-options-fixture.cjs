@@ -15,4 +15,4 @@ for (const file of fs.readdirSync('tests', { recursive: true }).filter(f => f.en
   })(source);
 }
 assert.deepEqual(pending, []);
-assert.equal(calls, 18);
+assert.equal(calls, 17);

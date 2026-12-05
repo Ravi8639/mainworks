@@ -471,7 +471,14 @@ export interface IdleTrialSlotOptions {
 }
 
 /** GY-4908 / GY-4952: a build machine's trial slot for a Builder's `check trial`, yielding to the batch gate (half of each machine while in flight), waiting jobs, and trialCap; never queues. */
-export async function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
+export function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
+  // GY-4969: one Builder take at a time per directory in this process, so two checks never both pass the half-machine bound.
+  const take = (builderTakes.get(directory) ?? Promise.resolve()).then(() => takeIdleHostTrialSlot(directory, label, project, options));
+  builderTakes.set(directory, take.catch(() => {}));
+  return take;
+}
+const builderTakes = new Map<string, Promise<unknown>>();
+async function takeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
   mkdirSync(queueDirectory(directory), { recursive: true });
   if (readHeavyDrain(directory)) { options?.onReason?.('drain'); return null; }
   const waiters = await liveWaiters(directory, false);

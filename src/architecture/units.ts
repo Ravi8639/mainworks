@@ -42,11 +42,5 @@ export interface Extractor {
   source?: (text: string) => SourceExtract;
 }
 
-
-/** The 1-based line of `offset` in `text`, and that line trimmed. */
-export const at = (path: string, text: string, offset: number): Evidence => {
-  const line = text.slice(0, offset).split('\n').length;
-  return { path, line, text: (text.split('\n')[line - 1] ?? '').trim() };
-};
 /** Shell-like words, quotes removed. */
 export const words = (command: string) => (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(word => word.replace(/^(['"])(.*)\1$/, '$2'));

@@ -56,7 +56,7 @@ const scalar = (node: Node | undefined) => typeof node?.value === 'string' ? nod
 const unquote = (text: string) => text.replace(/^(['"])(.*)\1$/, '$2');
 
 /** The YAML Compose files use: block maps and lists, flow `[…]`/`{…}`, quoted and plain scalars, `|` blocks; each node keeps its line. */
-export function parseYaml(text: string): Node {
+function parseYaml(text: string): Node {
   const lines = text.split('\n').map((raw, index) => ({ line: index + 1, indent: raw.search(/\S/), text: stripComment(raw) }))
     .filter(entry => entry.indent >= 0 && entry.text.trim() && !entry.text.trim().startsWith('#') && !/^(---|\.\.\.)$/.test(entry.text.trim()));
   let at = 0;

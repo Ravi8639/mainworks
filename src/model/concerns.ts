@@ -23,7 +23,7 @@ export interface OpenAction extends NextAction { needsHuman?: HumanNeeded }
  * command.
  */
 export function humanNeeded(action: NextAction): HumanNeeded | null {
-  if (actionJudgment[action.kind] !== 'in-step') return null;
+  if (actionJudgment[action.kind] !== 'in-step' || action.kind === 'wait') return null;
   // A rework the loop owes is applied by the loop itself (GY-1387, GY-2874); the hand command is the fallback.
   if (action.kind === 'request-rework') return { decision: `a new head for ${action.key}`, resolve: `mainworks master rework ${action.key} REASON` };
   // GY-2981: a filing refusal the ready gate raised is answered by requirements, which adds the

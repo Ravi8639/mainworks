@@ -1454,9 +1454,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, GRAPHYARD_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal, stepHosts,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
-      // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there.
+      // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
       const hereOnLanes = async (proofs: readonly string[], hosts: readonly string[]) => {
-        const transport = input.remote?.transport ?? shardSshSession(run), readings = (await readHostsFor(transport)(hosts)).slice(1).filter(readyHost);
+        const transport = input.remote?.transport ?? shardSshSession(run), readings = (await readHostsFor(transport)(hosts)).slice(1).filter(reading => readyHost(reading) && realFreeCores(reading) >= 4);
         const session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
         let index = firstStepLaneIndex;
         try {
@@ -1475,8 +1475,10 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         const [remote, local] = await Promise.all([
           !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
-          laned.length ? hereOnLanes([...stay, ...laned], hosts) : here(stay),
+          here(stay),
         ]);
+        // Local-only cases stay off the lanes; smoke runs after them, so one served head at a time.
+        if (laned.length) local.push(...await hereOnLanes(laned, hosts));
         e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
         for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
         for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);

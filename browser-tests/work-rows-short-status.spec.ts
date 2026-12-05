@@ -293,7 +293,7 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
   await expect(page.locator('[data-row="GY-504"] [data-col="state"]')).toHaveText('Queued for testing');
   await expect(page.locator('[data-row="GY-501"] [data-col="state"]')).toHaveText('Blocked');
   await expect(page.locator('[data-row="GY-531"] [data-col="state"]')).toHaveText('Building');
-  await expect(page.locator('[data-row="GY-532"] [data-col="state"]')).toHaveText('In review');
+  await expect(page.locator('[data-row="GY-532"] [data-col="state"]')).toHaveText('Waiting for review');
   await expect(page.locator('[data-row="GY-533"] [data-col="state"]')).toHaveText('Testing');
 
   // AC-2 on Work: longer explanations appear nowhere on Work.

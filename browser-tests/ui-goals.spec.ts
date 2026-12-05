@@ -148,7 +148,9 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     await page.locator(`.goal-row[data-goal="${outcome}"]`).click();
     await page.getByRole('button', { name: 'Open in Work ›' }).click();
     await expect(page.locator('main.main')).toContainText(outcome);
-    await expect(page.locator('main.main').getByRole('button', { name: '＋ New work item' })).toHaveCount(0);
+    // Work keeps New work item visible and disabled for a viewer (same role check as Delegate goal).
+    await expect(page.locator('main.main').getByRole('button', { name: '＋ New work item' })).toBeDisabled();
+    await expect(page.locator('main.main').getByRole('button', { name: '＋ New work item' })).toHaveAttribute('title', 'Only the owner can create work');
     await page.keyboard.press('Control+k');
     await page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search commands').fill('goal');
     await expect(page.getByRole('option', { name: /File a goal/ })).toHaveCount(0);

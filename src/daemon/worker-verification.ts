@@ -27,7 +27,7 @@ const keepVerificationSlot = (inFlight: ReadonlyMap<string, number>, work: reado
 
 /** Poll alongside the host loop; trials never hold up supervision or renewal. */
 export function workerVerificationPump(root: string, host: () => string,
-  mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial) {
+  mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial, trialCap?: () => number | null) {
   let started: Promise<unknown> | undefined;
   const inFlight = new Map<string, number>();
   return async (work?: readonly Pick<Work, 'key' | 'lease'>[]) => {
@@ -51,7 +51,7 @@ export function workerVerificationPump(root: string, host: () => string,
           const result = job.input.mode === 'check'
             ? await check({ root, base: base(), baseBranch: job.baseBranch, key: job.work.key, head: job.input.head, check: job.input.check! })
             : job.input.mode === 'trial'
-              ? await trial({ root, base: base(), baseBranch: job.baseBranch, head: job.input.head, work: job.work, onWait: progress })
+              ? await trial({ root, base: base(), baseBranch: job.baseBranch, head: job.input.head, work: job.work, onWait: progress, trialCap })
               : await verify(root, job.work, job.input, job.baseBranch, undefined, progress);
           reply = { id: job.id, result };
         } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }

@@ -23,7 +23,7 @@ import { harnessModules } from '../../src/merge-writer/trial-container.js';
 const executable = async (path: string, text: string) => { await writeFile(path, text); await chmod(path, 0o755); };
 
 /** A Docker CLI keeping its state under `state` (fast POSIX sh path for info/ps/image-inspect/images/start; Python for state mutations). */
-const dockerStandIn = (state: string, root: string) => `#!/bin/sh
+const dockerStandIn = (state: string, fixtureRoot = '') => `#!/bin/sh
 STATE=${JSON.stringify(state)}
 [ -d "$STATE" ] || mkdir -p "$STATE"
 cmd="$1"; sub="$2"
@@ -80,7 +80,8 @@ esac
 exec /usr/bin/python3 -S /dev/fd/3 "$@" 3<<'DOCKER_PY'
 import fcntl, json, os, sys
 STATE = ${JSON.stringify(state)}
-ROOT = ${JSON.stringify(root)}
+FIXTURE_ROOT = ${JSON.stringify(fixtureRoot)}
+CHECKOUT = ${JSON.stringify(dirname(harnessModules))}
 args = sys.argv[1:]
 if args[:1] == ['--host']:
     args = args[2:]
@@ -385,11 +386,12 @@ elif command == 'create':
             if flag == '--mount':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
                 binds.append(['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']])
-        # GY-4920: the stand-in's image contents and state are host paths, which Docker would keep in the container's own root; when a
-        # mapped bind covers one (the /mnt shard root, while TMPDIR is /mnt/s-…), it is bound back at its own path.
-        # GY-4945: so are the fixture's root and this checkout (the harness's node_modules), both under /mnt/s-… in a merge trial's e2e case.
+        # GY-4920, GY-4944: the stand-in's image contents, state, host bin and (when writable) fixture root are host paths,
+        # which Docker would keep visible; when a mapped bind covers one (the /mnt shard root, while TMPDIR is /mnt/s-…), bind it back.
+        # GY-4945: so is this checkout (the harness's node_modules), under /mnt/s-… in a merge trial's e2e case.
         nm = s['deps'].get(image_name) or os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')
-        own = [ROOT, ${JSON.stringify(dirname(harnessModules))}] + ([nm] if nm else []) + ([os.path.dirname(os.path.realpath(os.path.join(warm_dir, 'dist', entry))) for entry in ('cli.mjs', 'server.mjs')] if warm_dir else [])
+        host_bin = os.path.join(os.path.dirname(STATE), 'bin')
+        own = [STATE, host_bin] + ([FIXTURE_ROOT] if FIXTURE_ROOT and not readonly else []) + [CHECKOUT] + ([nm] if nm else []) + ([os.path.dirname(os.path.realpath(os.path.join(warm_dir, 'dist', entry))) for entry in ('cli.mjs', 'server.mjs')] if warm_dir else [])
         covers = [bind[2] for bind in binds if bind[1] != bind[2]]
         binds += [['--ro-bind' if readonly else '--bind', os.path.realpath(path), path] for path in dict.fromkeys(own)
                   if os.path.exists(path) and any(path.startswith(os.path.join(dst, '')) for dst in covers)]

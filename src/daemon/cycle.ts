@@ -804,7 +804,7 @@ async function dispatchStep(cycle: Cycle) {
     const freeSlots = allowed - runningWorkers();
     const repeating = repeatingItems(state.failureRuns), unheld = (item: Work) => !repeating.has(item.key) && !reworkCapHeld(item);
     const releasable = releasableBacklog(snapshot.work, identity).filter(item => (item.owner ?? null) === null);
-    const alarm = stallAlarm({ now: clock, open: open.filter(unheld), ready: claimable.filter(unheld), releasable,
+    const alarm = stallAlarm({ now: clock, work: snapshot.work, open: open.filter(unheld), ready: claimable.filter(unheld), releasable,
       released: open.filter(item => item.ready && item.stage !== 'done').length, freeSlots, state,
       hosts: state.hosts, holders: currentSlotHolders(heavyJobsDirectory()),
       waitingTrials: (state.mergeWriter.inFlights ?? []).filter(trial => trial.step.includes('waiting for a host heavy-job slot')).map(({ key }) => ({ key })) });

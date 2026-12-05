@@ -258,7 +258,7 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
 
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-row="GY-501"]')).toBeVisible();
-  await expect(page.locator('[data-goal-progress]')).toContainText('4000/');
+  await expect(page.locator('[data-goal-filter] .count')).toContainText('4000/');
 
   // AC-1: every row has State from the fixed short list (<= 3 words), Now as age only, no sentences/semicolons/"the master picks the next step", and no row wraps to a second line at 1280x800.
   const rowAudit = await page.locator('[data-row]').evaluateAll(rows => rows.map(row => {

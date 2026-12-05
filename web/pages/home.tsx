@@ -16,6 +16,7 @@ import FirstTimeChecklist from '../components/home-checklist';
 import TaskKey from '../components/task-key';
 import { normaliseFailureLine } from '../../src/model/incidents';
 import { plainStatus } from '../../src/model/plain-status';
+import { reworkCapHeld } from '../../src/model/rework-ground';
 import type { FlowReport } from '../../src/server/flow';
 
 const stageLabel: Partial<Record<Work['stage'], string>> = { ready: 'Starting', build: 'Building', review: 'In review', test: 'Testing', acceptance: 'Proving', merge: 'Merging' };
@@ -27,14 +28,15 @@ interface BottleneckGroup {
   oldestAt: number;
 }
 
-/** A group's cause in its first item's own words; the key that names only that item stays off, since the item is listed under it. */
-const cause = (raw: string, key: string) => raw.replace(new RegExp(`\\b${key}\\b`), '').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || raw;
+/** A group's cause in its first item's own words, first clause only (the full sentence lives on the task page, GY-4949); the key that names only that item stays off, since the item is listed under it. */
+const cause = (raw: string, key: string) => { const short = raw.split(';')[0]!; return short.replace(new RegExp(`\\b${key}\\b`), '').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || short; };
 
 /** Group blocked items by shared normalised root-cause blocker so repeated faults collapse into one line. */
 function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
   const groups = new Map<string, BottleneckGroup>();
   for (const item of items) {
-    const raw = item.blocker?.trim() || plainStatus(item, now).blocking || 'Blocked';
+    // A parked or capped item reads as its Work status, not its hold note (GY-4949).
+    const raw = item.hold ? 'Held' : reworkCapHeld(item) ? 'Needs Lead' : item.blocker?.trim() || plainStatus(item, now).blocking || 'Blocked';
     const cleaned = normaliseFailureLine(raw).replace(/\(\s*\)\s*$/, '').trim();
     const label = cause(raw, item.key);
     const key = (cleaned || raw).toLowerCase();

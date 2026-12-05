@@ -451,28 +451,23 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       return signal ? heavyTrial(gateKey, step, signal, other, run, true) : other();
     }
     // GY-3474: what the check is doing now — its wait, then its run's own steps — rides the record for status.
+    let active = true;
     const progress = (line: string) => {
       step?.(line);
-      if (gated.inFlight?.tip !== sha) return;
+      if (!active || gated.inFlight?.tip !== sha) return;
       gated.inFlight = { ...gated.inFlight, progress: line.slice(0, 200) };
       void checkpoint().catch(() => undefined);
     };
-    // The wait is this call's own: it ends when the check starts and, however the call ends, with it.
     const heavy = <T>(job: () => Promise<T>) => heavyTrial(gateKey, line => { heavyWait = true; progress(line); }, signal, () => {
-      heavyWait = false;
-      const watch = gateStarts.get(cycle.state);
-      if (watch) watch.started = true;
-      progress('starting its check');
-      return job();
-    }, run, true).finally(() => { heavyWait = false; });
+      heavyWait = false; const watch = gateStarts.get(cycle.state); if (watch) watch.started = true;
+      progress('starting its check'); return job();
+    }, run, true).finally(() => { heavyWait = false; active = false; });
     if (!detached) return heavy(() => reads.trial(sha, files, item, base, progress, timing, heads, share, signal, timeout));
     const earlier = flight.run?.commit === sha && flight.run.input === input ? flight.run : null;
     return heavy(() => detachedTrial(
       () => earlier ? adoptTrialRun!({ key: gateKey, head: sha, mergeSha: sha, directory: earlier.directory }) : Promise.resolve(null),
-      async handle => {
-        gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } };
-        await checkpoint().catch(() => undefined);
-      }, progress, true));
+      async handle => { gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } }; await checkpoint().catch(() => undefined); }, progress, true)
+      .then(result => { if (!stopped.has(cycle.state) && gated.inFlight?.run?.commit === sha && gated.inFlight.run.input === input) { gated.inFlight = { ...gated.inFlight, run: undefined, progress: undefined }; void checkpoint().catch(() => undefined); } return result; }));
   };
   const ports = batchGatePorts({ ...reading, git, trial }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state);
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).

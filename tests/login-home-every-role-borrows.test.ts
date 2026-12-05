@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { useTestStore } from './helpers/test-store.js';
@@ -86,7 +87,7 @@ writeFileSync(join(home, '.credentials.json'), JSON.stringify(credentials));
 appendFileSync(${JSON.stringify(seen)}, JSON.stringify(home) + '\\n');
 console.log('[]');
 `, { mode: 0o755 });
-    const config = loopConfig({ url: plane.url, hostId: 'host-b', credentialFile: masterTokenFile, cliPath: resolve('bin/graphyard.mjs'), masterAgentName: 'master-b', loginHome: { tokenFile: loginHomeTokenFile } });
+    const config = loopConfig({ url: plane.url, hostId: 'host-b', credentialFile: masterTokenFile, cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), masterAgentName: 'master-b', loginHome: { tokenFile: loginHomeTokenFile } });
     let calls = 0;
     let executionError: unknown;
     const headless: HeadlessExec = async (command, args, options) => {

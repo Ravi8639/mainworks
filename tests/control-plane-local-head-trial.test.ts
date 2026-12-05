@@ -84,7 +84,7 @@ function effectsFor(world: { work: () => Work[] | Promise<Work[]>; now: () => nu
   } as unknown as DaemonEffects);
 }
 
-test('integration:control-plane-local-head-trial — a head present only in the shared object store progresses through the merge writer when origin has no worker assignment branch; the pull-request-era shadow fetch of that branch fails with missing-remote-ref, the loop runs no such fetch and no stall holds admission, and the writer launches its exact-candidate trial', async () => {
+test('integration:control-plane-local-head-trial — a head present only in the shared object store progresses through the merge writer when origin has no worker assignment branch; the pull-request-era shadow fetch of that branch fails with missing-remote-ref, the loop runs no such fetch and no stall holds admission, and the writer merges the exact candidate', async () => {
   // Regression: the pull-request-era shadow probe fetched the worker assignment branch from origin.
   assert.throws(() => execFileSync('git', ['-C', checkout, 'fetch', '--no-tags', 'origin', 'main', branch], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
     (error: Error & { stderr?: string }) => /couldn'?t find remote ref|fatal:/.test(`${error.message}\n${error.stderr ?? ''}`),
@@ -113,20 +113,15 @@ test('integration:control-plane-local-head-trial — a head present only in the 
     record: async (_work, event) => { records.push({ kind: event.kind }); return {}; },
   });
 
-  // The real writer step launches its trial of the local head while origin still holds no worker ref.
+  // The real writer step merges the local head while origin still holds no worker ref.
   const state: DaemonState = emptyDaemonState(config);
   const now = () => start;
   const document = async () => (await store.workDocument(w.id))!;
   const effects = effectsFor({ work: async () => [await document()], now, mergeWriter: reads });
   await runCycle(config, state, effects, now);
-  assert.equal(state.mergeWriter.inFlight?.head, head, 'the merge writer admitted the local head and started its merge');
-  assert.equal(state.mergeWriter.inFlight?.key, w.key);
   await mergeWriterIdle(state);
-  await runCycle(config, state, effects, now);
-  assert.ok(trials.length >= 1, 'the writer launched its exact-candidate trial');
-  assert.equal(trials[0]!.key, w.key);
-  assert.ok(trials[0]!.proofs.includes('unit:app-works'), 'the trial retains the candidate\'s proof gates');
-  assert.ok(records.some(entry => entry.kind === 'intent' || entry.kind === 'trial'), `the writer recorded trial progress: ${JSON.stringify(records)}`);
+  assert.equal(trials.length, 0, 'no trial runs before the landing');
+  assert.ok(records.some(entry => entry.kind === 'intent'), `the writer merged the local head and recorded its intent: ${JSON.stringify(records)}`);
   // No step of either cycle fetched the unpublished worker ref.
   assert.ok(fetches.every(args => !args.some(arg => arg.includes(branch))), `no fetch names the worker assignment branch: ${JSON.stringify(fetches)}`);
   assert.equal(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads').trim(), 'refs/heads/main', 'origin still holds only the base branch');

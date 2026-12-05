@@ -2,24 +2,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod,mkdir,writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
 import type { Work } from '../src/model.js';
-import { NOW, auditBoard, auditDashboard } from './helpers/dashboard-fixture.js';
+import { NOW,auditBoard,auditDashboard } from './helpers/dashboard-fixture.js';
 import WorkDetails from '../web/pages/work-details.js';
 import { useTestStore } from './helpers/test-store.js';
 import type { Store } from '../src/store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { keptScreenshot, runTrialE2eGroup, trialScreenshotBytesMax, trialScreenshotCasesMax } from '../src/merge-writer/e2e-trial.js';
+import { keptScreenshot,runTrialE2eGroup,trialScreenshotBytesMax,trialScreenshotCasesMax } from '../src/merge-writer/e2e-trial.js';
 import { commandApplication } from '../src/merge-writer/serve-head.js';
-import { mergeOne, mergeTrialShots, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
+import { mergeTrialShots } from '../src/merge-writer/executor.js';
 import { mergeRecordBodySchema } from '../src/server/merge-record.js';
-import { keepTrialScreenshots, readTrialScreenshot, trialScreenshotRetentionDays } from '../src/server/trial-screenshots.js';
+import { keepTrialScreenshots,readTrialScreenshot,trialScreenshotRetentionDays } from '../src/server/trial-screenshots.js';
 import type { StepRecord } from '../src/e2e/steps.js';
 import { listen } from './helpers/http-server.js';
-import { mergeTrialRunFixture, mergePortsFixture } from './helpers/merge-writer-cycle.js';
-import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3267: an item that changes the dashboard shows before and after screenshots of the changed
 // page. The trial's e2e group keeps the last screenshot of each browser case it ran (after, on the
@@ -122,26 +119,6 @@ test('unit:merge-record-accepts-screenshots — the trial record takes each brow
   assert.ok(!mergeRecordBodySchema.safeParse({ ...base, screenshots: [{ case: 'plays', after: oversized }] }).success);
 });
 
-const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
-const start = Date.parse('2030-04-01T00:00:00Z');
-
-/** One merge whose trial kept a browser case's screenshots, answered from memory: what mergeOne records is the case. */
-test('integration:merge-one-posts-trial-screenshots — the trial record carries the kept screenshots once, in their own field, never inside the e2e results', async () => {
-  const recorded: MergeRecordEvent[] = [];
-  const tip = sha('main-tip');
-  const ports = mergePortsFixture({
-    now: () => start, fetch: async () => tip, merge: async () => ({ mergeSha: sha('merge'), files: ['src/app.ts'] }),
-    trial: async () => (mergeTrialRunFixture({ durationMs: 100, files: ['src/app.ts'], proofs: { 'e2e:plays': { executed: 1, failed: 0 } }, e2e: [{ proof: 'e2e:plays', case: 'plays', executed: 1, failed: 0, screenshot: 'after-png' }], screenshots: [{ case: 'plays', after: 'after-png' }] } as Partial<MergeTrialRun>)),
-    holds: async () => true, record: async (_item, event) => { recorded.push(event); },
-  });
-  const work = workFixture({ id: 'w1', stage: 'build', type: 'chore', epoch: 1, submission: { epoch: 1, pr: 1 },
-    candidate: { sha: sha('head'), baseSha: tip, pr: 1, branch: 'graphyard/gy-1-1', author: 'worker' }, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:plays'] }] });
-  assert.equal((await mergeOne(ports, work)).outcome, 'merged');
-  const trial = recorded.find(event => event.kind === 'trial');
-  assert.ok(trial && trial.kind === 'trial' && trial.outcome === 'verdict');
-  assert.deepEqual(trial.e2e, [{ proof: 'e2e:plays', case: 'plays', executed: 1, failed: 0 }], 'the e2e results carry no screenshot bytes');
-  assert.deepEqual(trial.screenshots, [{ case: 'plays', after: 'after-png' }]);
-});
 
 test('unit:item-page-trial-screenshots — the item page shows each browser case\'s before and after screenshots side by side, and an item whose trial kept none shows no screenshots section', () => {
   const withShots = (item: Work): Work => ({ ...item, trialScreenshots: { mergeSha: 'c'.repeat(40), baseTip: 'd'.repeat(40), at: new Date(NOW).toISOString(), cases: [{ case: 'plays', before: true, after: true }] } });

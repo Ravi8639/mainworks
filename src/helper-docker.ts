@@ -28,7 +28,7 @@ def time_docker(marker, seconds):
             return code
     subprocess.Popen = TimedDocker
 `;
-/** The helper's own guards: its Docker calls are timed (GRAPHYARD_DOCKER_SECONDS, default 300), and when its ssh session ends (the reader of stdout closes) it ends that session's process group: itself and everything it started. */
+/** The helper's own guards: its Docker calls are timed (GRAPHYARD_DOCKER_SECONDS, default 300), and when the sshd session that started it ends (the reader of stdout closes) it ends that session's process group: itself and everything it started. */
 export const helperGuards = String.raw`${timedDocker}
 DOCKER_HUNG, DOCKER_SECONDS = os.path.join(os.path.expanduser('~'), '.graphyard', 'docker-hung'), int(os.environ.get('GRAPHYARD_DOCKER_SECONDS') or 300)
 time_docker(DOCKER_HUNG, DOCKER_SECONDS)
@@ -36,5 +36,5 @@ def end_with_session():
     poller = select.poll()
     poller.register(1, 0)
     if any(events & (select.POLLERR | select.POLLHUP) for _, events in poller.poll()): os.killpg(0, signal.SIGTERM)
-if os.getpgrp() == os.getsid(0): threading.Thread(target=end_with_session, daemon=True).start()
+if 'SSH_CONNECTION' in os.environ and os.getpgrp() == os.getsid(0): threading.Thread(target=end_with_session, daemon=True).start()
 `;

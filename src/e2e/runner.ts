@@ -7,8 +7,7 @@ import { type RepositoryPolicy } from '../model/repository-policy.js';
 import { E2eHostError, installSecretsDirectory, loadSecrets, redact, redactValues, runAgentStep, runCommandStep, runProcess, stepEnvironment, type CompareJudge, type ProcessRunner, type StepRecord } from './steps.js';
 import type { ExternalEvidence, ExternalRunResult, ExternalVerdict } from '../runner-report.js';
 import { importedEvidenceArtifacts, type EvidenceArtifact } from '../model/evidence.js';
-import { shellQuote } from '../shell-quote.js';
-import type { HostReading, PlacedHost, remoteShardSession } from '../merge-writer/remote-shards.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, runShardsOnHosts, type HostReading, type PlacedHost } from '../shard-placement.js';
 
 /**
  * E2E case runner (GY-1351, GY-1378, GY-1536): runs repository cases against one target URL with
@@ -74,25 +73,6 @@ export const defaultStepLanes = (run: ProcessRunner, environment: NodeJS.Process
   const bounded: ProcessRunner = slots === 1 ? run : (command, args, opts) => run(command, args, { ...opts, env: { VITEST_MAX_WORKERS: String(perStep), ...opts.env } });
   return [{ name: 'here', slots, run: bounded }];
 };
-/** GY-4951: a ready build machine as a StepLane for runCases, running each command step through `remoteShardSession.step`. */
-export function remoteStepLane(
-  session: Pick<ReturnType<typeof remoteShardSession>, 'step'>,
-  reading: HostReading,
-  options: { slots?: number; cpusPerStep?: number } = {},
-): StepLane {
-  const free = Math.max(0, reading.cores - reading.busy - reading.steal * reading.cores);
-  const slots = Math.max(1, options.slots ?? Math.floor(free / 4));
-  const cpus = Math.max(1, options.cpusPerStep ?? Math.floor(reading.cores / slots));
-  let stepId = 1;
-  return {
-    name: reading.name, slots, reading,
-    run: async (command, _args, runOptions) => {
-      const seconds = Math.max(1, Math.ceil(runOptions.timeoutMs / 1000));
-      const ended = await session.step(reading.name, stepId++, ['sh', '-c', `VITEST_MAX_WORKERS=${cpus} timeout -k 5 ${seconds} sh -c ${shellQuote(command)}`], cpus);
-      return { code: ended.status, output: ended.out, timedOut: ended.status === 124 };
-    },
-  };
-}
 export const serialStepsVariable = 'GRAPHYARD_E2E_SERIAL';
 const orderedStep = (step: E2eStep) => step.kind !== 'command' || step.serial === true || step.slotBound === true || /\{\{/.test(step.run) || /\bTARGET_URL\b/.test(step.run);
 const commandStepFiles = (step: Extract<E2eStep, { kind: 'command' }>) => [...step.run.matchAll(/(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g)].map(match => match[0]);
@@ -321,7 +301,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       const record = await withTimeout(runStep(step, index, stepContext), stepBudgetMs + 1_000, `step ${index + 1}`);
       if (record) steps.push({ index, name: name(step), ...record });
     } catch (error) {
-      if (error instanceof Error && (error.name === 'HostBusyError' || error.name === 'HostDroppedError')) throw error;
+      if (error instanceof HostBusyError || error instanceof HostDroppedError) throw error;
       const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
       if (record) steps.push({ index, name: name(step), ...record });
       const failed = { index, name: name(step), reason: record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets) };
@@ -355,7 +335,6 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
         await runOne(only.index, only.step, context.general.run);
         continue;
       }
-      const { isBrowserTestFile, isLoadTestFile, runShardsOnHosts } = await import('../merge-writer/remote-shards.js');
       await runShardsOnHosts({
         count: batch.length, hosts: placed, breadth: 1, stopped: () => stopped() || Boolean(options.signal?.aborted),
         load: batch.map(item => commandStepFiles(item.step).some(isLoadTestFile)),

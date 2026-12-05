@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadCase, parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
-import { defaultStepLanes, keepGoingVariable, remoteStepLane, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
+import { defaultStepLanes, keepGoingVariable, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
 import { runProcess, type ProcessRunner } from '../src/e2e/steps.js';
-import { HostDroppedError, type HostReading } from '../src/merge-writer/remote-shards.js';
+import { HostDroppedError, type HostReading } from '../src/shard-placement.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { listen } from './helpers/http-server.js';
 
@@ -111,19 +111,19 @@ test('integration:smoke-steps-run-in-parallel — a parallel run fails at the sa
   }
 });
 
-test('integration:smoke-steps-run-in-parallel — remoteStepLane routes independent steps to a ready build host and falls back to here on host drop', async () => {
+test('integration:smoke-steps-run-in-parallel — a ready build host lane runs independent steps and falls back to here on host drop', async () => {
   const directory = await temporaryDirectory('smoke-remote-lane'), log = join(directory, 'steps.log'), target = await serve();
   const buildReading: HostReading = { name: 'build-1', cores: 8, busy: 0, steal: 0, celsius: 45, limit: 85, away: false };
   const hereReading: HostReading = { name: 'here', cores: 4, busy: 0, steal: 0, celsius: 45, limit: 85, away: false };
   let remoteCalls = 0;
-  const remoteLane = remoteStepLane({
-    step: async (host, _index, argv) => {
+  const remoteLane: StepLane = {
+    name: buildReading.name, slots: 2, reading: buildReading,
+    run: async (cmd, args, opts) => {
       remoteCalls++;
-      if (remoteCalls === 1) throw new HostDroppedError(host, 'dropped once');
-      const result = await runProcess(argv[0]!, argv.slice(1), { cwd: directory, env: { PATH: process.env.PATH ?? '', STEP_LANE: host }, timeoutMs: 30_000, shell: false });
-      return { ok: result.code === 0, out: result.output, status: result.code };
+      if (remoteCalls === 1) throw new HostDroppedError(buildReading.name, 'dropped once');
+      return runProcess(cmd, args, { ...opts, env: { ...opts.env, STEP_LANE: buildReading.name } });
     },
-  }, buildReading, { slots: 2, cpusPerStep: 4 });
+  };
   const hereLane: StepLane = { name: 'here', slots: 2, reading: hereReading, run: (cmd, args, opts) => runProcess(cmd, args, { ...opts, env: { ...opts.env, STEP_LANE: 'here' } }) };
   const caseFile: CaseFile = {
     file: 'e2e/cases/remote-fixture.json',

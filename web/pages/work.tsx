@@ -8,6 +8,7 @@ import { CandidatePr } from '../candidate';
 import TaskKey from '../components/task-key';
 import { stepHeld } from '../../src/model/pr-steps';
 import { Agent, failedTrial } from '../fun';
+import Term from '../components/term';
 import { workState } from '../work-state';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
@@ -187,24 +188,29 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
   const showPr = !work.some(item => item.observation?.source === 'control-plane');
   // GY-4955 (docs/design/factory-ui): one line per item — key and goal, the title, Builder and revision small under it; a status of at most three words and its age on the right.
-  const table = (list: Row[]) => <><h2>Tasks</h2><div className={`work-table${showPr ? '' : ' no-pr'}`} role="list" aria-label="Work items">
-    {list.map(row => {
+  // GY-4955 (docs/design/factory-ui): each row reads as one card — key and goal, the title, and Builder with revision under it; a status of at most three words and its age on the right. The table keeps its header for screen readers.
+  const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
+    <thead className="sr-only"><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
+    <tbody>{list.map(row => {
       const { item, group, entry, state, blocked } = row;
       const since = group === 'shipped' ? mergedAt(item)
         : item.hold && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
         : Date.parse(entry?.since ?? item.stageEnteredAt);
-      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle; a head queued for its merge is never overdue for that wait.
+      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
       const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
       const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
-      return <div role="listitem" key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
-        <span data-col="task" className="row-text">
-          <small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span data-goal-tag={item.goal} title={item.goal}>{item.goal}</span> : 'No goal'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
-          <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a>
-          <small className="row-sub"><span data-col="builder"><Builder item={item} now={now}/></span> · <span data-col={showPr ? 'pr' : 'revision'}>{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : showPr ? '—' : 'No commit'}</span></small>
-        </span>
-        <span className="row-end"><span data-col="state">{state}</span><small data-col="now">{age}</small></span>
-      </div>; })}
-  </div></>;
+      // Without a PR column the revision is the change's commit, beside the Builder (GY-4949).
+      const commit = !showPr && (item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : 'No commit');
+      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
+        <td data-col="state">{state}</td>
+        <td data-col="task"><small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span className="goal-tag" data-goal-tag={item.goal} title={item.goal}>{item.goal}</span> : 'No goal'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
+          <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
+        <td data-col="now">{age}</td>
+        <td data-col="builder"><Builder item={item} now={now}/>{commit && <> · {commit}</>}</td>
+        {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>}
+      </tr>; })}
+    </tbody>
+  </table></>;
 
   const admin = status?.actor?.role === 'admin';
   return <div className="work-console">

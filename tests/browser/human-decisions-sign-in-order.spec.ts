@@ -10,6 +10,6 @@ test('the install-name read is not taken for the sign-in redemption', async ({ p
   const read = new Promise<void>(resolve => { installRead = resolve; });
   await page.route('**/api/sign-in', async route => { if (route.request().method() === 'GET') installRead(); else await read; return route.fallback(); });
   await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
-  await expect(page.getByRole('button', { name: 'Every request and answer →' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Human requests/ })).toBeVisible();
   expect(posted).toEqual([{ path: '/api/sign-in', body: { code: 'one-time-code-from-mainworks-login' } }]);
 });

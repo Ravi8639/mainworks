@@ -12,13 +12,13 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 812 
     const posted = await fixture(page);
     await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
     // Signed in without typing a token; the code leaves the address bar at once.
-    await expect(page.getByRole('button', { name: 'Every request and answer →' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Human requests/ })).toBeVisible();
     expect(posted[0]).toEqual({ path: '/api/sign-in', body: { code: 'one-time-code-from-mainworks-login' } });
     expect(new URL(page.url()).hash).toBe('');
     // GY-2171: the human session lasts until 90 days unused, so it is kept beyond this browser session.
     expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBe('browser-human');
 
-    await page.getByRole('button', { name: 'Every request and answer →' }).click();
+    await page.getByRole('button', { name: /^Human requests/ }).click();
     await expect(page.getByText('Signed in as')).toContainText('operator · human operator');
     const card = page.locator('.human-request');
     await expect(card.getByRole('button', { name: 'Decline this request' })).toBeVisible();
@@ -50,9 +50,9 @@ test('the local viewer sees the dashboard without a login wall and is offered Si
     onRoute: (route, _path, _url, fallback) => route.request().method() !== 'GET' ? route.fulfill({ status: 401, json: { error: 'A valid Mainworks bearer token is required' } }) : fallback(),
   });
   await page.goto('/#work');
-  await expect(page.getByRole('button', { name: 'Every request and answer →' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Human requests/ })).toBeVisible();
   await expect(page.getByLabel('Access token')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Every request and answer →' }).click();
+  await page.getByRole('button', { name: /^Human requests/ }).click();
   await page.locator('.human-request').getByRole('button', { name: 'Sign in as the operator' }).click();
   await expect(page.getByLabel('Access token')).toBeVisible();
 });
@@ -61,7 +61,7 @@ test('a refused answer keeps everything the operator typed: the card clears only
   await page.setViewportSize({ width: 1280, height: 800 });
   const posted = await fixture(page, { refuseAnswers: true });
   await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
-  await page.getByRole('button', { name: 'Every request and answer →' }).click();
+  await page.getByRole('button', { name: /^Human requests/ }).click();
   const card = page.locator('.human-request');
   // The choice that asks for words: typed, submitted, refused.
   const note = card.getByRole('textbox', { name: 'Note for GY-7' });
@@ -85,7 +85,7 @@ test('a real-world check keeps the photo the person chose: a 1 MiB image posts w
     onRoute: (route, _path, _url, fallback) => route.request().method() === 'POST' ? (posted.push(route.request().postDataJSON()), route.fulfill({ json: work })) : fallback(),
   });
   await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
-  await page.getByRole('button', { name: 'Every request and answer →' }).click();
+  await page.getByRole('button', { name: /^Human requests/ }).click();
   const card = page.locator('.human-request'), pass = card.getByRole('button', { name: 'Pass, with this note…' }), photo = card.getByLabel('Photo (optional)');
   await card.getByRole('textbox', { name: 'Note for GY-7' }).fill('Printed clean');
   await expect(pass).toBeEnabled();

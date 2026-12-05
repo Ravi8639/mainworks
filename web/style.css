@@ -734,16 +734,23 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .goal-tag{flex:0 0 auto;font-size:10px;padding:1px 6px;border-radius:4px;background:var(--raised);border:1px solid var(--border);color:var(--text-2);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .work-table-panel{padding:8px 10px 4px;gap:2px}
 .work-table-panel h2{padding:0 8px}
-.work-table{display:grid;gap:6px;font-size:var(--type-small);color:var(--text)}
-.work-table .task-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);cursor:pointer;min-width:0}
-.work-table .task-row:hover{border-color:var(--text-3)}
-.work-table .row-text{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}
-.work-table .row-text small,.work-table .row-end small{color:var(--text-3);font-size:var(--type-tiny);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.work-table .row-top .task-key{font-size:inherit}
-.work-table .card-open{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);font-size:var(--type-body)}
-.work-table .row-end{display:flex;flex-direction:column;align-items:flex-end;flex:0 0 auto;text-align:right;color:var(--text-2);white-space:nowrap}
-.work-table .status-age.overdue::before{content:'▲ ';font-size:9px;vertical-align:1px}
-.work-table code{display:inline;margin:0;padding:1px 5px}
+.sessions-table.work-table{display:block;width:100%;border:0;font-size:var(--type-small);color:var(--text)}
+.sessions-table.work-table tbody{display:grid;gap:6px}
+.sessions-table.work-table tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"task task task state" "builder pr . now";gap:1px var(--space-3);align-items:baseline;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);cursor:pointer;min-width:0}
+.sessions-table.work-table tr:hover{border-color:var(--text-3)}
+.sessions-table.work-table td{display:block;padding:0;border:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none}
+.sessions-table.work-table td::before{content:none}
+.sessions-table.work-table [data-col=task]{grid-area:task;display:flex;flex-direction:column}
+.sessions-table.work-table [data-col=state]{grid-area:state;text-align:right;color:var(--text-2)}
+.sessions-table.work-table [data-col=now]{grid-area:now;text-align:right;color:var(--text-3);font-size:var(--type-tiny)}
+.sessions-table.work-table [data-col=builder]{grid-area:builder;color:var(--text-3);font-size:var(--type-tiny)}
+.sessions-table.work-table [data-col=pr]{grid-area:pr;color:var(--text-3);font-size:var(--type-tiny)}
+.sessions-table.work-table .row-top{color:var(--text-3);font-size:var(--type-tiny);overflow:hidden;text-overflow:ellipsis}
+.sessions-table.work-table .row-top .task-key{font-size:inherit}
+.sessions-table.work-table .goal-tag{all:unset}
+.sessions-table.work-table .card-open{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);font-size:var(--type-body)}
+.sessions-table.work-table .status-age.overdue::before{content:'▲ ';font-size:9px;vertical-align:1px}
+.sessions-table.work-table code{display:inline;margin:0;padding:1px 5px}
 .work-search{margin:0 0 8px}.work-search input{width:100%}
 .work-console .flow-details{margin:var(--space-3) 0 0}
 .work-link{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);width:100%;margin:var(--space-3) 0 0;padding:10px 12px;text-align:left;background:var(--surface);border:1px solid var(--border);color:var(--text);font-weight:400}.work-link span:last-child{color:var(--text-2)}

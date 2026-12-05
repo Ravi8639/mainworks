@@ -65,7 +65,21 @@
     },
     {
       "kind": "browser",
-      "name": "the Work page names the queued head's place behind the merge in flight",
+      "name": "the Work page shows the queued head as queued for testing",
+      "action": "expectText",
+      "text": "Queued for testing",
+      "exact": false
+    },
+    {
+      "kind": "browser",
+      "name": "open the queued head's task page",
+      "action": "click",
+      "text": "Merge queue head 5",
+      "exact": false
+    },
+    {
+      "kind": "browser",
+      "name": "the queued head's task page names its place behind the merge in flight",
       "action": "expectText",
       "text": "behind GY-QFLIGHT (tests)",
       "exact": false

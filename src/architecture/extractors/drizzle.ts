@@ -8,7 +8,7 @@ export const drizzle: Extractor = {
     if (!text.includes('pgTable') && !/\.(insert|update|delete|from)\(/.test(text)) return {};
     const lines = text.split('\n');
     const lineOf = (offset: number) => text.slice(0, offset).split('\n').length;
-    const tables = [...text.matchAll(/\b(\w+)\s*=\s*pgTable\(\s*(['"`])(\w+)\2/g)].map(match => {
+    const tables = [...text.matchAll(/^[ \t]*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*pgTable\(\s*(['"`])(\w+)\2/gm)].map(match => {
       const line = lineOf(match.index);
       return { name: match[3]!, variable: match[1]!, line, text: lines[line - 1]!.trim() };
     });

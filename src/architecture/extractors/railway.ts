@@ -8,6 +8,7 @@ export const railway: Extractor = {
   units: ({ files }) => files.flatMap(({ path, text }): Unit[] => {
     let config: { build?: { dockerfilePath?: unknown }; deploy?: { startCommand?: unknown; healthcheckPath?: unknown } };
     try { config = JSON.parse(text); } catch { return []; }
+    if (!config || typeof config !== 'object' || (!config.build && !config.deploy)) return [];
     const base = posix.basename(path, '.json');
     const name = base === 'railway' ? (posix.dirname(path) === '.' ? 'app' : posix.basename(posix.dirname(path))) : base.slice('railway-'.length);
     const command = typeof config.deploy?.startCommand === 'string' ? config.deploy.startCommand : null;

@@ -128,12 +128,12 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     const unset = await gated('A clean change under the unset setting', { 'unset.txt': 'unset\n' });
     assert.equal(unset.record.lastOutcome!.reason, null);
     assert.ok(unset.line.endsWith(`: Batch gate on ${unset.tip.slice(0, 12)}: verified`), `the outcome line of a batch that ran smoke says nothing about skipping: ${unset.line}`);
-    assert.equal(unset.record.lastOutcome!.cases[smokeProof.slice(4)], 'fail', 'the gate judged smoke');
+    assert.equal(unset.record.lastOutcome!.cases![smokeProof.slice(4)], 'fail', 'the gate judged smoke');
     assert.ok(gateTrials(trials, unset.mark, unset.tip).some(run => run.proofs.includes(smokeProof)), 'the gate asked for smoke on the batch');
     assert.ok(gateTrials(trials, unset.mark, world.base).some(run => run.proofs.includes(smokeProof)), 'and on the verified commit');
     assert.ok((await ranAt()).has(world.base), 'smoke ran');
     assert.equal(filed('known-red:e2e:smoke').length, 1, 'the step is filed once');
-    const otherCases = Object.fromEntries(Object.entries(unset.record.lastOutcome!.cases).filter(([id]) => id !== smokeProof.slice(4)));
+    const otherCases = Object.fromEntries(Object.entries(unset.record.lastOutcome!.cases!).filter(([id]) => id !== smokeProof.slice(4)));
     assert.ok(Object.keys(otherCases).length > 0, `the gate's other cases: ${Object.keys(otherCases).join(', ')}`);
 
     // AC-2: the operator-agent identity turns it off; the setting records who and when, and lead status shows it in the gate section.
@@ -148,7 +148,7 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     assert.deepEqual(Object.keys(off.item.mergeLedger!.trial!.proofs).sort(), ['e2e:fixture', 'unit:declared'], "the item's own trial leaves smoke to the gate, as before");
     assert.deepEqual(gateTrials(trials, off.mark, off.tip).map(run => run.proofs), [Object.keys(otherCases).map(id => `e2e:${id}`)], "the gate's case list is every other case, without e2e:smoke");
     assert.ok(trials.slice(off.mark).filter(run => run.key === 'batch-gate').every(run => !run.proofs.includes(smokeProof)), 'no gate trial asked for smoke: not on the batch, the verified commit or a prefix');
-    assert.deepEqual(off.record.lastOutcome!.cases, otherCases, 'every other case ran as before');
+    assert.deepEqual(off.record.lastOutcome!.cases!, otherCases, 'every other case ran as before');
     assert.equal(off.record.lastOutcome!.reason, skipped, 'the recorded outcome reads that smoke was skipped by the owner setting');
     assert.ok(off.line.endsWith(`: Batch gate on ${off.tip.slice(0, 12)}: verified: ${skipped}`), `the loop's outcome line says so too: ${off.line}`);
 
@@ -186,7 +186,7 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     // AC-1 (on): the gate runs smoke again, as before the setting existed.
     const on = await gated('A clean change under gateSmoke=on', { 'on.txt': 'on\n' });
     assert.equal(on.record.lastOutcome!.reason, null);
-    assert.deepEqual(gateTrials(trials, on.mark, on.tip).map(run => run.proofs), [Object.keys(unset.record.lastOutcome!.cases).map(id => `e2e:${id}`)], 'the case list is the unset one again, smoke included');
-    assert.deepEqual(on.record.lastOutcome!.cases, { ...otherCases, [smokeProof.slice(4)]: 'pass' }, 'the gate judged smoke: it passes now that main is fixed');
+    assert.deepEqual(gateTrials(trials, on.mark, on.tip).map(run => run.proofs), [Object.keys(unset.record.lastOutcome!.cases!).map(id => `e2e:${id}`)], 'the case list is the unset one again, smoke included');
+    assert.deepEqual(on.record.lastOutcome!.cases!, { ...otherCases, [smokeProof.slice(4)]: 'pass' }, 'the gate judged smoke: it passes now that main is fixed');
   } finally { await world.close(); }
 });

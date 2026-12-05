@@ -360,7 +360,7 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
   for (const entry of placedOnHosts) {
     const shortHost = entry.trialHost!.replace(/^.*@/, '');
     const builds = events.filter(ev => ev.key === entry.key && ev.step === 'build');
-    assert.equal(builds.length, 1, `${entry.key} ran build once: ${JSON.stringify(builds)}`);
+    assert.equal(builds.length, 1, `${entry.key} ran build once`);
     assert.equal(builds[0]!.where, shortHost, `${entry.key} build ran on ${shortHost}, not on Lead`);
     const tests = events.filter(ev => ev.key === entry.key && ev.step === 'test');
     assert.equal(tests.length, 2, `${entry.key} ran both tests`);

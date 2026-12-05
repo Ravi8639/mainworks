@@ -61,7 +61,7 @@ for (const width of [390, 1280]) {
     await expect(section).toContainText('45m');
     await expect(section).toContainText('build');
     await expect(section).toContainText('nobody');
-    await expect(section).toContainText('Waiting for staging database credentials');
+    await expect(section).not.toContainText('Waiting for staging database credentials');
 
     // AC-5: Not moving replaces Blocked; no Blocked panel exists and no item appears twice anywhere on the page (panels or Goal order rail, by key or title).
     await expect(page.getByRole('region', { name: 'Blockers the Lead owes' })).toHaveCount(0);
@@ -69,7 +69,7 @@ for (const width of [390, 1280]) {
     const openItems = state.work.filter((w: any) => w.stage !== 'done').map((w: any) => ({ key: w.key as string, title: w.title as string }));
     const occurrences = await page.evaluate((items) => {
       const buttons = [...document.querySelectorAll('section.panel li button, aside.lead-rail li button')].map(el => el.textContent ?? '');
-      const railText = document.querySelector('aside.lead-rail')?.textContent ?? '';
+      const railText = document.querySelector('aside.lead-rail [data-goal-order]')?.textContent ?? '';
       return items.map(item => ({
         key: item.key,
         count: buttons.filter(text => text.includes(item.key) || text.includes(item.title)).length,

@@ -211,7 +211,10 @@ export async function afterExit<T>(outcome: () => Promise<T | null>, exit: () =>
 export async function stopTrialRun(ref: { directory: string }): Promise<void> {
   const meta = readRunMeta(ref.directory);
   await writeStopped(ref.directory, 'the head it trials no longer awaits its merge');
-  if (meta) signalRun(meta, 'SIGTERM');
+  if (meta) {
+    signalRun(meta, 'SIGTERM');
+    setTimeout(() => signalRun(meta, 'SIGKILL'), 5_000).unref();
+  }
 }
 
 const writeStopped = async (directory: string, reason: string) => {

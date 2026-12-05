@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
 
-// e2e:first-time-panel-shows-for-new-manager — GY-4066, re-landed as GY-4071: a manager whose browser has not
-// dismissed the day-one checklist sees it on Home, under the status line and the incident cards, with its exact
+// e2e:first-time-panel-shows-for-new-manager — GY-4066, re-landed as GY-4071: a manager who asks Help for the
+// day-one checklist sees it on Home (GY-4763: a project that has shipped shows none on its own), under the status line and the incident cards, with its exact
 // copy; each page it names is a link that opens that page, and its guide line opens the owner's public guide in
 // a new tab. It never shows on the first-run page. A full-page screenshot per width is kept for the product
 // reviewer's look.
@@ -68,6 +68,11 @@ test('e2e:first-time-panel-shows-for-new-manager — the checklist with its exac
   await serveXterm(page); // the Lead page's xterm.js, served locally (GY-3357)
   await page.routeWebSocket(/\/api\/terminal/, () => {});
   await openSignedIn(page, { work: () => state.work, now: () => new Date().toISOString(), status: () => ({ ...status, actor: state.actor, now: new Date().toISOString() }), hash: '#home' });
+  await homeShown(page);
+  // GY-4763 AC-4: a project that has shipped shows no checklist until Help asks for it.
+  await expect(panel(page)).toHaveCount(0);
+  await page.evaluate(() => { location.hash = '#guide'; });
+  await page.getByRole('button', { name: 'Show the first-time checklist', exact: true }).click();
   await homeShown(page);
 
   mkdirSync(shots, { recursive: true });

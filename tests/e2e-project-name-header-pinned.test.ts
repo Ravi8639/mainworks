@@ -42,7 +42,7 @@ test('unit:e2e-project-name-header-pinned — the case finds the created item vi
   assert.match(unfiltered, /aria-label="Search work"/, 'Work renders the Search work input');
 
   const filtered = renderWork(backlogItem.key);
-  assert.match(filtered, /<details class="panel goal-group" data-goal="none" open="">/, 'searching by item key leaves the No goal fold open even when other items have goals');
+  assert.doesNotMatch(filtered, /class="panel goal-group"/, 'Work renders rows in one dense table without goal wrapper cards');
   assert.match(filtered, /data-row="GY-9"/, 'the created item row renders under the search');
   assert.match(filtered, /class="card-open"/, 'the row title link uses .card-open to open the item page');
 

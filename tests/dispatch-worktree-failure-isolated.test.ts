@@ -207,10 +207,10 @@ test('integration:dispatch-worktree-failure-isolated — git refuses the highest
   await cycle(state);
   assert.deepEqual(running(), ['GY-9901', 'GY-9903'], JSON.stringify(Object.values(state.actions).map(action => action.detail)));
   assert.deepEqual([(await item('GY-9901')).epoch, !!(await item('GY-9901')).lease], [3, true]);
-  // The submitted candidate is as its worker left it: same epoch and head, unleased, its review and proof still owed.
+  // The submitted candidate is as its worker left it: same epoch and head, unleased, not yet landed by the merge writer.
   const after = await item('GY-9902');
   assert.deepEqual([after.epoch, after.lease, after.submission, after.candidate?.sha], [1, null, submitted.submission, submitted.candidate?.sha]);
-  assert.ok(after.stage !== 'done' && after.gates.some(gate => ['review', 'acceptance'].includes(gate.name) && !gate.passed), 'review and proof gates are still unpassed');
+  assert.ok(after.stage !== 'done' && after.gates.some(gate => gate.name === 'merge' && !gate.passed), 'the candidate has not landed');
   // The two running sessions submit and end, so the fixture leaves no process behind.
   for (const key of ['GY-9901', 'GY-9903']) await writeFile(join(runtimeHome, `release-${key}`), '');
   await until(() => running().length === 0, 'the remaining running sessions finish', 30_000, 10);

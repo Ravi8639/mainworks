@@ -430,13 +430,15 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
 /**
  * GY-4176 / GY-4536: ready, cool build machines with free cores and their heavy-job trial slots.
  * Only whole trials spend a host's trial slots; shards yield to whole trials (hostShardRoom).
+ * GY-4947: while this machine's load is at or over its cores, a host also gets a slot per six cores it reads free.
  */
 export function readyTrialHosts(directory: string): { name: string; slots: number; freeSlots: number; freeCores: number }[] {
   const machines = scaledMachines(directory);
   if (!machines) return [];
+  const local = machines[0]!, leadFull = !!local.cores && local.busy !== null && local.busy >= local.cores;
   return readyHosts(machines).flatMap(machine => {
     if (machine.celsius !== null && machine.celsius >= (machine.limit ?? trialHotCelsius)) return [];
-    const slots = machineSlots(machine.cores), freeCores = Math.max(0, machine.cores - (machine.busy ?? 0));
+    const freeCores = Math.max(0, machine.cores - (machine.busy ?? 0)), slots = machineSlots(machine.cores) + (leadFull ? machineSlots(freeCores) : 0);
     if (slots <= 0 || freeCores <= 0) return [];
     return [{ name: machine.name, slots, freeSlots: Math.max(0, slots - trialsOnHost(directory, machine.name)), freeCores }];
   });
@@ -527,6 +529,10 @@ const isBuilderTrialSlot = (entry: HeldEntry) => entry.owner?.step === 'builder 
 const isMergeTrialSlot = (entry: HeldEntry) => !isGateSlot(entry) && (entry.owner?.step === 'merge trial' || !!entry.owner?.label.startsWith('test merge '));
 const isTrialSlot = (entry: HeldEntry) => (entry.slot < gateSlot || (entry.slot >= hostTrialSlot && entry.slot < hostSlot)) && (isMergeTrialSlot(entry) || isBuilderTrialSlot(entry));
 const gateAllowedNonGateSlots = (slots: number) => Math.floor(slots / 2);
+/** GY-4969: Builder checks take at most half a machine's slots (one on a one-slot machine), so merge trials and the gate keep room. */
+const builderAllowedSlots = (slots: number) => Math.max(1, Math.floor(slots / 2));
+const buildersOnHost = (entries: readonly HeldEntry[], host: string) =>
+  entries.filter(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && isBuilderTrialSlot(entry)).length;
 
 /** GY-4952: active merge trials and builder trial checks holding slots (deduplicated by label so a local fallback of a remote trial counts once). */
 export function activeTrialCount(directory: string, project?: string, entries = heldSlots(directory)): number {
@@ -553,11 +559,20 @@ export function activeBuilderTrialCount(directory: string, project?: string, ent
 
 export interface IdleTrialSlotOptions {
   trialCap?: number | null;
+  /** Take the slot on this build machine only (a running check taking its slot back). */
+  host?: string;
   onReason?: (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => void;
 }
 
 /** GY-4908 / GY-4952: a build machine's trial slot for a Builder's `check trial`, yielding to the batch gate (half of each machine while in flight), waiting jobs, and trialCap; never queues. */
-export async function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
+export function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
+  // GY-4969: one Builder take at a time per directory in this process, so two checks never both pass the half-machine bound.
+  const take = (builderTakes.get(directory) ?? Promise.resolve()).then(() => takeIdleHostTrialSlot(directory, label, project, options));
+  builderTakes.set(directory, take.catch(() => {}));
+  return take;
+}
+const builderTakes = new Map<string, Promise<unknown>>();
+async function takeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
   mkdirSync(queueDirectory(directory), { recursive: true });
   if (readHeavyDrain(directory)) { options?.onReason?.('drain'); return null; }
   const waiters = await liveWaiters(directory, false);
@@ -573,14 +588,14 @@ export async function tryTakeIdleHostTrialSlot(directory: string, label: string,
     if (active >= cap) { options?.onReason?.('trialCap', { cap, active }); return null; }
   }
   const gateInFlight = live.some(isGateSlot);
-  for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
+  for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0 && (!options?.host || host.name === options.host)).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
     const allowed = gateInFlight ? gateAllowedNonGateSlots(candidate.slots) : candidate.slots;
-    if (trialsOnHost(directory, candidate.name) >= allowed) continue;
+    if (trialsOnHost(directory, candidate.name) >= allowed || buildersOnHost(live, candidate.name) >= builderAllowedSlots(candidate.slots)) continue;
     const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host: candidate.name, project, step: 'builder trial check' }), hostTrialSlot, async () => {
       if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return false;
       const current = heldSlots(directory);
       const nowAllowed = current.some(isGateSlot) ? gateAllowedNonGateSlots(candidate.slots) : candidate.slots;
-      if (trialsOnHost(directory, candidate.name) > nowAllowed) return false;
+      if (trialsOnHost(directory, candidate.name) > nowAllowed || buildersOnHost(current, candidate.name) > builderAllowedSlots(candidate.slots)) return false;
       if (cap !== null && activeTrialCount(directory, project, current) > cap) return false;
       return true;
     });
@@ -617,13 +632,13 @@ export async function takeIdleSlot(directory: string, label: string, project?: s
           const gateInFlight = live.some(isGateSlot);
           const nonGateRunning = localRunning.filter(entry => !isGateSlot(entry)).length;
           const allowedNonGate = gateInFlight ? gateAllowedNonGateSlots(limit) : limit;
-          if (localRunning.length < limit && nonGateRunning < allowedNonGate) {
+          if (localRunning.length < limit && nonGateRunning < allowedNonGate && localRunning.filter(isBuilderTrialSlot).length < builderAllowedSlots(limit)) {
             const held = await tryTake(directory, limit, makeOwner(label, { project, step: 'builder trial check' }), 0, async () => {
               if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return false;
               const current = heldSlots(directory);
               const currentBound = readStrictCap(directory) ? declarationSlot : gateSlot;
               const currentLocal = current.filter(entry => entry.slot < currentBound);
-              if (currentLocal.length > limit) return false;
+              if (currentLocal.length > limit || currentLocal.filter(isBuilderTrialSlot).length > builderAllowedSlots(limit)) return false;
               if (current.some(isGateSlot) && currentLocal.filter(entry => !isGateSlot(entry)).length > gateAllowedNonGateSlots(limit)) return false;
               const currentCap = typeof options?.trialCap === 'function' ? options.trialCap() : (options?.trialCap ?? null);
               if (currentCap !== null && activeTrialCount(directory, project, current) > currentCap) return false;

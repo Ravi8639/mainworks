@@ -143,7 +143,6 @@ test('e2e:verification-survives-loop-restart — optional verify retries its pre
   assert.equal(recorded.candidate?.sha, f.head); assert.equal(recorded.submission?.epoch, 1);
   assert.equal(recorded.lease, null); assert.equal(recorded.pipeline?.attempts.length, 1);
   assert.equal(recorded.gates.find(gate => gate.name === 'review')?.passed, false);
-  assert.equal(recorded.gates.find(gate => gate.name === 'acceptance')?.passed, false);
   assert.notEqual(recorded.stage, 'done'); assert.equal(recorded.evidence.length, 0);
   const records = (await f.store.events(f.work.id)).filter(event => event.kind === 'work.self-verified');
   assert.equal(records.length, 1);

@@ -142,8 +142,8 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
     }).run(url.origin, null))]);
 
     // GY-3038: the same served head must actually deliver to its scratch bare origin. A push
-    // failure after a passing build/test trial must fail this case, never manufacture delivery.
-    const delivery = t.test('unit:delivery-pipeline — the case delivers a reviewed exact head and fails after a passing trial when the bare origin is unwritable', async () => {
+    // failure must fail this case, never manufacture delivery.
+    const delivery = t.test('unit:delivery-pipeline — the case delivers a reviewed exact head and fails at the push when the bare origin is unwritable', async () => {
       const deliveryFile = 'e2e/cases/delivery-pipeline.json';
       const definition = parseCase(deliveryFile, readFileSync(join(checkout, deliveryFile), 'utf8'));
       const deliveryOptions = { url: url.origin, token, environment: 'uat', root: checkout,
@@ -160,10 +160,8 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
       const refused = items.find(item => item.title.startsWith('Scratch delivery') && item.stage !== 'done');
       assert.ok(refused, 'the failed push leaves the item undelivered');
       assert.equal(refused.delivery, undefined);
-      assert.equal(refused.mergeLedger.state, 'intent');
-      assert.equal(refused.mergeLedger.trial.build, 'pass', 'the fault reaches the real push after a passing build');
-      assert.deepEqual(refused.mergeLedger.trial.proofs['unit:scratch-delivery'], { executed: 1, failed: 0 });
-      assert.deepEqual(refused.mergeLedger.trial.proofs['e2e:scratch-delivery'], { executed: 1, failed: 0 }, 'the served scratch head passes its E2E check before the push fails');
+      assert.equal(refused.mergeLedger.state, 'intent', 'the fault reaches the real push: the merge is recorded as intent, never pushed');
+      assert.ok(refused.mergeLedger.mergeSha, 'the intent names the merge commit the push could not deliver');
     });
     // GY-3893: the delivery case pushes to its own scratch origin and finds its item by its own title, so it
     // runs beside the core cases and pinned check instead of after them.

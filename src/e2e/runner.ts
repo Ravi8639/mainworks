@@ -65,9 +65,9 @@ export interface E2eReport {
 interface CreatedWork { id: string; key: string | null; case: string }
 /** GY-4951: where a case's concurrent command steps run: a machine's process runner and how many steps it takes at once. */
 export interface StepLane { name: string; slots: number; run: ProcessRunner }
-/** One lane on this machine, a step slot for every two cores; GRAPHYARD_E2E_SERIAL=1 runs every step alone, as before GY-4951. */
+/** One lane on this machine, a step slot for every four cores (each step's test runner spreads over cores itself); GRAPHYARD_E2E_SERIAL=1 runs every step alone, as before GY-4951. */
 export const defaultStepLanes = (run: ProcessRunner, environment: NodeJS.ProcessEnv = process.env, cores = availableParallelism()): StepLane[] =>
-  [{ name: 'here', slots: environment[serialStepsVariable] === '1' ? 1 : Math.max(1, Math.floor(cores / 2)), run }];
+  [{ name: 'here', slots: environment[serialStepsVariable] === '1' ? 1 : Math.max(1, Math.floor(cores / 4)), run }];
 export const serialStepsVariable = 'GRAPHYARD_E2E_SERIAL';
 export interface RunOptions {
   url: string; token: string; environment?: string; runId?: string;

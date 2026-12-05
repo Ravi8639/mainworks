@@ -319,7 +319,9 @@ async function settleFlight(job: () => Promise<void>, failed: (error: unknown) =
   finally { settled(); }
 }
 
-const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>();
+const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), verifiedPushes = new WeakMap<object, Promise<void>>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>();
+/** GY-4802: how long batchGateStep waits on a verified-ref catch-up push before letting it finish beside the cycle. */
+export const verifiedPushWaitMs = 10_000;
 /** GY-3450: when the gate flight began and whether one of its checks has started (holds its host heavy-job slot). */
 const gateStarts = new WeakMap<object, { since: number; started: boolean }>();
 /** GY-3450: a gate in flight this long with no check started raises the stall alarm, naming the slot holders. */
@@ -474,19 +476,28 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).
   ports.waiting = () => heavyWait || (!!gated.inFlight && trialStartWaiting('gate', gate.slots, trialStartOwner(gate.root, gated.inFlight.tip)));
   const note = (key: string, state: 'done' | 'failed', detail: string) => standingLine(cycle, key, 'merge', state, detail.slice(0, 1900));
-  // Catch up an unpublished verified ref before adopting the gate record; failures retry next cycle (GY-3199).
-  let published = false, clear = !!record.verified && record.published === record.verified && !!record.notes?.some(line => line.startsWith('verified-ref: '));
-  if (ports.publish && record.verified && record.published !== record.verified) {
-    try { await ports.publish(record.verified); record.published = record.verified; published = clear = true; }
-    catch (error) { note('batch-gate:verified-ref', 'failed', `Could not publish the verified commit ${record!.verified!.slice(0, 12)} at refs/graphyard/verified: ${message(error)}`); }
-  }
-  if (clear) {
-    clearGateNote(record, 'verified-ref');
-    await updateRecord(record, latest => {
-      const next = { ...(latest ?? record), ...(published ? { published: record.published } : {}) };
+  // Catch up an unpublished verified ref before adopting the gate record; slow pushes finish beside the cycle (GY-3199, GY-4802).
+  const clearVerifiedNote = (base: GateRecord, publishedCommit?: string) => {
+    clearGateNote(base, 'verified-ref');
+    return updateRecord(base, latest => {
+      const next = { ...(latest ?? base), ...(publishedCommit && (!latest || latest.verified === publishedCommit) ? { published: publishedCommit } : {}) };
       clearGateNote(next, 'verified-ref');
       return next;
     });
+  };
+  if (record.verified && record.published === record.verified && record.notes?.some(line => line.startsWith('verified-ref: '))) {
+    await clearVerifiedNote(record);
+  } else if (ports.publish && record.verified && record.published !== record.verified && !verifiedPushes.has(cycle.state)) {
+    const base = record, tip = record.verified, publish = ports.publish;
+    const flight = settleFlight(async () => {
+      await publish(tip);
+      base.published = tip;
+      await clearVerifiedNote(base, tip);
+    }, error => note('batch-gate:verified-ref', 'failed', `Could not publish the verified commit ${tip.slice(0, 12)} at refs/graphyard/verified: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
+    verifiedPushes.set(cycle.state, flight);
+    let timer: NodeJS.Timeout | undefined;
+    try { await Promise.race([flight, new Promise<void>(resolve => { timer = setTimeout(resolve, verifiedPushWaitMs); timer.unref?.(); })]); }
+    finally { clearTimeout(timer); }
   }
   if (reads.attest) await recordRepaired(record, cycle.snapshot.work, reads.attest, cycle.now(), note);
   // Read the successful deploy on every cycle, even if verification has since advanced.
@@ -577,5 +588,5 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       note('batch-gate:diagnostics', 'failed', `The diagnostics failed and run again next cycle: ${message(error)}`);
     }, () => { live.diagnostics = null; });
   }
-  return { gate: live.gate, diagnostics: live.diagnostics, tag: tagPushes.get(cycle.state) ?? null, deploy: deploys.get(cycle.state) ?? null };
+  return { gate: live.gate, diagnostics: live.diagnostics, verifiedPush: verifiedPushes.get(cycle.state) ?? null, tag: tagPushes.get(cycle.state) ?? null, deploy: deploys.get(cycle.state) ?? null };
 }

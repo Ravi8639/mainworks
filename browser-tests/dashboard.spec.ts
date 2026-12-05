@@ -239,7 +239,7 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   await expect(page.locator('.stage-strip')).toHaveCount(0);
   // GY-3600: one row of filters, each with its count; pressing one shows exactly its rows, pressing it again shows every task.
   const filters = page.getByRole('group', { name: 'Filter work' }).getByRole('button');
-  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0', 'All']);
   await expect(page.locator('[data-row]')).toHaveCount(1);
   await filters.nth(0).click();
   await expect(filters.nth(0)).toHaveAttribute('aria-pressed', 'true');
@@ -248,7 +248,7 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   const blockedFilter = page.getByRole('button', { name: 'Blocked 0', exact: true });
   await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(0);
-  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0', 'All']);
   await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(1);
 });
@@ -329,7 +329,9 @@ test('both dialogs move, trap, and restore focus and close with Escape; an item 
 test('reader has no creation controls; graph filters and search still work', async ({ page }) => {
   await fixture(page, 'reader'); await login(page);
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: '＋ New work item' })).toHaveCount(0);
+  // GY-4955: the reader sees creation disabled, saying who may create.
+  await expect(page.getByRole('button', { name: '＋ New work item' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '＋ New work item' })).toHaveAttribute('title', 'Only the owner can create work');
   await page.getByLabel('Search work').fill('no matches');
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toHaveCount(0);
   await page.getByLabel('Search work').fill('GY-1');

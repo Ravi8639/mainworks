@@ -125,11 +125,11 @@ test('unit:ui-needs-you-and-timers — a human-only decision is listed once, und
   assert.ok(!rowsOf(page, 'blocked').includes('GY-20'), 'never also Blocked');
   assert.equal(page.split('data-row="GY-20"').length - 1, 1, 'listed once on the page');
   assert.doesNotMatch(page, /Stuck:/, 'nothing on the page is called Stuck any more');
-  // The Needs you strip names the one thing needed, with the single action to take.
-  const need = page.slice(page.indexOf('data-need="GY-20"'), page.indexOf('</div>', page.indexOf('data-need="GY-20"')));
-  assert.ok(need.includes(parked.humanRequest!.needed), 'the strip names the one thing needed');
-  assert.equal((need.match(/<button[^>]*>Review request<\/button>/g) ?? []).length, 1, 'and the single action to take');
-  // The item page answers it in place, from the same human-only rule table.
+  // GY-4955: Work lists it as one row reading Needs you, and the Human requests row opens every request and answer.
+  assert.match(rowOf(page, 'GY-20'), /data-col="state">Needs you</, 'its row reads Needs you');
+  assert.match(page, /data-human-requests[^>]*><span>Human requests<\/span><span>1 waiting ›<\/span>/, 'Human requests counts it');
+  // The item page names the one thing needed and answers it in place, from the same human-only rule table.
+  assert.ok(itemPage('GY-20').includes(parked.humanRequest!.needed), 'the item page names the one thing needed');
   assert.match(itemPage('GY-20'), /Answer and resume GY-20/);
   // No overdue timer on parked, backlog or not-yet-started work, however long it has waited.
   const stale = (item: Work) => ({ ...item, stageEnteredAt: new Date(NOW - 50 * hour).toISOString(), createdAt: new Date(NOW - 90 * 24 * hour).toISOString() }) as Work;

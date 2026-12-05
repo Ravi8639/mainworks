@@ -101,11 +101,11 @@ test('unit:item-page-sections — the plate leads with the why sentence, the evi
   const requirements = html.slice(html.indexOf('aria-label="Requirements"'), html.indexOf('aria-label="Activity"'));
   assert.equal(requirements.match(/<details class="criterion-full"><summary><span class="criterion-mark" title="Pending">○<\/span> <span class="criterion-line"><span class="mono">AC-\d<\/span> ·/g)?.length, 2, 'each criterion once, marked pending');
   for (const ac of item.criteria) assert.ok(requirements.includes(`<p>${escape(ac.text)}</p></details>`), `${ac.id}: full text behind its line`);
-  // The criteria fold with the description under one closed Details (GY-2011 AC-3); inside it each criterion's full text folds again.
+  // GY-4955: the criteria read in the Details tab itself, two clicks from the Work row, the description folded above them; each criterion's full text folds again.
   assert.match(requirements, /^aria-label="Requirements"><h2>Requirements <small>/);
-  assert.match(html, /<details class="panel item-details-fold" aria-label="Description and criteria"><summary>Description and criteria<\/summary>[\s\S]*<section class="requirements" aria-label="Requirements">/);
-  // What a reader sees once Details is opened: each criterion's line, its full text still folded.
-  const shown = visibleWords(html.replaceAll(' hidden=""', '').replace('<details class="panel item-details-fold"', '<details open class="panel item-details-fold"')).join(' ');
+  assert.match(html, /<section class="panel item-details-fold" aria-label="Description and criteria"><details class="item-description-fold"><summary>Description<\/summary>[\s\S]*<section class="requirements" aria-label="Requirements">/);
+  // What a reader sees once the Details tab is chosen: each criterion's line, its full text still folded.
+  const shown = visibleWords(html.replaceAll(' hidden=""', '')).join(' ');
   assert.match(shown, /AC-1 The item page below its plate folds its sections in a fixed order\. unit:item-page-sections pending/, 'one line: the id, the first sentence, capped');
   assert.doesNotMatch(shown, /A test renders a real-shaped item mid-review/, 'the rest waits for the expand');
   // A criterion whose every proof passed is marked met (GY-16 in the fixture: two of its three proofs passed).
@@ -129,12 +129,13 @@ test('unit:item-page-sections — the plate leads with the why sentence, the evi
   assert.doesNotMatch(activity, /activity-list/);
   assert.match(activity, /<details class="full-history"><summary>History \(3 events; routine GitHub checks and heartbeats left out\)<\/summary><section aria-label="Work history">/);
 
-  // No raw gate reason appears outside the collapsed technical section; inside it every one is kept.
+  // No raw gate reason appears on the plate or the default tab; GY-4955: they read in the Details tab's Review and gates section, two clicks from the Work row.
+  const detailsTab = html.indexOf('<div role="tabpanel" aria-label="Details"'), plate = html.slice(0, detailsTab), gatesSection = html.slice(html.indexOf('aria-label="Review and gates"'), html.indexOf('aria-label="Deployment"'));
   for (const gate of item.gates) for (const reason of gate.reasons) {
-    assert.ok(!above.includes(escape(reason)) && !above.includes(reason), `raw reason outside Technical details: ${reason}`);
-    assert.ok(html.slice(technical).includes(escape(reason)), `raw reason kept under Technical details: ${reason}`);
+    assert.ok(!plate.includes(escape(reason)) && !plate.includes(reason), `raw reason outside the Details tab: ${reason}`);
+    assert.ok(gatesSection.includes(escape(reason)), `raw reason kept under Review and gates: ${reason}`);
   }
-  for (const fragment of ['needs trusted passing evidence', 'executed &gt; 0', 'not been observed at the current candidate', 'not mergeable against the current base', 'Independent approval of the current commit']) assert.ok(!above.includes(fragment), fragment);
+  for (const fragment of ['needs trusted passing evidence', 'executed &gt; 0', 'not been observed at the current candidate', 'not mergeable against the current base', 'Independent approval of the current commit']) assert.ok(!plate.includes(fragment), fragment);
 });
 
 test('unit:item-page-technical-collapsed — gate internals, sessions with attach commands, review provider, next action and executors and agent requests sit in one collapsed Technical details section; four overlapping items make exactly one overlap line', () => {
@@ -149,7 +150,9 @@ test('unit:item-page-technical-collapsed — gate internals, sessions with attac
   const above = html.slice(0, technical), inside = html.slice(technical, html.indexOf('<div class="task-commands'));
   assert.doesNotMatch(inside.slice(0, inside.indexOf('>') + 1), /\sopen/, 'collapsed');
   // Everything technical is inside it, and none of it is above it.
-  const technicalParts = ['<h3>Gate decisions</h3>', '<h3>Sessions (1)</h3>', 'herdr pane attach w1V:p32M --workspace w1V', '<h3>Code review</h3>', 'Independent reviewer session',
+  // GY-4955: gate decisions moved to the Details tab's Review and gates section, two clicks from the Work row.
+  assert.ok(above.includes('aria-label="Review and gates"'), 'gate decisions read in the Details tab');
+  const technicalParts = ['<h3>Sessions (1)</h3>', 'herdr pane attach w1V:p32M --workspace w1V', '<h3>Code review</h3>', 'Independent reviewer session',
     '<h3>Next action</h3>', '<code>request-review</code>', '<h3>Agent requests (1)</h3>', 'mainworks master decisions GY-171', 'graphyard-cursor-1'];
   for (const part of technicalParts) {
     assert.ok(inside.includes(part), `inside Technical details: ${part}`);

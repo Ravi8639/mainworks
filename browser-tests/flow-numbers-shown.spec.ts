@@ -40,7 +40,7 @@ for (const width of [390, 1280]) {
     await expect(page.locator('[data-flow-yield]')).toHaveText('75% first pass');
     await expect(page.locator('[data-flow-age]')).toHaveText('as of 12 s ago');
     await expect(page.locator('[data-flow-attention]')).toHaveText('Review is slow: the slowest tenth waited 2 h over the last 24 hours. Oldest: GY-5 Waiting in review, 2 h.');
-    await page.getByText('Flow details →').click();
+    await page.getByText('Flow details', { exact: true }).click();
     const review = page.locator('[data-station="review"]');
     await expect(review).toBeVisible();
     await expect(review.locator('td').nth(1)).toHaveText('2 h');

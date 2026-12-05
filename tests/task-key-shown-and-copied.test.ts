@@ -17,7 +17,7 @@ test('unit:task-key-shown-and-copied — Work rows, task header, notifications a
   const item = work.find(entry => entry.key === 'GY-16')!;
   const parked = work.find(entry => entry.key === 'GY-20')!;
 
-  // 1. Every Work table row renders a copyable key button before its title link, and the Needs-you strip shows its key too.
+  // 1. Every Work table row renders a copyable key button before its title link, and a parked item is one of those rows.
   const workHtml = renderToStaticMarkup(createElement(WorkPage, state));
   const rowMatches = [...workHtml.matchAll(/<tr\b[^>]*data-row="([^"]+)"[^>]*>([\s\S]*?)<\/tr>/g)];
   assert.ok(rowMatches.length > 0, 'WorkPage renders task rows');
@@ -28,9 +28,8 @@ test('unit:task-key-shown-and-copied — Work rows, task header, notifications a
     const linkIndex = taskCell.indexOf('class="card-open"');
     assert.ok(keyIndex >= 0 && linkIndex > keyIndex, `Work row ${key} shows its key before the title link`);
   }
-  const needMatch = new RegExp(`<div[^>]*data-need="${parked.key}"[^>]*>([\\s\\S]*?)</div>`).exec(workHtml);
-  assert.ok(needMatch, `WorkPage renders the Needs-you notification for ${parked.key}`);
-  assert.match(needMatch[1], keyButton(parked.key), `WorkPage Needs-you notification shows copyable key ${parked.key}`);
+  // GY-4955: the parked item is its own Work row, key first like every other row; Human requests opens the inbox.
+  assert.ok(rowMatches.some(([, key]) => key === parked.key), `WorkPage lists ${parked.key} as a row`);
 
   // 2. The task page header renders the copyable key button before the title heading.
   const detailsHtml = renderToStaticMarkup(createElement(WorkDetails, { ...state, item }));

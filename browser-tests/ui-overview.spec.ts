@@ -318,3 +318,68 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await expect(page.getByRole('heading', { name: active.title, exact: true })).toBeVisible();
   } finally { await plane.close(); }
 });
+
+import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { itemObservation } from '../tests/helpers/observation-fixture';
+import { head, base } from './overview-workload';
+import { mergeIntent } from '../tests/helpers/merge-ledger';
+import { recordMergeEvent } from '../src/server/merge-record';
+
+test('e2e:ui-overview — diagnostic change, Lead and recovery links open for both roles', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
+  const plane = await openLivePlane(context, 'overview-incident-links', { principals: [
+    { ...operator, token: 'test-human-operator' }, { id: 'viewer', role: 'reader', token: 'test-viewer' },
+  ] });
+  try {
+    setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+    const builder = { id: 'incident-builder', role: 'worker' as const };
+    const input = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+    let approved = await lifecycle(plane.engine, operator, input('Push the approved change'), { claim: builder, workspace: { path: await temporaryDirectory('overview-approved') }, submit: { pr: 1 } });
+    approved = await plane.engine.observe(approved.id, approved.revision, itemObservation(approved, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
+    approved = await mergeIntent(plane.engine, approved);
+    expect(approved.stage).toBe('merge');
+    const diagnostics = async (token: string, width: number) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      if (await page.getByLabel('Account menu').isVisible()) {
+        await page.getByLabel('Account menu').click();
+        await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      }
+      await signIn(page, '#overview', token);
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.locator('.overview-more summary').click();
+      await page.getByRole('button', { name: 'Incidents and health' }).click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    };
+    // Advance only the snapshot clock; the approved item itself came through real writes.
+    await page.route('**/api/work-snapshot*', async route => {
+      const { pathname, search } = new URL(route.request().url());
+      const response = await route.fetch({ url: plane.url + pathname + search });
+      const snapshot = await response.json();
+      await route.fulfill({ response, json: { ...snapshot, now: new Date(Date.now() + 31 * 60_000).toISOString() } });
+    });
+    for (const token of ['test-human-operator', 'test-viewer']) for (const width of [1280, 390]) {
+      await diagnostics(token, width);
+      await page.locator('[data-incident="not-pushed"]').getByRole('button', { name: 'Open the change', exact: true }).click();
+      await expect(page.getByRole('heading', { name: approved.title, exact: true })).toBeVisible();
+    }
+    await page.unroute('**/api/work-snapshot*');
+    for (let index = 0; index < 3; index++) {
+      let item = await lifecycle(plane.engine, operator, input(`Investigate failed build ${index}`), { claim: builder, workspace: { path: await temporaryDirectory('overview-failed-trial') }, submit: { pr: index + 2 } });
+      item = await plane.engine.observe(item.id, item.revision, itemObservation(item, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
+      item = await mergeIntent(plane.engine, item);
+      await recordMergeEvent({ engine: plane.engine } as Services, { id: 'merge-writer', role: 'coordinator' }, item.id, { kind: 'refused', head, cause: 'trial-failed', reason: 'Compiler service unavailable' }, randomUUID());
+    }
+    for (const token of ['test-human-operator', 'test-viewer']) {
+      await diagnostics(token, 390);
+      await page.locator('[data-incident="repeated-failure"]').getByRole('button', { name: 'Ask the Lead', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible();
+    }
+    const recovery = await lifecycle(plane.engine, operator, input('Repair Compiler service unavailable'));
+    for (const token of ['test-human-operator', 'test-viewer']) for (const width of [1280, 390]) {
+      await diagnostics(token, width);
+      await page.locator('[data-incident="repeated-failure"]').getByRole('button', { name: 'Open the item', exact: true }).click();
+      await expect(page.getByRole('heading', { name: recovery.title, exact: true })).toBeVisible();
+    }
+  } finally { await plane.close(); }
+});

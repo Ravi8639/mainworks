@@ -304,6 +304,8 @@ test('e2e:factory-console-declutter — AC-1: Overview keeps human decisions com
   await expect(page.locator('[data-kpi="yield"]')).toContainText('72%');
   await page.getByRole('button', { name: /^7 Held$/ }).click();
   const details = page.getByRole('region', { name: 'Details', exact: true });
+  await expect(details.locator('.overview-items > li')).toHaveCount(5);
+  await details.getByRole('button', { name: 'Show 2 more', exact: true }).click();
   await expect(details.locator('.overview-items > li')).toHaveCount(7);
   await expect(details).toContainText('Verify shard cache mount on remote host');
   await expect(details).toContainText('Rotate staging webhook signing secret');
@@ -311,6 +313,7 @@ test('e2e:factory-console-declutter — AC-1: Overview keeps human decisions com
   await expect(page.locator('[data-building-now]')).toHaveCount(0);
   await expect(details).not.toContainText('Docker daemon unreachable');
   await page.getByRole('button', { name: 'Work lists', exact: true }).click();
+  await details.getByRole('button', { name: /^Show \d+ more$/ }).click();
   for (const title of ['Stream live build logs into task view', 'Compact merge queue latency breakdown', 'Deduplicate trial artifact uploads']) {
     await expect(details.getByRole('button', { name: new RegExp(title) })).toBeVisible();
     expect((await details.innerText()).split(title)).toHaveLength(2);

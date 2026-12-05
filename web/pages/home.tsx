@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import type { Dashboard } from './dashboard';
 import { PageHeader } from '../components/page-layout';
@@ -22,6 +22,13 @@ import type { FlowReport } from '../../src/server/flow';
 
 const states = ['Building', 'In review', 'Queued', 'Held', 'Awaiting release'] as const;
 type State = typeof states[number];
+
+function OverviewItems({ items, renderItem }: { items: Work[]; renderItem: (item: Work) => ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  return <><ul className="overview-items">{items.slice(0, expanded ? items.length : 5).map(renderItem)}</ul>
+    {items.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${items.length - 5} more`}</button>}
+  </>;
+}
 
 export default function HomePage(dashboard: Dashboard) {
   const { work, status, observedAt, api, setView, setFilter, setSelected } = dashboard;
@@ -85,7 +92,7 @@ export default function HomePage(dashboard: Dashboard) {
   }, [detail, api]);
   const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
   const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal === detail.slice(5) && !isClosed(item)) : lists[detail as State];
-  const itemRows = (items: Work[]) => <ul className="overview-items">{items.map(item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>)}</ul>;
+  const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
     <PageHeader title="Overview" fact=""/>
     {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneck.title} · {bottleneck.at ? age(bottleneck.at) : 'Age unknown'}</span><span>{bottleneck.owner} · {bottleneck.count} affected ›</span></button></div>}
@@ -95,21 +102,21 @@ export default function HomePage(dashboard: Dashboard) {
     </section>
     <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, total, verifiedLive, age }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? (verifiedLive ?? 0) / total * 100 : 0}%` }}/></span></span><span>{verifiedLive ?? 0} of {total} verified live · {age} ›</span></button>) : <p className="muted">No active goals; delegate a goal to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
     <details className="overview-more"><summary>Details</summary><div className="overview-detail-links">
-      {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
-      {unfinished && <button type="button" onClick={() => setDetail('Onboarding')}>Onboarding</button>}
-      <button type="button" onClick={() => setDetail('Guide')}>Manager guide</button>
-      {(outdated.length > 0 || ownerAdds.length > 0) && <button type="button" onClick={() => setDetail('Machines')}>Machine setup</button>}
+      {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} aria-pressed={detail === name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
+      {unfinished && <button type="button" aria-pressed={detail === 'Onboarding'} onClick={() => setDetail('Onboarding')}>Onboarding</button>}
+      <button type="button" aria-pressed={detail === 'Guide'} onClick={() => setDetail('Guide')}>Manager guide</button>
+      {(outdated.length > 0 || ownerAdds.length > 0) && <button type="button" aria-pressed={detail === 'Machines'} onClick={() => setDetail('Machines')}>Machine setup</button>}
     </div></details>
-    {detail && <section className="panel overview-details" aria-label="Details"><h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}<button type="button" className="text-button push" onClick={() => setDetail(null)}>Close details</button></h2>
+    <section className="panel overview-details" aria-label="Details" hidden={!detail}><h2>{detail?.startsWith('goal:') ? detail.slice(5) : detail}<button type="button" className="text-button push" onClick={() => setDetail(null)}>Close details</button></h2>
       {detail === 'Recovery' && bottleneck && <><dl><dt>Recovery owner</dt><dd>{bottleneck.owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd></dl>{status?.setup?.stallAlarm && <p>{status.setup.stallAlarm}</p>}<button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></>}
       {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>}
       {detail === 'Work' && <><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button>{itemRows(open)}</>}
       {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}
       {detail === 'Guide' && <FirstTimeChecklist force/>}
-
-    </section>}
-    <div className="panel" hidden={detail !== 'Machines'}>{outdated.map(host => <p key={host} data-host-action={host}>{machineName(host)} · Takes no test work until a one-time update; updating it moves test work off {coordinator}. Run <code>{hostUpdateCommand(host)}</code> in a terminal.</p>)}{ownerAdds.map(row => <p key={row.work} data-host-owner-add={row.work}>{row.work} · <code>{row.request.needed}</code></p>)}</div>
-    <div hidden={detail !== 'Activity'}><HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/></div>
+      <div hidden={detail !== 'Machines'}>{outdated.map(host => <p key={host} data-host-action={host}>{machineName(host)} · Takes no test work until a one-time update; updating it moves test work off {coordinator}. Run <code>{hostUpdateCommand(host)}</code> in a terminal.</p>)}{ownerAdds.map(row => <p key={row.work} data-host-owner-add={row.work}>{row.work} · <code>{row.request.needed}</code></p>)}</div>
+      {/* Keep the visit recorder mounted on Overview entry, including while Details is closed. */}
+      <div hidden={detail !== 'Activity'}><HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/></div>
+    </section>
   </div>;
 }

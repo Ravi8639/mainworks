@@ -841,7 +841,10 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .overview-more { margin-top: 12px; }
 .overview-more summary { cursor: pointer; padding: 8px 0; }
 .overview-detail-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.overview-detail-links button { background: var(--surface); color: var(--text); border-color: var(--border); font-weight: 500; }
+.overview-detail-links button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .overview-details { margin-top: 14px; overflow-wrap: anywhere; }
+.overview-details .since-looked, .overview-details .tell-lead { padding: 0; border: 0; background: transparent; }
 .overview-details h2 { display: flex; gap: 12px; align-items: center; }
 .overview-details > button { margin: 4px; }
 .overview-items { list-style: none; padding: 0; }

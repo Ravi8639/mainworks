@@ -5,10 +5,14 @@ test('e2e:ui-overview — real Overview opens state details and unfinished onboa
   test.setTimeout(120_000);
   page.setDefaultTimeout(15_000);
   const plane = await openLivePlane(context, 'ui-overview');
+  let visits = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/home-visit') visits++; });
   try {
     await signIn(page, '#overview', 'test-human-operator');
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await expect.poll(() => visits).toBe(1);
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toHaveCount(0);
     for (const label of ['Building', 'In review', 'Queued', 'Held', 'Awaiting release']) {
       await page.getByRole('button', { name: new RegExp(`^0 ${label}$`) }).click();
       await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText(label);
@@ -73,6 +77,11 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
         const panel = page.getByRole('region', { name: 'Details', exact: true });
         await expect(panel.locator('.overview-items > li')).toHaveCount(Math.min(5, expectedRows[label]));
         if (expectedRows[label] > 5) {
+          for (const [width, height] of [[1280, 800], [390, 844]]) {
+            await page.setViewportSize({ width, height });
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+            await page.screenshot({ path: testInfo.outputPath(`overview-list-${label}-${token}-${width}.png`), fullPage: true });
+          }
           await panel.getByRole('button', { name: `Show ${expectedRows[label] - 5} more`, exact: true }).click();
           await expect(panel.locator('.overview-items > li')).toHaveCount(expectedRows[label]);
           await panel.getByRole('button', { name: 'Show fewer', exact: true }).click();
@@ -236,7 +245,7 @@ test('e2e:ui-overview — a real human decision opens for both roles and only th
 import { loopPresenceHeader, loopFetchRefusalHeader, loopHostsHeader } from '../src/model/loop-presence';
 import { proposedRuntimes } from '../src/model/registry';
 
-for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboarding and configured accounts remain reachable as ${role}`, async ({ page, context }) => {
+for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboarding and configured accounts remain reachable as ${role}`, async ({ page, context }, testInfo) => {
   test.setTimeout(120_000);
   page.setDefaultTimeout(15_000);
   setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
@@ -280,6 +289,11 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await page.getByRole('button', { name: 'Machine setup', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('[data-host-action="test-update"]')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Machine setup', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`overview-machines-${role}-${width}.png`), fullPage: true });
+    }
     await expect(page.locator('[data-host-action="test-update"]')).toContainText('mainworks host add YOU@test-update');
     await expect(page.locator('[data-host-owner-add]')).toContainText('mainworks host add owner@test-owner-add');
     await page.getByRole('button', { name: 'Incidents and health' }).click();

@@ -37,7 +37,7 @@ test('unit:reviewer-static-criteria — generated GitHub, control-plane and post
     for (const criterion of criteria) assert.ok(prompt.includes(`[${criterion.id}] ${criterion.text}`));
     assert.match(prompt, /state each judgement in the review body/);
     assert.match(prompt, /Do not run builds, tests or servers/);
-    assert.match(prompt, /Post APPROVE or REQUEST_CHANGES before the automated merge trial/);
+    assert.match(prompt, /Post APPROVE or REQUEST_CHANGES before merge/);
     assert.match(prompt, /from code and test coverage, including bound E2E cases/);
     assert.match(prompt, /missing later trusted results do not block review/);
     assert.match(prompt, /no human step/);

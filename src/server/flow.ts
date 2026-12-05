@@ -90,7 +90,7 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
       unanswered.delete(row.work_id);
       const reason = String(row.reason ?? ''), cause = row.cause ?? null;
       if (trial && trial.head === row.head && (cause ? cause === 'host-fault' : reason.startsWith('base failure'))) { trial.flaky = true; delete trial.failures; }
-      if ((cause ? cause === 'ahead-of-review' : reason.startsWith('trial passed ahead of review')) && /acceptance gate awaits .*manual:/.test(reason))
+      if ((!cause || cause === 'ahead-of-review') && /acceptance gate awaits .*manual:/.test(reason))
         list.push({ kind: row.kind, at, reason: row.reason ?? null, cause, head: row.head ?? null });
     } else {
       const flakes = row.flakes ?? row.trial?.flaked, failed = row.trial?.failed, assertions = row.trial?.assertions;

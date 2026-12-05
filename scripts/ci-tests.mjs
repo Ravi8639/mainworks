@@ -15,6 +15,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { createRequire } from 'node:module';
+import { availableParallelism } from 'node:os';
+import { deserialize, serialize } from 'node:v8';
+import { isMainThread, MessageChannel, receiveMessageOnPort, Worker, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 
 export const defaultShardCount = 4;
@@ -98,9 +101,13 @@ function walk(root, directory) {
  * the directory, not each file in it. `files` is the set of tracked files; `directories` maps a
  * directory to the files under it.
  */
+const pathPatterns = new WeakMap();
 function buildPathPattern(files) {
+  if (pathPatterns.has(files)) return pathPatterns.get(files);
   const roots = [...new Set([...files].map(path => path.split('/')[0]))].filter(name => name !== '.' && name.length > 1).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(`(?<![\\w@.-])((?:\\.{1,2}/)*)((?:${roots.join('|')})(?:/[\\w.@-]+)*/?)(?![\\w@-])`, 'g');
+  const pattern = new RegExp(`(?<![\\w@.-])((?:\\.{1,2}/)*)((?:${roots.join('|')})(?:/[\\w.@-]+)*/?)(?![\\w@-])`, 'g');
+  pathPatterns.set(files, pattern);
+  return pattern;
 }
 
 export function fileEdges(file, text, files, directories, pathPattern = buildPathPattern(files)) {
@@ -122,13 +129,12 @@ export function fileEdges(file, text, files, directories, pathPattern = buildPat
   if (!reads) return { imports, shape, data };
   // Paths named in a statement's strings, relative to the file or to the repository root.
   for (const statement of shape.statements.flatMap(statement => [statement, ...statement.members])) {
-    statement.data = new Set(); statement.listed = new Set();
-    const named = new Set();
+    const found = new Set(), named = new Set();
     for (const [, up, path] of statement.strings.join('\n').matchAll(pathPattern)) {
-      const relative = up ? resolveIn(posix.join(directory, up + path), true) : [], found = relative.length ? relative : resolveIn(path, true);
-      for (const target of found) if (!imports.has(target)) { statement.data.add(target); data.add(target); if (!found.listing) named.add(target); }
+      const relative = up ? resolveIn(posix.join(directory, up + path), true) : [], targets = relative.length ? relative : resolveIn(path, true);
+      for (const target of targets) if (!imports.has(target)) { found.add(target); data.add(target); if (!targets.listing) named.add(target); }
     }
-    for (const target of statement.data) if (!named.has(target)) statement.listed.add(target);
+    statement.read = named; statement.listed = new Set([...found].filter(target => !named.has(target)));
   }
   return { imports, shape, data };
 }
@@ -246,19 +252,10 @@ export function moduleShape(file, text, resolveSpecifier) {
   return shape;
 }
 
-/**
- * The dependency map: every tracked file some test file reaches, mapped to the test files that
- * reach it. A test reaches the modules it loads, and from each module only what the names it takes
- * reference — the declarations behind them, the statements every load runs, and the modules those
- * load — transitively; and the paths it or anything it loads outside src/ and web/ reads as data,
- * which are not followed further. A test file maps to itself. `map.declarations` holds, per file, the
- * tests each top-level declaration is needed by; `map.readers` the tests reading each file as data; `map.listers` the tests whose
- * only link to a file is listing its directory; `map.reverse` every code file's importers (built on first use), and
- * `map.texts` each test file's text, for placing a file the map does not hold.
- */
-export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)) {
-  const push = (into, key, value) => { let list = into.get(key); if (!list) { list = []; into.set(key, list); } list.push(value); };
-  const tracked = trackedFiles(root).filter(file => existsSync(join(root, file)));
+const push = (into, key, value) => { let list = into.get(key); if (!list) { list = []; into.set(key, list); } list.push(value); };
+
+/** The tracked files of `root` and each one's edges (`fileEdges`), parsed on first use. */
+function edgeIndex(root, tracked) {
   const files = new Set(tracked), directories = new Map(), pathPattern = buildPathPattern(files);
   for (const file of tracked) {
     const parts = file.split('/');
@@ -270,6 +267,18 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
     if (!edgeCache.has(file)) edgeCache.set(file, codeExtension.test(file) && files.has(file) ? fileEdges(file, text(file), files, directories, pathPattern) : none);
     return edgeCache.get(file);
   };
+  return { files, edgeCache, text, edgesOf };
+}
+
+/** What a statement's references resolve to: the imports and the declarations; most name neither. */
+function resolved(shape, part) {
+  const into = { bindings: [], ats: [] };
+  for (const ref of part.refs) if (shape.bindings.has(ref)) into.bindings.push(shape.bindings.get(ref)); else into.ats.push(...shape.declaring.get(ref) ?? []);
+  return into;
+}
+
+/** What one test reaches over `edgesOf` (see `dependencyMap`), and whether a file provides a name. */
+function walker(edgesOf) {
   // Whether `name` is exported by `file`, itself or through its `export *`.
   const provides = (file, name, seen = new Set()) => {
     const shape = edgesOf(file).shape;
@@ -280,7 +289,8 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
   const reach = test => {
     // Each module with the names asked of it so far (`null`: all); only newly asked names are queued.
     const asked = new Map([[test, null]]), modules = [[test, null, true]], statements = [], done = new Map(), read = new Set(), listed = new Set(), used = new Map(), props = new Set();
-    let methods = [];
+    // Methods reached but not yet needed, by name; a method is taken once reached code reads its name.
+    const pending = new Map(), ready = [];
     const ask = (file, names) => {
       const had = asked.has(file);
       if (!had) { asked.set(file, names === null ? null : new Set(names)); modules.push([file, names, true]); return; }
@@ -308,9 +318,12 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
     const take = (file, shape, part) => {
       for (const name of part.declares) { let set = used.get(file); if (!set) { set = new Set(); used.set(file, set); } set.add(name); }
       for (const { target, name } of part.loads) ask(target, name);
-      for (const target of part.data ?? []) (part.listed.has(target) ? listed : read).add(target);
-      for (const name of part.props) props.add(name);
-      for (const ref of part.refs) if (shape.bindings.has(ref)) askBinding(shape.bindings.get(ref)); else for (const at of shape.declaring.get(ref) ?? []) want(file, at);
+      for (const target of part.read ?? []) read.add(target);
+      for (const target of part.listed ?? []) listed.add(target);
+      for (const name of part.props) if (!props.has(name)) { props.add(name); const waiting = pending.get(name); if (waiting) { ready.push(...waiting); pending.delete(name); } }
+      part.resolved ??= resolved(shape, part);
+      for (const binding of part.resolved.bindings) askBinding(binding);
+      for (const at of part.resolved.ats) want(file, at);
     };
     for (;;) {
       if (modules.length) {
@@ -341,30 +354,48 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
       } else if (statements.length) {
         const [file, at] = statements.pop(), { shape } = edgesOf(file), statement = shape.statements[at];
         take(file, shape, statement);
-        for (const member of statement.members) methods.push([file, shape, member]);
-      } else {
-        const ready = [], remaining = [];
-        for (const entry of methods) (props.has(entry[2].name) ? ready : remaining).push(entry);
-        if (!ready.length) break;
-        methods = remaining;
-        for (const [file, shape, member] of ready) take(file, shape, member);
-      }
+        for (const member of statement.members) if (props.has(member.name)) ready.push([file, shape, member]); else { let waiting = pending.get(member.name); if (!waiting) pending.set(member.name, waiting = []); waiting.push([file, shape, member]); }
+      } else if (ready.length) {
+        const [file, shape, member] = ready.pop();
+        take(file, shape, member);
+      } else break;
     }
     const files = new Set([...asked.keys(), ...read]);
     return { files, read, used, listed: [...listed].filter(file => !files.has(file)) };
   };
-  const map = new Map(), declarations = new Map(), readers = new Map(), listers = new Map();
-  for (const test of tests) {
-    const { files: reached, read, used, listed } = reach(test);
-    for (const file of reached) push(map, file, test);
-    for (const file of listed) { push(map, file, test); push(listers, file, test); }
-    for (const file of read) push(readers, file, test);
-    for (const [file, names] of used) {
-      let byName = declarations.get(file);
-      if (!byName) { byName = new Map(); declarations.set(file, byName); }
-      for (const name of names) push(byName, name, test);
-    }
-  }
+  return { provides, reach };
+}
+
+/**
+ * The dependency map: every tracked file some test file reaches, mapped to the test files that
+ * reach it. A test reaches the modules it loads, and from each module only what the names it takes
+ * reference — the declarations behind them, the statements every load runs, and the modules those
+ * load — transitively; and the paths it or anything it loads outside src/ and web/ reads as data,
+ * which are not followed further. A test file maps to itself. `map.declarations` holds, per file, the
+ * tests each top-level declaration is needed by; `map.readers` the tests reading each file as data; `map.listers` the tests whose
+ * only link to a file is listing its directory; `map.reverse` every code file's importers (built on first use), and
+ * `map.texts` each test file's text, for placing a file the map does not hold.
+ */
+export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root), changed = null) {
+  const tracked = trackedFiles(root).filter(file => existsSync(join(root, file)));
+  const { files, edgeCache, text, edgesOf } = edgeIndex(root, tracked), { provides, reach } = walker(edgesOf);
+  let reverse = null;
+  const reverseOf = () => {
+    if (!reverse) { reverse = new Map(); for (const file of tracked) for (const next of edgesOf(file).imports) push(reverse, next, file); }
+    return reverse;
+  };
+  // GY-4961: given the changed files, the map holds only what selecting them reads: the tests reaching each
+  // changed file or a file importing one, transitively, and the changed files' declarations, readers and listers.
+  // Only a test importing, transitively, a changed file or a file reading one as data can reach it, so only those walk.
+  const focusOf = () => {
+    if (!changed) return null;
+    const focus = new Set(changed), mapped = new Set(changed);
+    for (const file of tracked) for (const target of edgesOf(file).data ?? []) if (focus.has(target)) mapped.add(file);
+    const queue = [...mapped];
+    while (queue.length) for (const next of reverseOf().get(queue.pop()) ?? []) if (!mapped.has(next)) { mapped.add(next); queue.push(next); }
+    return { mapped, changed: focus };
+  };
+  const { map, declarations, readers, listers } = walkAll(root, tracked, tests, edgeCache, reach, focusOf);
   map.declarations = declarations; map.readers = readers; map.listers = listers;
   // GY-3750: per file, the tests importing each exported name (`*`: the whole module), directly or through re-exports.
   const importerSets = new Map();
@@ -393,13 +424,100 @@ export function dependencyMap(root = repositoryRoot, tests = listTestFiles(root)
   map.importers = new Map();
   for (const [target, names] of importerSets) map.importers.set(target, new Map([...names].map(([at, set]) => [at, [...set]])));
   // Built on first use (only a file the map does not hold needs it): it parses every tracked file.
-  let reverse = null;
-  Object.defineProperty(map, 'reverse', { get() {
-    if (!reverse) { reverse = new Map(); for (const file of tracked) for (const next of edgesOf(file).imports) push(reverse, next, file); }
-    return reverse;
-  } });
+  Object.defineProperty(map, 'reverse', { get: reverseOf });
   map.texts = new Map(tests.filter(test => files.has(test)).map(test => [test, text(test)]));
   return map;
+}
+
+// GY-4961: on a large repository the walks run on worker threads. Each parses a share of the code files,
+// then walks a share of the tests over every share; the main thread waits for them synchronously.
+const workerCount = Math.min(8, availableParallelism());
+// The walks of `tests`, recorded per file: the tests reaching it, listing its directory, reading it and needing
+// each declaration. With a `focus`, only the files a selection of the changed files reads (`dependencyMap`).
+function record(tests, reach, focus) {
+  const index = { map: new Map(), declarations: new Map(), readers: new Map(), listers: new Map() };
+  const mapped = file => !focus || focus.mapped.has(file), changed = file => !focus || focus.changed.has(file);
+  for (const test of tests) {
+    const { files: reached, read, used, listed } = reach(test);
+    for (const file of reached) if (mapped(file)) push(index.map, file, test);
+    for (const file of listed) { if (mapped(file)) push(index.map, file, test); if (changed(file)) push(index.listers, file, test); }
+    for (const file of read) if (changed(file)) push(index.readers, file, test);
+    for (const [file, names] of used) {
+      if (!changed(file)) continue;
+      let byName = index.declarations.get(file);
+      if (!byName) { byName = new Map(); index.declarations.set(file, byName); }
+      for (const name of names) push(byName, name, test);
+    }
+  }
+  return index;
+}
+function walkAll(root, tracked, tests, edgeCache, reach, focusOf) {
+  const code = tracked.filter(file => codeExtension.test(file));
+  const walked = focus => focus ? tests.filter(test => focus.mapped.has(test)) : tests;
+  if (workerCount < 2 || code.length < 400) { const focus = focusOf(); return record(walked(focus), reach, focus); }
+  const signal = new Int32Array(new SharedArrayBuffer(4)), ports = Array.from({ length: workerCount }, (_, at) => {
+    const { port1, port2 } = new MessageChannel();
+    new Worker(new URL(import.meta.url), { workerData: { ciTests: { root, tracked, files: code.filter((_, index) => index % workerCount === at) }, signal, port: port2 }, transferList: [port2] }).unref();
+    return port1;
+  });
+  const answers = () => {
+    const results = [];
+    for (let left = ports.length; left;) {
+      const seen = Atomics.load(signal, 0);
+      ports.forEach((port, at) => { const message = !(at in results) && receiveMessageOnPort(port); if (message) { results[at] = message.message; left--; } });
+      if (left) Atomics.wait(signal, 0, seen);
+    }
+    const failed = results.find(result => result.error);
+    if (failed) { for (const port of ports) port.close(); throw new Error(failed.error); }
+    return results;
+  };
+  const parsed = answers();
+  for (const edges of parsed) for (const [file, entry] of deserialize(new Uint8Array(edges))) edgeCache.set(file, entry);
+  const focus = focusOf();
+  const share = walked(focus);
+  ports.forEach((port, at) => port.postMessage({ parsed, focus, tests: share.filter((_, index) => index % workerCount === at) }));
+  const index = { map: new Map(), declarations: new Map(), readers: new Map(), listers: new Map() };
+  for (const share of answers()) {
+    for (const key of ['map', 'readers', 'listers']) for (const [file, list] of share[key]) { const into = index[key].get(file); if (into) into.push(...list); else index[key].set(file, list); }
+    for (const [file, byName] of share.declarations) {
+      const into = index.declarations.get(file);
+      if (!into) { index.declarations.set(file, byName); continue; }
+      for (const [name, list] of byName) { const names = into.get(name); if (names) names.push(...list); else into.set(name, list); }
+    }
+  }
+  for (const port of ports) port.close();
+  return index;
+}
+// A worker's edges of its code files, serialized into shared memory. A walk reads only what a
+// statement's references resolve to, and neither its strings nor the line spans.
+function parseShare({ root, tracked, files }) {
+  const { edgesOf } = edgeIndex(root, tracked), edges = new Map(files.map(file => [file, edgesOf(file)]));
+  for (const entry of edges.values()) if (entry.shape) {
+    delete entry.shape.spans;
+    for (const statement of entry.shape.statements) for (const part of [statement, ...statement.members]) { part.resolved = resolved(entry.shape, part); delete part.refs; delete part.strings; }
+  }
+  const bytes = serialize(edges), shared = new SharedArrayBuffer(bytes.length);
+  new Uint8Array(shared).set(bytes);
+  return shared;
+}
+// A worker's walks of its tests over every share's edges.
+function walkShare({ parsed, focus, tests }) {
+  const edges = new Map(parsed.flatMap(shared => [...deserialize(new Uint8Array(shared))])), none = { imports: new Set(), shape: null };
+  // A walk reads a property name only to reach the methods of that name, so each part keeps only those.
+  const statements = [...edges.values()].flatMap(({ shape }) => shape ? shape.statements.flatMap(statement => [statement, ...statement.members]) : []);
+  const methods = new Set(statements.flatMap(part => part.members ? part.members.map(member => member.name) : []));
+  for (const part of statements) part.props = [...part.props].filter(name => methods.has(name));
+  return record(tests, walker(file => edges.get(file) ?? none).reach, focus);
+}
+if (!isMainThread && workerData?.ciTests) {
+  const { ciTests, signal, port } = workerData;
+  const answer = work => {
+    let result;
+    try { result = work(); } catch (error) { result = { error: String(error?.stack ?? error) }; }
+    port.postMessage(result); Atomics.add(signal, 0, 1); Atomics.notify(signal, 0);
+  };
+  answer(() => parseShare(ciTests));
+  port.once('message', job => answer(() => walkShare(job)));
 }
 
 /**
@@ -559,13 +677,13 @@ function selectWhole(changed, map, tests, declarations) {
   return { mode: 'affected', reason: `${selected.size} of ${tests.length} test files are affected by ${effective.length} changed file(s)`, files: tests.filter(test => selected.has(test)) };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainThread && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'affected') {
     // GRAPHYARD_SELECTION_BASE (the merge writer's trial sets its base tip) narrows each changed file to the declarations its diff touches.
     const base = process.env.GRAPHYARD_SELECTION_BASE;
     // GRAPHYARD_SELECTION_IMPORTERS (an item's trial, never the batch gate) narrows the selection to the tests importing a changed file directly.
-    const selection = selectAffected(args, dependencyMap(), listTestFiles(), base ? changedDeclarations(args, base) : undefined, base && process.env.GRAPHYARD_SELECTION_IMPORTERS ? changedExports(args, base) : undefined);
+    const tests = listTestFiles(), selection = selectAffected(args, dependencyMap(repositoryRoot, tests, args), tests, base ? changedDeclarations(args, base) : undefined, base && process.env.GRAPHYARD_SELECTION_IMPORTERS ? changedExports(args, base) : undefined);
     // The files follow in both modes, so the merge writer's trial runs exactly this selection; an empty one runs nothing.
     console.log(`${selection.mode}: ${selection.reason}`); if (selection.files.length) console.log(selection.files.join('\n'));
   } else {

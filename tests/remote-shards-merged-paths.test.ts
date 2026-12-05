@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import type { ChildRun } from '../src/child-runner.js';
 import { hostNotReadyReason, readyHost, shardSshSession, type HostReading } from '../src/merge-writer/remote-shards.js';
 
+// GY-4512: drives the merged host-selection and ControlMaster reopen paths through their real entrypoints.
+
 test('unit:remote-shards-merged-paths — one host-selection test and one reason for every host it turns away', () => {
   const host = (fields: Partial<HostReading>): HostReading => ({ name: 'box', cores: 8, busy: 1, steal: 0, celsius: 50, limit: 85, away: false, ...fields });
   assert.equal(readyHost(host({})), true);

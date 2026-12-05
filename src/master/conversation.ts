@@ -23,9 +23,11 @@ export type Continuity = z.infer<typeof continuitySchema>;
 export const masterRecords = (root: string) => resolve(stateDirectory(root), 'master-records');
 export const masterInputs = (root: string, launch: string) => resolve(stateDirectory(root), 'launch', `${launch}.inputs.jsonl`);
 
+/** Whether `kind` records a native conversation the master's continuity reads; agy (GY-4966) records none. */
+export const nativeConversation = (kind: string | null | undefined) => kind === 'claude' || kind === 'codex';
 /** Supported native formats, rather than silently launching a master that cannot continue. */
 export function assertConversationRuntime(kind: string): asserts kind is 'claude' | 'codex' {
-  if (kind !== 'claude' && kind !== 'codex') throw new Error(`Master conversation continuity is unsupported for runtime ${kind}; supported master runtimes are claude and codex. The previous conversation is retained; configure the master role with a supported runtime.`);
+  if (kind !== 'claude' && kind !== 'codex') throw new Error(`Master conversation continuity is unsupported for runtime ${kind}; master conversation continuity reads claude and codex only (agy runs without it). The previous conversation is retained; configure the master role with a supported runtime.`);
 }
 export function conversationArgs(kind: string, nativeId: string | null, resume: boolean) {
   assertConversationRuntime(kind);

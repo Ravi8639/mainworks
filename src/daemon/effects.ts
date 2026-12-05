@@ -57,6 +57,10 @@ export interface DaemonEffects {
   recordSession?: (work: Work, handle: SessionHandleInput) => Promise<unknown>;
   /** The session's terminal, as text — a headless worker's run-log tail; null when the runtime cannot be read (the limit-notice judge reads it). A master pane is judged by pane and name alone. */
   sessionScreen?: (session: Pick<SessionHandle, 'pane' | 'agentName'> & { transcript?: string | null }) => string | null | Promise<string | null>;
+  /** Whether a launched headless worker session has written at least one run log line; null when not a local headless run (GY-4719). */
+  sessionHasLog?: (session: Pick<SessionHandle, 'agentName' | 'transcript'>) => boolean | null | Promise<boolean | null>;
+  /** Ends a silent Builder launch: cancels its live run and releases its lease on the control plane (GY-4719). */
+  endSilentLaunch?: (work: Work, session: SessionHandle, reason: string) => Promise<void>;
   /**
    * Ends a worker attempt whose lease lapsed with nothing submitted (GY-2953): keeps what the
    * attempt had not committed as one WIP commit on its own branch in its own worktree, and records
@@ -164,8 +168,8 @@ export interface DaemonEffects {
   setRuntime?: (runtime: FleetRuntime, reason: string) => Promise<unknown>;
   /** The install's compose server (GY-2966), which the loop starts when the control plane stays unreachable; null when the install is not a compose install on this host. */
   composeServer?: () => ComposeServer | null | Promise<ComposeServer | null>;
-  /** Returns one head to a worker with the master's own operator-agent identity (`POST work/:id/rework`). */
-  rework?: (work: Work, reason: string, binding?: string) => Promise<unknown>;
+  /** Returns one head to a worker with the master's own operator-agent identity (`POST work/:id/rework`); `revertedBy` (GY-4779) reopens a delivered item whose merge that commit on main reverts. */
+  rework?: (work: Work, reason: string, binding?: string, revertedBy?: string) => Promise<unknown>;
   /**
    * GY-3335, GY-3576: submits one finished head a worker named in a blocker its own complete failed
    * on, as the item's next attempt (`POST work/:id/resubmit`), with no host verification run: the

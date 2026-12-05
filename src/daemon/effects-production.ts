@@ -26,7 +26,7 @@ import { dispatchReadTimeoutMs, readDispatchCursor, type DispatchCursor } from '
 import { runDispatchTick } from '../dispatch/tick.js';
 import { launchBoundMs } from '../master/launch-bound.js';
 import { masterProfile, masterSessionEffects } from '../master/master-session.js';
-import { type MasterConfig } from '../master/profiles.js';
+import { standingLimit, type MasterConfig } from '../master/profiles.js';
 import { agentToken, intentInput } from '../master/autonomy.js';
 import { listHerdrAgents, closeHerdrPane, observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreen, preservePartialWork } from '../master/launch.js';
@@ -38,7 +38,7 @@ import { stopOrphansOfRemovedWorktrees } from '../session-processes.js';
 import { recordObservedExhaustion } from '../master/environments.js';
 import { type DaemonState, writeDaemonState } from './state.js';
 import { writeProjectMemory, recordedMasterMemory } from '../project-memory.js';
-import { mergeCandidateHoldCause, mergeOpeningHold, openFlakyItem } from '../merge-writer/executor.js';
+import { mergeCandidateHoldCause } from '../merge-writer/executor.js';
 import { mergeRecordKey, mergeWriterReads, type GithubCallsOptions } from './cycle-merge-writer.js';
 import { runServedPreviewCases } from '../merge-writer/served-previews.js';
 import { runOnboardingTime } from '../onboarding-time.js';
@@ -57,7 +57,7 @@ import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
-import { runLogTail } from '../headless-session.js';
+import { cancelWorkerRun, runHasLog, runLogTail } from '../headless-session.js';
 import { transcriptRun } from '../model/sessions.js';
 import { refusedBodyDetail, type DaemonEffects } from './effects.js';
 import { composeServer } from './compose-recovery.js';
@@ -66,7 +66,7 @@ import { cpuCelsius } from './cpu-pressure.js';
 import { cliReleasePath, repairCliStamp, servedCliRelease, sweepCliReleases } from '../install/cli-release.js';
 import { declarationSlot, heavyJobLimit, heavyJobsDirectory, liveSlots, readHeavyDrain, writeMachines } from '../master/verification-slots.js';
 import { collectUsage } from '../usage-capture.js';
-import { fileFlakeBurst, fileFlakyCheck, upstreamFiler } from './control-plane.js';
+import { upstreamFiler } from './control-plane.js';
 import { trialRunsDirectory } from '../merge-writer/trial-run.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
 import { mainworksVolumes, measureDiskUseByKind, reclaimMainworksLeftovers, reclaimJobLeftovers, stopOrphanTrialContainers, trialContainerMaxAgeMs } from './disk-headroom.js';
@@ -122,7 +122,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     if (!response.ok) throw new RefusedResponse(`Mainworks refused ${path} (${response.status}): ${refusedBodyDetail(result)}`, response.status, result);
     return result;
   };
-  const rework: DaemonEffects['rework'] = (work, reason, binding) => asOperatorAgent(`work/${work.id}/rework`, { reason, previousWorkerStopped: true, ...(binding ? { binding } : {}) });
+  const rework: DaemonEffects['rework'] = (work, reason, binding, revertedBy) => asOperatorAgent(`work/${work.id}/rework`, { reason, previousWorkerStopped: true, ...(binding ? { binding } : {}), ...(revertedBy ? { revertedBy } : {}) });
   // GY-3335, GY-3576: the loop's own resubmission of a finished head. It posts the recorded head
   // at once, with no host verification run: the merge trial runs the tests and decides.
   const resubmit: DaemonEffects['resubmit'] = async (work, head) => {
@@ -148,7 +148,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   };
   // GY-3691: where the working copies live: the attempt worktrees and the managed worktree root.
   const workingCopyRoots = () => [worktreesDirectory(root), worktreeRoot(root, current())];
-  const verifyWorkers = workerVerificationPump(root, () => current().hostId, mutate, () => worktreeRoot(root, current()));
+  const verifyWorkers = workerVerificationPump(root, () => current().hostId, mutate, () => worktreeRoot(root, current()),
+    undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null);
   const askInvestigator = investigatorAskPump(root, () => current().hostId, mutate);
   let cursor: DispatchCursor | null = null, ticking: Promise<unknown> | null = null;
   return Object.defineProperties({
@@ -171,6 +172,21 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     recordSession: (work, handle) => mutate(`work/${work.id}/session`, handle),
     // A headless worker's screen is the tail of its run log (GY-3259).
     sessionScreen: session => transcriptRun(session.transcript) ? runLogTail(root, transcriptRun(session.transcript)!) : session.pane || session.agentName ? readSessionScreen(session.pane ?? session.agentName!, run) : null,
+    // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.
+    sessionHasLog: session => {
+      const id = transcriptRun(session.transcript);
+      return id ? runHasLog(root, id) : null;
+    },
+    endSilentLaunch: async (item, session, reason) => {
+      cancelWorkerRun(root, transcriptRun(session.transcript), session.agentName, reason);
+      const epoch = session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
+      await mutate(`work/${item.id}/capacity`, {
+        event: 'exhausted', role: 'worker', epoch, cause: 'interrupted',
+        profile: session.principal.slice(0, 80), account: null, runtime: session.runtime?.slice(0, 40) ?? null,
+        reason: reason.slice(0, 500), resetsAt: null,
+        partialWork: { state: 'not-applicable' as const, detail: 'the silent launch wrote no run log line' },
+      }, randomUUID());
+    },
     // GY-2953: a lease a supervisor's time bound or a worker's silence ended without a submission
     // still holds the attempt's work in its worktree. Before the cleanup removes that tree, the
     // uncommitted rest is committed on the attempt's own branch and the capacity record that ends
@@ -382,19 +398,12 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // files a reverted item's re-land as the master's operator-agent identity — only while the
     // live configuration names that identity, like the rework beside it.
     get mergeWriter() { const config = current();
-      const reads = mergeWriterReads(config, root, run, { base: worktreeRoot(root, config), hold: async work => { const snapshot = await deps.snapshot(); return mergeCandidateHoldCause(snapshot.work.find(item => item.id === work.id), work, snapshot.work); }, holdOpening: async work => mergeOpeningHold((await deps.snapshot()).work.find(item => item.id === work.id), work), record: (work, event) => mutate(`work/${work.id}/merge-record`, event, mergeRecordKey(work, event)), github: deps.github });
+      const reads = mergeWriterReads(config, root, run, { base: worktreeRoot(root, config), hold: async work => { const snapshot = await deps.snapshot(); return mergeCandidateHoldCause(snapshot.work.find(item => item.id === work.id), work, snapshot.work); }, record: (work, event) => mutate(`work/${work.id}/merge-record`, event, mergeRecordKey(work, event)), github: deps.github });
       const createWork = current().operatorAgent ? (input: RelandInput, idempotencyKey: string) => asOperatorAgent('work', input, idempotencyKey) : undefined;
       const note = (item: Pick<Work, 'id' | 'key'>, text: string, key: string) => mutate(`work/${item.id}/request`, { type: 'note', reason: text }, key);
       return { ...reads,
         ensureTrialImage: () => ensureTrialImage(),
-        // GY-3545: a merge trial's failure of a test with an open flaky-check item is noted on that item as the coordinator.
-        flaky: async (check: string) => openFlakyItem((await deps.snapshot()).work, check),
         note,
-        // GY-3735: a merge trial's flake files the batch gate's flaky-check item.
-        fileFlaky: async (check: string, text: string) => fileFlakyCheck({ ...reads, createWork, note }, config.repository, (await deps.snapshot()).work, check, text),
-        // GY-4436: three or more cleared checks on one trial's rerun file one burst item.
-        fileFlakeBurst: async (trial: string, checks: readonly string[], machines?: Parameters<typeof fileFlakeBurst>[3]['machines']) =>
-          fileFlakeBurst({ ...reads, createWork, note }, config.repository, (await deps.snapshot()).work, { trial, checks, machines: machines?.length ? machines : (hostsLatest ?? []) }),
         serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
         ...(createWork ? { createWork,
           attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),

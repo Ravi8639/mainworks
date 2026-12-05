@@ -17,6 +17,7 @@ export const hostCommands = defineCommands([{
     '  host join --url URL [--token-file FILE]',
     '                                Discover build machines from a trusted Lead machine and add this machine\'s key',
     '                                with no sudo',
+    '  host add YOU@HOST --prepare   Reapply the one-time privileged preparation, including the CPU slice weight',
     '  host prepare                  Print the one-time sudo script, for a host with no SSH login',
     '  host sessions USER@HOST N     Let the host run N agent sessions at once (0: test shards only).',
     '                                Builders start there first; each login is handed over per session',
@@ -49,7 +50,7 @@ export const hostCommands = defineCommands([{
     if (context.id === 'prepare') {
       process.stdout.write(hostPrepareScript(await localPublicKey()));
     } else if (context.id === 'add' && target) {
-      const result = await addHost(target, { factory: await currentFactory() });
+      const result = await addHost(target, { factory: await currentFactory(), prepare: context.args.includes('--prepare') });
       console.log('matched' in result && result.matched ? `${target} is the machine already added as ${result.matched}: kept that one entry.`
         : result.added ? `Added ${result.target}: ${result.probe?.cores ?? '?'} cores, rootless Docker answers through the shim. Workers lists it from the loop's next cycle, and merge trials send it test shards.`
         : 'prepared' in result ? (result.prepared ? `${result.target} is already prepared and added: nothing to do.` : `Updated ${result.target}'s helper to this release.`)
@@ -69,7 +70,7 @@ export const hostCommands = defineCommands([{
       if (separator < 0 || !cli || !context.args[separator + 1]) throw new Error('Usage: mainworks host session USER@HOST [--home DIR]... [--env NAME]... --cli PATH -- COMMAND ARGS');
       const env = Object.fromEntries(values('--env').flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
       const confine = values('--confine')[0];
-      const local = values('--local')[0], record = values('--record')[0], noLocal = flags.includes('--no-local');
+      const local = values('--local')[0], record = values('--record')[0], noLocal = flags.includes('--no-local'), account = values('--account')[0] ?? values('--login-home-account')[0];
       const lhUrl = values('--login-home-url')[0], lhHost = values('--login-home-host')[0], lhAccount = values('--login-home-account')[0], lhTokenFile = values('--login-home-token-file')[0];
       const homes = values('--home');
       const lhDir = values('--login-home-dir')[0] ?? homes[0];
@@ -78,7 +79,7 @@ export const hostCommands = defineCommands([{
       const loginHome = lhUrl && lhHost && lhAccount && lhTokenFile && lhDir
         ? { client: createLoginHomeClient({ url: lhUrl, host: lhHost, token: readFileSync(lhTokenFile, 'utf8').trim() }), account: lhAccount, home: lhDir, sessionId: values('--session-id')[0] ?? `session-${process.pid}`, holder: values('--holder')[0] ?? 'lead', conversation: values('--conversation')[0], ...(lhFactory ? { factory: lhFactory } : {}), ...(lhHomeVar ? { homeVariable: lhHomeVar } : {}) }
         : undefined;
-      process.exitCode = await runRemoteSession({ target, worktree: process.cwd(), homes: loginHome ? [] : homes, ...(loginHome ? { loginHome } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
+      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), worktree: process.cwd(), homes: loginHome ? [] : homes, ...(loginHome ? { loginHome } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
         if (record) {
           const session = JSON.parse(readFileSync(record, 'utf8'));
           delete session.host;

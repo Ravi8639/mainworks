@@ -6,7 +6,7 @@ import type { HerdrAgent } from '../src/master/herdr.js';
 import { cpuDispatchHarness, pressureText, statText } from './helpers/dispatch-fixture.js';
 
 // GY-3348: dispatch waits while the host CPU is saturated. The loop reads /proc/pressure/cpu before
-// launching anything new: while 'some avg60' is above the one ceiling no worker, reviewer or trial
+// launching anything new: while 'some avg60' is above the one ceiling no worker or reviewer
 // starts, one status line names the figure, and a session already running is untouched — the
 // rexera episode (avg60 94 with heavy steal) had every trial time out into rework instead. Below
 // the ceiling the next cycle launches on its own, and where the pressure file is missing (not
@@ -18,10 +18,10 @@ const harness = cpuDispatchHarness({
   label: 'dispatch-waits-on-cpu-pressure', proof, e2eProof: 'e2e:dispatch-waits-on-cpu-pressure', repository: 'owner/cpu-pressure',
 });
 
-test(`${proof} — at avg60 90 a ready item gets no launch, no trial and no reviewer or producer session, master status shows one waiting line with the figure, and a session already running is untouched; at avg60 60 the next cycle launches it`, async () => {
+test(`${proof} — at avg60 90 a ready item gets no launch and no reviewer or producer session, master status shows one waiting line with the figure, and a session already running is untouched; at avg60 60 the next cycle launches it`, async () => {
   const { config, state } = await harness.reset('cpu-pressure-credentials');
   const herdr = { agents: [{ name: 'agent-running', pane_id: 'pane-gy2', agent: 'claude', agent_status: 'working' }] as HerdrAgent[] };
-  // One ready item waiting for its worker, one already running (claimed, its session recorded), one submitted head a trial owes.
+  // One ready item waiting for its worker, one already running (claimed, its session recorded), one submitted head owed its landing.
   const { readyItem, runningItem } = await harness.seedWork(config);
 
   let reading: { pressure: string; stat: string | null } | null = { pressure: pressureText(90), stat: statText(0, 50) };
@@ -31,7 +31,6 @@ test(`${proof} — at avg60 90 a ready item gets no launch, no trial and no revi
   await runCycle(config, state, daemon);
   await mergeWriterIdle(state);
   assert.deepEqual(seen.dispatched, [], 'a saturated CPU launches no worker');
-  assert.equal(seen.trials, 0, 'a saturated CPU starts no trial');
   assert.deepEqual(seen.ticks, ['launches waiting: CPU pressure 90 percent'], 'the dispatcher holds its reviewer and producer launches on the same line');
   assert.equal(state.cpuPressure?.avg60, 90, 'the reading is kept on the cursor');
   assert.equal(state.cpuPressure?.steal, null, 'a first reading has no steal delta yet');
@@ -43,12 +42,12 @@ test(`${proof} — at avg60 90 a ready item gets no launch, no trial and no revi
   assert.equal(report.cpuPressure?.steal, null);
   assert.match(report.cpuPressure?.waiting ?? '', /^launches waiting: CPU pressure 90 percent$/, 'master status shows one waiting line with the figure');
 
-  // The next cycle at avg60 60: the worker launches, the trial flies, the hold is gone — and the running session is untouched still.
+  // The next cycle at avg60 60: the worker launches, the hold is gone — and the running session is untouched still.
   reading = { pressure: pressureText(60), stat: statText(990, 60) };
   await runCycle(config, state, daemon);
   await mergeWriterIdle(state);
   assert.deepEqual(seen.dispatched, [readyItem.key], 'the ready item launches the first cycle below the ceiling');
-  assert.ok(seen.trials >= 1, 'the submitted head is trialled the first cycle below the ceiling');
+  assert.ok(seen.merges >= 1, 'the submitted head has landed by the first cycle below the ceiling');
   assert.deepEqual(seen.ticks, ['launches waiting: CPU pressure 90 percent', undefined], 'the dispatcher launches again');
   assert.equal(state.cpuPressure?.avg60, 60);
   assert.equal(state.cpuPressure?.steal, 1, 'steal percent is measured between the cycles\' /proc/stat readings (10 of 1000 ticks)');

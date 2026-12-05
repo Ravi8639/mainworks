@@ -1,65 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { bootstrapGate, gateRecordPath, readGateRecord, runGate, servedVerified, writeGateRecord } from '../src/batch-gate.js';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { bootstrapGate,gateRecordPath,readGateRecord,runGate,servedVerified,writeGateRecord } from '../src/batch-gate.js';
 import type { ServeLanding } from '../src/merge-writer/serve-revert.js';
 import { gatePortsFixture } from './helpers/gate-world.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { loadCase } from '../src/e2e/case.js';
-import { deployRecordPath, readDeployRecord } from '../src/deploy-watch.js';
+import { deployRecordPath,readDeployRecord } from '../src/deploy-watch.js';
 import { noRelease } from '../src/model/release.js';
 import { plainStage } from '../src/model/plain-stage.js';
-import type { Principal, Work } from '../src/model.js';
-import { adminToken, commandCase, cycleUntil, deployPass, git, pipelineWorld, repository, worldLoop, type World } from './helpers/pipeline-world.js';
+import { adminToken,cycleUntil,deployPass,git,pipelineWorld,repository,worldLoop,type World } from './helpers/pipeline-world.js';
 import { apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
-// GY-4900: the shared smoke case runs once on the merged batch at the batch gate, never in each
-// item's merge trial. The real loop over a real plane, remote and trials: an item binding e2e:smoke
-// lands on a trial that ran its build, affected tests and other bound case; the gate runs smoke on
-// the batch, finds the item that broke it by re-running smoke on the batch's prefixes, and reverts
-// that item only; a step already failing on the verified commit reverts nothing and is filed once; a
-// merge that adds a smoke step runs smoke in its own trial, and so does the re-land of a revert.
+// GY-4900: the shared smoke case runs once on the merged batch at the batch gate. The real loop over
+// a real plane, remote and gate trials: an item binding e2e:smoke lands with no trial; the gate runs
+// smoke on the batch, finds the item that broke it by re-running smoke on the batch's prefixes, and
+// reverts that item only, filing its re-land; a step already failing on the verified commit reverts
+// nothing and is filed once.
 
 /** The fixture's smoke with two named steps, each of `broken` / `broken-2` failing one; the first logs the commit it runs on. */
 const smokeCase = (log: string) => JSON.stringify({ id: 'smoke', title: 'The deploy smoke', target: 'any', required: false, steps: [
   { kind: 'command', name: 'smoke-health', run: `git rev-parse HEAD >> ${log}; test ! -e broken` },
   { kind: 'command', name: 'smoke-second', run: 'test ! -e broken-2' },
 ] });
-const operator: Principal = { id: 'operator', role: 'admin' }, worker: Principal = { id: 'worker', role: 'worker' };
 const revertsOf = (world: World) => git(world.origin, 'log', '--format=%s', 'main').split('\n').filter(subject => subject.startsWith('Revert'));
 const filed = (world: World, key: string) => world.filings.filter(entry => entry.key === key);
 
-/** The loop's cycles until `done`, failing naming the journal; a head the merge writer refused is an outcome here, not an error. */
-async function cycles(loop: ReturnType<typeof worldLoop>, what: string, done: () => boolean | Promise<boolean>) {
-  for (const deadline = Date.now() + 90_000; ;) {
-    await loop.cycle();
-    if (await done()) return;
-    if (Date.now() > deadline) assert.fail(`${what}: ${loop.lines.slice(-12).join('\n')}`);
-    await sleep(20);
-  }
-}
-
-/** `item`'s head handed in as a branch of main's tip writing `files` (the claim, workspace and submit of `world.submit`, for an item the loop filed). */
-async function handIn(world: World, item: Work, files: Record<string, string>) {
-  const branch = `graphyard/reland-${randomUUID().slice(0, 8)}`;
-  git(world.checkout, 'fetch', '-q', 'origin', 'main');
-  git(world.checkout, 'checkout', '-qb', branch, 'origin/main');
-  for (const [path, content] of Object.entries(files)) { await mkdir(dirname(join(world.checkout, path)), { recursive: true }); await writeFile(join(world.checkout, path), content); }
-  git(world.checkout, 'add', '-A'); git(world.checkout, 'commit', '-qm', item.title);
-  const head = git(world.checkout, 'rev-parse', 'HEAD');
-  git(world.checkout, 'checkout', '-q', '--detach');
-  let current = (await world.work()).find(entry => entry.id === item.id)!;
-  if (!current.ready) current = await world.engine.execute(operator, 'ready', current.id, {}, randomUUID()) as Work;
-  current = await world.engine.execute(worker, 'claim', current.id, {}, randomUUID()) as Work;
-  await world.engine.execute(worker, 'workspace', current.id, { epoch: current.epoch, host: 'fixture', path: join(world.root, branch), branch }, randomUUID());
-  await world.engine.execute(worker, 'submit', current.id, { epoch: current.epoch, head }, randomUUID());
-}
-
-test('integration:smoke-runs-at-batch-gate — a merge trial leaves smoke to the gate, which runs it on the batch, bisects its prefixes and reverts only the item that broke it; the re-land\'s trial runs smoke', { timeout: 280_000 }, async () => {
+test('integration:smoke-runs-at-batch-gate — an approved head lands with no trial and leaves smoke to the gate, which runs it on the batch, bisects its prefixes and reverts only the item that broke it, filing a re-land that asks for smoke', { timeout: 280_000 }, async () => {
   const log = join(await temporaryDirectory('smoke-runs-at-batch-gate-log'), 'ran');
   const ranAt = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean);
   const world = await pipelineWorld('smoke-runs-at-batch-gate', { 'e2e/cases/smoke.json': smokeCase(log) });
@@ -71,14 +40,10 @@ test('integration:smoke-runs-at-batch-gate — a merge trial leaves smoke to the
     const breaker = await world.submit('A change that breaks smoke', { broken: 'yes\n' }, { proofs: ['e2e:smoke'] });
     const loop = worldLoop(world, { gate: false });
 
-    // AC-1: both trials run the build, the affected tests and the other bound case, never smoke; a change that breaks smoke lands.
-    await cycleUntil(loop, 'both changes land with no trial running smoke', async () => (await world.work()).filter(item => [clean.id, breaker.id].includes(item.id)).every(item => item.stage === 'done'));
+    // AC-1: both land with no trial, so nothing runs smoke before the gate; a change that breaks smoke lands.
+    await cycleUntil(loop, 'both changes land', async () => (await world.work()).filter(item => [clean.id, breaker.id].includes(item.id)).every(item => item.stage === 'done'));
     const landed = await world.work(), cleanItem = landed.find(item => item.id === clean.id)!, breakerItem = landed.find(item => item.id === breaker.id)!;
-    for (const item of [cleanItem, breakerItem]) {
-      assert.deepEqual(Object.keys(item.mergeLedger!.trial!.proofs).sort(), ['e2e:fixture', 'unit:declared'], `${item.key}'s trial counts its build-side proofs and its other bound case, and leaves smoke to the gate`);
-      assert.deepEqual(item.mergeLedger!.trial!.proofs['e2e:fixture'], { executed: 1, failed: 0 });
-    }
-    assert.deepEqual(await ranAt(), [], 'no merge trial ran smoke');
+    assert.deepEqual(await ranAt(), [], 'nothing ran smoke before the gate');
 
     // AC-2: both are merged and wait for the gate; nothing serves them until it verifies a commit holding their merges.
     assert.equal(plainStage(cleanItem, Date.now(), noRelease, { serves: true, commit: world.base, check: null }), 'Merged, not live yet');
@@ -108,17 +73,10 @@ test('integration:smoke-runs-at-batch-gate — a merge trial leaves smoke to the
     assert.equal(await deployPass(world), 'deployed');
     assert.equal(readDeployRecord(deployRecordPath(world.checkout))?.tip, tip);
 
-    // The revert's re-land binds smoke from its head, so its own trial runs smoke: the same breaking change is refused before it merges again.
+    // The revert files the re-land, which asks for smoke from its head.
     const reland = (await world.work()).find(item => item.title.startsWith(`Re-land ${breaker.key}`))!;
     assert.ok(reland, 'the revert filed the re-land');
     assert.ok(reland.criteria.some(criterion => criterion.proofs.includes('e2e:smoke') && /from this head/i.test(criterion.text)), 'the re-land asks for smoke from its head');
-    const { trialE2eProofsOf } = await import('../src/merge-writer/executor.js');
-    assert.deepEqual(trialE2eProofsOf(reland, []), ['e2e:fixture', 'e2e:smoke'], 'a merge trial of the re-land runs smoke');
-    await handIn(world, reland, { broken: 'yes\n' });
-    await cycles(loop, 'the re-land\'s trial refuses the unfixed change', async () => (await world.work()).find(item => item.id === reland.id)?.mergeLedger?.state === 'refused');
-    const refused = (await world.work()).find(item => item.id === reland.id)!;
-    assert.match(refused.mergeLedger!.refusal!.reason, /^trial failed: e2e case smoke: step 1 smoke-health/);
-    assert.deepEqual(refused.mergeLedger!.trial!.proofs['e2e:smoke'], { executed: 1, failed: 1 }, 'smoke ran in the re-land\'s own trial');
   } finally { await world.close(); }
 });
 
@@ -141,7 +99,7 @@ test('integration:smoke-runs-at-batch-gate — a smoke step already failing on t
     assert.deepEqual(revertsOf(world), [], 'nothing is reverted');
     assert.equal(filed(world, 'known-red:e2e:smoke').length, 1, 'the step is filed');
     assert.ok(gate().filed?.['known-red:e2e:smoke']?.item, 'and its item is recorded');
-    assert.equal(gate().flaky?.[flaky.key], undefined, 'the failure is not recorded on the flaky item');
+    assert.deepEqual(gate().flaky?.[flaky.key]?.map(failure => failure.check), ['e2e:smoke'], 'GY-4950: the failure is recorded on the flaky item instead of re-running smoke');
 
     const second = await world.submit('Another clean change', { 'second.txt': 'second\n' }, { proofs: ['e2e:smoke'] });
     await cycleUntil(loop, 'the second batch verifies', async () => (await world.work()).find(item => item.id === second.id)?.stage === 'done' && gate().verified === world.main());
@@ -153,7 +111,6 @@ test('integration:smoke-runs-at-batch-gate — a smoke step already failing on t
     await cycleUntil(loop, 'the gate reverts the change that broke a new smoke step', () => gate().lastOutcome?.outcome === 'reverted');
     assert.equal(gate().lastOutcome!.reason, `reverted ${breaking.key} for failing e2e:smoke`);
     assert.equal(revertsOf(world).length, 1, 'one revert lands on main');
-    assert.equal(gate().flaky?.[flaky.key], undefined, 'the flaky item excuses nothing');
     assert.deepEqual(gate().merges.map(merge => [merge.item, merge.reverted]), [[first.key, false], [second.key, false], [breaking.key, true]], 'only the breaker is reverted');
 
     // The recut batch fails the known step alone again and verifies: it is not held on a step that already fails on the verified commit.
@@ -161,44 +118,6 @@ test('integration:smoke-runs-at-batch-gate — a smoke step already failing on t
     await cycleUntil(loop, 'the recut batch verifies', () => gate().verified === tip);
     assert.equal(gate().held, null);
     assert.equal(filed(world, 'known-red:e2e:smoke').length, 1);
-  } finally { await world.close(); }
-});
-
-test('integration:smoke-runs-at-batch-gate — a merge that adds a smoke step runs smoke in its own trial', { timeout: 280_000 }, async () => {
-  const world = await pipelineWorld('smoke-step-change');
-  const loop = worldLoop(world, { gate: false });
-  try {
-    // AC-4: an added step that fails refuses the item from its own trial, naming the step.
-    const failing = await world.submit('A change that adds a failing smoke step', { 'e2e/cases/smoke.d/GY-1.json': JSON.stringify({ kind: 'command', name: 'added-step', run: 'exit 1' }) }, { proofs: ['e2e:smoke'] });
-    await cycles(loop, 'the trial refuses the head whose added smoke step fails', async () => (await world.work()).find(item => item.id === failing.id)?.mergeLedger?.state === 'refused');
-    const refused = (await world.work()).find(item => item.id === failing.id)!;
-    assert.match(refused.mergeLedger!.refusal!.reason, /^trial failed: e2e case smoke: step 2 added-step/);
-    assert.deepEqual(refused.mergeLedger!.trial!.proofs['e2e:smoke'], { executed: 1, failed: 1 });
-
-    // An added step that passes lands with smoke counted by its own trial.
-    const passing = await world.submit('A change that adds a passing smoke step', { 'e2e/cases/smoke.d/GY-2.json': JSON.stringify({ kind: 'command', name: 'added-passing-step', run: 'true' }) }, { proofs: ['e2e:smoke'] });
-    await cycles(loop, 'the head whose added smoke step passes lands', async () => (await world.work()).find(item => item.id === passing.id)?.stage === 'done');
-    assert.deepEqual((await world.work()).find(item => item.id === passing.id)!.mergeLedger!.trial!.proofs['e2e:smoke'], { executed: 1, failed: 0 }, 'smoke ran in the item\'s own trial');
-  } finally { await world.close(); }
-});
-
-test('integration:smoke-runs-at-batch-gate — with smoke left to the gate, a failing bound case and a failing affected test still refuse the item at its trial', { timeout: 280_000 }, async () => {
-  const world = await pipelineWorld('smoke-other-refusals', { 'e2e/cases/flaky-case.json': commandCase('flaky-case', 'test ! -e case-broken') });
-  const loop = worldLoop(world, { gate: false });
-  try {
-    const refused = async (item: Work, what: string) => {
-      await cycles(loop, what, async () => (await world.work()).find(entry => entry.id === item.id)?.mergeLedger?.state === 'refused');
-      const current = (await world.work()).find(entry => entry.id === item.id)!;
-      assert.equal(current.stage !== 'done', true, `${item.key} did not land`);
-      return current.mergeLedger!.refusal!.reason;
-    };
-    // AC-1: the other case the item binds still runs in its trial, and its failure refuses the item.
-    const boundCase = await world.submit('A change whose bound case fails', { 'case-broken': 'yes\n' }, { proofs: ['e2e:smoke', 'e2e:flaky-case'] });
-    assert.match(await refused(boundCase, 'the trial refuses the head whose bound case fails'), /^trial failed: e2e case flaky-case: step 1 flaky-case/);
-    // AC-1: the affected tests still run in its trial, and their failure refuses the item.
-    const affected = await world.submit('A change whose affected test fails', { 'proof.cjs': "const { test } = require('node:test');\ntest('unit:declared', () => { throw new Error('declared proof fails'); });\n" }, { proofs: ['e2e:smoke'] });
-    assert.match(await refused(affected, 'the trial refuses the head whose affected test fails'), /^trial failed: /);
-    assert.deepEqual(await world.work().then(items => items.filter(item => item.stage === 'done').map(item => item.key)), [], 'nothing landed');
   } finally { await world.close(); }
 });
 

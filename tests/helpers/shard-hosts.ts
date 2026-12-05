@@ -384,13 +384,12 @@ elif command == 'create':
             if flag == '--mount':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
                 binds.append(['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']])
-        # GY-4920: the stand-in's image contents and state are host paths, which Docker would keep in the container's own root; when a
-        # mapped bind covers one (the /mnt shard root, while TMPDIR is /mnt/s-…), it is bound back at its own path.
-        nm = s['deps'].get(image_name) or os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')
-        own = [STATE] + ([nm] if nm else []) + ([os.path.dirname(os.path.realpath(os.path.join(warm_dir, 'dist', entry))) for entry in ('cli.mjs', 'server.mjs')] if warm_dir else [])
+        # GY-4920, GY-4945: the stand-in's image contents, state and this checkout are host paths, which Docker would keep in the
+        # container's own root; inside a merge trial they sit under /mnt (the trial's e2e checkout is /mnt/s-…/c), so each entry
+        # a mapped bind covers is bound back at its own path.
         covers = [bind[2] for bind in binds if bind[1] != bind[2]]
-        binds += [['--ro-bind' if readonly else '--bind', os.path.realpath(path), path] for path in dict.fromkeys(own)
-                  if os.path.exists(path) and any(path.startswith(os.path.join(dst, '')) for dst in covers)]
+        binds += [['--ro-bind' if readonly else '--bind', os.path.realpath(os.path.join(dst, entry)), os.path.join(dst, entry)]
+                  for dst in covers if os.path.isdir(dst) for entry in sorted(os.listdir(dst))]
         # As Docker does, shallower destinations mount first, so the run under /mnt/s-… stays mounted over the shard root.
         for bind in sorted(binds, key=lambda bind: len(os.path.normpath(bind[2]).split('/'))):
             isolate += bind

@@ -24,7 +24,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'agent-a', role: 'worker', runtime: 'claude' };
 const coordinator: Principal = { id: 'loop-a', role: 'coordinator' };
-const viewer: Principal = { id: 'viewer', role: 'viewer' } as Principal;
+const viewer: Principal = { id: 'viewer', role: 'reader' };
 const credentials = [operator, coordinator, viewer].map(principal => ({ ...principal, token: `${principal.id}-${'x'.repeat(32)}` }));
 const token = (principal: Principal) => credentials.find(entry => entry.id === principal.id)!.token;
 

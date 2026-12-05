@@ -40,8 +40,8 @@ async function openWork(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
-/** GY-3600: the Where it runs card sits under Settings → Delivery, beside the declared applications. */
-const openDelivery = (page: Page) => page.evaluate(() => { location.hash = 'delivery'; });
+/** GY-3600: the Where it runs card sits under Settings → Environments, beside the declared applications. */
+const openDelivery = (page: Page) => page.evaluate(() => { location.hash = 'environments'; });
 
 test('e2e:where-it-runs — Open app and the Where it runs card link to main\'s app.url with machine, serving commit, deploy time and the dashboard link', async ({ page, context }) => {
   test.setTimeout(90_000);

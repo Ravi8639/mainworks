@@ -71,7 +71,7 @@ export function liveCommit(status?: Dashboard['status']): string | null {
  * one is recorded, the last build failure and a link to the declared URL; a managed install
  * (GY-2964) reads the deploy record naming its repository; elsewhere the production watch's report
  * (src/production-watch.ts), with its open deployment incidents. With no deploy configured, or
- * nothing observing production, there is no line — Settings → Delivery says so.
+ * nothing observing production, there is no line — Settings → Environments says so.
  */
 export function ReleaseLine({ status }: { status?: Dashboard['status'] }) {
   // The declared serve's serving, read from master status's serving block over the API.
@@ -198,7 +198,7 @@ function caretakerSummary(status: Dashboard['status'], work: Work[], now: number
   }
   if (Array.isArray(status?.production?.incidents)) {
     for (const inc of status.production.incidents) {
-      faults.push({ summary: typeof inc === 'string' ? inc : 'Production incident', view: 'delivery' });
+      faults.push({ summary: typeof inc === 'string' ? inc : 'Production incident', view: 'environments' });
     }
   }
   if (Array.isArray(status?.starvedJobs)) {

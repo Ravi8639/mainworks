@@ -17,6 +17,8 @@ async function fits(page: Page, label: string) {
 // install whose reads come back with nothing to show: no project delivery, no stall-alert word from
 // the loop, no owner, nothing to price and no test case yet; the agents read is slow.
 async function openSparse(page: Page) {
+  let releaseAgents!: () => void;
+  const agentsReading = new Promise<void>(resolve => { releaseAgents = resolve; });
   await page.clock.setFixedTime(new Date(NOW));
   const seen = { status: 0, snapshot: 0, board: 0 };
   let settleInitialPoll!: () => void;
@@ -35,7 +37,7 @@ async function openSparse(page: Page) {
     board: true,
     routes: { costs: {}, tests: { window: 20, cases: [] } },
     onRoute: async (route, path, url, fallback) => {
-      if (path === 'agent-registry') await new Promise(done => setTimeout(done, 2_000));
+      if (path === 'agent-registry') await agentsReading;
       if (path === 'status') {
         const { project: _project, ...status } = boardApi(url.pathname.slice(1) + url.search) as any;
         return route.fulfill({ json: { ...status, owner: null, setup: { ...status.setup, loop: true, alerts: null } } });
@@ -46,12 +48,13 @@ async function openSparse(page: Page) {
   await initialPoll;
   await page.evaluate(() => new Promise<void>(resolve => { const channel = new MessageChannel(); channel.port1.onmessage = () => resolve(); channel.port2.postMessage(null); }));
   await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
+  return releaseAgents;
 }
 
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) test(`e2e:settings-read-plainly — Settings clears its loading lines and shows no task keys or terminal-only steps at ${viewport.width}px`, async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize(viewport);
-  await openSparse(page);
+  const releaseAgents = await openSparse(page);
   const main = page.getByRole('main');
 
   // Agents: while the read is out, one line says so, not 'Reading the agents…' and 'Loading the agents…' at once.
@@ -59,6 +62,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   await tabs(page).getByRole('button', { name: 'Agents', exact: true }).click();
   await expect(main).toContainText('Reading the agents…');
   expect((await main.innerText()).match(/(?:Reading|Loading) the agents…/g)).toHaveLength(1);
+  releaseAgents();
   await expect(main).not.toContainText('Reading the agents…', { timeout: 10_000 });
   await fits(page, 'Agents');
 

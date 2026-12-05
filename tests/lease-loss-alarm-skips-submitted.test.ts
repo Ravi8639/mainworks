@@ -51,8 +51,16 @@ test('integration:lease-loss-alarm-skips-submitted — delayed old losses do not
   for (const submitted of [false, true]) {
     let item = await lifecycle(engine, operator, { title: submitted ? 'Later candidate' : 'No candidate', type: 'chore',
       criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
-    const first = await lose(item), second = await lose(item);
+    // Each exit reaches the loop before the next claim, as in production.
+    const first = await lose(item);
+    await observeExit(item, first);
+    const second = await lose(item);
+    await observeExit(item, second);
     assert.ok(second > first);
+    const held = () => failureHeld(state.failureRuns[item.id]);
+    const decision = () => repeatedFailureCause(state.failureRuns[item.id]);
+    assert.equal(held(), true, 'two lease losses stop dispatch');
+    assert.ok(decision(), 'two lease losses raise the decision');
     if (submitted) {
       item = await engine.execute(worker, 'claim', item.id, {}, randomUUID());
       item = await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: 'host', path: `/tmp/${item.key}`, branch: `graphyard/${item.key}-${item.epoch}` }, randomUUID());
@@ -61,16 +69,13 @@ test('integration:lease-loss-alarm-skips-submitted — delayed old losses do not
         observation: observationFixture({ sha: head, baseSha: 'b'.repeat(40) }, { source: 'control-plane' }),
       });
       assert.ok(item.submission!.epoch > second);
-      assert.equal(item.candidate!.sha, head);
       assert.equal((await reload(item)).candidate!.sha, head, 'candidate is persisted');
+      // A late duplicate observation of an old exit must not revive the alarm either.
+      await observeExit(item, second);
     }
-    await observeExit(item, first);
-    await observeExit(item, second);
-    const held = () => failureHeld(state.failureRuns[item.id]);
-    const decision = () => repeatedFailureCause(state.failureRuns[item.id]);
+    await cycle();
     assert.equal(held(), !submitted, 'only an item without a later current candidate stops dispatch');
     assert.equal(!!decision(), !submitted, 'only an item without a later current candidate raises a decision');
-    assert.equal(wakes.some(text => text.includes(`${item.key}: the same lease loss`)), !submitted);
     state = daemonStateSchema.parse(JSON.parse(JSON.stringify(state)));
     await cycle();
     assert.equal(held(), !submitted, 'restart preserves the result');

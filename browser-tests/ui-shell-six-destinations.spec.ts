@@ -262,7 +262,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
       if (path === 'not-moving') return route.fulfill({ json: { notMoving, held } });
       if (path === 'status' && route.request().method() === 'GET') {
-        const real = await (await fetch(`${url}/api/status`, { headers: { Authorization: route.request().headers().authorization ?? '' } })).json();
+        const real = await (await route.fetch({ url: `${url}/api/status` })).json();
         return route.fulfill({ json: { ...real, now: at(0), live: { commit: sha('c'), waiting: ['GY-1000'] }, production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
       }
       return route.fallback();

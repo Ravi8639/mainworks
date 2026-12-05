@@ -80,7 +80,7 @@ export function lastHostFallbacks(root: string): Map<string, { reason: string; a
 /** A run's error as it crosses the process boundary, with every attempt the run made. */
 export function serializeTrialError(error: unknown, attempts: readonly TrialNoVerdict[]): SerializedTrialError {
   const base = { name: error instanceof Error ? error.name : 'Error', message: error instanceof Error ? error.message : String(error), attempts: [...attempts], ...trialErrorDiagnostics(error) };
-  if (error instanceof TrialTimeoutError) return { ...base, name: 'TrialTimeoutError', phase: error.phase, durationMs: error.durationMs, logTail: error.logTail };
+  if (error instanceof TrialTimeoutError) return { ...base, name: 'TrialTimeoutError', phase: error.phase, durationMs: error.durationMs, logTail: error.logTail, files: [...error.running] };
   if (error instanceof TrialRunnerError) return { ...base, name: 'TrialRunnerError', phase: error.phase, status: error.status, signal: error.signal, files: [...error.files], finished: error.finished, outputTail: error.outputTail, mergeSha: error.mergeSha, durationMs: error.durationMs };
   if (error instanceof TrialCancelledError) return { ...base, name: 'TrialCancelledError', reason: error.reason };
   if (error instanceof TrialHeatError) return { ...base, name: 'TrialHeatError', step: error.step, seconds: error.seconds, files: [...error.files] };
@@ -90,7 +90,7 @@ export function serializeTrialError(error: unknown, attempts: readonly TrialNoVe
 /** The error a run recorded, rebuilt as the class the merge writer reads (its attempts re-attached, GY-1832). */
 function reconstructTrialError(serialized: SerializedTrialError): Error {
   const error: Error = serialized.name === 'TrialTimeoutError' && serialized.phase !== undefined && typeof serialized.durationMs === 'number'
-    ? new TrialTimeoutError(serialized.phase, serialized.durationMs, serialized.logTail ?? '')
+    ? new TrialTimeoutError(serialized.phase, serialized.durationMs, serialized.logTail ?? '', serialized.files ?? [])
     : serialized.name === 'TrialRunnerError' && serialized.phase !== undefined
       ? new TrialRunnerError(serialized.phase, serialized.status ?? null, serialized.signal ?? null, serialized.files ?? [], serialized.finished ?? 0, serialized.outputTail ?? '', serialized.mergeSha ?? '', serialized.durationMs ?? 0)
       : serialized.name === 'TrialCancelledError' ? new TrialCancelledError(serialized.reason ?? serialized.message)

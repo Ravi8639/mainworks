@@ -38,7 +38,7 @@ test('integration:real-app-onboarding — main declares a real app and feature m
   await save({ e2e: { serve }, featureMap: features });
   const main = git(root, 'rev-parse', 'HEAD');
   const ports = batchGatePorts({ git: async (args: string[]) => git(root, ...args), now: Date.now } as never, []);
-  for (const whole of [false, true]) assert.ok((await gateChecks(ports, { merges: [] }, main, [], whole)).includes(`e2e:${featureMapCaseId}`), 'every batch includes the real app map, even with no case catalog');
+  assert.ok((await gateChecks(ports, { merges: [] }, main, [])).includes(`e2e:${featureMapCaseId}`), 'every batch includes the real app map, even with no case catalog');
   // A dirty checkout cannot hide or introduce a main onboarding fault.
   await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: onboardingServe } }));
   assert.equal((await status()).serving.onboarding.onboarded, true);

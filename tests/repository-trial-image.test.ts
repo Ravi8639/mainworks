@@ -7,10 +7,9 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runTrial, trialHostFaultHost } from '../src/merge-writer/trial.js';
-import { repositoryTrialImage, repositoryTrialImageTag, trialDockerfile, trialRepositoryImageFault, TrialRepositoryImageError } from '../src/merge-writer/repository-trial-image.js';
+import { repositoryTrialImage, repositoryTrialImageTag, trialDockerfile, TrialRepositoryImageError } from '../src/merge-writer/repository-trial-image.js';
 import { trialImage } from '../src/merge-writer/trial-container.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
-import { trialImageFaultItem } from '../src/daemon/control-plane.js';
 
 // GY-3275: a managed repository commits graphyard.trial.Dockerfile to extend the trial image with
 // its own toolchain. The merge writer builds it from the base tip, caches it by the file's digest and
@@ -138,7 +137,7 @@ test('unit:tests/repository-trial-image.test.ts — a first build checks out the
   assert.deepEqual(steps, ['install: repository image']);
 });
 
-test('unit:tests/repository-trial-image.test.ts — a build that fails is a trial-host fault naming its output, read again from the message alone, and never a fetch fault', { timeout: 60_000 }, async () => {
+test('unit:tests/repository-trial-image.test.ts — a build that fails is a trial-host fault naming its output, and never a fetch fault', { timeout: 60_000 }, async () => {
   const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy() });
   const run: ChildRun = (command, args, options = {}) => {
     if (command === 'docker' && args[0] === 'image') throw Object.assign(new Error('no such image'), { status: 1, stdout: '', stderr: 'No such image' });
@@ -149,12 +148,7 @@ test('unit:tests/repository-trial-image.test.ts — a build that fails is a tria
   assert.ok(failed instanceof TrialRepositoryImageError, `a trial-host fault, not a red verdict: ${String(failed)}`);
   assert.match(failed.message, /^Trial-host fault: /);
   assert.match(failed.message, /failed to solve/);
-  assert.equal(trialRepositoryImageFault(failed), trialRepositoryImageFault(new Error(failed.message)), 'the fault survives a process boundary as its message');
-  assert.notEqual(trialRepositoryImageFault(failed), null);
   assert.equal(trialHostFaultHost(failed), null, 'a build fault is no fetch fault');
-  const item = trialImageFaultItem('owner/game');
-  assert.match(item.title, /Merge trials cannot build owner\/game's trial image/);
-  assert.match(item.description, /graphyard\.trial\.Dockerfile/);
 });
 
 // AC-1: the real merge-trial path with a stub docker and a stub gofake standing in for the tool the

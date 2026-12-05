@@ -53,7 +53,7 @@ function fixture(free: number[], reclaimed: string[] = []) {
 let config: ReturnType<typeof makeConfig>;
 test.beforeEach(() => { config = makeConfig(); });
 
-test('unit:disk-headroom-floor — above the floor the cycle changes nothing: no reclaim, no shortage, the worker dispatched and the head trialled', async () => {
+test('unit:disk-headroom-floor — above the floor the cycle changes nothing: no reclaim, no shortage, the worker dispatched and the head merged', async () => {
   const { effects, seen } = fixture([200]);
   const state = loopState(config);
   await runCycle(config, state, effects, () => start);
@@ -62,10 +62,10 @@ test('unit:disk-headroom-floor — above the floor the cycle changes nothing: no
   assert.equal(state.diskHeadroom, null);
   assert.ok(!Object.keys(state.actions).some(key => key.startsWith('disk')), Object.keys(state.actions).join(', '));
   assert.deepEqual(seen.dispatched, ['GY-1']);
-  assert.equal(seen.trials, 1);
+  assert.equal(seen.trials, 0, 'a landing runs no trial');
 });
 
-test('unit:disk-headroom-floor — below the floor after reclaiming, no trial or worker starts, the shortage is named for master status and wakes the master; once room returns both start again', async () => {
+test('unit:disk-headroom-floor — below the floor after reclaiming, no worker starts, the shortage is named for master status and wakes the master; once room returns both start again', async () => {
   const { work, effects, seen } = fixture([12, 14], ['container mainworks-trial-abc']);
   const state = loopState(config);
   await runCycle(config, state, effects, () => start);
@@ -73,13 +73,11 @@ test('unit:disk-headroom-floor — below the floor after reclaiming, no trial or
   assert.equal(seen.reclaims, 1, 'Mainworks\'s own leftovers are reclaimed first');
   assert.ok(Object.values(state.actions).some(action => action.kind === 'reclaim' && action.detail.includes('container mainworks-trial-abc')), 'the reclaim is recorded');
   assert.deepEqual(seen.dispatched, [], 'no worker starts below the floor');
-  assert.equal(seen.trials, 0, 'no merge trial starts below the floor');
-  assert.equal(state.mergeWriter.inFlight, null);
   assert.match(state.diskHeadroom?.shortage ?? '', /\/home has 14\.0 GB free, below the 30\.0 GB floor/, 'master status names the shortage');
   assert.equal(state.actions[diskHeadroomKey]?.state, 'failed');
   assert.ok(masterCauses(work, state.actions).some(cause => cause.key === 'disk-headroom' && cause.detail.includes('/home')), 'the master is told');
 
-  // Room again: the shortage clears, and the worker and trial start.
+  // Room again: the shortage clears, and the worker starts.
   const roomy = fixture([100]);
   await runCycle(config, state, roomy.effects, () => start + 60_000);
   await mergeWriterIdle(state);
@@ -88,7 +86,6 @@ test('unit:disk-headroom-floor — below the floor after reclaiming, no trial or
   assert.equal(state.actions[diskHeadroomKey]?.state, 'done');
   assert.ok(!masterCauses(roomy.work, state.actions).some(cause => cause.key === 'disk-headroom'));
   assert.deepEqual(roomy.seen.dispatched, ['GY-1']);
-  assert.equal(roomy.seen.trials, 1);
 });
 
 test('unit:disk-headroom-floor — below the floor a failing serve starts no revert trial and an owed retrial keeps its place; once room returns the revert flies', async () => {
@@ -146,7 +143,6 @@ test('unit:disk-headroom-floor — a reclaim that restores the floor holds nothi
   assert.equal(state.diskHeadroom, null);
   assert.equal(state.actions[diskHeadroomKey], undefined);
   assert.deepEqual(seen.dispatched, ['GY-1']);
-  assert.equal(seen.trials, 1);
 });
 
 test('unit:disk-headroom-floor — the reclaim removes only Mainworks-created leftovers: dead trials\' scratch, stopped trial containers and unused trial images', async () => {

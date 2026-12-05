@@ -194,11 +194,11 @@ test('unit:pr-era-history-loads — a work item whose history carries pull-reque
 
   const done = (await store.workDocument(work.id))!;
   assert.equal(done.stage, 'done', `the PR-era item is delivered by the merge writer: ${JSON.stringify(done.gates)} ${JSON.stringify(state.mergeWriter.refusals ?? null)}`);
-  assert.ok(trials.length >= 1, 'the writer ran its trial');
+  assert.equal(trials.length, 0, 'the writer runs no trial before the landing');
   assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), done.delivery!.mergeSha, 'origin main is the delivered merge commit');
   assert.equal(done.delivery!.mergeSha, head, 'the submitted head itself: it sat on the base tip, so main fast-forwarded to it');
   const kinds = (await store.pool.query("SELECT kind FROM events WHERE work_id=$1 AND kind LIKE 'merge.%' ORDER BY seq", [work.id])).rows.map((row: { kind: string }) => row.kind);
-  assert.deepEqual(kinds, ['merge.intent', 'merge.trial', 'merge.pushed', 'merge.reconciled'], 'the merge ledger records the whole delivery');
+  assert.deepEqual(kinds, ['merge.intent', 'merge.pushed', 'merge.reconciled'], 'the merge ledger records the whole delivery');
   assert.deepEqual(requested.filter(target => !target.startsWith(url)), [], 'no request left for anywhere but the control plane');
   assert.deepEqual(children.filter(([command]) => command !== 'git'), [], `no child but git ran: ${JSON.stringify(children.filter(([command]) => command !== 'git'))}`);
 

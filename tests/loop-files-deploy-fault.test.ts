@@ -8,7 +8,7 @@ import { apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { gateFiledItem } from '../src/daemon/control-plane.js';
-import { controlPlaneUpgradeItem, stepStallItem, trialHostFaultItem, trialImageFaultItem, trialNetworkFaultItem, trialSandboxFaultItem, upstreamFiler } from '../src/daemon/control-plane.js';
+import { controlPlaneUpgradeItem, stepStallItem, upstreamFiler } from '../src/daemon/control-plane.js';
 import { controlPlaneRecordPath, writeControlPlaneRecord } from '../src/deploy-watch.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Principal, Work } from '../src/model.js';
@@ -69,10 +69,6 @@ test('e2e:loop-files-deploy-fault — every fault kind the loop files is built b
   const kinds = {
     'control-plane-upgrade': controlPlaneUpgradeItem(record as Parameters<typeof controlPlaneUpgradeItem>[0]),
     'loop-step-stall': stepStallItem('dispatch', 'owner/game'),
-    'trial-host-fault': trialHostFaultItem('registry.npmjs.org', 'owner/game'),
-    'trial-image-fault': trialImageFaultItem('owner/game'),
-    'trial-sandbox-fault': trialSandboxFaultItem('owner/game'),
-    'trial-network-fault': trialNetworkFaultItem('owner/game', '31'),
     'flake': gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'Flaky.' }, 'main', 'cryptob1/graphyard'),
     'known-red': gateFiledItem({ key: 'known-red:test:tests/board.test.ts', title: 'Known red on main: test:tests/board.test.ts', description: 'Red.' }, 'main', 'cryptob1/graphyard'),
   };

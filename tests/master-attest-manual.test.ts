@@ -97,7 +97,7 @@ test('integration:master-attest-manual — master attest records the manual: pro
   assert.equal(currentEvidence(attested, PROOF, new Date())?.id, record.id, 'the proof requirement reads this record');
   const after = acceptance(attested);
   assert.ok(!after.some(entry => entry.includes(PROOF)), JSON.stringify(after));
-  assert.ok(after.some(entry => entry.includes('e2e:fixture')), 'the rest of the acceptance gate still stands');
+  assert.deepEqual(after, [], 'with its manual proof attested, nothing else holds acceptance before merge: e2e:fixture is the batch gate\'s to run');
   const history = (await store.pool.query('SELECT actor, kind, payload FROM events WHERE work_id = $1 ORDER BY seq', [item.id])).rows;
   const entry = history.at(-1)!;
   assert.deepEqual([entry.actor, entry.kind, entry.payload.details?.reason], [operatorAgent.id, 'evidence', reason], 'the history entry names the operator agent and its reason');

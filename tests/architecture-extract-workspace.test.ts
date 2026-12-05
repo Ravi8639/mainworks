@@ -55,12 +55,14 @@ test('integration:architecture-extract-workspace — a pnpm workspace yields one
   const doc = await document();
   const libraries = doc.components.filter(entry => entry.kind === 'library');
   assert.deepEqual(libraries.map(entry => [entry.name, entry.manifest, entry.rule, entry.paths]).sort(), [
+    ['@huck/api', '@huck/api', 'workspace-package', ['apps/api']],
     ['@huck/db', '@huck/db', 'workspace-package', ['packages/db']],
     ['@huck/ui', '@huck/ui', 'workspace-package', ['packages/ui']],
+    ['@huck/web', '@huck/web', 'workspace-package', ['apps/web']],
   ]);
   assert.deepEqual(byName(doc, '@huck/db').modules, ['packages/db/src/index.ts', 'packages/db/src/jobs.ts'], 'tests are never modules');
   assert.deepEqual(byName(doc, '@huck/db').responsibility, { text: 'Typed database access for every app.', rule: 'manifest-description' });
-  for (const app of ['@huck/api', '@huck/web']) assert.equal(byName(doc, app).kind, 'module', `${app} is an application module`);
+  assert.deepEqual(doc.components.filter(entry => entry.kind === 'module').map(entry => entry.name), [], 'every module lies in a workspace package');
 
   const ui = edges(doc, 'import', '@huck/web', '@huck/ui');
   assert.equal(ui.length, 1);

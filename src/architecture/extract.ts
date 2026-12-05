@@ -248,7 +248,7 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     const parts = path.split('/');
     const draft: Omit<Draft, 'modules' | 'paths'> & { path: string } = override?.paths
       ? { name: override.name, kind: override.kind ?? 'module', rule: 'override', path: override.paths.find(dir => under(path, dir))!, manifest: null, dir: null }
-      : pkg ? { name: pkg.manifest.name ?? pkg.dir, kind: /^(apps?|services?|sites?|examples?)\//.test(pkg.dir) ? 'module' : 'library', rule: 'workspace-package', path: pkg.dir, manifest: pkg.manifest.name ?? null, dir: pkg.dir }
+      : pkg ? { name: pkg.manifest.name ?? pkg.dir, kind: 'library', rule: 'workspace-package', path: pkg.dir, manifest: pkg.manifest.name ?? null, dir: pkg.dir }
       : parts.length === 1 ? { name: '(root modules)', kind: 'module', rule: 'root-modules', path: '.', manifest: null, dir: '.' }
       : parts.length === 2 && nested.has(parts[0]!) ? { name: `${parts[0]} (root modules)`, kind: 'module', rule: 'root-modules', path: parts[0]!, manifest: null, dir: parts[0]! }
       : parts.length === 2 ? { name: parts[0]!, kind: 'module', rule: 'source-directory', path: parts[0]!, manifest: null, dir: parts[0]! }

@@ -25,9 +25,9 @@ const reviewerWorking = (item: Work) =>
 const proofWorking = (item: Work) =>
   (item.sessions ?? []).some(session => session.kind === 'proof' && session.state === 'running');
 
-/** A candidate whose test gate refuses for a reason other than a trial not yet run, with no merge ledger to say otherwise: its tests failed, so the head is refused, not queued (GY-4949). */
+/** A candidate whose test gate says its tests failed, with no merge ledger to say otherwise: the head is refused, not queued (GY-4949). */
 const failedTrialGate = (item: Work) => Boolean(item.candidate) && !item.mergeLedger &&
-  item.gates.some(gate => gate.name === 'test' && !gate.passed && gate.reasons.some(reason => !mergeWriterTrialPattern.test(reason) && reason !== unobservedCandidateRefusal));
+  item.gates.some(gate => gate.name === 'test' && !gate.passed && gate.reasons.some(reason => /\bfailed\b/i.test(reason)));
 
 const hasRefusedHead = (item: Work) => {
   if (failedTrialGate(item)) return true;

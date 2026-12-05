@@ -255,10 +255,15 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         else if (outcome.verdict === 'passed')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, ...(screenshot ? { screenshot } : {}) });
         else {
-          const step = outcome.failingStep;
-          const output = step && outcome.attemptResults.findLast(attempt => attempt.failingStep)?.steps?.find(record => record.index === step.index)?.output;
+          const step = outcome.failingStep, attempt = outcome.attemptResults.findLast(entry => entry.failingStep);
+          const outputOf = (index: number) => attempt?.steps?.find(record => record.index === index)?.output;
+          const output = step && outputOf(step.index);
+          // GY-4908: a run that kept going names every failing step, each with the end of its output.
+          const failingStep = attempt?.failures
+            ? attempt.failures.map(failed => [`step ${failed.index + 1} ${failed.name}: ${failed.reason}`, ...(outputOf(failed.index) ?? []).slice(-10)].join('\n')).join('\n')
+            : step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one';
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1,
-            failingStep: step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one', ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}) });
+            failingStep, ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}) });
         }
       }
     }

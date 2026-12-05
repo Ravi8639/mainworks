@@ -1698,13 +1698,14 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return { name: host, remote: host, reading, room: Math.min(byShare, hostShare(host)) };
       })];
       const placement = await (async () => {
-        if (!wholeRemote) return runShardsOnHosts({ count: shards.length, hosts: placed, breadth, pinned, load, browser, weights: shards.map(group => group.reduce((sum, file) => sum + (durations[file] ?? 0), 0)), stopped: () => stopped !== null, run: (host, index) => shard(index, host.remote) });
+        const weights = shards.map(group => group.reduce((sum, file) => sum + (durations[file] ?? 0), 0));
+        if (!wholeRemote) return runShardsOnHosts({ count: shards.length, hosts: placed, breadth, pinned, load, browser, weights, stopped: () => stopped !== null, run: (host, index) => shard(index, host.remote) });
         const remoteIndices = shards.map((_, index) => index).filter(index => !pinned[index]);
         const localIndices = shards.map((_, index) => index).filter(index => pinned[index]);
         const ran: string[] = [], droppedHosts = new Set<string>();
         let queuedWhileIdle = 0;
         const runSubset = (indices: number[], subsetHosts: PlacedHost<string>[], useRemote: boolean) =>
-          runShardsOnHosts({ count: indices.length, hosts: subsetHosts, breadth, load: indices.map(index => load[index]!), browser: indices.map(index => browser[index]!), stopped: () => stopped !== null, run: (host, pos) => shard(indices[pos]!, useRemote ? host.remote : undefined) });
+          runShardsOnHosts({ count: indices.length, hosts: subsetHosts, breadth, load: indices.map(index => load[index]!), browser: indices.map(index => browser[index]!), weights: indices.map(index => weights[index]!), stopped: () => stopped !== null, run: (host, pos) => shard(indices[pos]!, useRemote ? host.remote : undefined) });
         const runLocalSubset = async (indices: number[], build: boolean, step: string) => {
           if (!indices.length) return;
           await runLocalFallback(build, step, async () => {

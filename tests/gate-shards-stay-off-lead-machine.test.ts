@@ -20,7 +20,7 @@ const files = Array.from({ length: 20 }, (_, index) => `tests/t-${String(index).
 const longest = 'tests/t-13.test.ts';
 const reading = (name: string, cores: number, extra: Partial<HostReading> = {}): HostReading => ({ name, cores, busy: 0, steal: 0, celsius: null, limit: 92, away: false, ...extra });
 
-test(`${proof} — with one build machine ready a 20-shard gate runs every shard there, longest recorded first; with none ready the Lead machine runs them and status says so`, { timeout: 300_000 }, async () => {
+test(`${proof} — with one build machine ready a 20-shard gate runs every shard there, longest recorded first; with none ready the Lead machine runs them and status says so; a whole-remote trial starts longest-first too`, { timeout: 300_000 }, async () => {
   const hosts = await shardHosts('gate-off-lead', ['box'], { [image]: `sha256:${'4964'.repeat(16)}` });
   const answers = join(hosts.root, 'answers.jsonl');
   const runner = `import { readFileSync, appendFileSync } from 'node:fs';
@@ -40,7 +40,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     if (command === 'node' && args[0] === 'scripts/tests.mjs') return defaultChildRun(command, args, { ...options, wrapper: undefined });
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
-  const gate = async (away: boolean, groupSize: number) => runTrial({ root, base: await temporaryDirectory('gate-off-lead-base'), key: gateTrialKey, mergeSha: sha, changedFiles: files, timeoutMs: 240_000, cores: 8, run, retries: 0, groupSize,
+  const gate = async (away: boolean, groupSize: number, trialHost?: string) => runTrial({ ...(trialHost ? { trialHost } : {}), root, base: await temporaryDirectory('gate-off-lead-base'), key: gateTrialKey, mergeSha: sha, changedFiles: files, timeoutMs: 240_000, cores: 8, run, retries: 0, groupSize,
     // The Lead machine reads idle with eight cores; the build machine has room for one shard at a time, so the
     // Lead machine would take the overflow if placement let it, and the start order is exact.
     remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 8), reading('gy-compute@box', 1, away ? { away: true, reason: 'ssh: connect to host box port 22: Connection refused' } : {})] } });
@@ -60,5 +60,12 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     assert.equal(none.build, 'pass', none.logTail);
     assert.deepEqual(answered().slice(20).map(line => line.where), Array(20).fill('here'), 'with no build machine ready the Lead machine runs the shards');
     assert.equal(remoteShardSummary(readRemoteShardRuns(root))!.latest.lead, 'The Lead machine ran 2 shards: no build machine was ready');
+
+    // A merge trial placed whole on the build machine starts its shards longest-first too.
+    const whole = await gate(false, 1, 'gy-compute@box');
+    assert.equal(whole.build, 'pass', whole.logTail);
+    const wholeLines = answered().slice(40);
+    assert.equal(wholeLines.length, 20, JSON.stringify(wholeLines));
+    assert.equal(wholeLines[0]!.file, longest, `the longest recorded shard started first on the whole-remote trial: ${wholeLines.map(line => line.file).join(' ')}`);
   });
 });

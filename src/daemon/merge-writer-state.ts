@@ -38,7 +38,9 @@ export type RevertFlight = z.infer<typeof revertFlightSchema>;
  * after the push still settles it: main's tip the failure stood on, the checks that fail there, the
  * reverted landing, the revert commit and the tip it was made on.
  */
-const failingFiles = z.array(z.string().max(300)).max(20), failingTests = z.array(z.string().max(500)).max(50);
+/** The most failing test files and test names a base-failure revert keeps (GY-4779). */
+export const baseRevertFilesMax = 20, baseRevertTestsMax = 50;
+const failingFiles = z.array(z.string().max(300)).max(baseRevertFilesMax), failingTests = z.array(z.string().max(500)).max(baseRevertTestsMax);
 const baseRevertFlightSchema = z.object({ failureTip: shaField, failingFiles, failingTests,
   culprit: z.string().max(100), mergeSha: shaField, revertSha: shaField, baseTip: shaField }).strict();
 export type BaseRevertFlight = z.infer<typeof baseRevertFlightSchema>;

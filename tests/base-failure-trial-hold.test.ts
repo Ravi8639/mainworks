@@ -2,7 +2,7 @@ import './helpers/temp-dirs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeWriterIdle, mergeWriterReads, mergeWriterStep } from '../src/daemon/cycle-merge-writer.js';
-import { emptyDaemonState } from '../src/daemon/state.js';
+import { boundDaemonState, daemonStateSchema, emptyDaemonState } from '../src/daemon/state.js';
 import { baseFailureReason, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { ChildRun } from '../src/child-runner.js';
 import type { Cycle } from '../src/daemon/cycle.js';
@@ -83,4 +83,33 @@ test('unit:base-failure-holds-unrelated-trials — while main fails, only the ba
   tip.at = repaired;
   await step();
   assert.deepEqual(trialled, ['GY-2', 'GY-1'], 'once main moves past the failure, the held head is trialled');
+});
+
+test('unit:base-failure-holds-unrelated-trials — a base failure naming more failing tests than the loop state keeps is bisected and remembered within the state\'s caps, so the state still saves', async () => {
+  // A refusal reason naming 25 failing test files and 60 tests (as a widespread base failure, or an older writer, records it).
+  const files = Array.from({ length: 25 }, (_, index) => `tests/wide-${index}.test.ts`), tests = Array.from({ length: 60 }, (_, index) => `unit:wide-${index}`);
+  const wide = `base failure: tests ${files.join(', ')} fail on the base tip ${broken} too: ${tests.join('; ')}`;
+  const sources = Object.fromEntries(files.map(file => [file, "import { value } from '../src/lib.js';\n"]));
+  const git: ChildRun = async (command, args) => {
+    const argv = args.slice(args[0] === '-C' ? 2 : 0), [verb] = argv;
+    if (verb === 'fetch' || verb === 'update-ref') return '';
+    if (verb === 'rev-parse' && argv.at(-1) === 'refs/remotes/origin/main^{commit}') return `${broken}\n`;
+    if (verb === 'rev-list') return '';
+    // The failing tests are absent at the tip the bisect probes, so no landing is red and the hold stays.
+    if (verb === 'ls-tree') return '';
+    if (verb === 'show') return sources[argv[1]!.split(':')[1]!] ?? 'export const value = 1;\n';
+    if (verb === 'diff') return '';
+    throw new Error(`substituted git has no answer for: ${argv.join(' ')}`);
+  };
+  const reads = mergeWriterReads(config, '/repo/checkout', git, { base: 'main', record: async () => ({}),
+    trial: async (): Promise<MergeTrialRun> => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {} }) });
+  const state = emptyDaemonState(config);
+  const work = [item('w1', 'GY-1', unrelated, start - 5_000, { mergeLedger: refusedOn('GY-1', unrelated, wide), reworkRequested: true })];
+  await mergeWriterStep({ state, effects: { mergeWriter: reads, persist: async () => {}, rework: async () => {} }, now: () => start, snapshot: { work }, performed: [] } as unknown as Cycle);
+  await mergeWriterIdle(state);
+  await mergeWriterStep({ state, effects: { mergeWriter: reads, persist: async () => {}, rework: async () => {} }, now: () => start + 1000, snapshot: { work }, performed: [] } as unknown as Cycle);
+  const [answer] = state.mergeWriter.baseRevert?.answered ?? [];
+  assert.ok(answer, JSON.stringify({ baseRevert: state.mergeWriter.baseRevert, actions: Object.values(state.actions).map(action => action.detail) }));
+  assert.deepEqual([answer.failingFiles, answer.failingTests], [files.slice(0, 20), tests.slice(0, 50)], 'the first 20 files and 50 tests are kept');
+  assert.doesNotThrow(() => daemonStateSchema.parse(boundDaemonState(structuredClone(state))), 'the loop state saves');
 });

@@ -35,7 +35,7 @@ import { processGroupId, processIdentity, readRunMeta, runAlive } from '../runne
 import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 import { baseFailureStands, standingBaseFailure as standingFailureOn } from '../merge-writer/base-failure-hold.js';
 import { baseFailureName, runBaseFailureRevert, type BaseFailure, type BaseRevertResult } from '../merge-writer/base-failure-revert.js';
-import { isBaseRevert, type BaseRevertFlight } from './merge-writer-state.js';
+import { baseRevertFilesMax, baseRevertTestsMax, isBaseRevert, type BaseRevertFlight } from './merge-writer-state.js';
 import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
 import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, parseBaseFailureReason, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialE2eProofsOf, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
@@ -634,7 +634,8 @@ async function standingBaseFailure(cycle: ServeRevertCycle, reads: MergeWriterRe
     const parsed = standing ? parseBaseFailureReason(standing.reason) : null;
     if (!parsed) return null;
     // The revert targets main's current `tip` (a hotfix may have moved main since `parsed.tip`), while `failureTip` keys the ledger's hold.
-    return { tip, failureTip: parsed.tip, failure: { tip, files: parsed.files, tests: parsed.tests } };
+    // The lists are kept to the state's caps, so the bisect, the revert in flight and the answer all persist.
+    return { tip, failureTip: parsed.tip, failure: { tip, files: parsed.files.slice(0, baseRevertFilesMax), tests: parsed.tests.slice(0, baseRevertTestsMax) } };
   } catch { return null; }
 }
 

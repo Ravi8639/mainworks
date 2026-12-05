@@ -14,11 +14,20 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { useTestStore } from './helpers/test-store.js';
+import { apiOk } from './helpers/api.js';
+import type { Principal } from '../src/model.js';
 
 // GY-4976: the loop's architecture step maps the base tip after each merge: a new tip gets a graph,
 // a merge touching only tests/ and docs/ maps to the previous revision's document without reading a
 // blob, a new import between components is a new edge with its evidence, and a first extraction
 // larger than one pass completes over the following cycles.
+
+// The graphs go to the control plane's real route, under the loop's coordinator identity.
+const loop: Principal = { id: 'loop-a', role: 'coordinator' };
+const loopToken = `loop-a-${'x'.repeat(32)}`;
+let url = '';
+useTestStore('architecture-loop-step', { repository: 'owner/project', principals: [loop], credentials: [{ ...loop, token: loopToken }] }, ctx => { url = ctx.url; });
 
 const start = Date.parse('2030-04-01T00:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
@@ -35,16 +44,16 @@ async function standIn(files: Record<string, string>) {
 }
 
 async function architecture(root: string, overrides: Partial<ArchitectureEffects> = {}) {
-  const posts: GraphPost[] = [], catFiles: string[] = [];
+  const posts: GraphPost[] = [], catFiles: string[] = [], answers: { stored: boolean; partial?: boolean }[] = [];
   const effects: ArchitectureEffects = {
     repo: root, ref: 'refs/heads/main', repository: 'owner/project', cacheDir: await temporaryDirectory('architecture-cache'),
     // Every git call the step makes, with the blob reads counted.
     git: repo => { const inner = defaultGit(repo); return (args, input) => { if (args[0] === 'cat-file') catFiles.push(input ?? ''); return inner(args, input); }; },
-    postGraph: async body => { posts.push(structuredClone(body)); },
+    postGraph: async body => { posts.push(structuredClone(body)); answers.push(await apiOk(url, loopToken, 'architecture/graphs', { body })); },
     postOverlays: async () => {},
     ...overrides,
   };
-  return { effects, posts, catFiles };
+  return { effects, posts, catFiles, answers };
 }
 
 const cycle = async (effects: ArchitectureEffects, state = loopState(loopConfig())) => {
@@ -63,7 +72,7 @@ test('integration:architecture-loop-step — the cycle that sees a new base tip 
     'tests/push.test.ts': "import '../src/merge-writer/push.js';\n",
     'docs/guide.md': '# Guide\n',
   });
-  const { effects, posts, catFiles } = await architecture(repo.root);
+  const { effects, posts, catFiles, answers } = await architecture(repo.root);
   const state = loopState(loopConfig());
 
   const first = await cycle(effects, state);
@@ -82,7 +91,9 @@ test('integration:architecture-loop-step — the cycle that sees a new base tip 
   const unrelated = commit({ 'tests/push.test.ts': "import '../src/merge-writer/push.js';\nimport '../src/store/rows.js';\n", 'docs/guide.md': '# Guide\n\nMore.\n' }, 'tests and docs');
   catFiles.length = 0;
   await cycle(effects, state);
-  assert.deepEqual(posts[1], { repository: 'owner/project', revision: unrelated, same_as: repo.head }, 'a tests/docs merge maps to the previous document');
+  assert.deepEqual(posts[1], { repository: 'owner/project', revision: unrelated, sameAs: repo.head }, 'a tests/docs merge maps to the previous document');
+  const reused = await apiOk(url, loopToken, 'architecture?repository=owner/project');
+  assert.deepEqual([reused.shown, reused.sameAs, reused.graph.revision], [unrelated, repo.head, repo.head], 'the control plane answers the previous document for the unrelated merge');
   assert.equal(catFiles.length, 0, 'the same_as merge reads no blob');
 
   const linked = commit({ 'src/merge-writer/push.ts': "import { rows } from '../store/rows.js';\nexport const push = rows;\n" }, 'merge writer imports store');
@@ -95,12 +106,16 @@ test('integration:architecture-loop-step — the cycle that sees a new base tip 
   assert.deepEqual(next.document.edges, [{ from: id('src/merge-writer'), to: id('src/store'), kind: 'import', confidence: 'observed',
     evidence: [{ path: 'src/merge-writer/push.ts', line: 1, text: "import { rows } from '../store/rows.js';" }] }]);
   assert.equal(catFiles.join('').trim().split('\n').length, 1, 'only the changed blob is read; the rest come from the cache');
+  assert.deepEqual(answers.map(answer => answer.stored), [true, true, true], 'the control plane stored each graph');
+  const map = await apiOk(url, loopToken, 'architecture?repository=owner/project');
+  assert.equal(map.shown, linked, 'the map shows the newest revision');
+  assert.deepEqual(map.graph.edges, next.document.edges);
 });
 
 test('integration:architecture-loop-step — a first extraction past the pass bound posts partial=true with counts and completes over the following passes', async () => {
   const files = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`src/area${index % 3}/m${index}.ts`, module(`m${index}`)]));
   const { repo } = await standIn({ 'package.json': '{"name":"big"}\n', ...files });
-  const { effects, posts } = await architecture(repo.root, { maxReads: 4 });
+  const { effects, posts, answers } = await architecture(repo.root, { maxReads: 4 });
   const state = loopState(loopConfig());
   for (let pass = 0; pass < 3; pass += 1) await cycle(effects, state);
   // Ten blobs (nine modules and the manifest), four per pass.
@@ -111,6 +126,7 @@ test('integration:architecture-loop-step — a first extraction past the pass bo
   assert.equal(document.stats.blobs_read, 2);
   await cycle(effects, state);
   assert.equal(posts.length, 3, 'the completed revision is not posted again');
+  assert.deepEqual(answers.map(answer => [answer.partial ?? false, answer.stored]), [[true, false], [true, false], [false, true]], 'partial passes are acknowledged and only the document stored');
 });
 
 const worker = { name: 'w1', principal: 'w1-principal', agentName: 'agent-w1', mode: 'launch', kind: 'claude', credentialFile: '/outside/w1.token', agentArgs: [], environment: {} } as unknown as WorkerProfile;

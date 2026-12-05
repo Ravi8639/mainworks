@@ -24,7 +24,7 @@ export interface ArchitectureEffects {
 }
 
 export type GraphPost = { repository: string; revision: string }
-  & ({ document: ArchitectureDocument } | { same_as: string } | { partial: true; counts: { blobs: number; read: number; remaining: number } });
+  & ({ document: ArchitectureDocument } | { sameAs: string } | { partial: true; counts: { blobs: number; read: number; remaining: number } });
 export interface Overlay { work: string; key: string; host: string; paths: string[]; components: { id: string; name: string }[] }
 export interface OverlayPost { repository: string; host: string; overlays: Overlay[] }
 
@@ -50,7 +50,7 @@ async function graphPass(effects: ArchitectureEffects, saved: Saved, git: Git): 
   if (saved.document) {
     const changed = (await git(['diff', '--name-only', '-z', saved.document.revision, tip])).split('\0').filter(Boolean);
     if (!changed.some(affectsArchitecture)) {
-      await effects.postGraph({ ...base, same_as: saved.document.revision });
+      await effects.postGraph({ ...base, sameAs: saved.document.revision });
       return { ...saved, posted: tip };
     }
   }

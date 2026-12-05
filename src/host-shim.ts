@@ -9,6 +9,7 @@
 // shards have --network=none, e2e cases use bridge (GY-4140), and Compose checks stay within their run directory.
 import { createHash } from 'node:crypto';
 import { trialLauncher } from './merge-writer/trial-container.js';
+import { dockerProbeLine, helperGuards } from './helper-docker.js';
 import { trialAppArmorProfile } from './merge-writer/trial-apparmor.js';
 import { cpuSensorNames, defaultDiskFloorGb, e2eCpuShares, k10tempTctlHotCelsius, minimumTrialContainers, trialCpuShares, trialFaultLine, trialHotCelsius, trialPressureBoundSeconds, trialStartOrder } from './merge-writer/trial-load.js';
 import { sessionNice } from './session-share.js';
@@ -16,16 +17,17 @@ import { sessionNice } from './session-share.js';
 /** GY-4008: the CPU's sysfs directory; the fixture points it elsewhere. */
 export const cpuSysfs = '${GRAPHYARD_CPU_SYSFS:-/sys/devices/system/cpu}';
 const turboProbeLine = `_c=${cpuSysfs}; if [ -r "$_c/intel_pstate/no_turbo" ]; then echo "turbo-off $(cat "$_c/intel_pstate/no_turbo")"; elif [ -r "$_c/cpufreq/boost" ]; then [ "$(cat "$_c/cpufreq/boost")" = 0 ] && echo "turbo-off 1" || echo "turbo-off 0"; fi`;
-/** Read-only: Docker's answer, cores, load, the /proc/stat cpu line, CPU sensors (with GY-3948 5-sample median over ~2s; one sample when GRAPHYARD_PROBE_SAMPLE_SECONDS=0, GY-4333) and the trial containers running now. */
+/** Read-only: Docker's answer (GY-4884: or that it hangs), cores, load, the /proc/stat cpu line, CPU sensors (with GY-3948 5-sample median over ~2s; one sample when GRAPHYARD_PROBE_SAMPLE_SECONDS=0, GY-4333) and the trial containers running now. */
 export const hostProbeScript = [
-  // GY-3697: without Docker, one line says whether its user unit is enabled and active.
-  'docker info --format "{{.ID}}" >/dev/null 2>&1 || { echo "docker-unit $(systemctl --user is-enabled docker.service 2>/dev/null) $(systemctl --user is-active docker.service 2>/dev/null)"; echo graphyard-no-docker; exit 0; }',
+  dockerProbeLine,
   'echo "cores $(nproc)"',
   'echo "load $(cut -d " " -f 1 /proc/loadavg)"',
   'head -n 1 /proc/stat',
   `_s=; _sn=; _sl=; _i=0; _n=5; [ "\${GRAPHYARD_PROBE_SAMPLE_SECONDS:-0.5}" = 0 ] && _n=1; while [ $_i -lt $_n ]; do _m=; for d in /sys/class/hwmon/hwmon*; do n=$(cat "$d/name" 2>/dev/null); for t in "$d"/temp*_input; do [ -r "$t" ] || continue; v=$(cat "$t" 2>/dev/null); [ $_i -eq 0 ] && echo "temp $n $v"; case "$n" in ${cpuSensorNames.join('|')}) case "$v" in ''|*[!0-9]*) ;; *) v=$((v / 1000)); if [ -z "$_m" ] || [ "$v" -gt "$_m" ]; then _m=$v; l=$(cat "\${t%_input}_label" 2>/dev/null); _lim=${trialHotCelsius}; [ "$n" = k10temp ] && [ "$l" = Tctl ] && _lim=${k10tempTctlHotCelsius}; for _k in _crit _max; do _cv=$(cat "\${t%_input}$_k" 2>/dev/null); case "$_cv" in ''|*[!0-9]*) ;; *) if [ "$_cv" -gt 0 ]; then _c=$((_cv / 1000 - 3)); [ "$_c" -lt "$_lim" ] && _lim=$_c; break; fi ;; esac; done; _sl=$_lim; _sn="\${l:+$n $l}"; _sn="\${_sn:-$n}"; fi ;; esac ;; esac; done; done; [ -n "$_m" ] || break; _s="$_s$_m\\n"; _i=$((_i + 1)); [ $_i -lt $_n ] && sleep "\${GRAPHYARD_PROBE_SAMPLE_SECONDS:-0.5}"; done; if [ -n "$_s" ]; then echo "temp-median $(printf "$_s" | sort -n | sed -n "$(((_i + 1) / 2))p")"; echo "temp-limit $_sl $_sn"; fi`,
-  'echo "runs $(docker ps -q --filter name=^mainworks-trial- | wc -l)"',
-  'docker ps --filter name=^mainworks-trial- --format "container {{.Names}} {{.CreatedAt}}"', // GY-4833: each trial container with its start, for lead diagnose.
+  // GY-4884: a `ps` that does not answer in time says so at once, so a Docker that hangs (even one whose `info` answers) costs one probe, never a placed shard.
+  '_runs=$(timeout 4 docker ps -q --filter name=^mainworks-trial-); if [ $? = 124 ]; then echo docker-hung; echo graphyard-no-docker; exit 0; fi; echo "runs $(printf "%s\\n" "$_runs" | grep -c .)"',
+  // GY-4833: each trial container with its start, for lead diagnose; GY-4884: timed like every other Docker call.
+  'timeout 4 docker ps --filter name=^mainworks-trial- --format "container {{.Names}} {{.CreatedAt}}"',
   // GY-4111: whether this user may make the user and mount namespaces the confined runtime sandbox (bwrap) needs.
   'unshare -Urm true >/dev/null 2>&1 && echo "sandbox 1"',
   // GY-4008: whether turbo (intel_pstate) or boost (cpufreq) is off now; no line on a CPU with neither.
@@ -101,9 +103,9 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 run_verbs() {
   exec python3 -I -c "$(cat <<'GRAPHYARD_VERBS'
-import contextlib, fcntl, glob, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time, zlib
+import contextlib, fcntl, glob, hashlib, json, os, re, select, shutil, signal, subprocess, sys, tempfile, threading, time, zlib
 LAUNCHER = ${JSON.stringify(trialLauncher)}
-asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
+${helperGuards}asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 def refuse():
     sys.exit('graphyard-host-shim refuses: ' + asked)
 shared = len(sys.argv) == 3
@@ -544,7 +546,7 @@ else:
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
         scratch = tempfile.mkdtemp(prefix='var-tmp-', dir=run); os.chmod(scratch, 0o1777)
         spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
-                'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
+                'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0', 'dockerHung': DOCKER_HUNG, 'dockerSeconds': DOCKER_SECONDS,
                 'limits': {'cpus': max(min(4, cores) if verb == 'run-e2e' else 1, min(cpus, cores)), 'pids': 4096},
                 'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}
         prelude = ('umask 0002; warm="\${GRAPHYARD_WARM_DIR:-/warm}"; if [ ! -e node_modules ] && [ -d /deps/node_modules ]; then ln -sfn /deps/node_modules node_modules; fi; '
@@ -660,7 +662,7 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "verbs ${hostShimVerbs.join(' ')}"
     [ -n "$MAINWORKS_SIGNERS" ] || echo "migrated 1"
     echo "user $(id -u) $(id -Gn)"
-    echo "compose $(docker compose version --short 2>/dev/null)"
+    echo "compose $(timeout 4 docker compose version --short 2>/dev/null)"
 ${hostProbeScript.split('\n').map(line => `    ${line}`).join('\n')}
     case "$(id -un)@$(uname -n | cut -d. -f1)" in gy-compute@${Object.keys(shippedShares).join('|gy-compute@')}) run_verbs "$@" ;; esac
     [ ! -f "$HOME/.graphyard/shares.json" ] || run_verbs "$@"

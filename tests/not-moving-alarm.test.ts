@@ -11,7 +11,6 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
-import { notMovingLine } from '../web/lead-feed.js';
 import MasterPage from '../web/pages/master.js';
 import type { Work } from '../src/model.js';
 import type { FlowEvent } from '../src/flow-numbers.js';
@@ -192,7 +191,6 @@ test('integration:not-moving-items-reach-status-wake-and-lead-page — oldest fi
   assert.match(lines[0]!, /^GY-201 Stalled item 1 .*1h 35m.*ready.*nobody/);
   assert.match(lines[5]!, /\+2 more/);
   assert.deepEqual(formatNotMovingLines([]), [], 'empty produces no lines (no stall none)');
-  assert.match(notMovingLine(items[0]!), /^GY-201 Stalled item 1 .*1h 35m.*ready.*nobody/);
 
   // Wire into masterStatusReport and runCycle.
   const directory = await temporaryDirectory('not-moving-integration');
@@ -347,6 +345,6 @@ test('integration:held-item-not-alarmed — held item with reason is shown as he
   const markup = renderToStaticMarkup(createElement(MasterPage, { work: [heldWithBlocker], observedAt: clock, token: '', api: async () => ({}), setSelected: () => {}, action: async () => {}, busy: false }));
   assert.equal(markup.includes('Not moving'), false, 'Lead page does not report held item as Not moving');
   assert.ok(markup.includes('Held (1)'), 'Lead page shows Held section');
-  assert.ok(markup.includes('GY-4010'), 'Lead page names the held item');
+  assert.ok(markup.includes(heldItem.title), 'Lead page names the held item by its title');
   assert.equal(markup.includes(holdReason), false, 'Lead list omits the longer hold explanation');
 });

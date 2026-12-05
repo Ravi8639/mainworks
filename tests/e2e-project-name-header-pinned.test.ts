@@ -56,3 +56,26 @@ test('unit:e2e-project-name-header-pinned — the case finds the created item vi
     assert.match(step.run, /\[data-row="\{\{itemKey\}\}"\] \.card-open/, `${step.name} opens the item row via .card-open`);
   }
 });
+
+// GY-4999: since GY-4762 the compact top bar hides .brand-name below 1180px and keeps only the
+// mark, so the 390px step failed waiting for locator('.brand') to be visible. Narrow screens
+// check the brand mark; wide screens still check the name.
+test('unit:e2e-project-name-header-pinned — the 390px step checks the brand mark the compact bar keeps, not the hidden name', () => {
+  const css = readFileSync('web/style.css', 'utf8');
+  const hides = css.match(/@media\(max-width:(\d+)px\)\{header\.main-top-bar \.brand-name\{display:none\}/);
+  assert.ok(hides, 'the compact top bar hides .brand-name below a breakpoint');
+  const breakpoint = Number(hides[1]);
+
+  const steps = JSON.parse(readFileSync('e2e/cases/project-name-header.json', 'utf8')).steps as { kind: string; name: string; run?: string }[];
+  const commandSteps = steps.filter(step => step.kind === 'command');
+  for (const step of commandSteps) {
+    const width = Number(step.run?.match(/viewport:\{width:(\d+)/)?.[1]);
+    assert.ok(width > 0, `${step.name} sets a viewport width`);
+    if (width <= breakpoint) {
+      assert.doesNotMatch(step.run!, /locator\('\.brand(-name)?'\)\)\.toBeVisible/, `${step.name} must not require the brand name hidden at ${width}px`);
+      assert.match(step.run!, /h\.locator\('\.brand-mark'\)\)\.toBeVisible/, `${step.name} checks the brand mark in the top bar`);
+    } else {
+      assert.match(step.run!, /locator\('\.brand'\)\)\.toBeVisible/, `${step.name} checks the brand name at ${width}px`);
+    }
+  }
+});

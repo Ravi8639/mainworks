@@ -23,7 +23,7 @@ import type { Principal, Work } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
 
 // Every filed fixture owes an E2E proof (its criterion names this change's own case) and the serve
-// declaration its trial needs.
+// declaration its batch gate needs.
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
 // GY-3437 filed the heat tiers (reviews and trials first from 80C, nothing new at 85C); GY-3501
@@ -66,9 +66,9 @@ const makeConfig = (): MasterConfig => loopConfig({ url, credentialFile: join(cr
 
 /** The loop's effects over this control plane, with the host reading injected and every launch counted. */
 function effects(config: MasterConfig, herdr: { agents: HerdrAgent[] }, reading: () => Promise<{ pressure: string | null; stat: string | null; celsius: number | null } | null>) {
-  const seen = { dispatched: [] as string[], trials: 0, closed: [] as string[], ticks: [] as (string | undefined)[], order: [] as string[] };
+  const seen = { dispatched: [] as string[], merges: 0, closed: [] as string[], ticks: [] as (string | undefined)[], order: [] as string[] };
   const ports = mergePortsFixture({ fetch: async () => tip,
-    trial: async () => { seen.trials += 1; return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: ['tests/item.test.ts'], proofs: { [proof]: { executed: 1, failed: 0 }, 'e2e:hot-reviews-first': { executed: 1, failed: 0 } } }; } });
+    push: async () => { seen.merges += 1; seen.order.push('merge'); return 'pushed'; } });
   const daemon = loopEffects({
     snapshot: coordinationSnapshot,
     agents: () => herdr.agents, herdr: () => ({ agents: herdr.agents, available: true }),
@@ -78,8 +78,6 @@ function effects(config: MasterConfig, herdr: { agents: HerdrAgent[] }, reading:
     cpuPressure: reading,
     dispatchTick: async (_snapshot, held) => { seen.ticks.push(held); if (!held) seen.order.push('review'); },
     mergeWriter: ports as MergeWriterReads,
-    // A trial's launch is the merge flight the merge writer persists for it; the container start follows inside the flight.
-    persist: async state => { if (state.mergeWriter.inFlights?.length && !seen.order.includes('trial')) seen.order.push('trial'); },
   });
   return { daemon, seen };
 }
@@ -100,7 +98,7 @@ const hwmon = (celsius: number | null) => hwmonFixture('cpu-temperature-hwmon', 
 ]);
 const calm = (stat: number) => ({ pressure: pressureText(20), stat: statText(stat, 0) });
 
-/** A ready implementation item, and a submitted head whose review is owed and whose trial is queued. */
+/** A ready implementation item, and a submitted head whose review is owed and whose merge is queued. */
 async function fixture() {
   await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
   credentialsDirectory = await temporaryDirectory('hot-reviews-first-credentials');
@@ -117,7 +115,7 @@ async function fixture() {
   return { config, state, readyItem };
 }
 
-test(`${proof} — at 86C the worker, the review and the queued trial all launch in one cycle, no waiting line stands, and below 80C the same`, async () => {
+test(`${proof} — at 86C the worker, the review and the queued merge all happen in one cycle, no waiting line stands, and below 80C the same`, async () => {
   const { config, state, readyItem } = await fixture();
   // CPU pressure is low throughout (20 percent): the heat decides nothing anymore. Each reading is a minute after the last, so the 120 s average is that reading.
   let sensors = await hwmon(86), stat = 0, clock = Date.now();
@@ -126,8 +124,8 @@ test(`${proof} — at 86C the worker, the review and the queued trial all launch
   await runCycle(config, state, daemon, () => clock);
   await mergeWriterIdle(state);
   assert.deepEqual(seen.dispatched, [readyItem.key], 'at 86C the implementation session starts: heat holds no worker');
-  assert.equal(seen.trials, 1, 'at 86C the queued trial starts');
-  assert.deepEqual([...seen.order].sort(), ['implementation', 'review', 'trial'], 'the review, the trial and the worker launch in the one cycle, hot or not');
+  assert.equal(seen.merges, 1, 'at 86C the queued head lands');
+  assert.deepEqual([...seen.order].sort(), ['implementation', 'merge', 'review'], 'the review, the merge and the worker happen in the one cycle, hot or not');
   assert.deepEqual(seen.ticks, [undefined], 'no launch waits at 86C');
   assert.equal(state.cpuPressure?.celsius, 86);
   assert.equal((await status(config, state)).cpuPressure?.waiting, null, 'master status shows no waiting line');

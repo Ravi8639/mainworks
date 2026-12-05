@@ -75,7 +75,6 @@ const OWNER_COMMAND_ASK_ALLOWLIST: readonly AllowlistEntry[] = [
   { file: 'src/cli/config-owner.ts', match: /Run mainworks config owner/, needs: 'credential', reason: 'Setting commit authorship requires the owner admin credential' },
   // Root/sudo required once on a host (AppArmor profile or build-machine root setup)
   { file: 'src/merge-writer/trial-apparmor.ts', match: /rerun mainworks up, which writes the .*AppArmor profile/, needs: 'password', reason: 'Loading a system AppArmor profile requires a sudo password once on that host' },
-  { file: 'src/daemon/control-plane.ts', match: /load the mainworks-trial AppArmor profile.*rerun mainworks up/, needs: 'password', reason: 'Loading a system AppArmor profile requires a sudo password once on that host' },
   { file: 'src/cli/master-status.ts', match: /Trial AppArmor profile: rerun mainworks up to load mainworks-trial/, needs: 'password', reason: 'Loading a system AppArmor profile requires a sudo password once on that host' },
   { file: 'src/hosts.ts', match: /needs a sudo password once to prepare/, needs: 'password', reason: 'First-time preparation of a never-prepared host requires a sudo password once' },
   { file: 'src/hosts.ts', match: /On the Mainworks machine run: mainworks host add/, needs: 'password', reason: 'Printed after manual sudo sh prepare.sh on a host with no SSH login' },

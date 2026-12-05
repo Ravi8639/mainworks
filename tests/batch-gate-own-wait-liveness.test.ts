@@ -51,11 +51,10 @@ async function world(label: string, t: TestContext) {
     signal?.addEventListener('abort', () => reject(new Error('the trial run was stopped')), { once: true });
   });
   const reads = yard.reads({
-    merge: async head => ({ mergeSha: sha(`merge:${head}`), files: ['src/app.ts'] }),
+    merge: async head => { merges.push(head); return { mergeSha: sha(`merge:${head}`), files: ['src/app.ts'] }; },
     trial: async () => { throw new Error('every trial runs detached'); },
     ensureTrialImage: async () => {},
     launchTrialRun: request => {
-      if (request.key !== 'batch-gate') { merges.push(request.key); return { directory: join(yard.base, 'runs', request.key), mergeSha: request.mergeSha, trial: async () => passing, detach: () => {}, cancel: () => {} }; }
       const run: Run = { directory: join(yard.base, 'runs', `run-${runs.length + 1}`), proofs: request.proofs, files: request.changedFiles, timeoutMs: request.timeoutMs, watches: [] };
       runs.push(run);
       return { directory: run.directory, mergeSha: request.mergeSha, trial: watch(run), detach: () => {}, cancel: () => {} };
@@ -259,7 +258,7 @@ test('e2e:batch-gate-own-wait-liveness — a gate on a hot host reports its wait
   assert.deepEqual([yard.runs.length, yard.adopted], [1, [run.directory]], 'the batch\'s checks ran once, in the one run');
   assert.deepEqual(holders(yard.slots), [], 'the settled gate holds no host slot');
 
-  // Ordinary dispatch resumes: the next cycle starts the queued merge trial.
+  // Ordinary dispatch resumes: the next cycle merges the queued head.
   const candidate = { sha: sha('head2'), baseSha: yard.tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
   const gates = ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name !== 'merge', reasons: [] }));
   const work = [workFixture({ id: 'w2', key: 'GY-2', title: 'Queued merge', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
@@ -268,6 +267,6 @@ test('e2e:batch-gate-own-wait-liveness — a gate on a hot host reports its wait
   } as never)];
   const { config, state, effects } = loopFixture({ config: { repository, run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } }, effects: { snapshot: async () => ({ work, now: iso(yard.now()) }), dispatchTick: async () => {}, mergeWriter: yard.reads } });
   await runCycle(config, state, effects, yard.now);
-  await until(() => yard.merges.includes('GY-2'), 'the queued merge trial starts within one cycle', 15_000);
+  await until(() => yard.merges.includes(candidate.sha), 'the queued head is merged within one cycle', 15_000);
   await mergeWriterIdle(state);
 });

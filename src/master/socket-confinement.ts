@@ -37,7 +37,10 @@ except Exception as error:
 command = sys.argv[2:]
 if command[0] == '--':
     command = command[1:]
-os.execvp(command[0], command)
+try:
+    os.execvp(command[0], command)
+except OSError as error:
+    sys.exit('Mainworks confinement: execvp ' + command[0] + ': ' + error.strerror)
 `;
 
 export function socketConfinementWords(writable: readonly string[], keyringSockets: readonly string[] = []): string[] {

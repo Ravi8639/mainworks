@@ -102,36 +102,26 @@ test('integration:scale-limits-with-hosts — a 24-core machine with ready hosts
 
   // A limit file still sets the budget, and host shards are then bounded only by placement.
   writeMachines(directory, machines(false));
-  // A host whose share is temporarily full under another trial is not dropped: overflow runs locally and the host is reused once a shard finishes.
+  // A host whose share is temporarily full under another trial is not dropped: the shards wait for it, not the Lead (GY-4731), and reuse it once a shard finishes.
   const busyOther = (await Promise.all(Array.from({ length: 18 }, (_, shard) => takeHostSlot(directory, msi, `other ${shard + 1}`)))).filter(slot => slot !== null);
   assert.equal(busyOther.length, 18, 'another trial leaves vish-msi one free shard');
   const placed: PlacedHost<string>[] = [
     { name: 'vishrog', room: 1, reading: { name: 'vishrog', cores: 24, busy: 0, steal: 0, celsius: 60, limit: 85, away: false } },
     { name: msi, remote: msi, room: 4, reading: { name: msi, cores: 24, busy: 0, steal: 0, celsius: 58, limit: 85, away: false } },
   ];
-  let msiRuns = 0, releaseMsi1!: () => void, releaseLocal1!: () => void;
-  const msi1Wait = new Promise<void>(done => { releaseMsi1 = done; }), local1Wait = new Promise<void>(done => { releaseLocal1 = done; });
-  let localStarted = false, msi1Started = false;
+  let refused = 0;
   const placement = await runShardsOnHosts({
     count: 3, hosts: placed, breadth: 1,
     run: async (host, index) => {
-      if (host.remote) {
-        const held = await takeHostSlot(directory, host.remote, `test merge GY-5 shard ${index + 1}`, 'acme/app');
-        if (!held) throw new HostBusyError(host.remote);
-        const run = ++msiRuns;
-        try {
-          if (run === 1) { msi1Started = true; if (localStarted) releaseMsi1(); await msi1Wait; }
-          else releaseLocal1();
-        } finally { held.release(); }
-      } else {
-        localStarted = true;
-        if (msi1Started) releaseMsi1();
-        await local1Wait;
-      }
+      if (!host.remote) return;
+      const held = await takeHostSlot(directory, host.remote, `test merge GY-5 shard ${index + 1}`, 'acme/app');
+      if (!held) { refused++; throw new HostBusyError(host.remote); }
+      try { await new Promise(done => setTimeout(done, 20)); } finally { held.release(); }
     },
   });
+  assert.ok(refused > 0, 'the full share really refused a shard');
   assert.deepEqual(placement.dropped, [], 'a full host share is never treated as a dropped host');
-  assert.equal(placement.ran.filter(name => name === msi).length, 2, `vish-msi is reused after a shard frees its slot: ${placement.ran.join(', ')}`);
+  assert.deepEqual(placement.ran, [msi, msi, msi], 'every shard waits for vish-msi and reuses it after a shard frees its slot');
   for (const slot of busyOther) slot.release();
 
   writeFileSync(join(directory, 'limit'), '3\n');

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -14,7 +15,7 @@ import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { smokeProof } from '../src/model/proof.js';
 import { apiOk } from './helpers/api.js';
 import { loopConfig } from './helpers/loop-fixture.js';
-import { coordinatorToken, pipelineLoop, pipelineWorld, repository, type World } from './helpers/pipeline-world.js';
+import { coordinatorToken, loopReads, pipelineLoop, pipelineWorld, repository, type World } from './helpers/pipeline-world.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-4960: an install can turn the smoke case off in its release check (owner decision 12-05); the
@@ -146,7 +147,7 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
 
     // AC-1 (off): the gate leaves e2e:smoke out of its case list, runs every other case as before, and its outcome says so.
     const off = await gated('A clean change under gateSmoke=off', 'off.txt');
-    assert.deepEqual(Object.keys(off.item.mergeLedger!.trial!.proofs).sort(), ['e2e:fixture', 'unit:declared'], "the item's own trial leaves smoke to the gate, as before");
+    assert.equal(off.item.mergeLedger!.trial, undefined, "approved heads now land without an automatic per-item trial");
     assert.deepEqual(gateTrials(trials, off.mark, off.tip).map(run => run.proofs), [Object.keys(otherCases).map(id => `e2e:${id}`)], "the gate's case list is every other case, without e2e:smoke");
     assert.ok(trials.slice(off.mark).filter(run => run.key === 'batch-gate').every(run => !run.proofs.includes(smokeProof)), 'no gate trial asked for smoke: not on the batch, the verified commit or a prefix');
     assert.deepEqual(casesOf(off.record), otherCases, 'every other case ran as before');
@@ -167,15 +168,26 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     assert.equal(filed(`diagnostic:${smokeProof}`).length, 1, 'the step is filed');
     assert.match((await world.work()).find(entry => entry.faultKey === `diagnostic:${smokeProof}`)!.description!, /step 1 smoke-health/, 'the filing names the failing step');
 
-    // AC-3 (off): a merge that changes a smoke step still runs smoke in its own trial, on the step it added: a failing one is refused, a passing one lands with smoke counted.
+    // AC-3 (off): main no longer schedules per-item trials. Exercise the retained production
+    // merge/trial entrypoint explicitly: changing a smoke step still selects and executes smoke.
+    const trialOf = async (change: Awaited<ReturnType<World['submit']>>) => {
+      const reads = loopReads({ ...world, config, snapshot: world.work }, { gate: false });
+      const baseTip = await reads.fetch();
+      const merged = await reads.merge(change.candidate!.sha, baseTip, change);
+      assert.ok('mergeSha' in merged, 'the submitted smoke-step change merges onto the real base');
+      return reads.trial(merged.mergeSha, merged.files, change, baseTip);
+    };
     const failing = await world.submit('A change that adds a failing smoke step', { [`e2e/cases/${smoke}.d/GY-1.json`]: stepFile('added-step', 'exit 1'), broken: null }, { proofs: [smokeProof] });
-    await cycles(loop, 'the trial of a head that changes a smoke step runs smoke', async () => (await item(failing.id)).mergeLedger?.state === 'refused');
-    const refused = await item(failing.id);
-    assert.match(refused.mergeLedger!.refusal!.reason, /^trial failed: e2e case smoke: step 3 added-step/);
-    assert.deepEqual(refused.mergeLedger!.trial!.proofs[smokeProof], { executed: 1, failed: 1 }, "smoke ran in the item's own trial");
+    const refused = await trialOf(failing);
+    const failedSmoke = refused.e2e!.find(result => result.proof === smokeProof)!;
+    assert.match(failedSmoke.failingStep!, /^step 3 added-step: the command exited 1/);
+    assert.deepEqual(refused.proofs[smokeProof], { executed: 1, failed: 1 }, "smoke ran in the item's own trial");
+    await world.engine.execute({ id: operator, role: 'admin' }, 'rework', failing.id, { reason: failedSmoke.failingStep!, previousWorkerStopped: true }, randomUUID());
     const passing = await world.submit('A change that adds a passing smoke step', { [`e2e/cases/${smoke}.d/GY-2.json`]: stepFile('added-passing-step', 'true'), broken: null }, { proofs: [smokeProof] });
+    const passed = await trialOf(passing);
+    assert.deepEqual(passed.proofs[smokeProof], { executed: 1, failed: 0 }, "smoke ran in the item's own trial");
+    assert.deepEqual(passed.tests.failed, [], 'the passing smoke-step trial succeeds');
     await cycles(loop, 'the head whose added smoke step passes lands and the gate verifies it without smoke', async () => (await item(passing.id)).stage === 'done' && gate().lastOutcome?.outcome === 'verified' && gate().verified === world.main());
-    assert.deepEqual((await item(passing.id)).mergeLedger!.trial!.proofs[smokeProof], { executed: 1, failed: 0 }, "smoke ran in the item's own trial");
     assert.equal(gate().lastOutcome!.reason, skipped, 'the gate still leaves smoke out');
 
     // AC-2: the same identity turns it back on, recorded the same way; the change that stood before it stays in history.

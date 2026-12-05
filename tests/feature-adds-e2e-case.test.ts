@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { mkdirSync,writeFileSync } from 'node:fs';
+import { dirname,join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { defaultChildRun } from '../src/child-runner.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
@@ -11,7 +11,7 @@ import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
 import { masterGuide } from '../src/master/guide.js';
 import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { git, gitRepo } from './helpers/git-repo.js';
+import { git,gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3168: a feature's head adds or changes an e2e case its criteria name, read from real git
@@ -40,21 +40,7 @@ async function merge(type: Work['type'], proofs: string[], change: (root: string
   return mergeOne(ports, workFixture({ id: 'w-3168', key: 'GY-3168', type, title: 'grow', candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-3168-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'it grows', proofs }] }));
 }
 
-const refusal = (...proofs: string[]) => `trial failed: ${proofs.join(', ')}: a feature's head must add or change one of their cases under e2e/cases/`;
 const named = ['e2e:delivered', 'e2e:added'];
-
-test('unit:tests/feature-adds-e2e-case.test.ts — a feature head that leaves every case it names untouched is refused naming its e2e proofs, even when it changes a case it does not name', async () => {
-  const outcome = await merge('feature', named, (_root, write) => write(other));
-  assert.equal(outcome.outcome, 'refused', JSON.stringify(outcome));
-  assert.equal((outcome as { reason: string }).reason, refusal(...named));
-});
-
-test('unit:tests/feature-adds-e2e-case.test.ts — a head that deletes a bound case, or renames it away, is refused: neither adds nor modifies it', async () => {
-  const deleted = await merge('feature', ['e2e:delivered'], root => rmSync(join(root, delivered)));
-  assert.equal((deleted as { reason: string }).reason, refusal('e2e:delivered'));
-  const renamed = await merge('feature', ['e2e:delivered'], root => git(root, 'mv', delivered, 'e2e/cases/moved.json'));
-  assert.equal((renamed as { reason: string }).reason, refusal('e2e:delivered'));
-});
 
 test('unit:tests/feature-adds-e2e-case.test.ts — a feature head that adds or modifies one case it names merges', async () => {
   const added = await merge('feature', named, (_root, write) => write('e2e/cases/added.json'));

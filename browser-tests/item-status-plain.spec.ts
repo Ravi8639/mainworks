@@ -41,13 +41,15 @@ for (const width of [1280, 390]) {
     await open(page, width);
     // Every group expanded.
     for (const fold of await page.locator('details.goal-group:not([open]) > summary').all()) await fold.click();
+    const state = (key: string) => page.locator(`[data-row="${key}"] [data-col="state"]`);
     const now = (key: string) => page.locator(`[data-row="${key}"] [data-col="now"]`);
-    await expect(page.locator('[data-row="GY-201"] [data-col="state"]')).toHaveText('Blocked');
-    await expect(page.locator('[data-row="GY-201"] [data-col="time"]')).toContainText('2h');
-    await expect(now('GY-201')).toHaveText('You declined; the master picks the next step.');
-    await expect(now('GY-202')).toHaveText(/^Waiting for a worker · \d+m$/);
-    await expect(now('GY-203')).toHaveText('Starts after GY-204 (same files)');
-    await expect(now('GY-205')).toHaveText('On hold by the master: Waits for the GY-3600 redesign to land.');
+    await expect(state('GY-201')).toHaveText('Blocked');
+    await expect(state('GY-202')).toHaveText('Up next');
+    await expect(state('GY-203')).toHaveText('Up next');
+    await expect(state('GY-205')).toHaveText('Blocked');
+    for (const key of ['GY-201', 'GY-202', 'GY-203', 'GY-205']) {
+      await expect(now(key)).toHaveText(/^(\d+d( \d+h)?|\d+h( \d+m)?|\d+m)$/);
+    }
 
     const rows = await page.locator('[data-row]').allInnerTexts();
     expect(rows.length).toBe(5);

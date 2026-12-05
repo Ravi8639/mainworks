@@ -245,12 +245,10 @@ test('unit:ui-pr-steps — every moving item shows the four states from its gate
   const shipped = prSteps(find('GY-18', work), NOW);
   assert.equal(shipped.current, 'done');
   assert.ok(shipped.steps.every(step => step.state === 'done'));
-  // The Work list row says the current state in plain words (GY-3600), and the item page draws the four states.
+  // The Work list row shows short state and age (GY-4949), and the item page draws the four states.
   for (const key of ['GY-14', 'GY-15', 'GY-16', 'GY-21', 'GY-22']) {
-    const steps = prSteps(find(key, work), NOW);
     const row = rowOf(home(), key);
-    const words = steps.label.slice(steps.label.indexOf(' · ') + 3);
-    assert.ok(row.includes(words.charAt(0).toUpperCase() + words.slice(1)), `${key} row says ${words}: ${row}`);
+    assert.match(row, /data-col="now">(<span class="status-age[^"]*"[^>]*>)?(\d+d( \d+h)?|\d+h( \d+m)?|\d+m)(<\/span>)?<\/td>/, `${key} row Now shows age only: ${row}`);
     const detail = firstScreen(itemPage(key));
     // GY-3599: the item page shows the pipeline row, one stage current.
     assert.match(detail, /aria-label="Pipeline"/);

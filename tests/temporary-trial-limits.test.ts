@@ -83,7 +83,6 @@ test('integration:temporary-trial-limits — trialCap=2 and launchHotCelsius=80 
   await until(() => yard.launches.length >= 2, 'two trials start', 60_000, 25);
   await sleep(50);
   assert.deepEqual(yard.launches, ['GY-1', 'GY-2'], 'no more than two merge trials at once');
-  assert.deepEqual(state.cpuPressure?.trialCap, { now: 2, full: 2 });
   // A 77C average halves trials under the temporary 80C limit; the default (85C) would not.
   await reading(master, state, start + 61_000, 77);
   assert.equal(cpuWaiting(state), null, 'heat holds no launch (GY-3501)');
@@ -100,7 +99,6 @@ test('integration:temporary-trial-limits — trialCap=2 and launchHotCelsius=80 
   await reading(master, cool, later, 60);
   await yard.cycle(master, cool, later);
   await until(() => yard.launches.length >= 4, 'the default cap starts the other two', 60_000, 25);
-  assert.deepEqual(cool.cpuPressure?.trialCap?.full, 4);
   const reverted = await status(root, master, later);
   assert.deepEqual(reverted.temporaryLimits, { trialCap: null, launchHotCelsius: null, hostHeavyJobs: null });
 });

@@ -2,17 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
 import { releaseView } from '../../src/model/release';
-import { plainStage, serveView } from '../../src/model/plain-stage';
 import { assignment } from '../../src/model/assignment';
-import { blockerSummary, plainStatus } from '../../src/model/plain-status';
-import { stalledCards } from '../../src/model/actionless';
-import { currentMergeStep } from '../../src/model/merge-ledger';
 import { formatDuration } from '../../src/model/duration';
 import { CandidatePr } from '../candidate';
-import StatusAge from '../components/status-age';
 import TaskKey from '../components/task-key';
-import Term from '../components/term';
 import { stepHeld } from '../../src/model/pr-steps';
+import Term from '../components/term';
 import { Agent, BuildLine, failedTrial } from '../fun';
 import { workState } from '../work-state';
 import { EmptyState } from '../components/page-layout';
@@ -38,7 +33,6 @@ const rowOrder = (row: Row) => row.blocked ? 0 : order[row.group === 'blocked' ?
 interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean; state: string; blocked: boolean }
 
 const minutes = (from: number, now: number) => formatDuration((now - from) / 60000);
-const plainWords = (text: string) => { const words = text.includes(' · ') ? text.slice(text.indexOf(' · ') + 3) : text; return words.charAt(0).toUpperCase() + words.slice(1); };
 
 /** The Builder by its friendly name (the account id on hover) and the runtime it ran on; a dash before anyone claims it. */
 function Builder({ item, now }: { item: Work; now: number }) {
@@ -152,9 +146,8 @@ export default function WorkPage(props: Dashboard) {
 
 export function WorkList({ work, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api, closedError = '' }: Dashboard & { closedError?: string }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const release = releaseView(status), serve = serveView(status);
+  const release = releaseView(status);
   const byId = new Map(work.map(item => [item.id, item]));
-  const stalls = new Map(stalledCards(work.filter(item => item.stage !== 'done' && !isClosed(item)), now).map(card => [card.item.id, card.missing]));
   const today = new Date(now).setHours(0, 0, 0, 0);
   const delivered = work.filter(item => item.stage === 'done' && !isClosed(item) && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt));
   // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
@@ -194,42 +187,24 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   // GY-4763 AC-2: the merge writer opens no pull request, so an installation whose control plane has observed a
   // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
   const showPr = !work.some(item => item.observation?.source === 'control-plane');
-  /** What a row's task is doing now, in plain words; a held task says what holds it. */
-  const doingNow = ({ item, group, entry, state, blocked }: Row): string => {
-    if (group === 'shipped') return plainStage(item, now, release, serve);
-    // GY-2963: a merge whose trial is advancing names its step and how long it has run.
-    const merging = group === 'moving' ? currentMergeStep(item, now) : null;
-    if (merging?.fresh) return `Merging: ${merging.step}, ${minutes(merging.atMs, now)}`;
-    if (entry?.who === 'Nobody yet') return entry.does;
-    const age = minutes(Date.parse(entry?.since ?? item.stageEnteredAt), now);
-    // State and Time already name the blocked state and its age; Now explains the cause.
-    if (blocked) {
-      const why = (item.blocker ? blockerSummary(item.blocker, now, item).sentence : null) ?? (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainWords(entry?.does ?? '');
-      return why.charAt(0).toUpperCase() + why.slice(1);
-    }
-    if (group === 'blocked') {
-      if (state === 'Waiting for review') return 'Waiting for a reviewer';
-      if (state === 'Queued for testing') return entry?.queue ? plainWords(entry.does) : 'Waiting for a test slot';
-      const why = (stalls.has(item.id) ? `${stalls.get(item.id)}; the master picks the next step.` : plainStatus(item, now).blocking) ?? plainStatus(item, now).sentence.replace(/^Stuck:\s*/, '');
-      return why.charAt(0).toUpperCase() + why.slice(1);
-    }
-    return group === 'up-next' ? `Waiting for a worker · ${age}` : group === 'backlog' ? 'Not released yet' : plainWords(entry?.does ?? '');
-  };
   const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
-    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}<th scope="col">Time</th></tr></thead>
+    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
     <tbody>{list.map(row => {
       const { item, group, entry, state, blocked } = row;
-      const doing = doingNow(row);
-      const since = group === 'shipped' ? mergedAt(item) : Date.parse(entry?.since ?? item.stageEnteredAt);
+      const since = group === 'shipped' ? mergedAt(item)
+        : item.hold && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
+        : Date.parse(entry?.since ?? item.stageEnteredAt);
+      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
+      const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
+      const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
       const inlineCommit = !showPr && group === 'shipped' && item.candidate && item.observation?.source === 'control-plane';
       return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
         <td data-col="task"><div className="task-cell"><TaskKey itemKey={item.key}/><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a>{item.goal && <span className="goal-tag" data-goal-tag={item.goal} title={item.goal}>{item.goal}</span>}</div></td>
-        <td data-col="now">{doing}{inlineCommit && <> · <CandidatePr repository={status?.repository} candidate={item.candidate!} workKey={item.key} observation={item.observation as never}/></>}</td>
-        <td data-col="builder"><Builder item={item} now={now}/></td>
+        <td data-col="now">{age}</td>
+        {/* Without a PR column a shipped control-plane row links its merge commit beside the builder; Now stays the age alone (GY-4949). */}
+        <td data-col="builder"><Builder item={item} now={now}/>{inlineCommit && <> · <CandidatePr repository={status?.repository} candidate={item.candidate!} workKey={item.key} observation={item.observation as never}/></>}</td>
         {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>}
-        {/* Moving and stuck rows carry the step's clock; a row waiting for a worker says its age under Now, so not twice (GY-3558); marked overdue past the one threshold (GY-108); a head queued for its merge is never overdue for that wait. */}
-        <td data-col="time">{timedGroups.has(group) ? <StatusAge held={{ ...stepHeld(item, now, null, release), ...(entry?.queue ? { overdue: false } : {}) }}/> : group === 'up-next' && entry?.who !== 'Nobody yet' ? '—' : minutes(since, now)}</td>
       </tr>; })}
     </tbody>
   </table></>;

@@ -149,13 +149,13 @@ for (const width of [1280, 390]) {
     await expect(title).toHaveText('Reuse a passed verification of the same head');
     await expect(title).toHaveAttribute('href', '#GY-101');
     expect(await title.evaluate(link => getComputedStyle(link).whiteSpace)).toBe('nowrap');
-    await expect(row.locator('[data-col="now"]')).toHaveText('Waiting for the reviewer');
+    await expect(row.locator('[data-col="now"]')).toHaveText('12m');
     await expect(row.locator('[data-col="builder"]')).toHaveText('Juniper · Claude');
     await expect(row.locator('[data-col="pr"] a')).toHaveAttribute('href', 'https://github.com/fixture/repository/pull/401');
-    await expect(row.locator('[data-col="time"]')).toHaveText('12m');
+    // The age shows once, under Now (GY-4949): no Time column repeats it.
+    await expect(row.locator('[data-col="time"]')).toHaveCount(0);
     await expect(page.locator('[data-row="GY-102"] [data-col="state"]')).toHaveText('Blocked');
-    await expect(page.locator('[data-row="GY-102"] [data-col="now"]')).toHaveText('A fault blocks it; the master agent clears it.');
-    await expect(page.locator('[data-row="GY-102"] [data-col="time"]')).toContainText('41m');
+    await expect(page.locator('[data-row="GY-102"] [data-col="now"]')).toHaveText('41m');
     await expect(page.locator('[data-row="GY-103"] [data-col="state"]')).toHaveText('Shipped');
     // At 390 px a row is a compact three-line grid, not a stack of six cells; the search box shows its whole placeholder.
     expect(await row.evaluate(r => getComputedStyle(r).display)).toBe(width === 390 ? 'grid' : 'table-row');

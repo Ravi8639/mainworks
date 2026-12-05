@@ -25,9 +25,9 @@ import { age } from '../../src/model/format';
 import { formatAge, statusDuration } from '../../src/model/duration';
 import { historyLabel, overlapLine, whatIsLeft, type LeftGroup } from '../item-page';
 import { plainStatus, statusSince } from '../../src/model/plain-status';
+import { mergeQueuePositions, queuedSentence } from '../../src/model/actionless';
 import { stageLabel, serveView } from '../../src/model/plain-stage';
 import { groupWithin, nextActor, releasedAt, timedGroups, type Group } from '../groups';
-import { mergeQueuePositions } from '../../src/model/actionless';
 import { workState } from '../work-state';
 import { checkStates, prSteps, stepHeld } from '../../src/model/pr-steps';
 import { releaseView } from '../../src/model/release';
@@ -250,9 +250,11 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const closed = isClosed(item);
   // The state sentence, in plain words and without the pull request: the plate names none (GY-3392).
   // A parked request says what it is about once; its card below carries the ask (GY-1408), so neither line restates it.
+  const queued = group === 'moving' ? mergeQueuePositions(work, now).get(item.id) : undefined;
   const stateSentence = group === 'needs-you' && item.humanRequest ? `Waiting on your decision about ${humanDecisionLabel[item.humanRequest.kind]}.`
+    : item.hold && item.ready && actor.who === 'Nobody yet' ? actor.does
     // GY-3987: moving work says what is happening; the state word sits beside the title already.
-    : group === 'moving' ? `${steps.detail.replace(/^./, c => c.toUpperCase())}.`
+    : group === 'moving' ? `${(queued ? queuedSentence(queued) : steps.detail).replace(/^./, c => c.toUpperCase())}.`
       // Waiting work is described by what it waits for, never by who last held it.
       : group === 'up-next' || group === 'backlog' ? (actor.who === 'Nobody yet' ? actor.does : group === 'backlog' ? 'Not released for work yet.' : item.reworkRequested ? 'Sent back for changes; waiting for a builder.' : 'Released for work; waiting for a builder.')
         : waitingInBlockedGroup ? (state.label === 'Waiting for review' ? 'Waiting for a reviewer.' : 'Waiting for a test slot.')

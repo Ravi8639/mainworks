@@ -23,7 +23,7 @@ const rowOf = (html: string, key: string) => {
   return html.slice(start, html.indexOf('</tr>', start));
 };
 const stateOf = (html: string, key: string) => /data-col="state">([^<]+)</.exec(rowOf(html, key))?.[1];
-const nowOf = (html: string, key: string) => /data-col="now">([^<]+)</.exec(rowOf(html, key))?.[1];
+const nowOf = (html: string, key: string) => /data-col="now">(.*?)<\/td>/.exec(rowOf(html, key))?.[1]?.replace(/<[^>]+>/g, '');
 const stuckOf = (html: string, key: string) => /data-stuck="([^"]+)"/.exec(rowOf(html, key))?.[1];
 const rowsIn = (html: string) => [...html.matchAll(/data-row="([^"]+)"/g)].map(match => match[1]).sort();
 const filterCount = (html: string, filter: string) => Number(new RegExp(`data-filter="${filter}">[^<]*<span class="count">(\\d+)</span>`).exec(html)?.[1]);
@@ -160,11 +160,10 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
     assert.doesNotMatch(nowOf(page, key) ?? '', /Clear what blocks it/, `${key} Now column never shows agent-only blocked instruction`);
   }
   assert.doesNotMatch(nowOf(page, 'GY-501') ?? '', /^Blocked\b/, 'the State and Time columns already carry the blocked state and age');
-  assert.equal(nowOf(page, 'GY-505'), 'Waiting for a reviewer', 'waiting-for-review row shows plain owner line');
-  assert.equal(nowOf(page, 'GY-506'), 'Waiting for a test slot', 'queued-for-testing row shows plain owner line');
-  assert.match(nowOf(page, 'GY-502') ?? '', /^On hold/, 'held item Now column states the hold without duplicating Blocked');
-  assert.match(nowOf(page, 'GY-508') ?? '', /Branch diverged from base/, 'violation item Now column still shows what is wrong');
-  assert.match(nowOf(page, 'GY-509') ?? '', /reports a problem without saying what it is/, 'stall card Now column still says what is missing');
+  // GY-4949: Now is the age alone on every row; each plain reason is on the task page.
+  for (const item of work) assert.match(nowOf(page, item.key) ?? '', /^(\d+d( \d+h)?|\d+h( \d+m)?|\d+m)$/, `${item.key} Now is its age`);
+  assert.match(visibleText(renderTask('GY-502')), /hold/i, 'held task page states the hold');
+  assert.match(visibleText(renderTask('GY-508')), /Branch diverged from base/, 'violation task page still shows what is wrong');
 
   // AC-1: exact state labels on Task page match the Work row for every item
   for (const item of work) {

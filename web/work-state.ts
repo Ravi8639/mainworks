@@ -3,6 +3,7 @@ import { assignment } from '../src/model/assignment';
 import { mergeWriterTrialPattern, unobservedCandidateRefusal } from '../src/model/gates';
 import { parkedOnHuman } from '../src/model/human-request';
 import { currentMergeStep, isReworkCause } from '../src/model/merge-ledger';
+import { reworkCapHeld } from '../src/model/rework-ground';
 import { settledPurpose } from '../src/model/session-state';
 import type { Group } from './groups';
 
@@ -24,7 +25,12 @@ const reviewerWorking = (item: Work) =>
 const proofWorking = (item: Work) =>
   (item.sessions ?? []).some(session => session.kind === 'proof' && session.state === 'running');
 
+/** A test gate refused for a reason other than a trial not yet run: its tests failed, so the head is refused, not queued (GY-4949). */
+const failedTrialGate = (item: Work) =>
+  item.gates.some(gate => gate.name === 'test' && !gate.passed && gate.reasons.some(reason => !mergeWriterTrialPattern.test(reason) && reason !== unobservedCandidateRefusal));
+
 const hasRefusedHead = (item: Work) => {
+  if (failedTrialGate(item)) return true;
   const ledger = item.mergeLedger, head = item.candidate?.sha;
   if (!ledger || !head || ledger.state !== 'refused') return false;
   if (ledger.head?.toLowerCase() !== head.toLowerCase()) return false;
@@ -53,7 +59,8 @@ export function workState(
   if (group === 'shipped' || item.stage === 'done') return { blocked: false, label: options.live ? 'Shipped' : 'Merged' };
   if (group === 'needs-you' || parkedOnHuman(item)) return { blocked: false, label: 'Needs you' };
 
-  if (item.blocker || item.hold || (hasRefusedHead(item) && !builderWorking(item, now))) {
+  // GY-4949: an item held at the rework cap waits on the Lead, so it is Blocked too.
+  if (item.blocker || item.hold || reworkCapHeld(item) || (hasRefusedHead(item) && !builderWorking(item, now))) {
     return { blocked: true, label: 'Blocked' };
   }
 
@@ -68,6 +75,8 @@ export function workState(
     }
     const step = currentMergeStep(item, now);
     const trialRunning = Boolean(step?.fresh && step.step !== 'queue wait');
+    // GY-4949: a trial that stopped reporting is not waiting for a slot; it reads Testing and its age turns overdue.
+    if (step && !step.fresh && step.step !== 'queue wait' && !options.queued) return { blocked: false, label: 'Testing' };
     const waitingForTrial = Boolean(
       options.queued
       || step?.step === 'queue wait'

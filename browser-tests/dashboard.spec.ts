@@ -122,12 +122,12 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await expect(page.locator('.task-row.group-moving')).toHaveCount(5);
     await expect(page.locator('.node')).toHaveCount(0);
     // The adaptive units on the rows themselves, where the duration is read rather than hovered:
-    // every one of these fixtures has held its status for a while, so each says so.
-    const age = (key: string) => row(page, key).locator('.status-age');
-    await expect(age('GY-2')).toContainText('45m overdue');
-    await expect(age('GY-3')).toContainText('14h 54m overdue');
-    await expect(age('GY-5')).toContainText('2d 3h overdue');
-    await expect(age('GY-6')).toContainText('2d 2h overdue');
+    // every one of these fixtures has held its status for a while, so each is marked overdue; Now holds the age alone (GY-4949).
+    const age = (key: string) => row(page, key).locator('.status-age.overdue');
+    await expect(age('GY-2')).toHaveText('45m');
+    await expect(age('GY-3')).toHaveText('14h 54m');
+    await expect(age('GY-5')).toHaveText('2d 3h');
+    await expect(age('GY-6')).toHaveText('2d 2h');
     await expect(age('GY-2')).toHaveAttribute('title', 'In this status for 45m — longer than the 30m an item may hold one status before it counts as stopped');
     const clipped = await page.locator('.status-age').evaluateAll(nodes => nodes.map(element => element.scrollWidth > element.clientWidth + 1));
     expect(clipped).not.toContain(true);
@@ -207,12 +207,13 @@ test('every moving row carries how long it has held its status, in red past thir
   // No control is pressed: the durations are on the untouched page, measured from when each item
   // entered its status rather than from the month-old creation date they share.
   await expect(age('GY-20')).toHaveText('29m');
-  await expect(age('GY-21')).toContainText('31m overdue');
+  await expect(age('GY-21')).toHaveText('31m');
   expect(red(await colour('GY-21'))).toBe(true);
   expect(red(await colour('GY-20'))).toBe(false);
-  // Red is never the only cue: the word survives greyscale and a screen reader, the triangle
-  // beside it is decoration and is hidden from assistive technology, and the row is marked.
-  await expect(age('GY-21').locator('.overdue-mark')).toHaveAttribute('aria-hidden', 'true');
+  // Red is never the only cue: on Work, Now is the age alone (GY-4949), so the row carries a
+  // triangle that survives greyscale and a title naming the overdue; the item page says the word.
+  expect(await age('GY-21').evaluate(element => getComputedStyle(element, '::before').content)).toContain('▲');
+  await expect(age('GY-21')).toHaveAttribute('title', /longer than the 30m/);
   await expect(page.locator('[data-row]:has(.status-age.overdue)')).toHaveCount(1);
   await expect(page.locator('[data-row]:has(.status-age.overdue)')).toContainText('Stopped moving');
   // And so does the item page, from the same threshold. (The board view was removed by GY-161.)

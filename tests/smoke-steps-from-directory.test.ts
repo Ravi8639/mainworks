@@ -25,6 +25,8 @@ test('integration:smoke-steps-from-directory — parallel branches adding smoke.
     name: `record ${label}`,
     run: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').appendFileSync(${JSON.stringify(orderFile)}, ${JSON.stringify(`${label}\n`)})`)}`,
     timeoutSeconds: 30,
+    // GY-4951: command steps otherwise run side by side; these record the order they run in, so each runs alone.
+    serial: true,
   });
 
   await gitRepo({ root: repo });

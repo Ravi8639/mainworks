@@ -668,3 +668,22 @@ export async function trialE2eOnHosts(input: Parameters<typeof catalogHosts>[0] 
     return { cases, here, faults };
   } finally { await remote.close().catch(() => {}); }
 }
+
+/** GY-4951: a ready build machine as a StepLane for runCases, running each command step through `remoteShardSession.step`. */
+export function remoteStepLane(
+  session: Pick<ReturnType<typeof remoteShardSession>, 'step'>,
+  reading: HostReading,
+  options: { slots?: number; cpusPerStep?: number } = {},
+) {
+  const slots = Math.max(1, options.slots ?? Math.floor(realFreeCores(reading) / 4));
+  const cpus = Math.max(1, options.cpusPerStep ?? Math.floor(reading.cores / slots));
+  let stepId = 1;
+  return {
+    name: reading.name, slots, reading,
+    run: async (command: string, _args: string[], runOptions: { timeoutMs: number }) => {
+      const seconds = Math.max(1, Math.ceil(runOptions.timeoutMs / 1000));
+      const ended = await session.step(reading.name, stepId++, ['sh', '-c', `VITEST_MAX_WORKERS=${cpus} timeout -k 5 ${seconds} sh -c ${shellQuote(command)}`], cpus);
+      return { code: ended.status, output: ended.out, timedOut: ended.status === 124 };
+    },
+  };
+}

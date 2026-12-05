@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadCase, parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
-import { keepGoingVariable, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
+import { defaultStepLanes, keepGoingVariable, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
 import { runProcess, type ProcessRunner } from '../src/e2e/steps.js';
+import { HostDroppedError, remoteStepLane, type HostReading } from '../src/merge-writer/remote-shards.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { listen } from './helpers/http-server.js';
 
@@ -34,6 +35,8 @@ function fixture(log: string, fail: readonly string[] = []): CaseFile {
     command('d', log, fail, { run: '{{id}}' }), command('e', log, fail),
     command('f', log, fail, { serial: true }),
     command('g', log, fail), command('h', log, fail),
+    command('i', log, fail, { slotBound: true }),
+    command('j', log, fail), command('k', log, fail),
   ];
   return { file: 'e2e/cases/fixture.json', definition: parseCase('e2e/cases/fixture.json', JSON.stringify({ id: 'fixture', title: 'Fixture', tags: ['api'], target: 'any', steps })) };
 }
@@ -63,9 +66,9 @@ test('integration:smoke-steps-run-in-parallel — every step runs once with its 
   const serial = await runFixture('serial'), parallel = await runFixture('parallel');
   assert.equal(serial.outcome.verdict, 'passed');
   assert.equal(parallel.outcome.verdict, 'passed');
-  assert.equal(parallel.outcome.executed, 9);
+  assert.equal(parallel.outcome.executed, 12);
   assert.deepEqual(parallel.ran.map(step => step.name).sort(), serial.ran.map(step => step.name).sort());
-  assert.deepEqual(parallel.ran.map(step => step.name).sort(), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+  assert.deepEqual(parallel.ran.map(step => step.name).sort(), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k']);
   const logOf = (run: typeof serial) => />> (\S+);/.exec(run.commands.find(entry => entry.command.includes('start a'))!.command)![1]!;
   assert.deepEqual(strip(parallel.commands, logOf(parallel)), strip(serial.commands, logOf(serial)), 'each command step runs once with the same command and the same timeout');
   assert.ok(parallel.commands.every(entry => entry.timeoutMs === 30_000));
@@ -85,6 +88,10 @@ test('integration:smoke-steps-run-in-parallel — independent command steps over
   // f is marked serial: it starts after d and e end and runs alone; g and h start after it ends.
   for (const before of ['d', 'e']) assert.ok(at('f').start >= at(before).end, `f starts after ${before} ends`);
   for (const after of ['g', 'h']) assert.ok(at(after).start >= at('f').end, `${after} starts after f ends`);
+  // i is marked slotBound: it starts after g and h end and runs alone; j and k overlap after it ends.
+  for (const before of ['g', 'h']) assert.ok(at('i').start >= at(before).end, `i starts after ${before} ends`);
+  for (const after of ['j', 'k']) assert.ok(at(after).start >= at('i').end, `${after} starts after i ends`);
+  assert.ok(overlaps(at('j'), at('k')), 'j and k run at once');
 });
 
 test('integration:smoke-steps-run-in-parallel — a parallel run fails at the same steps, with the same number, name and output, as a serial run', async () => {
@@ -99,9 +106,48 @@ test('integration:smoke-steps-run-in-parallel — a parallel run fails at the sa
     assert.deepEqual(parallel.outcome.attemptResults.at(-1)!.failures, serial.outcome.attemptResults.at(-1)!.failures);
     if (keepGoing) assert.deepEqual(parallel.outcome.attemptResults.at(-1)!.failures!.map(entry => entry.name), ['b', 'g']);
     // Stopping at the first failure: no step after b's group starts, and no step is retried.
-    else assert.ok(!parallel.ran.some(step => ['d', 'e', 'f', 'g', 'h'].includes(step.name)));
+    else assert.ok(!parallel.ran.some(step => ['d', 'e', 'f', 'g', 'h', 'i', 'j', 'k'].includes(step.name)));
     assert.equal(parallel.outcome.attempts, 1);
   }
+});
+
+test('integration:smoke-steps-run-in-parallel — remoteStepLane routes independent steps to a ready build host and falls back to here on host drop', async () => {
+  const directory = await temporaryDirectory('smoke-remote-lane'), log = join(directory, 'steps.log'), target = await serve();
+  const buildReading: HostReading = { name: 'build-1', cores: 8, busy: 0, steal: 0, celsius: 45, limit: 85, away: false };
+  const hereReading: HostReading = { name: 'here', cores: 4, busy: 0, steal: 0, celsius: 45, limit: 85, away: false };
+  let remoteCalls = 0;
+  const remoteLane = remoteStepLane({
+    step: async (host, _index, argv) => {
+      remoteCalls++;
+      if (remoteCalls === 1) throw new HostDroppedError(host, 'dropped once');
+      const result = await runProcess(argv[0]!, argv.slice(1), { cwd: directory, env: { PATH: process.env.PATH ?? '', STEP_LANE: host }, timeoutMs: 30_000, shell: false });
+      return { ok: result.code === 0, out: result.output, status: result.code };
+    },
+  }, buildReading, { slots: 2, cpusPerStep: 4 });
+  const hereLane: StepLane = { name: 'here', slots: 2, reading: hereReading, run: (cmd, args, opts) => runProcess(cmd, args, { ...opts, env: { ...opts.env, STEP_LANE: 'here' } }) };
+  const caseFile: CaseFile = {
+    file: 'e2e/cases/remote-fixture.json',
+    definition: parseCase('e2e/cases/remote-fixture.json', JSON.stringify({
+      id: 'remote-fixture', title: 'Remote Fixture', tags: ['api'], target: 'any',
+      steps: [command('r1', log), command('r2', log), command('r3', log)],
+    })),
+  };
+  try {
+    const report = await runCases([caseFile], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), hostEnvironment: { PATH: process.env.PATH ?? '' }, lanes: [hereLane, remoteLane] });
+    assert.equal(report.cases[0]!.verdict, 'passed');
+    assert.equal(report.cases[0]!.executed, 3);
+    assert.ok(remoteCalls >= 1, 'ready build host was tried');
+    const lines = (await readFile(log, 'utf8')).trim().split('\n').filter(line => line.startsWith('start '));
+    assert.deepEqual(lines.map(line => line.split(' ')[1]).sort(), ['r1', 'r2', 'r3'], 'every step ran once after host drop fallback');
+  } finally { await target.close(); }
+});
+
+test('integration:smoke-steps-run-in-parallel — defaultStepLanes caps per-step worker concurrency to share host cores', async () => {
+  let seenWorkers: string | undefined;
+  const [lane] = defaultStepLanes(async (_cmd, _args, opts) => { seenWorkers = opts.env.VITEST_MAX_WORKERS; return { code: 0, output: '', timedOut: false }; }, {}, 24);
+  assert.equal(lane!.slots, 6);
+  await lane!.run('true', [], { cwd: root, env: {}, timeoutMs: 5_000, shell: true });
+  assert.equal(seenWorkers, '4');
 });
 
 test('integration:smoke-steps-run-in-parallel — the smoke case keeps every step, and only http steps hold their place', async () => {

@@ -64,6 +64,8 @@ const commandStep = z.object({
   run: z.string().min(1).max(1500), timeoutSeconds,
   /** GY-4951: run alone, after every earlier step and before any later one, as every non-command step does; a command step otherwise runs beside its neighbours. */
   serial: z.boolean().optional(),
+  /** GY-4951: a step bound to a shared slot or host state keeps its order, as `serial` does. */
+  slotBound: z.boolean().optional(),
 }).strict();
 const agentStep = z.object({
   kind: z.literal('agent'), name: text.optional(),

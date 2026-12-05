@@ -46,7 +46,7 @@ export const readyHost = (reading: HostReading) => underHeatLimit(reading) && un
 export const hostNotReadyReason = (reading: HostReading) => reading.away ? reading.reason ?? 'away'
   : !underHeatLimit(reading) ? `too hot (${reading.sensor ? `${reading.sensor} ` : ''}${reading.celsius}°C, limit ${reading.limit}°C)` : overloadedHostReason(reading);
 const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(reading);
-export const heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
+export const heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
 const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;
 const sleepMs = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
@@ -441,14 +441,14 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
   };
   const ready = new Map<string, Promise<string>>(), ensureReady = (target: string) => ready.get(target) ?? ready.set(target, prepare(target)).get(target)!;
   const readHost = input.readHost ?? (async (name: string) => (await readRemoteHosts([name], input.run, transport, undefined, input.hostsFile))[0] ?? null);
-  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean): Promise<RemoteShardEnd> => {
-    const run = await ensureReady(target), nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null;
-    const request = JSON.stringify({ files, argv, cpus, deadline: input.deadline, ...(nonce ? { nonce } : {}), ...hotOverride(target) });
+  const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean, timeoutMs?: number): Promise<RemoteShardEnd> => {
+    const run = await ensureReady(target), nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null, stepTimeoutMs = timeoutMs === undefined ? remainingMs(input.deadline) : Math.min(remainingMs(input.deadline), Math.max(1, timeoutMs));
+    const request = JSON.stringify({ files, argv, cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
     const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
     const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
     let end: Omit<RemoteShardEnd, 'records'>;
     try {
-      const opts = watcher ? { timeoutMs: remainingMs(input.deadline), ...watcher.opts } : { timeoutMs: remainingMs(input.deadline), ...(input.signal ? { signal: input.signal } : {}) };
+      const opts = watcher ? { timeoutMs: stepTimeoutMs, ...watcher.opts } : { timeoutMs: stepTimeoutMs, ...(timeoutMs !== undefined ? { group: true } : {}), ...(input.signal ? { signal: input.signal } : {}) };
       end = { ok: true, out: String(await transport.session(target, words => input.run('sh', ['-c', sshPipe(`printf '%s' ${shellQuote(request)}`, words, `${verb} ${run} ${id}`, false)], opts))), status: 0 };
     } catch (error) {
       if (watcher?.reason() != null) throw new HostDroppedError(target, watcher.reason()!);
@@ -478,10 +478,10 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
     ready: ensureReady,
     run: (target: string, index: number, files: readonly string[], argv: (list: string, records: string) => string[], cpus: number, verb: 'run-shard' | 'run-e2e' = 'run-shard'): Promise<RemoteShardEnd> =>
       executeRemote(target, verb, index + 1, files, argv('{list}', '{records}'), cpus, 'shard', true),
-    async step(target: string, index: number, argv: readonly string[], cpus: number, options?: { network?: boolean }): Promise<RemoteStepEnd> {
+    async step(target: string, index: number, argv: readonly string[], cpus: number, options?: { network?: boolean; timeoutMs?: number }): Promise<RemoteStepEnd> {
       const network = options?.network === true;
       if (network && !supportsNetworkedE2e(verbsOf(target))) throw new HostDroppedError(target, 'host helper lacks run-e2e:1 for networked trial steps');
-      const { ok, out, status, verdictError } = await executeRemote(target, network ? 'run-e2e' : 'run-shard', index, ['-'], [...argv], cpus, 'step', false);
+      const { ok, out, status, verdictError } = await executeRemote(target, network ? 'run-e2e' : 'run-shard', index, ['-'], [...argv], cpus, 'step', false, options?.timeoutMs);
       return verdictError ? { ok, out, status, verdictError } : { ok, out, status };
     },
     async check(target: string, check: { file: string; services: { service: string; port: number }[]; argv: string[]; cpus: number }): Promise<RemoteCheckEnd> {
@@ -572,18 +572,17 @@ export function remoteShardSummary(runs: readonly RemoteShardRun[], probes?: rea
     latest: latest ? { run: latest.label ?? 'merge trial', shards: latest.shards, remote: latest.remote } : { run: 'none', shards: 0, remote: 0 } };
 }
 
-export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login'>[], listed?: ReadonlySet<string>) => {
+export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 'away' | 'update' | 'updateError' | 'older' | 'perInstallPool' | 'memoryCapped' | 'e2eLocal' | 'migrated' | 'login' | 'sliceCpuWeight' | 'local'>[], listed?: ReadonlySet<string>) => {
   const first = new Map<string, (typeof probes)[number]>();
-  for (const probe of probes) if (!first.has(machineName(probe.host))) first.set(machineName(probe.host), probe);
+  for (const probe of probes) if (!probe.local && !first.has(machineName(probe.host))) first.set(machineName(probe.host), probe);
   return [...first].flatMap(([key, probe]) => {
     const isListed = listed?.has(key) ?? false, subject = `host ${probe.host}`, add = hostAddCommand(probe.host, probe.login);
+    if (!probe.away && typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
     const notes = (prefix = '') => [probe.perInstallPool ? `${prefix}per-install trial-slots pool` : '', probe.memoryCapped ? 'still memory-capped' : ''].filter(Boolean).join(', ');
     if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its graphyard-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
     if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`, next: isMissingSignersUpdateError(probe.updateError) ? `Run mainworks host add ${hostLoginTarget(probe.host, probe.login)} once (sudo asked once)` : isListed ? `Fix the helper update error on ${key}; the loop retries hourly` : `Run ${add}` }];
-    if (!probe.away && (probe.older || probe.perInstallPool || probe.memoryCapped)) {
-      const detail = `${probe.host} runs an older helper${notes() ? ` (${notes()})` : ''}${probe.e2eLocal ? ', so its e2e cases run on this machine' : ''}`;
-      return [{ subject, text: isListed ? detail : `${detail}: run ${add} to update it`, next: isListed ? `The loop updates the helper on ${key} automatically when supported` : `Run ${add}` }];
-    }
+    const detail = `${probe.host} runs an older helper${notes() ? ` (${notes()})` : ''}${probe.e2eLocal ? ', so its e2e cases run on this machine' : ''}`;
+    if (!probe.away && (probe.older || probe.perInstallPool || probe.memoryCapped)) return [{ subject, text: isListed ? detail : `${detail}: run ${add} to update it`, next: isListed ? `The loop updates the helper on ${key} automatically when supported` : `Run ${add}` }];
     return !probe.away && probe.migrated && !isListed ? [{ subject, text: `${probe.host}: updated without sudo (running current helper)`, next: 'No owner action needed; helper updates automatically without sudo' }] : [];
   });
 };
@@ -618,7 +617,7 @@ async function catalogImage(input: { root: string; commit: string; baseTip?: str
 }
 
 const catalogHarness = `\${GRAPHYARD_WARM_DIR:-${warmDirectory}}/harness`;
-export async function catalogHosts(input: { root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
+export async function catalogHosts(input: { root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
   const targets = input.hosts ?? await shardHosts(), transport = shardSshSession(input.run), image = input.image ?? trialImage();
   const read = (named: readonly string[]) => readRemoteHosts(named, input.run, transport, input.read);
   const readings = targets.length ? await rereadHotHosts(await read(targets), read, { delayMs: input.heatRereadMs, sleep: input.heatSleep, signal: input.signal }) : [];
@@ -627,7 +626,10 @@ export async function catalogHosts(input: { root: string; commit: string; baseTi
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
     run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {
       const files = cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), reading = readings.find(entry => entry.name === host);
-      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, String(remainingMs(input.deadline)), ...(input.screenshots ? ['screenshots'] : [])], Math.max(1, Math.floor(reading?.cores ?? 1)), 'run-e2e');
+      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, String(remainingMs(input.deadline)), input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : [])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e');
+      // GY-4929: the e2e container's own reading of its load and cores reaches the trial log; the harness prints it last, so the last match is never a case's text.
+      const cpu = ended.out.split('\n').map(line => line.trim()).filter(line => /^\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(/.test(line)).at(-1);
+      if (cpu) input.onLog?.(cpu.replace(/^\[cpu\] /, `[cpu] [${host}] `));
       return ended.verdictError ? cases.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, failingStep: ended.verdictError! })) : ended.records.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as TrialE2eCase);
     },
     close: () => session.close(),

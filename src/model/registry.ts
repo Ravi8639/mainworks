@@ -34,11 +34,12 @@ export type FleetRoleName = typeof fleetRoles[number];
  * Which launch kinds each role can run — the role's declared runtime capability. A role not
  * declared here runs any registered runtime. The master resumes a durable native conversation
  * with full read-only retention, which only Claude and Codex record (src/master/conversation.ts);
- * every other role imposes no runtime constraint. The registry's role mutation refuses an account
+ * agy (GY-4966) runs the master on its handover alone, without a native record. Every other role
+ * imposes no runtime constraint. The registry's role mutation refuses an account
  * outside this list and selection passes it over, so a role never depends on a failed launch to
  * learn what it can run.
  */
-export const roleRuntimeKinds: Partial<Record<FleetRoleName, readonly string[]>> = { master: ['claude', 'codex'] };
+export const roleRuntimeKinds: Partial<Record<FleetRoleName, readonly string[]>> = { master: ['agy', 'claude', 'codex'] };
 const runtimeList = (list: readonly string[]) => list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 /**
  * Why `account`'s runtime cannot serve `role`, or null when it can: names the account's runtime

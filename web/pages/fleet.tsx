@@ -5,7 +5,7 @@ import { formatAge } from '../../src/model/duration';
 import { COMMAND_NAME } from '../../src/model/product';
 import { sealForHost } from '../seal';
 import type { Dashboard } from './dashboard';
-import { accountStatus, backAt, chipTones, countdown, launchFailure, localTime, monthDay, plainReason, roleLabels, roleLaunch, unconfiguredRoles, type AccountStatus, type RoleLaunch } from '../agent-status';
+import { accountStatus, backAt, chipTones, countdown, launchFailure, monthDay, plainReason, roleLabels, roleLaunch, unconfiguredRoles, type AccountStatus, type RoleLaunch } from '../agent-status';
 import { MoreDetails, PageHeader, PageSection } from '../components/page-layout';
 
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString() : '—';
@@ -98,14 +98,22 @@ export function probeStatus(account: Pick<FleetAccountView, 'observedAt' | 'smok
 /** A usage window's reading with the reset the registry carries for it, when it carries one. */
 export const usageText = (usage: FleetAccountView['usage']) => usage.map(entry => `${entry.window} ${entry.percent}%${entry.resetsAt ? ` (resets ${when(entry.resetsAt)})` : ''}`).join(', ');
 
-export function AccountCard({ account, connect, onChangeRoles, now = Date.now() }: { account: FleetAccountView; connect?: ConnectView; onChangeRoles?: (account: string) => void; now?: number }) {
+export function AccountCard({ account, connect, now = Date.now() }: { account: FleetAccountView; connect?: ConnectView; onChangeRoles?: (account: string) => void; now?: number }) {
   const probe = probeStatus(account, now);
   const live = account.liveSessions.length;
-  return <div className="criterion" data-account={account.name} data-probe={probe.tone}>
-    <strong className={account.eligible ? undefined : 'amber'}>{account.name} · {account.runtime} · {account.model}{account.modelId ? ` (${account.modelId})` : ' (runtime default model)'}{ connect?.provider ? ` · ${connect.provider}` : '' } · {account.eligible ? 'eligible' : 'ineligible'}</strong>
-    {account.ineligible && <p role="status" className="amber">Ineligible: {account.ineligible}</p>}
-    {!account.modelId && <p className="amber" data-default-model>{unspecifiedModel(account)}</p>}
-    <p>Roles: {account.roles.length ? account.roles.map(entry => `${entry.role} (${entry.preference} of ${entry.of})`).join(', ') : 'none'} · Live sessions: {live}{live ? ` — ${account.liveSessions.map(session => `${session.role}${session.work ? ` on ${session.work}` : ''} since ${when(session.since)}`).join('; ')}` : ''}{account.maxSessions !== null ? ` (limit ${account.maxSessions})` : ''}{onChangeRoles && <> <button data-change-roles={account.name} onClick={() => onChangeRoles(account.name)}>change</button></>}</p>
+  const smokeDetail = account.smoke?.result === 'fail' && account.smoke.reason && (!account.ineligible || !account.ineligible.includes(account.smoke.reason))
+    ? account.smoke.reason : null;
+  const reasonDetail = account.reason && (!account.ineligible || !account.ineligible.includes(account.reason)) && account.reason !== smokeDetail
+    ? account.reason : null;
+  return <div className="account-diagnostics" data-account={account.name} data-probe={probe.tone}>
+    <div className="diagnostic-head">
+      <strong className={account.eligible ? undefined : 'amber'}>{account.runtime} · {account.model}{account.modelId ? ` (${account.modelId})` : ''}{connect?.provider ? ` · ${connect.provider}` : ''} · {account.eligible ? 'eligible' : 'ineligible'}</strong>
+    </div>
+    {!account.modelId && <p className="amber" data-default-model>Unpinned: uses {account.runtime} runtime default model (pin a model id to avoid fallback).</p>}
+    {account.ineligible && <p role="status" className="amber diagnostic-stderr">Ineligible: {account.ineligible}</p>}
+    {smokeDetail && <pre className="diagnostic-stderr">{smokeDetail}</pre>}
+    {reasonDetail && <pre className="diagnostic-stderr">{reasonDetail}</pre>}
+    <p>Roles: {account.roles.length ? account.roles.map(entry => `${entry.role} (${entry.preference} of ${entry.of})`).join(', ') : 'none'} · Live sessions: {live}{live ? ` — ${account.liveSessions.map(session => `${session.role}${session.work ? ` on ${session.work}` : ''} since ${when(session.since)}`).join('; ')}` : ''}{account.maxSessions !== null ? ` (limit ${account.maxSessions})` : ''}</p>
     <p>Quota: {account.quota}{account.usage.length ? ` — ${usageText(account.usage)}` : ''} · Resets: {account.resetUnknown ? `unknown (held until ${when(account.resetsAt)})` : when(account.resetsAt)} · Login: {account.loggedIn === null ? 'not observed' : account.loggedIn ? 'logged in' : 'logged out'} · Observed {when(account.observedAt)}{account.quotaSource === 'operator' ? ' (marked by an operator)' : ''} <span className={`probe ${probe.tone}`} data-probe={probe.tone}>{probe.text}</span></p>
     {account.spend && <p data-spend="extra-usage">{account.spend}</p>}
     {connect?.placement && <p className="muted">Joined by default: {connect.placement.join(', ')}</p>}
@@ -149,8 +157,7 @@ export function whyText(account: FleetAccountView, status: AccountStatus, fleet:
   if (status.chip === 'idle') return { text: '', raw: '' };
   if (status.chip === 'spent' && account.quota === 'exhausted') {
     const sentence = account.reason ? parseProbeFailure(account.reason, now).reason.replace(/[{}"]/g, '').trim() : '';
-    const back = status.until ? backAt(status.until) : '';
-    return { text: [sentence, back].filter(Boolean).join(' · ') || 'Limit reached', raw: '' };
+    return { text: sentence || (status.until ? '' : 'Limit reached'), raw: '' };
   }
   if (status.chip === 'working') {
     const full = account.maxSessions !== null && account.liveSessions.length >= account.maxSessions;
@@ -159,7 +166,7 @@ export function whyText(account: FleetAccountView, status: AccountStatus, fleet:
   }
   const raw = status.chip === 'launch-failing' || status.chip === 'spent' ? launchFailure(account, fleet, now)?.reason ?? status.reason : status.reason;
   const text = plainReason(raw, status.chip === 'launch-failing' ? 'Launch failed' : 'Unavailable');
-  return { text: text === 'Limit reached' && status.until ? `Limit reached · back ${monthDay(status.until)}` : text, raw: text === raw ? '' : raw };
+  return { text, raw: text === raw ? '' : raw };
 }
 
 /** Accounts read working, then idle, then out of work: failing, unavailable, spent, role-less, disabled. */
@@ -168,14 +175,24 @@ const spentDay = monthDay;
 interface AccountRow { account: FleetAccountView; status: AccountStatus; plan: FleetPlan | null; shared: boolean }
 interface RowGroup { plan: FleetPlan | null; rows: AccountRow[] }
 
+/** Compact model label that avoids repeating the account or runtime prefix when unpinned. */
+function modelLabel(account: FleetAccountView): string {
+  if (!account.modelId && (account.model === `${account.runtime}-default` || account.model === `${account.name}-default`)) return 'Default';
+  return account.model;
+}
+
 /**
- * Every registry account as one table row (GY-1121, GY-1325): its usage windows in its own row when
- * its plan holds it alone, under one plan header row when a plan holds two or more. Rows read in
- * status order, and spent accounts back on the same day collapse into one summary row that opens
- * on click to their own rows.
+ * Every registry account as one table row (GY-1121, GY-1325, GY-4761): fixed 6 columns
+ * (Account, Model, Status, Quota, Roles, Actions) with compact Unpinned pills, right-aligned
+ * actions, and a click-to-expand Details row for raw stderr, credential paths, and probe timestamps.
  */
-export function AccountsTable({ fleet, now }: { fleet: FleetView; now: number }) {
+export function AccountsTable({ fleet, connects = [], now, onChangeRoles }: {
+  fleet: FleetView; connects?: ConnectView[]; now: number;
+  onChangeRoles?: (account: string) => void;
+}) {
   const [opened, setOpened] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const byName = new Map(connects.filter(connect => connect.name).map(connect => [connect.name!, connect]));
   const plans = fleet.plans && fleet.plans.length > 0 ? fleet.plans : groupAccountsByPlan({ accounts: fleet.accounts }, now);
   const rank = (row: AccountRow) => statusOrder.indexOf(row.status.chip);
   const row = (account: FleetAccountView, plan: FleetPlan | null, shared: boolean): AccountRow => ({ account, status: accountStatus(account, fleet, now), plan, shared });
@@ -197,17 +214,47 @@ export function AccountsTable({ fleet, now }: { fleet: FleetView; now: number })
     else bodies.push({ plan: group.plan, rows: [...group.rows] });
   }
 
-  const accountRow = ({ account, status, plan, shared }: AccountRow, hidden = false) =>
-    <tr key={account.name} data-account-row={account.name} data-status={status.chip} data-plan={plan?.name} hidden={hidden}>
-      <th scope="row" data-label="Account">{account.name}</th>
-      <td data-label="Status"><StatusChip status={status}/></td>
-      {(() => { const why = whyText(account, status, fleet, now); return <td data-label="Why" className="why" title={why.raw || undefined}>{why.text || <span className="muted">—</span>}</td>; })()}
-      <td data-label="Back">{status.until ? <time dateTime={status.until} title={status.until}>{localTime(status.until)} <small>{countdown(status.until, now)}</small></time> : '—'}</td>
-      <td data-label="Usage">{shared ? <span className="muted" title={`shared with ${plan!.name}, shown above`}>plan</span> : <UsageBars plan={plan}/>}</td>
-      <td data-label="Roles">{account.roles.map(entry => entry.role).join(', ') || '—'}</td>
-      <td data-label="Login">{account.loginHome ? <span className="muted">Login home</span> : account.host}</td>
-      <td data-label="Runs">{account.runtime} · {account.model}{account.runsOn?.includes('not build machines') ? <> <small data-runs-on={account.runsOn}>{account.loginHome ? account.runsOn : 'This machine only (not build machines)'}</small></> : null}</td>
+  const toggleDetails = (name: string) => setExpanded(list => list.includes(name) ? list.filter(entry => entry !== name) : [...list, name]);
+
+  const accountRow = ({ account, status, plan, shared }: AccountRow, hidden = false) => {
+    const isExpanded = expanded.includes(account.name);
+    const why = whyText(account, status, fleet, now);
+    const mainRow = <tr key={account.name} data-account-row={account.name} data-status={status.chip} data-plan={plan?.name} hidden={hidden}>
+      <th scope="row" data-label="Account">
+        <div className="account-cell">
+          <span className="account-name">{account.name}</span>
+          <span className="account-sub">
+            <span className="account-host">{account.loginHome ? 'Login home' : account.host}</span>
+            {account.runsOn?.includes('not build machines') && <small className="account-placement" data-runs-on={account.runsOn}>{account.loginHome ? account.runsOn : 'This machine only (not build machines)'}</small>}
+          </span>
+        </div>
+      </th>
+      <td data-label="Model" className="account-model">
+        <span className="model-cell">
+          <span className="model-name" title={account.modelId ?? undefined}>{modelLabel(account)}</span>
+          {!account.modelId && <span className="status-chip tone-wait unpinned-badge" data-default-model title={unspecifiedModel(account) ?? 'Uses runtime default model; pin a model id to avoid fallback'}>Unpinned</span>}
+        </span>
+      </td>
+      <td data-label="Status" className="account-status">
+        <div className="status-cell">
+          <StatusChip status={status}/>
+          {why.text && <span className="status-note" title={why.raw || undefined}>{why.text}</span>}
+          {status.until && <time className="status-until" dateTime={status.until} title={status.until}>{backAt(status.until)} <small>{countdown(status.until, now)}</small></time>}
+        </div>
+      </td>
+      <td data-label="Quota">{shared ? <span className="muted" title={`shared with ${plan!.name}, shown above`}>plan</span> : <UsageBars plan={plan}/>}</td>
+      <td data-label="Roles" className="account-roles">{account.roles.map(entry => entry.role).join(', ') || '—'}</td>
+      <td data-label="Actions" className="account-actions">
+        <div className="action-group">
+          {onChangeRoles && <button type="button" className="action-btn" data-change-roles={account.name} onClick={() => onChangeRoles(account.name)}>Edit</button>}
+          <button type="button" className="action-btn details-toggle" data-account-details-toggle={account.name} aria-expanded={isExpanded} aria-controls={`account-details-${account.name}`} onClick={() => toggleDetails(account.name)}>{isExpanded ? 'Hide' : 'Details'}</button>
+        </div>
+      </td>
     </tr>;
+    return [mainRow, <tr key={`${account.name}:details`} id={`account-details-${account.name}`} className="account-details-row" data-account-details={account.name} hidden={hidden || !isExpanded}>
+      <td colSpan={6}><AccountCard account={account} connect={byName.get(account.name)} now={now}/></td>
+    </tr>];
+  };
   // Spent accounts back on the same day: one summary row, then their own rows, hidden until it is opened.
   const bodyRows = (rows: AccountRow[]) => {
     const days = new Map<string, AccountRow[]>();
@@ -215,19 +262,26 @@ export function AccountsTable({ fleet, now }: { fleet: FleetView; now: number })
     return rows.flatMap(entry => {
       const day = entry.status.chip === 'spent' && entry.status.until ? spentDay(entry.status.until) : null;
       const same = day ? days.get(day)! : [];
-      if (!day || same.length < 2) return [accountRow(entry)];
+      if (!day || same.length < 2) return accountRow(entry);
       const open = opened.includes(day);
-      const summary = same[0] === entry ? [<tr key={`spent:${day}`} className="spent-summary" data-spent-summary={day}><td colSpan={8}>
+      const summary = same[0] === entry ? [<tr key={`spent:${day}`} className="spent-summary" data-spent-summary={day}><td colSpan={6}>
         <button type="button" aria-expanded={open} onClick={() => setOpened(list => open ? list.filter(entry => entry !== day) : [...list, day])}>
           <span className="status-chip tone-wait">{same.length} spent until {day}</span> · {same.map(entry => entry.account.name).join(', ')}
         </button></td></tr>] : [];
-      return [...summary, accountRow(entry, !open)];
+      return [...summary, ...accountRow(entry, !open)];
     });
   };
 
-  return <div className="table-scroll"><table className="sessions-table compact-table agents-table" aria-label="Accounts at a glance"><thead><tr>{['Account', 'Status', 'Why', 'Back', 'Usage', 'Roles', 'Login', 'Runs'].map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
+  return <div className="table-scroll"><table className="sessions-table compact-table agents-table" aria-label="Accounts at a glance"><thead><tr>
+    <th scope="col">Account</th>
+    <th scope="col">Model</th>
+    <th scope="col">Status</th>
+    <th scope="col">Quota</th>
+    <th scope="col">Roles</th>
+    <th scope="col" className="col-actions">Actions</th>
+  </tr></thead>
     {bodies.map((body, index) => <tbody key={body.plan?.id ?? `accounts-${index}`} data-plan-group={body.plan?.name}>
-      {body.plan && <tr className="plan-header-row" data-plan={body.plan.name}><th colSpan={8} className="plan-header">
+      {body.plan && <tr className="plan-header-row" data-plan={body.plan.name}><th colSpan={6} className="plan-header">
         <span className="plan-header-content"><span className="plan-name" data-plan-name={body.plan.name}>{body.plan.name}</span><UsageBars plan={body.plan}/></span>
       </th></tr>}
       {bodyRows(body.rows)}
@@ -279,7 +333,6 @@ export function AvailableLogins({ logins, onAdd }: { logins: AvailableLogin[]; o
 const runningColumns = ['Role', 'Work', 'Account', 'Runtime', 'Model', 'Host', 'Since'];
 export function FleetOverview({ fleet, connects = [], now = Date.now(), onChangeRoles, onAddLogin, onCancelConnect, onAnswerConnect, onRetryConnect, onRemoveConnect }: { fleet: FleetView; connects?: ConnectView[]; now?: number; onChangeRoles?: (account: string) => void; onAddLogin?: (login: AvailableLogin) => Promise<unknown>; onCancelConnect?: (id: string) => void; onAnswerConnect?: (id: string, code: string) => Promise<void>; onRetryConnect?: (connect: ConnectView) => void; onRemoveConnect?: (id: string) => void }) {
   const running = fleet.sessions.filter(session => !session.endedAt);
-  const byName = new Map(connects.filter(connect => connect.name).map(connect => [connect.name!, connect]));
   return <>
     {!fleet.configured && <div className="notice">No role is configured yet, so sessions still launch from each host's local profiles. Connect an account below — or run <code>{COMMAND_NAME} master registry propose --apply</code> on a host whose agent CLIs are logged in.</div>}
     {/* A blocked role reads in its launch line and a role-less account in its chip; a missing caretaker reads in the Role summary; only another role missing from the registry has no other place. */}
@@ -296,11 +349,8 @@ export function FleetOverview({ fleet, connects = [], now = Date.now(), onChange
         : <p className="muted" data-login-home={fleet.loginHome.host}>
             Login home: <strong>{fleet.loginHome.host}</strong>{fleet.loginHome.factories?.length ? <> · Used by: {fleet.loginHome.factories.join(', ')}</> : null}
           </p>)}
-      {fleet.accounts.length > 0 && <AccountsTable fleet={fleet} now={now}/>}
+      {fleet.accounts.length > 0 && <AccountsTable fleet={fleet} connects={connects} now={now} onChangeRoles={onChangeRoles}/>}
       {!fleet.accounts.length && !connects.length && <p>No account is connected yet. Connect an account above: pick a provider, paste its key or finish its sign-in — no shell, no configuration files.</p>}
-      {fleet.accounts.length > 0 && <MoreDetails summary="Account details">
-        {fleet.accounts.map(account => <AccountCard key={account.name} account={account} connect={byName.get(account.name)} onChangeRoles={onChangeRoles} now={now}/>)}
-      </MoreDetails>}
     </PageSection>
     {fleet.available && fleet.available.length > 0 && <AvailableLogins logins={fleet.available} onAdd={onAddLogin}/>}
     <PageSection title="Running sessions" count={running.length}>
@@ -449,7 +499,7 @@ export default function FleetPage({ api, status, observedAt }: Pick<Dashboard, '
   const retry = (failed: ConnectView) => setWizard({ ...closedWizard, open: true, provider: failed.provider, host: failed.host });
   /** GY-4785: Add registers a login the machine reported with its login home, and the page reads the registry again. */
   const addLogin = async (login: AvailableLogin) => { await api('agent-registry/logins/add', { host: login.host, home: login.home, reason: `Add ${login.name} from Available on this machine` }); await load(); };
-  /** The card's 'change': open Advanced and name the account in the role editor's order. */
+  /** The row's 'Edit': open Advanced and name the account in the role editor's order. */
   const changeRoles = (account: string) => {
     if (advanced.current) advanced.current.open = true;
     const input = roleAccounts.current;

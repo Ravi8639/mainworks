@@ -30,6 +30,7 @@ import { masterMessageRoutes, reporterScope } from './routes/reporter.js';
 import { slackRoutes } from './routes/slack.js';
 import { caretakerRoutes, caretakerScope } from './routes/caretaker.js';
 import { leadRepairRoutes } from './routes/lead-repair.js';
+import { architectureRoutes } from './routes/architecture.js';
 import { staticRoutes } from './static.js';
 import { terminalUpgrade } from './terminal.js';
 import { queryCaller } from '../store/slow-queries.js';
@@ -45,7 +46,7 @@ const publicRoutes: readonly RouteModule[] = [healthRoutes, signinRoutes, infraA
 export const apiRoutes: readonly RouteModule[] = [
   operatorAgentRoutes, ownerRoutes, infraRoutes, leadRepairRoutes,
   { name: 'operator-agent-scope', routes: [operatorAgentRouteGuard] },
-  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, architectureOverlayRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, caretakerRoutes, firstRunRoutes,
+  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, architectureOverlayRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, caretakerRoutes, firstRunRoutes, architectureRoutes,
 ];
 
 async function body(req: IncomingMessage, limit = 1_000_000) {

@@ -621,7 +621,7 @@ async function dispatchStep(cycle: Cycle) {
     for (const item of releasableBacklog(snapshot.work, identity)) {
       const ledger = item.landsAlone ? snapshotLedger(snapshot.work) : null;
       const busyInTestOrMerge = !!ledger && (snapshot.work.some(other => other.id !== item.id && other.stage !== 'done'
-        && (other.stage === 'test' || other.stage === 'acceptance' || other.stage === 'merge' || awaitsMerge(other, ledger, clock)))
+        && (other.stage === 'test' || other.stage === 'acceptance' || other.stage === 'merge' || awaitsMerge(other, ledger)))
         || activeMergeEntries(snapshot.work, state.mergeWriter, item.id).length > 0);
       if (!item.yardRepair && (landsAloneInFlight || pipelineRoom <= 0 || queueRoom <= 0 || busyInTestOrMerge)) continue;
       if (resourceConflicts(item, snapshot.work, clock).length || snapshot.work.some(other => other.id !== item.id && other.stage !== 'done' && other.ready && sharedResources(item, other).length)) continue;
@@ -831,7 +831,7 @@ function activeMergeEntries(work: readonly Work[], mergeWriter: MergeWriterQueue
 /** GY-3694: current test-queue count beside its limit (twice the available trial slots). */
 export function testQueueStatus(work: readonly Work[], mergeWriter: MergeWriterQueue, hosts: readonly { local?: boolean; away: boolean }[] = [], now: number = Date.now(), localLimit: number = heavyJobLimit(heavyJobsDirectory())) {
   const slots = localLimit + hosts.filter(host => !host.local && !host.away).length, ledger = snapshotLedger(work);
-  const keys = new Set(work.filter(item => awaitsMerge(item, ledger, now)).map(item => item.key));
+  const keys = new Set(work.filter(item => awaitsMerge(item, ledger)).map(item => item.key));
   for (const entry of activeMergeEntries(work, mergeWriter)) keys.add(entry.key);
   return { count: keys.size, limit: slots * 2, slots };
 }

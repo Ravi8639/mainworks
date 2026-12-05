@@ -10,6 +10,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 812 
   test(`the operator signs in from the link and answers a money request with one click at ${viewport.width} px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     const posted = await fixture(page);
+    // GY-4906: the Human requests row waits for the dashboard's first load to be answered, not for one 5 s locator window.
     const loaded = firstDashboardLoad(page);
     await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
     await loaded;

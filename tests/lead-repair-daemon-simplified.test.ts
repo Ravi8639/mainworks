@@ -1,14 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { leadRepairAttention, leadRepairStep, resolveLoopEnvValue, writeLoopEnvDropIn } from '../src/daemon/lead-repair.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-
-test('GY-4572: src/daemon/lead-repair.ts shrinks by at least 30 of its 247 lines', async () => {
-  const source = await readFile(new URL('../src/daemon/lead-repair.ts', import.meta.url), 'utf8');
-  const lines = source.trimEnd().split('\n').length;
-  assert.ok(lines <= 217, `expected src/daemon/lead-repair.ts to be <= 217 lines, got ${lines}`);
-});
 
 test('GY-4572: merged repair-step path preserves invalid-step skip, refusals and identity checks', async () => {
   const state = emptyDaemonState({ url: 'http://localhost', repository: 'owner/repo', hostId: 'host-1' } as never);

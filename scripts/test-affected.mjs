@@ -25,7 +25,7 @@ export function changedFiles(root = repositoryRoot, base = 'main') {
 /** The selection for this checkout's changes, narrowed to the declarations they touch, with the named test files appended. */
 export function affectedTests(root = repositoryRoot, extra = []) {
   const tests = listTestFiles(root), changed = changedFiles(root), mergeBase = mergeBaseOf(root, 'main');
-  const selection = selectAffected(changed, dependencyMap(root, tests), tests, changed && mergeBase ? changedDeclarations(changed, mergeBase, root) : undefined);
+  const selection = selectAffected(changed, dependencyMap(root, tests, changed), tests, changed && mergeBase ? changedDeclarations(changed, mergeBase, root) : undefined);
   return { ...selection, files: [...new Set([...selection.files, ...extra])] };
 }
 

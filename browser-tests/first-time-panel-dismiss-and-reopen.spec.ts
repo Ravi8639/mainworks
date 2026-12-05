@@ -46,7 +46,11 @@ test('e2e:first-time-panel-dismiss-and-reopen — Got it hides the checklist for
   test.setTimeout(120_000);
   await openSignedIn(page, { work, now: () => new Date().toISOString(), status: () => ({ ...status, now: new Date().toISOString() }), hash: '#home' });
   await homeShown(page);
-  await expect(panel(page).getByRole('listitem')).toHaveCount(7);
+  // GY-4763 AC-4: a project that has shipped shows no checklist until Help asks for it.
+  await expect(panel(page)).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
+  await helpTab(page);
+  await reopenedFromHelp(page);
 
   // Got it hides the checklist, and a reload does not bring it back.
   await panel(page).getByRole('button', { name: 'Got it' }).click();

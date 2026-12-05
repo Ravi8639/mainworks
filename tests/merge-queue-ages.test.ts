@@ -6,7 +6,7 @@ import { livenessOf } from '../src/model-boundary/liveness.js';
 import type { Work } from '../src/model.js';
 import { workFixture } from './helpers/work-fixture.js';
 
-// GY-3695: the merge queue ages — a head counts one priority level higher per full hour it has waited for its trial, never above 1; priority 0 keeps 0.
+// GY-3695 / GY-4985: the merge queue ages — a head counts one priority level higher per full hour it has waited for its trial, down to 0 so every head competes by wait time after an hour.
 
 const start = Date.parse('2030-04-01T00:00:00Z');
 const minute = 60_000;
@@ -26,11 +26,12 @@ test('unit:merge-queue-ages — a priority 3 head that waited 121 minutes is tri
   assert.deepEqual(order([head(2, 1, start), head(1, 3, start - 121 * minute)]), ['GY-1', 'GY-2']);
 });
 
-test('unit:merge-queue-ages — a fresh priority 0 head goes before all, and aging never lifts a head above 1', () => {
-  assert.deepEqual(order([head(1, 3, start - 600 * minute), head(2, 1, start - 300 * minute), head(3, 0, start)]), ['GY-3', 'GY-1', 'GY-2']);
-  assert.equal(effectivePriority(3, 600 * minute), 1);
+test('unit:merge-queue-ages — aging lowers priority by 1 per hour down to 0, so a long-waiting head beats a fresh priority 0 head', () => {
+  assert.deepEqual(order([head(1, 3, start - 600 * minute), head(2, 1, start - 300 * minute), head(3, 0, start)]), ['GY-1', 'GY-2', 'GY-3']);
+  assert.equal(effectivePriority(3, 600 * minute), 0);
   assert.equal(effectivePriority(0, 600 * minute), 0);
   assert.equal(effectivePriority(2, 61 * minute), 1);
+  assert.equal(effectivePriority(1, 60 * minute), 0);
 });
 
 test('unit:merge-queue-ages — equal effective priority falls back to oldest first, and the queue shows each wait and effective priority', () => {
@@ -63,4 +64,32 @@ test('e2e:old-head-is-not-starved — one priority 2 head among a steady stream 
   }
   assert.ok(trialledAt !== null, 'the priority 2 head was never trialled');
   assert.ok(trialledAt - start <= 70 * minute, `the priority 2 head waited ${(trialledAt - start) / minute} minutes`);
+});
+
+test('e2e:old-head-is-not-starved — a priority 1 head is not starved by priority 0 Hotfix heads, while base and batch-gate repairs still trial first', () => {
+  // AC-1: one trial slot (10 min per trial), a priority 1 head submitted first, and priority 0 'Hotfix: ...' heads every 10 minutes.
+  const trialMs = 10 * minute, arrivalMs = 10 * minute;
+  const waiting: Work[] = [head(1, 1, start)];
+  let next = 2, arrived = start;
+  let trialledAt: number | null = null;
+  for (let now = start; now <= start + 180 * minute && trialledAt === null; now += trialMs) {
+    while (arrived <= now) { waiting.push(head(next++, 0, arrived + 1000, `Hotfix: urgent ${next}`)); arrived += arrivalMs; }
+    const picked = mergeQueue(waiting, {}, now).next!;
+    waiting.splice(waiting.indexOf(picked), 1);
+    if (picked.key === 'GY-1') trialledAt = now;
+  }
+  assert.ok(trialledAt !== null, 'the priority 1 head was never trialled');
+  assert.ok(trialledAt - start <= 70 * minute, `the priority 1 head waited ${(trialledAt - start) / minute} minutes`);
+
+  // AC-2: base-branch repair and batch-gate repair still trial ahead of every other queued head, however long they waited.
+  const oldP1 = head(10, 1, start - 600 * minute, 'Old feature');
+  const oldP0 = head(11, 0, start - 600 * minute, 'Old priority 0');
+  const oldHotfix = head(12, 0, start - 600 * minute, 'Hotfix: old hotfix');
+  const baseRepair = head(13, 2, start, 'Base branch main fails test test: tests/x.test.ts');
+  const gateRepair: Work = {
+    ...head(14, 2, start, 'Repair batch gate'),
+    criteria: [{ id: 'AC-1', text: 'Batch gate is repaired', proofs: ['unit:batch-gate-repaired'] }],
+  };
+  assert.equal(mergeQueue([oldP1, oldP0, oldHotfix, baseRepair], {}, start).next?.key, 'GY-13', 'base-branch repair trials first');
+  assert.equal(mergeQueue([oldP1, oldP0, oldHotfix, gateRepair], {}, start).next?.key, 'GY-14', 'batch-gate repair trials first');
 });

@@ -1,20 +1,17 @@
 // Concern: the control-plane merge executor (GY-1524) — the queue, one merge's steps against the ledger, the leased deploy-key push and the reconcile of intents a crash left open.
 import { dirname, join } from 'node:path';
 import type { Work } from '../model.js';
-import { flakeBurstThreshold, type FlakeBurstMachine } from '../model/flake-burst.js';
-import { batchLimit } from '../master/merge-writer-settings.js';
 import { evaluate } from '../model-boundary/gates.js';
 import { riskOf } from '../model-boundary/risk-class.js';
-import { mergeLedgerKinds, trialAssertionBound, type MergeLedgerState, type MergeRefusalCause } from '../model/merge-ledger.js';
+import { mergeLedgerKinds, trialAssertionBound, type MergeLedgerState, type MergeRefusalCause, type TrialFlaked } from '../model/merge-ledger.js';
 import { proofPassesOnBasePrefix } from '../model/rework-ground.js';
 import { parseFailedTests } from '../model/base-failure.js';
 import { maskSecrets } from '../redaction.js';
 import { leadingProof } from '../model/flake-ledger.js';
 import { proofFromHead, smokeProof, smokeStepFile } from '../model/proof.js';
 import { gateTrialKey } from './trial-load.js';
-import type { TrialFlaked } from '../model/merge-ledger.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
-import { runTrial, recordedTests, trialAttempts, trialErrorDiagnostics, TrialCleanupError, ansiEscape, type RunTrialInput, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialRun, type TrialStepReport } from './trial.js';
+import { runTrial, TrialCleanupError, ansiEscape, type RunTrialInput, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialRun, type TrialStepReport } from './trial.js';
 import { trialScreenshotCasesMax, type TrialE2eCase } from './e2e-trial.js';
 import type { ItemPreview, PreviewSiteFile } from '../project-previews.js';
 
@@ -24,7 +21,7 @@ import { countByRunner, countProofCases, type RunnerCount } from '../proof-runne
 export { countProofCases };
 
 // ---- The queue (model/merge-queue.ts) ------------------------------------------------------------
-import { gate, keptTrialAheadOfReview, open, trialAheadOfReviewReason } from '../model/merge-queue.js';
+import { awaitsReviewReason, gate, open } from '../model/merge-queue.js';
 import { setting } from '../setting.js';
 export { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, mergeQueue, nextToMerge, trialRefusalHeld } from '../model/merge-queue.js';
 
@@ -41,24 +38,18 @@ export function mergeCandidateObsolete(current: Work | undefined, selected: Work
   return reason ? `${current.key}: ${reason}; obsolete merge stays queued` : null;
 }
 
-/** Opening a flight requires the build gate alone so the trial runs beside review (GY-3164). */
-export function mergeOpeningHold(current: Work | undefined, selected: Work = current!): string | null {
-  return mergeCandidateObsolete(current, selected)
-    ?? (!gate(current!, 'build') ? `${current!.key}: build gate no longer passes; obsolete merge stays queued` : null);
-}
-
 export type MergeHold = string | { reason: string; cause: MergeRefusalCause };
 const normalizeHold = (hold: MergeHold): { reason: string; cause: MergeRefusalCause } =>
   typeof hold === 'string' ? { reason: hold, cause: 'stale' } : hold;
 
-/** Landing requires the current build, review and acceptance gates; unapproved heads settle as `ahead-of-review` (GY-3164). */
+/** Landing requires the current build, review and acceptance gates; a head that lost its approval settles as `ahead-of-review` and lands once approved again. */
 export function mergeCandidateHoldCause(current: Work | undefined, selected: Work = current!, all: Work[] = current ? [current] : [], now = new Date()): { reason: string; cause: 'ahead-of-review' | 'stale' } | null {
-  const opening = mergeOpeningHold(current, selected);
-  if (opening) return { reason: opening, cause: 'stale' };
+  const obsolete = mergeCandidateObsolete(current, selected) ?? (!gate(current!, 'build') ? `${current!.key}: build gate no longer passes; obsolete merge stays queued` : null);
+  if (obsolete) return { reason: obsolete, cause: 'stale' };
   const gates = evaluate(current!, all, now).gates;
-  if (!gate(current!, 'review') || !gates.find(g => g.name === 'review')?.passed) return { reason: trialAheadOfReviewReason(current!.key), cause: 'ahead-of-review' };
+  if (!gate(current!, 'review') || !gates.find(g => g.name === 'review')?.passed) return { reason: awaitsReviewReason(current!.key), cause: 'ahead-of-review' };
   const acceptance = gates.find(g => g.name === 'acceptance');
-  return acceptance?.passed ? null : { reason: trialAheadOfReviewReason(current!.key, acceptance?.reasons), cause: 'ahead-of-review' };
+  return acceptance?.passed ? null : { reason: awaitsReviewReason(current!.key, acceptance?.reasons), cause: 'ahead-of-review' };
 }
 export function mergeCandidateHold(current: Work | undefined, selected: Work = current!, all: Work[] = current ? [current] : [], now = new Date()): string | null {
   return mergeCandidateHoldCause(current, selected, all, now)?.reason ?? null;
@@ -88,13 +79,6 @@ export function mergeTrialShots(into: readonly TrialCaseShot[], from: readonly T
   }
   return [...merged.values()].filter(shot => shot.before !== undefined || shot.after !== undefined).slice(0, trialScreenshotCasesMax);
 }
-/** The bounded assertion text of each of `files` that has one, for the ledger. */
-const boundedAssertions = (files: readonly string[], assertions: Record<string, string> = {}) => {
-  const named = files.filter(file => assertions[file]);
-  return named.length ? { assertions: Object.fromEntries(named.map(file => [file, assertions[file]!.slice(0, trialAssertionBound)])) } : {};
-};
-const trialFlaked = ({ flaked, assertions }: Pick<MergeTrialRun, 'assertions'> & { flaked: NonNullable<MergeTrialRun['flaked']> }, at: string): TrialFlaked =>
-  ({ files: flaked.files.slice(0, 100), tests: flaked.tests.slice(0, 100), ...boundedAssertions(flaked.files.slice(0, 100), assertions), at });
 /** What `POST /api/work/:id/merge-record` takes: one of the ledger steps, with its payload. */
 export type MergeRecordEvent =
   | ({ kind: 'serve-revert' } & MergeServeRevert)
@@ -302,32 +286,6 @@ export const failureIsBase = (run: Pick<MergeTrialRun, 'build' | 'tests' | 'base
 export const openFlakyItem = (work: readonly Work[], check: string) =>
   work.find(item => item.stage !== 'done' && (item.faultKey === `flake:${check}` || item.title === `Flaky check on main: ${check}`)) ?? null;
 
-/** GY-3545, GY-3881: a trial's failures that are not the candidate's: the build passed, no E2E case failed, and every failing test file fails on the base tip too, case for case (`failureIsBase`),
- * where a `note` can record it as a known red. An open flaky-check item never excuses a file the base tip passes. Null when any failure is the candidate's. */
-function knownRed(ports: Pick<MergePorts, 'note'>, run: MergeTrialRun): string[] | null {
-  if (run.build !== 'pass' || !run.tests.failed.length || run.tests.failed[0] === 'secret-scan' || run.e2e?.some(entry => entry.missing || entry.failingStep)) return null;
-  return ports.note && failureIsBase(run) ? [...run.tests.failed] : null;
-}
-
-/** GY-3735: each test file that failed a trial and passed its rerun on the same tree is flaky: the open "Flaky check on main: test:FILE" item gains a note, else the batch gate's item is filed. A
- * filing that fails never touches the trial's verdict. GY-3759: a file the merge adds (`added`) is absent at the base tip, so it is the item's own test and nothing is filed for it. GY-4436: three or
- * more eligible files cleared together on one trial's rerun file (or deduplicate into) one burst item for that trial. */
-async function fileFlakes(ports: Pick<MergePorts, 'flaky' | 'note' | 'fileFlaky' | 'fileFlakeBurst' | 'machines'>, run: MergeTrialRun, key: string, mergeSha: string, added: readonly string[]) {
-  const eligible = (run.flaked?.files ?? []).filter(file => !added.includes(file));
-  if (!eligible.length) return;
-  if (eligible.length >= flakeBurstThreshold && ports.fileFlakeBurst) {
-    const trial = `${key}'s merge trial on ${mergeSha.slice(0, 12)}`;
-    const checks = eligible.map(file => `test:${file}`);
-    await ports.fileFlakeBurst(trial, checks, ports.machines?.()).catch(() => null);
-    return;
-  }
-  for (const file of eligible) {
-    const check = `test:${file}`, text = `${file} failed in ${key}'s merge trial on ${mergeSha.slice(0, 12)} and passed on its rerun of the same tree. Make it deterministic.`;
-    const open = await ports.flaky?.(check).catch(() => null);
-    await (open ? ports.note?.(open, text, `trial-flaky:${open.key}:${mergeSha}:${file}`) : ports.fileFlaky?.(check, text))?.catch(() => null);
-  }
-}
-
 /** The refusal of a push the remote rejected while the base tip stood still: not a moved tip, so no re-merge; the head stays queued for a later cycle. */
 export const unmovedTipReason = (base: string, baseTip: string) => `push rejected though ${base} still stood at ${baseTip.slice(0, 12)}`;
 /** The refusal of an intent a crash left open whose merge commit the base does not hold: the head is queued again (AC-5). */
@@ -414,7 +372,6 @@ export const checkProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^
 /** GY-4900: the e2e cases a merge trial runs on the merge's `files`: every case the item binds but the shared smoke, which the batch gate runs once on the merged batch — unless the merge changes a smoke step or a criterion asks for smoke from the head (a re-land); the gate's own trials run them all. */
 export const trialE2eProofsOf = (item: Pick<Work, 'key' | 'criteria'>, files: readonly string[]) => item.key === gateTrialKey || files.some(smokeStepFile) || item.criteria.some(criterion => proofFromHead(criterion, smokeProof))
   ? e2eProofsOf(item) : e2eProofsOf(item).filter(proof => proof !== smokeProof);
-const allProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^(unit|integration|e2e|check):/);
 const resolveBaseTip = async (input: Pick<MergeTrialInput, 'baseTip' | 'root' | 'mergeSha'>, git: ChildRun) =>
   input.baseTip ?? String(await git('git', ['-C', input.root, 'rev-parse', `${input.mergeSha}^1`])).trim().toLowerCase();
 /** GY-3168: every feature grows the catalog — its head adds or changes a case its criteria name. Bugs, chores and legacy features naming no e2e proof pass. */
@@ -651,85 +608,44 @@ function caseFiles(tap: string, files: readonly string[]): Map<string, string | 
 
 // ---- One merge, step by step against the ledger ------------------------------------------------------
 
-/** The trial merge of one head onto one tip: the commit to land (the head itself when it fast-forwards the tip, else its merge commit), the files it changes against the tip and which of them it adds or modifies, or the conflicting paths. */
+/** The merge of one head onto one tip: the commit to land (the head itself when it fast-forwards the tip, else its merge commit), the files it changes against the tip and which of them it adds or modifies, or the conflicting paths. */
 type MergeOutcomeOfTrial = { mergeSha: string; files: string[]; addedOrModified?: string[]; /** GY-3759: the files absent at the tip that the merge adds. */ added?: string[] } | { conflict: string[] };
 /** Everything `mergeOne` and `reconcileIntents` touch outside the process: git in the coordinator checkout, the deploy-key push, and the coordinator's ledger. */
 export interface MergePorts {
   baseBranch: string;
-  /** An adopted run finishes on its original intent before the normal moved-tip landing. */
-  adoptedTrial?(key: string): boolean;
   now(): number;
   /** Fetches the base branch into the checkout (the head is already in its object store, GY-1523); answers the base tip. */
   fetch(): Promise<string>;
-  /** The trial merge of `head` onto `baseTip` in the object store (trial.ts `trialMerge`): a commit, or the conflict; `item` names the merge commit's subject. */
+  /** The merge of `head` onto `baseTip` in the object store (trial.ts `trialMerge`): a commit, or the conflict; `item` names the merge commit's subject. */
   merge(head: string, baseTip: string, item?: { key: string; title?: string | null }): Promise<MergeOutcomeOfTrial>;
-  /** The build and tests on `mergeSha` (`runMergeTrial`), `files` being what the merge changes against `baseTip`, with the item's proofs counted; a feature or bug item's proofs also run on `baseTip`
-   * (GY-2984, GY-3167). `share` is how many trials run at once (`mergeHeads`): each takes that share of the host's cores. Aborting `signal` stops the trial's children (GY-3099). `timeoutMs` bounds
-   * the whole trial; absent, the merge-trial deadline (`trialTimeoutMinutes`). */
+  /** The build and tests on `mergeSha` (`runMergeTrial`), `files` being what the merge changes against `baseTip`: the batch gate's and the reverts' trials, never a head's own before it lands. `share` is how
+   * many trials run at once: each takes that share of the host's cores. Aborting `signal` stops the trial's children (GY-3099). `timeoutMs` bounds the whole trial; absent, `trialTimeoutMinutes`. */
   trial(mergeSha: string, files: readonly string[], item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */ environments?: Record<string, string>; /** GY-4880: keep a shardedCatalog local lane on this machine instead of sending it back to a build machine. */ localOnly?: boolean }, baseTip?: string, onStep?: (step: string, report?: TrialStepReport) => void, onTiming?: (step: string, durationMs: number) => void, heads?: { key: string; head: string }[], share?: number, signal?: AbortSignal, timeoutMs?: number): Promise<MergeTrialRun>;
   /** The leased push of `mergeSha` onto `baseTip`; `rejected` when the remote reported a stale lease (`staleLeaseRejection`), any other failure thrown. */
   push(mergeSha: string, baseTip: string): Promise<'pushed' | 'rejected'>;
   /** Whether the base branch's first-parent history holds `sha`, as last fetched. */
   holds(sha: string): Promise<boolean>;
-  /** Fresh authoritative candidate/policy/rework/ownership check at landing: the build and review gates as the control plane serves them now. */
+  /** Fresh authoritative candidate/policy/rework/ownership check at landing: the build, review and acceptance gates as the control plane serves them now. */
   hold?(item: Work): Promise<MergeHold | null>;
-  /** GY-3164: the same fresh check at opening, with the build gate alone — the trial starts beside review. Absent, the landing `hold` is asked at opening too (the stricter, older rule). */
-  holdOpening?(item: Work): Promise<string | null>;
   /** Records one step on the coordinator (`POST /api/work/:id/merge-record`), idempotent under `mergeRecordKey`, under the attempt `item` names (GY-1852). */
   record(item: Pick<Work, 'id' | 'key'> & { mergeAttempt?: MergeAttempt | null }, event: MergeRecordEvent): Promise<unknown>;
-  /** GY-2963: where the flight's trial is while it runs, recorded on the in-flight entry and the item's ledger; absent, the trial is not reported step by step. */
-  onStep?: (step: string, report?: TrialStepReport) => void;
-  /** GY-3545: the open "Flaky check on main" item for `check` (`test:FILE`), or null; absent, no failure is excused as flaky. */
-  flaky?(check: string): Promise<Pick<Work, 'id' | 'key'> | null>;
-  /** GY-4170: acquires the host's trial slot before observing main's tip and starting a fresh trial, so a trial always starts on main's tip observed at trial start. */
-  withTrialSlot?<T>(key: string, run: () => Promise<T>, onStep?: (step: string) => void, heads?: { key: string; head: string }[], signal?: AbortSignal): Promise<T>;
-  /** GY-3735: files the batch gate's "Flaky check on main: CHECK" item, or notes the one the fault key already has; absent, a trial's flake is only recorded on its trial. */
-  fileFlaky?(check: string, text: string): Promise<unknown>;
-  /** GY-4436: files (or deduplicates into) one burst item when a trial's rerun clears three or more failed checks together. */
-  fileFlakeBurst?(trial: string, checks: readonly string[], machines?: readonly FlakeBurstMachine[]): Promise<unknown>;
-  /** GY-4436: current machine load and reachability readings for flake-burst reporting. */
-  machines?(): readonly FlakeBurstMachine[];
-  /** GY-3545: records `text` as a note on `item` under `idempotencyKey`; absent, nothing is noted and a base-tip failure holds the head as before (GY-1834). */
-  note?(item: Pick<Work, 'id' | 'key'>, text: string, idempotencyKey: string): Promise<unknown>;
 }
 export type MergeOutcome =
-  /** `untrialled`: landed on a tip that moved after its passing trial, with no second trial. */
-  | { outcome: 'merged'; mergeSha: string; baseTip: string; observedTip: string; pushes: number; untrialled?: true }
-  | { outcome: 'refused'; reason: string; cause: MergeRefusalCause; trial: MergeTrialRun | null; conflict: string[] }
+  | { outcome: 'merged'; mergeSha: string; baseTip: string; observedTip: string; pushes: number }
+  | { outcome: 'refused'; reason: string; cause: MergeRefusalCause; conflict: string[] }
   | { outcome: 'requeued'; reason: string; cause: MergeRefusalCause; pushes: number }
   | { outcome: 'reconciled'; mergeSha: string; observedTip: string };
 
 const timestamp = (ports: Pick<MergePorts, 'now'>) => new Date(ports.now()).toISOString();
-const openingHoldFor = (ports: MergePorts, item: Work) =>
-  ports.holdOpening ? ports.holdOpening(item) : ports.hold ? ports.hold(item) : Promise.resolve(null);
 const recordIntent = (ports: MergePorts, item: Work, head: string, baseTip: string, mergeSha: string) =>
   ports.record(item, { kind: 'intent', head, baseTip, mergeSha, risk: riskOf(item).risk, at: timestamp(ports) });
-/** GY-4170: a fresh trial of `items` runs in the host's trial slot, observing main's tip once it holds it. */
-const inTrialSlot = <T>(ports: MergePorts, items: readonly Work[], step: ((step: string, report?: TrialStepReport) => void) | undefined, fn: () => Promise<T>) => ports.withTrialSlot
-  ? ports.withTrialSlot(items[0]!.key, fn, step, items.map(item => ({ key: item.key, head: item.candidate!.sha.toLowerCase() }))) : fn();
 
-/** Records the refusal of `head`: with `pushes` the head is requeued, else refused with its trial and conflict. */
-async function refuse(ports: MergePorts, item: Work, head: string, reason: string, cause: MergeRefusalCause, pushes?: number, trial: MergeTrialRun | null = null, conflict: string[] = []): Promise<MergeOutcome> {
+/** Records the refusal of `head`: with `pushes` the head is requeued, else refused with its conflict. */
+async function refuse(ports: MergePorts, item: Work, head: string, reason: string, cause: MergeRefusalCause, pushes?: number, conflict: string[] = []): Promise<MergeOutcome> {
   await ports.record(item, { kind: 'refused', head, reason, cause });
-  return pushes === undefined ? { outcome: 'refused', reason, cause, trial, conflict } : { outcome: 'requeued', reason, cause, pushes };
+  return pushes === undefined ? { outcome: 'refused', reason, cause, conflict } : { outcome: 'requeued', reason, cause, pushes };
 }
-const refuseConflict = (ports: MergePorts, item: Work, head: string, conflict: string[]) => refuse(ports, item, head, trialFailureReason({ conflict })!, 'conflict', undefined, null, conflict);
-
-function recordTrialVerdict(ports: MergePorts, item: Work, input: { head: string; baseTip: string; mergeSha: string; run: MergeTrialRun; batch?: string[]; own?: Set<string>; includeFlake: boolean; includeDetails: boolean }) {
-  const { head, baseTip, mergeSha, run, batch, own, includeFlake, includeDetails } = input;
-  const proofs = own ? Object.fromEntries(Object.entries(run.proofs).filter(([proof]) => own.has(proof))) : run.proofs;
-  const e2e = run.e2e?.length
-    ? (own ? run.e2e.filter(entry => own.has(entry.proof)) : run.e2e).map(({ output: _output, screenshot: _screenshot, ...entry }) => entry)
-    : undefined;
-  const tests = includeDetails ? { ...recordedTests(run.tests), ...(run.slowest ? { slowest: run.slowest } : {}), ...boundedAssertions(recordedTests(run.tests).failed, run.assertions) } : recordedTests(run.tests);
-  const flaked = includeFlake && run.flaked ? trialFlaked({ flaked: run.flaked, assertions: run.assertions }, timestamp(ports)) : null;
-  return ports.record(item, {
-    kind: 'trial', head, baseTip, mergeSha, outcome: 'verdict', ...(batch ? { batch } : {}), build: run.build, tests,
-    files: run.files, proofs, durationMs: run.durationMs, ...(run.phases ? { phases: run.phases } : {}),
-    attempts: run.retried ?? [], ...(flaked ? { flaked } : {}), ...(e2e ? { e2e } : {}),
-    ...(includeDetails && run.screenshots?.length ? { screenshots: run.screenshots } : {}), ...(run.host ? { host: run.host } : {}), ...(run.cpu?.length ? { cpu: run.cpu } : {}),
-  });
-}
+const refuseConflict = (ports: MergePorts, item: Work, head: string, conflict: string[]) => refuse(ports, item, head, trialFailureReason({ conflict })!, 'conflict', undefined, conflict);
 
 /** Records `mergeSha` pushed (unless `recordPush` is false) and reconciled on `observedTip`, else on the tip fetched after; answers that tip. */
 async function recordLanded(ports: MergePorts, item: Work, mergeSha: string, recordPush: boolean, observedTip?: string): Promise<string> {
@@ -738,174 +654,33 @@ async function recordLanded(ports: MergePorts, item: Work, mergeSha: string, rec
   await ports.record(item, { kind: 'reconciled', mergeSha, observedTip: tip });
   return tip;
 }
-const pushAndReconcile = async (ports: MergePorts, item: Work, mergeSha: string, baseTip: string): Promise<string | null> =>
-  await ports.push(mergeSha, baseTip) === 'pushed' ? recordLanded(ports, item, mergeSha, true) : null;
 
-/** One merge: intent → trial → push → pushed → fetch → reconciled, idempotent against the ledger (AC-2, GY-3120, GY-3164, GY-4170). */
+/**
+ * One merge, idempotent against the ledger: fetch → merge onto main's tip → intent → leased push → pushed → fetch → reconciled. No trial runs: the batch gate tests main's tip after the
+ * merge and reverts a head that breaks it. A head that no longer merges cleanly is refused naming the conflicting paths; a push rejected because main moved is merged again onto the new tip.
+ */
 export async function mergeOne(ports: MergePorts, item: Work): Promise<MergeOutcome> {
   const candidate = item.candidate;
   if (!candidate || !item.submission) throw new Error(`${item.key} has no submitted candidate to merge`);
   const head = candidate.sha.toLowerCase(), state = item.mergeLedger;
-  const kept = keptTrialAheadOfReview(candidate, state);
   if (state && state.head === head && state.mergeSha && (state.state === 'pushed' || state.state === 'intent')) {
     await ports.fetch();
     if (await ports.holds(state.mergeSha)) return { outcome: 'reconciled', mergeSha: state.mergeSha, observedTip: await recordLanded(ports, item, state.mergeSha, state.state === 'intent') };
     if (state.state === 'pushed') throw new Error(`${item.key}: ${state.mergeSha.slice(0, 12)} is recorded pushed but ${ports.baseBranch} does not hold it`);
   }
-  const adopted = ports.adoptedTrial?.(item.key) && state?.state === 'intent' && state.head === head ? state : null;
-  const prepare = async (): Promise<MergeOutcome | Omit<Landing, 'head' | 'trialBase'>> => {
-    const baseTip = adopted?.baseTip ?? await ports.fetch();
-    const opening = await openingHoldFor(ports, item);
-    if (opening) return { outcome: 'requeued', ...normalizeHold(opening), pushes: 0 };
-    const merged = await ports.merge(head, baseTip, item);
-    if ('conflict' in merged) return refuseConflict(ports, item, head, merged.conflict);
-    const { mergeSha } = merged;
-    if (!adopted) await recordIntent(ports, item, head, baseTip, mergeSha);
-    if (kept) return { baseTip, mergeSha, failure: null, baseHeld: null, run: null };
-    let run: MergeTrialRun;
-    try { run = await ports.trial(mergeSha, merged.files, item, baseTip, ports.onStep, undefined, [{ key: item.key, head }]); }
-    catch (error) {
-      const attempts = trialAttempts(error), last = attempts.at(-1)!;
-      await ports.record(item, { kind: 'trial', head, baseTip, mergeSha, outcome: last.outcome, phase: last.phase, reason: last.reason, phases: last.phases, attempts, durationMs: Math.round(Object.values(last.phases).reduce((sum, value) => sum + value, 0)), ...trialErrorDiagnostics(error) });
-      throw error;
-    }
-    const known = knownRed(ports, run);
-    const baseHeld = !known && failureIsBase(run) ? baseFailureReason(run.base!) : null;
-    const failure = baseHeld ?? trialFailureReason({ run: known ? { ...run, tests: { ...run.tests, failed: [] } } : run }) ?? requiredProofFailure(item, run) ?? featureCaseFailure(item, merged.addedOrModified ?? []);
-    if (known && !failure) await ports.note?.(item, `Known red: ${known.slice(0, 10).join(', ')}${known.length > 10 ? ` and ${known.length - 10} more` : ''} also fail on main (${baseTip.slice(0, 12)}), so they were not counted against this change.`, `trial-known-red:${mergeSha}`);
-    await fileFlakes(ports, run, item.key, mergeSha, merged.added ?? []);
-    await recordTrialVerdict(ports, item, { head, baseTip, mergeSha, run, includeFlake: true, includeDetails: true });
-    return { baseTip, mergeSha, failure, baseHeld, run };
-  };
-  const prepared = adopted || kept ? await prepare() : await inTrialSlot(ports, [item], ports.onStep, prepare);
-  if ('outcome' in prepared) return prepared;
-  return land(ports, item, { ...prepared, head, trialBase: kept ? state!.trial?.passedBaseTip ?? state!.baseTip ?? prepared.baseTip : prepared.baseTip });
-}
-
-type Landing = { head: string; baseTip: string; mergeSha: string; failure: string | null; baseHeld: string | null; run: MergeTrialRun | null; trialBase: string };
-/** Land one trialled head; re-merge onto a moved tip with no second trial (GY-3120, GY-4170). */
-async function land(ports: MergePorts, item: Work, landing: Landing): Promise<MergeOutcome> {
-  let { baseTip, mergeSha } = landing, pushes = 0;
-  const { head, failure, baseHeld, run, trialBase } = landing;
-  if (failure) return baseHeld ? refuse(ports, item, head, failure, 'host-fault', 0) : refuse(ports, item, head, failure, 'trial-failed', undefined, run);
+  let baseTip = await ports.fetch(), pushes = 0;
   for (;;) {
     const hold = ports.hold ? await ports.hold(item) : null;
     if (hold) { const { reason, cause } = normalizeHold(hold); return refuse(ports, item, head, reason, cause, pushes); }
+    const merged = await ports.merge(head, baseTip, item);
+    if ('conflict' in merged) return refuseConflict(ports, item, head, merged.conflict);
+    await recordIntent(ports, item, head, baseTip, merged.mergeSha);
     pushes += 1;
-    const observedTip = await pushAndReconcile(ports, item, mergeSha, baseTip);
-    if (observedTip !== null) return { outcome: 'merged', mergeSha, baseTip, observedTip, pushes, ...(baseTip !== trialBase ? { untrialled: true as const } : {}) };
+    if (await ports.push(merged.mergeSha, baseTip) === 'pushed') return { outcome: 'merged', mergeSha: merged.mergeSha, baseTip, observedTip: await recordLanded(ports, item, merged.mergeSha, true), pushes };
     const movedTo = await ports.fetch();
     if (movedTo === baseTip) return refuse(ports, item, head, unmovedTipReason(ports.baseBranch, baseTip), 'stale', pushes);
-    const remerged = await ports.merge(head, movedTo, item);
-    if ('conflict' in remerged) return refuseConflict(ports, item, head, remerged.conflict);
-    baseTip = movedTo; mergeSha = remerged.mergeSha;
-    await recordIntent(ports, item, head, baseTip, mergeSha);
+    baseTip = movedTo;
   }
-}
-
-/** Land a completed trial without occupying a trial slot (GY-3644, GY-4170). */
-export async function pushPassedTrial(ports: MergePorts, item: Work): Promise<false | { untrialled: boolean } | { refused: { head: string; reason: string; cause: MergeRefusalCause } }> {
-  const state = item.mergeLedger, head = item.candidate?.sha.toLowerCase(), kept = keptTrialAheadOfReview(item.candidate, state);
-  const exact = !!state && !!head && state.head === head && !!state.mergeSha && !!state.baseTip && (state.state === 'intent' || kept)
-    && state.trial?.head === head && state.trial.mergeSha === state.mergeSha && state.trial.passedBaseTip === state.baseTip;
-  if (!exact && !kept) return false;
-  const moved = await ports.fetch() !== state!.baseTip;
-  if ((moved && !kept) || await ports.hold?.(item)) return false;
-  if (!exact || moved) {
-    const outcome = await mergeOne(ports, item);
-    return outcome.outcome === 'merged' ? { untrialled: !!outcome.untrialled }
-      : outcome.outcome === 'reconciled' ? { untrialled: false }
-      : outcome.outcome === 'refused' && { refused: { head: head!, reason: outcome.reason, cause: outcome.cause } };
-  }
-  if (state!.state === 'refused') await recordIntent(ports, item, head!, state!.baseTip!, state!.mergeSha!);
-  return (await pushAndReconcile(ports, item, state!.mergeSha!, state!.baseTip!)) !== null && { untrialled: false };
-}
-
-export type HeadResult = { work: Work; outcome: MergeOutcome } | { work: Work; error: unknown };
-
-const batchable = (item: Work) => riskOf(item).risk === 'normal' && !keptTrialAheadOfReview(item.candidate, item.mergeLedger) && !!item.observation?.files.length;
-/** Cut queued heads into non-overlapping normal-risk batches up to `batchLimit` (GY-3625). */
-export function mergeBatches(items: readonly Work[]): Work[][] {
-  const batches: Work[][] = [];
-  for (const item of items) {
-    const last = batches.at(-1);
-    const files = new Set(item.observation?.files ?? []);
-    if (last && last.length < batchLimit && batchable(item) && last.every(batchable) && !last.some(other => other.observation!.files.some(file => files.has(file)))) last.push(item);
-    else batches.push([item]);
-  }
-  return batches;
-}
-
-type IndexedStep = (index: number, step: string, report?: TrialStepReport) => void;
-const shiftedStep = (onStep: IndexedStep | undefined, offset: number): IndexedStep | undefined => onStep && ((index, step, report) => onStep(index + offset, step, report));
-/** Validate a batch with one trial and land in order; split in half on failure or conflict (GY-3625). */
-async function mergeBatch(ports: MergePorts, items: readonly Work[], onStep?: IndexedStep, knownFailing = false): Promise<HeadResult[]> {
-  const work = items[0]!;
-  if (items.length === 1) return mergeOne({ ...ports, ...(onStep ? { onStep: (step: string, report?: TrialStepReport) => onStep(0, step, report) } : {}) }, work).then(outcome => [{ work, outcome }], error => [{ work, error }]);
-  if (!knownFailing) {
-    const tried = await trialBatch(ports, items, onStep).catch(error => items.map(work => ({ work, error })));
-    if (tried) return tried;
-  }
-  const middle = Math.ceil(items.length / 2);
-  const first = await mergeBatch(ports, items.slice(0, middle), onStep);
-  const landed = first.every(result => 'outcome' in result && result.outcome.outcome === 'merged');
-  const second = await mergeBatch(ports, items.slice(middle), shiftedStep(onStep, middle), landed);
-  return [...first, ...second];
-}
-
-/** One trial of a batch of two or more heads; returns results on pass, null on failure or conflict. */
-async function trialBatch(ports: MergePorts, items: readonly Work[], onStep?: IndexedStep): Promise<HeadResult[] | null> {
-  const keys = items.map(item => item.key);
-  const step = onStep ? (name: string, report?: TrialStepReport) => items.forEach((_, index) => onStep(index, name, report)) : undefined;
-  const trialled = await inTrialSlot(ports, items, step, async () => {
-    const baseTip = await ports.fetch();
-    for (const item of items) if (await openingHoldFor(ports, item)) return null;
-    const merges: { head: string; baseTip: string; mergeSha: string; files: string[]; addedOrModified: string[]; added: string[] }[] = [];
-    let tip = baseTip;
-    for (const item of items) {
-      const head = item.candidate!.sha.toLowerCase(), merged = await ports.merge(head, tip, item);
-      if ('conflict' in merged) return null;
-      merges.push({ head, baseTip: tip, mergeSha: merged.mergeSha, files: merged.files, addedOrModified: merged.addedOrModified ?? [], added: merged.added ?? [] });
-      tip = merged.mergeSha;
-    }
-    const files = [...new Set(merges.flatMap(merge => merge.files))];
-    const together = { key: items[0]!.key, criteria: items.flatMap(item => item.criteria), type: (items.find(item => item.type !== 'chore') ?? items[0]!).type };
-    const run = await ports.trial(tip, files, together, baseTip, step, undefined, items.map((item, index) => ({ key: item.key, head: merges[index]!.head })));
-    return { merges, tip, together, run };
-  });
-  if (!trialled) return null;
-  const { merges, tip, together, run } = trialled;
-  const notReproduced = items.some(item => { const own = allProofsOf(item); return item.type !== 'chore' && own.length && own.every(proof => run.passingOnBase?.includes(proof)); });
-  if (notReproduced || trialFailureReason({ run }) || requiredProofFailure(together, run) || items.some((item, index) => featureCaseFailure(item, merges[index]!.addedOrModified))) return null;
-  await fileFlakes(ports, run, keys.join(', '), tip, merges.flatMap(merge => merge.added));
-  const results: HeadResult[] = [];
-  for (const [index, item] of items.entries()) {
-    const { head, baseTip: base, mergeSha } = merges[index]!, own = new Set(allProofsOf(item));
-    try {
-      await recordIntent(ports, item, head, base, mergeSha);
-      await recordTrialVerdict(ports, item, { head, baseTip: base, mergeSha, run, batch: keys, own, includeFlake: index === 0, includeDetails: false });
-      results.push({ work: item, outcome: await land(ports, item, { head, baseTip: base, mergeSha, failure: null, baseHeld: null, run, trialBase: base }) });
-    } catch (error) { results.push({ work: item, error }); }
-  }
-  return results;
-}
-
-/** Run queued batches concurrently with serialized git base operations (GY-3120, GY-3625, GY-3182). */
-export async function mergeHeads(ports: MergePorts, items: readonly Work[], onStep?: IndexedStep, share?: number): Promise<HeadResult[]> {
-  const batches = mergeBatches(items), shares = share ?? batches.length;
-  let turn: Promise<unknown> = Promise.resolve();
-  const serial = <A extends unknown[], T>(call: (...args: A) => Promise<T>) => (...args: A): Promise<T> => {
-    const next = turn.then(() => call(...args));
-    turn = next.catch(() => {});
-    return next;
-  };
-  const shared: MergePorts = { ...ports, fetch: serial(ports.fetch), merge: serial(ports.merge), push: serial(ports.push),
-    trial: (mergeSha, files, item, baseTip, step, onTiming, heads, _share, signal) => ports.trial(mergeSha, files, item, baseTip, step, onTiming, heads, shares, signal) };
-  const settled = await Promise.all(batches.map(batch => {
-    const offset = items.indexOf(batch[0]!);
-    return mergeBatch(shared, batch, shiftedStep(onStep, offset));
-  }));
-  return settled.flat();
 }
 
 export const orphanRefusal = (state: MergeLedgerState, base: string) => !!state.mergeSha && state.refusal?.kind === 'merge'

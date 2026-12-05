@@ -15,8 +15,8 @@ import { git, gitRepo } from './helpers/git-repo.js';
 
 // GY-4016: a head refused because the merge conflicted with main went back to its worker even when
 // main had moved again by the time the rework was asked, and the head now merged onto it cleanly.
-// The rework step re-merges the head onto the current main first: a clean merge is trialled there
-// and lands with its normal trial; a head that still conflicts returns to its worker as before.
+// The rework step re-merges the head onto the current main first: a clean merge lands there with no
+// trial; a head that still conflicts returns to its worker as before.
 
 async function fixture(label: string) {
   const directory = await temporaryDirectory(label), other = join(directory, 'other');
@@ -61,24 +61,23 @@ async function fixture(label: string) {
   return { origin, head, state, events, trials, reworks, moveMain, step, setOnRefused: (call: () => Promise<void>) => { onRefused = call; } };
 }
 
-test('integration:clean-base-move-goes-to-trial — a head refused for a conflict that merges cleanly onto the moved main is trialled and lands, not returned', { timeout: 60_000 }, async () => {
+test('integration:clean-base-move-goes-to-trial — a head refused for a conflict that merges cleanly onto the moved main lands, not returned', { timeout: 60_000 }, async () => {
   const f = await fixture('clean-base-move');
   await f.moveMain('item.txt', 'a conflicting change\n');
   // Main moves again before the rework is asked: the conflicting change is taken back out (a serve revert, a fix-up).
   let cleanTip = '';
   f.setOnRefused(async () => { if (!cleanTip) cleanTip = await f.moveMain('item.txt', 'base\n'); });
   for (let cycle = 0; cycle < 6 && !f.reworks.length && !f.events.some(event => event.kind === 'merge.pushed'); cycle++) await f.step();
-  assert.ok(f.events.some(event => event.kind === 'merge.refused' && /the merge conflicts in item\.txt/.test(JSON.stringify(event.payload))), 'the first trial merge conflicted with main');
+  assert.ok(f.events.some(event => event.kind === 'merge.refused' && /the merge conflicts in item\.txt/.test(JSON.stringify(event.payload))), 'the first merge conflicted with main');
   assert.deepEqual(f.reworks, [], 'the head merges cleanly onto the moved main, so it is not returned to its worker');
   const requeue = f.events.find(event => event.kind === 'merge.refused' && /merges without conflict/.test(JSON.stringify(event.payload)));
-  assert.ok(requeue, 'the head is queued again for its trial on the moved main');
+  assert.ok(requeue, 'the head is queued again for the moved main');
   assert.match(requeue.key, /^merge-record:w1:[0-9a-f-]{36}:0:refused$/, 'the requeue is written under its own attempt, never a key another refusal used');
   assert.equal(new Set(f.events.map(event => event.key)).size, f.events.length, 'no two records share an idempotency key');
   const landed = git(f.origin, 'rev-parse', 'main');
   assert.notEqual(landed, cleanTip, 'the head landed on the moved main');
   assert.deepEqual(git(f.origin, 'log', '-1', '--format=%P', landed).split(' '), [cleanTip, f.head], 'a Merge GY-1 commit onto the moved main whose second parent is the head, unchanged');
-  assert.equal(f.trials.length, 1, 'the merge onto the moved main ran its trial before it landed');
-  assert.equal(f.trials[0]!.mergeSha, landed, 'the trialled commit is the one that landed');
+  assert.equal(f.trials.length, 0, 'no trial runs before the landing');
 });
 
 test('integration:clean-base-move-goes-to-trial — a head that still conflicts with the moved main returns to its worker to sync', { timeout: 60_000 }, async () => {
@@ -91,7 +90,7 @@ test('integration:clean-base-move-goes-to-trial — a head that still conflicts 
   assert.equal(git(f.origin, 'rev-parse', 'main'), conflicting, 'nothing landed');
 });
 
-test('integration:clean-base-move-goes-to-trial — a conflict rework waits while the item has an unconfirmed write, then the head is trialled', { timeout: 60_000 }, async () => {
+test('integration:clean-base-move-goes-to-trial — a conflict rework waits while the item has an unconfirmed write, then the head lands', { timeout: 60_000 }, async () => {
   const f = await fixture('unconfirmed-base-move');
   const reason = 'trial failed: the merge conflicts in item.txt', at = new Date().toISOString();
   // A restart left a conflict rework owed and an unconfirmed write of the same item; the head merges cleanly onto main.
@@ -102,5 +101,6 @@ test('integration:clean-base-move-goes-to-trial — a conflict rework waits whil
   assert.ok(f.events.some(event => event.key === 'merge-record:w1:lost-attempt:0:refused'), 'the unconfirmed write is replayed');
   for (let cycle = 0; cycle < 6 && !f.reworks.length && !f.events.some(event => event.kind === 'merge.pushed'); cycle++) await f.step();
   assert.deepEqual(f.reworks, [], 'the head merges cleanly, so it is not returned to its worker');
-  assert.equal(f.trials.length, 1, 'the head is trialled on main as it is now');
+  assert.ok(f.events.some(event => event.kind === 'merge.pushed'), 'the head lands on main as it is now');
+  assert.equal(f.trials.length, 0);
 });

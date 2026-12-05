@@ -30,8 +30,6 @@ import { overloadAlarm, overloaded, readSessionUsage } from '../session-share.js
 const cpuPressureCeiling = 85;
 /** GY-3416: the trial guard's own heat limit — the trial cap halves from 5C under it; a launch reads it no longer (GY-3501). */
 const launchHotCelsius = trialHotCelsius;
-/** GY-3401, GY-3416: from 5C under the limit the trial cap halves. */
-export const trialHalfCelsius = trialHotCelsius - 5;
 
 ;
 
@@ -46,24 +44,12 @@ export function cpuWaiting(state: Pick<DaemonState, 'cpuPressure'>): string | nu
 }
 export const cpuPressureHeld = (state: Pick<DaemonState, 'cpuPressure'>) => cpuWaiting(state) !== null;
 /** GY-3501: the implementation hold is the launch hold — heat never holds a worker on its own. */
-/** GY-3401, GY-3416: whether the hottest CPU sensor sits at the trial halving limit. */
-const cpuHot = (state: Pick<DaemonState, 'cpuPressure'>) => (state.cpuPressure?.celsius ?? -Infinity) >= hotLimit(state) - (launchHotCelsius - trialHalfCelsius);
 /**
  * GY-3501: whether the heat waits that remain may go — the trial container guard and the heavy
  * checks read the sensor against the same limit. Pressure alone holds launches; the sensor holds
  * no launch, so an environment blocker's heat wait clears only once the reading falls under it.
  */
 export const heatClear = (state: Pick<DaemonState, 'cpuPressure'>) => cpuWaiting(state) === null && (state.cpuPressure?.celsius == null || state.cpuPressure.celsius < hotLimit(state));
-/**
- * GY-3401: the merge writer's trial cap this cycle. A hot CPU no longer stops every trial: trials
- * running finish, and no new one starts beyond half the cap (at least one, GY-3437) until the reading falls below the limit.
- * A saturated CPU (pressure over its ceiling) still starts none.
- */
-export function trialCapNow(state: Pick<DaemonState, 'cpuPressure'>, full: number): number {
-  const cpu = state.cpuPressure;
-  if (cpu?.avg60 != null && cpu.avg60 > cpuPressureCeiling) return 0;
-  return cpuHot(state) ? Math.max(1, Math.floor(full / 2)) : full;
-}
 
 export { cpuCelsius } from '../merge-writer/trial-load.js';
 

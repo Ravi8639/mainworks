@@ -54,8 +54,8 @@ async function statusHolders(directory: string) {
     (await masterStatusReport(checkout, master, async () => ({ work: [], now: new Date().toISOString() }), async () => '')).heavyJobs.holders.map(holder => holder.label));
 }
 
-test('integration:heavy-slot-test-isolation — a test file that starts merge trials, run with a session\'s environment, never registers in the host\'s slots', { timeout: 120_000 }, async () => {
-  const { slots, seen } = await sessionTestRun('tests/push-passed-trials-at-once.test.ts');
+test('integration:heavy-slot-test-isolation — a test file that starts trials, run with a session\'s environment, never registers in the host\'s slots', { timeout: 120_000 }, async () => {
+  const { slots, seen } = await sessionTestRun('tests/selection-once-per-trial.test.ts');
   assert.deepEqual(seen, []);
   assert.deepEqual(readdirSync(slots), ['limit'], 'the host\'s slot directory is unchanged');
 });
@@ -93,8 +93,8 @@ test('integration:heavy-slot-test-isolation — a holder whose process exited is
   try { assert.deepEqual(await statusHolders(directory), ['test merge GY-9']); } finally { held.release(); }
 });
 
-test('e2e:heavy-slot-test-isolation — after a test run that creates merge trials, the next merge trial starts without waiting for a slot', { timeout: 120_000 }, async () => {
-  const { slots } = await sessionTestRun('tests/concurrent-affected-trials.test.ts');
+test('e2e:heavy-slot-test-isolation — after a test run that creates trials, the next trial starts without waiting for a slot', { timeout: 120_000 }, async () => {
+  const { slots } = await sessionTestRun('tests/selection-once-per-trial.test.ts');
   assert.deepEqual(await statusHolders(slots), []);
   await withEnv({ [slotsDirectoryVariable]: slots }, async () => {
     assert.equal(await heavyTrial('GY-9', step => assert.fail(step), undefined, async () => 'started'), 'started');

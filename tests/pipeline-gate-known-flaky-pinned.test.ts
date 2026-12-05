@@ -94,7 +94,7 @@ test('unit:pipeline-gate-known-flaky-pinned — batchGateStep serializes its fet
     submission: { pr: 1, epoch: 1 },
     observation: { source: 'control-plane', merged: false, candidate: { sha: head, pr: 1, branch: 'graphyard/gy-2-1', baseSha: base, author: 'worker' }, reviews: [] },
     candidate: { sha: head, branch: 'graphyard/gy-2-1', baseSha: base, author: 'worker' },
-    gates: [...['ready', 'build', 'review'].map(name => ({ name, passed: true, reasons: [] })), ...['test', 'acceptance', 'merge'].map(name => ({ name, passed: false, reasons: ['waiting for trial'] }))],
+    gates: [...['ready', 'build', 'review', 'acceptance'].map(name => ({ name, passed: true, reasons: [] })), ...['test', 'merge'].map(name => ({ name, passed: false, reasons: ['waiting for the merge'] }))],
     criteria: [{ id: 'AC-1', text: 'Works', proofs: [] }], mergeLedger: null,
   } as never);
 
@@ -113,14 +113,16 @@ test('unit:pipeline-gate-known-flaky-pinned — batchGateStep serializes its fet
     log: () => {},
   };
 
-  // Start the merge flight and wait until it is mid-push holding refs/remotes/origin/main.lock.
-  await mergeWriterStep(cycle);
+  // Start the landing and wait until it is mid-push holding refs/remotes/origin/main.lock.
+  const writing = mergeWriterStep(cycle);
   await Promise.race([enteredPush, delay(5_000).then(() => { throw new Error(`push never entered: ${JSON.stringify(state.mergeWriter)}`); })]);
 
-  // Start the batch gate while the merge flight's push is in progress.
-  const gateFlight = await batchGateStep(cycle);
+  // Start the batch gate while the landing's push is in progress.
+  const gating = batchGateStep(cycle);
   await delay(50);
   releasePush();
+  const gateFlight = await gating;
+  await writing;
   await gateFlight?.gate;
   await mergeWriterIdle(state);
 

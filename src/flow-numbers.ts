@@ -92,7 +92,7 @@ function reviewReason(reason: string): string {
 const ms = (iso: string | null | undefined) => iso ? Date.parse(iso) : Number.NaN;
 const stationOf: Record<string, FlowStation> = { ready: 'ready', build: 'build', review: 'review', acceptance: 'acceptance', merge: 'merge' };
 const isSignoffRefusal = (event: FlowEvent) => event.kind === 'merge.refused'
-  && (event.cause ? event.cause === 'ahead-of-review' : !!event.reason?.startsWith('trial passed ahead of review'))
+  && (!event.cause || event.cause === 'ahead-of-review')
   && /acceptance gate awaits .*manual:/.test(event.reason ?? '');
 interface Visit { station: FlowStation; start: number; end: number; open: boolean }
 

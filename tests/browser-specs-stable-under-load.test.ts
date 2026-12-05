@@ -26,6 +26,8 @@ test('integration:browser-specs-stable-under-load — dashboard.spec.ts and work
   assert.match(scenarioRetryBody, /waitForResponse/, 'scenario retry test waits for the retry /api/scenarios response to settle');
   const publishHelperBody = dashboardScenarios.split('async function publishCase(')[1]?.split('\n}')[0] ?? '';
   assert.match(publishHelperBody, /waitForResponse/, 'publishCase waits for POST /api/scenarios and post-publish re-read GET /api/scenarios to settle');
+  const staleBody = dashboardScenarios.split("name: 'a failed re-read keeps already-observed test cases visible and marks them stale'")[1]?.split('\n  },')[0] ?? '';
+  assert.match(staleBody, /status\(\) === 503[\s\S]*await failedReread;\s*await expect\(page\.getByRole\('alert'\)\)/, 'the stale case waits for the failed 503 re-read itself, not any /api/scenarios read, before asserting the alert (GY-4708)');
   // 4. work-list.spec.ts waits on the page's settled data/poll state instead of racing a 5 s default timeout against sign-in and background 5 s polls.
   assert.match(workListSpec, /page\.clock\.install\(/, 'work-list.spec.ts installs page.clock to control background 5 s polls');
   assert.match(workListSpec, /page\.clock\.pauseAt\(/, 'work-list.spec.ts pauses page.clock so background 5 s polls cannot fire mid-test');

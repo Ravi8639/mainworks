@@ -43,7 +43,8 @@ export interface RuntimeAdapter {
   recipe?: LaunchRecipe;
   /** `optional`: flags passed only when the installed runtime's `BEFORE --help` lists them (acceptedFlags). */
   /** `stdin`: the words that replace a prompt too large for argv, which the runtime then reads on stdin (GY-3713). */
-  headless?: { program?: string; before: string[]; flags: string[]; drop?: string[]; optional?: string[]; stdin?: string[] };
+  /** `quiet`: the one-task form prints nothing until the task is done, so its silence is not a failed launch (GY-4719). */
+  headless?: { program?: string; before: string[]; flags: string[]; drop?: string[]; optional?: string[]; stdin?: string[]; quiet?: boolean };
   /** GY-3632: the words that make the one-task form continue runtime session `session`, placed before the request. */
   continue?: (session: string) => string[];
   request?: (reference: string) => string;
@@ -226,7 +227,7 @@ const builtInAdapters = {
   },
   cursor: {
     modelFlag: '--model',
-    headless: { program: 'cursor-agent', before: [], flags: ['-p', '--output-format', 'json'] },
+    headless: { program: 'cursor-agent', before: [], flags: ['-p', '--output-format', 'json'], quiet: true },
     recipe: { program: 'agent', args: ['--force', '--trust'], environment: {}, prompts: "the 'Run Everything' approval and the fresh-worktree workspace-trust prompt",
       tradeoff: 'Cursor Agent (`agent`) runs every command it proposes in the assigned worktree and trusts that worktree without asking.' },
     request: reference => reference,
@@ -263,7 +264,7 @@ const builtInAdapters = {
   },
   pi: {
     modelFlag: '--model',
-    headless: { before: [], flags: ['-p'] },
+    headless: { before: [], flags: ['-p'], quiet: true },
     // Pi has no approval or trust prompt to suppress: every tool it has runs without asking.
     recipe: { args: [], environment: {}, prompts: 'none: pi has no approval or workspace-trust prompts',
       tradeoff: 'pi runs every tool it proposes in the assigned worktree; it has no approval step to turn off.' },

@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
@@ -28,9 +29,7 @@ test('unit:own-merge-events-wake-the-loop — the loop\'s own merge, finished tr
     },
     persist: current => writeDaemonState(config, current),
   });
-  await runDaemon(config, loopState(config), effects, { intervalMs: interval, identity: { pid: process.pid, host: 'machine-a' }, process: host, log: () => {}, now: () => clock,
-    delay: async ms => { clock += ms; if (pending) { write(pending); pending = null; } await Promise.resolve(); },
-    events: { read: async () => [...ledger].reverse(), self, pollMs: 2_000 } });
+  await runDaemon(config, loopState(config), effects, daemonOptionsFixture({ intervalMs: interval, process: host, now: () => clock, delay: async ms => { clock += ms; if (pending) { write(pending); pending = null; } await Promise.resolve(); }, events: { read: async () => [...ledger].reverse(), self, pollMs: 2_000 } }));
   const gaps = cycles.slice(1).map((at, index) => at - cycles[index]);
   assert.equal(gaps[0], interval, `the loop's own persist write does not wake it: it waits out the ${interval} ms interval (${gaps.join(', ')})`);
   for (const [index, kind] of script.slice(1).entries())

@@ -114,9 +114,9 @@ export function cpuDispatchHarness(options: { label: string; proof: string; e2eP
       return { readyItem, runningItem, submitted };
     },
     effects(herdr: { agents: HerdrAgent[] }, reading: DaemonEffects['cpuPressure']) {
-      const seen = { dispatched: [] as string[], trials: 0, closed: [] as string[], ticks: [] as (string | undefined)[] };
+      const seen = { dispatched: [] as string[], merges: 0, closed: [] as string[], ticks: [] as (string | undefined)[] };
       const ports = mergePortsFixture({ fetch: async () => tip,
-        trial: async () => { seen.trials += 1; return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: ['tests/item.test.ts'], proofs: { [options.proof]: { executed: 1, failed: 0 }, [options.e2eProof]: { executed: 1, failed: 0 } } }; } });
+        push: async () => { seen.merges += 1; return 'pushed'; } });
       return { seen, daemon: daemonEffectsFixture({ snapshot: coordinationSnapshot, agents: () => herdr.agents, herdr: () => ({ agents: herdr.agents, available: true }), credentials: async () => ({ w1: { available: true, reason: null } }), closeSession: pane => { seen.closed.push(pane); }, dispatch: async item => { seen.dispatched.push(item.key); return { pane: 'pane-gy1', epoch: 1 }; }, cpuPressure: reading, dispatchTick: async (_snapshot, held) => { seen.ticks.push(held); }, mergeWriter: (options.mergeWriterExtra ? { ...ports, ...options.mergeWriterExtra } : ports) as MergeWriterReads }) };
     },
     async status(config: MasterConfig, state: DaemonState) {

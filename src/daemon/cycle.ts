@@ -621,7 +621,7 @@ async function dispatchStep(cycle: Cycle) {
     for (const item of releasableBacklog(snapshot.work, identity)) {
       const ledger = item.landsAlone ? snapshotLedger(snapshot.work) : null;
       const busyInTestOrMerge = !!ledger && (snapshot.work.some(other => other.id !== item.id && other.stage !== 'done'
-        && (other.stage === 'test' || other.stage === 'acceptance' || other.stage === 'merge' || awaitsMerge(other, ledger, clock)))
+        && (other.stage === 'test' || other.stage === 'acceptance' || other.stage === 'merge' || awaitsMerge(other, ledger)))
         || activeMergeEntries(snapshot.work, state.mergeWriter, item.id).length > 0);
       if (!item.yardRepair && (landsAloneInFlight || pipelineRoom <= 0 || queueRoom <= 0 || busyInTestOrMerge)) continue;
       if (resourceConflicts(item, snapshot.work, clock).length || snapshot.work.some(other => other.id !== item.id && other.stage !== 'done' && other.ready && sharedResources(item, other).length)) continue;
@@ -828,7 +828,7 @@ function activeMergeEntries(work: readonly Work[], mergeWriter: MergeWriterQueue
 /** GY-3694: current test-queue count beside its limit (twice the available trial slots). */
 export function testQueueStatus(work: readonly Work[], mergeWriter: MergeWriterQueue, hosts: readonly { local?: boolean; away: boolean }[] = [], now: number = Date.now(), localLimit: number = heavyJobLimit(heavyJobsDirectory())) {
   const slots = localLimit + hosts.filter(host => !host.local && !host.away).length, ledger = snapshotLedger(work);
-  const keys = new Set(work.filter(item => awaitsMerge(item, ledger, now)).map(item => item.key));
+  const keys = new Set(work.filter(item => awaitsMerge(item, ledger)).map(item => item.key));
   for (const entry of activeMergeEntries(work, mergeWriter)) keys.add(entry.key);
   return { count: keys.size, limit: slots * 2, slots };
 }
@@ -912,18 +912,22 @@ async function masterSession(cycle: Cycle, open: Work[]) {
   const master = state.master, handle = herdr.agents.find(agent => agent.name === (master.agentName ?? config.masterAgentName));
   const recoveryKey = masterKey(config, 'master:continuity');
   let recoveryFailed = false, recoveryError: string | undefined;
-  if ((!master.continuity && sessions.initialize && (handle || master.startedAt || master.account)) || (!handle && master.continuity)) {
+  // GY-4966: an agy master records no native conversation, so there is none to recover.
+  if ((!master.continuity && sessions.initialize && (handle || master.startedAt || master.account) && (master.runtime ?? handle?.agent) !== 'agy') || (!handle && master.continuity)) {
     try {
       if (master.continuity) await captureConversation(master.continuity.current);
       else master.continuity = await sessions.initialize!(master, handle, Object.values(state.actions).filter(action => action.kind === 'wake' && action.state === 'done').map(action => action.detail));
       if (state.actions[recoveryKey]?.state === 'failed') await note(cycle, recoveryKey, 'session', null, 'done', 'Master continuity recovery succeeded');
       await effects.persist(state);
     } catch (error) {
-      recoveryFailed = true;
-      recoveryError = message(error);
-      const detail = `Master continuity recovery failed; retrying next cycle and retaining its state: ${recoveryError}`;
-      if (state.actions[recoveryKey]?.detail !== detail) await note(cycle, recoveryKey, 'session', null, 'failed', detail);
-      else touchStanding(state, recoveryKey, iso(cycle.now()));
+      // GY-4966: after an agy master's failover clears its runtime, its account names agy: nothing to recover.
+      if (!(error as { noNativeConversation?: boolean })?.noNativeConversation) {
+        recoveryFailed = true;
+        recoveryError = message(error);
+        const detail = `Master continuity recovery failed; retrying next cycle and retaining its state: ${recoveryError}`;
+        if (state.actions[recoveryKey]?.detail !== detail) await note(cycle, recoveryKey, 'session', null, 'failed', detail);
+        else touchStanding(state, recoveryKey, iso(cycle.now()));
+      }
     }
   }
   if (!handle) {

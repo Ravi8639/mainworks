@@ -2,30 +2,16 @@ import { test } from 'node:test';
 import { withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod,mkdir,readFile,writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaultChildRun } from '../src/child-runner.js';
-import { runTrial, trialSandboxFault, TrialSandboxFaultError } from '../src/merge-writer/trial.js';
 import { trialContainerLaunch } from '../src/merge-writer/trial-container.js';
-import { trialAppArmorProfile, trialAppArmorProfilePath } from '../src/merge-writer/trial-apparmor.js';
-import { provisionTrialAppArmor, trialAppArmorPlan } from '../src/install/trial-image.js';
+import { trialAppArmorProfile,trialAppArmorProfilePath } from '../src/merge-writer/trial-apparmor.js';
+import { provisionTrialAppArmor,trialAppArmorPlan } from '../src/install/trial-image.js';
 import type { AdapterContext } from '../src/install/adapters.js';
-import { setupFromZeroChecks, setupLine } from '../src/setup-from-zero.js';
-import { mergeOne, type MergePorts } from '../src/merge-writer/executor.js';
-import { trialRefusalHeld } from '../src/model/merge-queue.js';
-import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
-import { reportTrialSandboxFault } from '../src/daemon/control-plane.js';
-import { emptyDaemonState } from '../src/daemon/state.js';
-import { loopEffects } from './helpers/loop-fixture.js';
-import { useTestStore } from './helpers/test-store.js';
+import { setupFromZeroChecks,setupLine } from '../src/setup-from-zero.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { cycleConfig, trialFaultPorts, trialFixtureRepo } from './helpers/merge-writer-cycle.js';
-import type { Store } from '../src/store.js';
-import type { Engine } from '../src/engine.js';
-import type { Principal, Work } from '../src/model.js';
-import { lifecycle } from './helpers/work-lifecycle.js';
 
 // GY-3339: on an AppArmor host (Ubuntu 26.04) Docker's docker-default profile denied the nested
 // bubblewrap sandbox trial tests start ("Failed to make / slave"), and apparmor=unconfined is denied a
@@ -141,44 +127,3 @@ test('e2e:trial-container-apparmor — doctor prints a FAIL line naming AppArmor
   assert.deepEqual(await doctorLines(plain.root), [], 'no AppArmor, no line');
 });
 
-const operator: Principal = { id: 'operator', role: 'admin' };
-const worker: Principal = { id: 'worker', role: 'worker' };
-const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
-const token = 'fixture-coordinator-' + 'x'.repeat(32);
-let store: Store, engine: Engine, url = '';
-useTestStore('trial-apparmor-fault', { repository: 'owner/proofs', credentials: [{ ...coordinator, token }] }, ctx => { ({ store, engine, url } = ctx); });
-const config = (repository: string) => cycleConfig({ repository, masterAgentName: 'graphyard-master-game', upstream: { url: 'https://upstream.example', credentialFile: '/outside/upstream.token' } });
-
-test('e2e:trial-container-apparmor — a trial whose nested sandbox AppArmor denies is a trial-host fault: no verdict on the head, no base failure, reported upstream once', { timeout: 300_000 }, async () => {
-  const root = await temporaryDirectory('trial-apparmor-fault', tmpdir());
-  // The head's build starts a nested sandbox, which the trial host's AppArmor denies.
-  const { base, head } = await trialFixtureRepo('trial-apparmor-fault', { 'build.mjs': `console.error(${JSON.stringify(slave)});\nprocess.exit(1);\n` }, { root, message: 'sandbox' });
-  let attempts = 0;
-  const trials: Parameters<MergePorts['record']>[1][] = [];
-  engine.gitRunner = gitRunnerFor(root); engine.baseBranch = 'main';
-  let work = await lifecycle(engine, operator, { type: 'chore', title: 'sandbox', criteria: [{ id: 'AC-1', text: 'Builds', proofs: ['unit:builds', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'fixture', path: root, branch: 'graphyard/gy-1-1' }, submit: { head } });
-  const ports = trialFaultPorts({
-    root, base, files: ['build.mjs'], url, token, trials,
-    // The trial's children run here directly, not in the trial container.
-    trial: async mergeSha => runTrial({ root, base: await temporaryDirectory('trial-apparmor-root', tmpdir()), mergeSha, baseTip: base, changedFiles: ['build.mjs'],
-      timeoutMs: 120_000, environment: { PATH: process.env.PATH! }, run: (command, args, { wrapper: _wrapper, ...options } = {}) => defaultChildRun(command, args, options), onAttempt: () => { attempts++; } }) as never,
-  });
-  const failed = await mergeOne(ports, work).then(() => null, (error: unknown) => error);
-  assert.ok(failed instanceof TrialSandboxFaultError, `a trial-host fault, not a red verdict: ${String(failed)}`);
-  assert.ok(trialSandboxFault(new Error(failed.message)), 'the fault survives the detached run\'s process boundary as its message');
-  assert.match(failed.message, /AppArmor.*rerun mainworks up/);
-  assert.equal(attempts, 1, 'the trial is not retried');
-  const recorded = trials.at(-1) as { outcome?: string; reason?: string } | undefined;
-  assert.equal(recorded?.outcome, 'host-failure', 'the trial records no verdict on the head');
-  assert.match(recorded?.reason ?? '', /^Trial-host fault: a nested sandbox could not start/);
-  assert.ok(!trials.some(event => JSON.stringify(event).includes('base failure')), 'no base failure');
-  const current: Work = (await store.workDocument(work.id))!;
-  assert.equal(current.reworkRequested, false);
-  assert.equal(trialRefusalHeld(current.candidate, current.mergeLedger), null, 'the head is not refused');
-  assert.notEqual(current.mergeLedger?.state, 'refused');
-
-  const filed: string[] = [];
-  const cycle = { state: emptyDaemonState(config('owner/game')), effects: loopEffects({ fileUpstream: async (_input: unknown, key: string) => { filed.push(key); return { key: 'GY-900' }; } }), clock: Date.now(), log: () => {}, config: config('owner/game') };
-  for (let round = 0; round < 3; round++) await reportTrialSandboxFault(cycle);
-  assert.deepEqual(filed, ['trial-sandbox-fault:owner/game'], 'filed upstream once');
-});

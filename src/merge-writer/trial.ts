@@ -496,9 +496,18 @@ export class TrialTimeoutError extends Error {
     super(`The trial timed out during its ${phase} after ${Math.round(durationMs / 1000)}s${running.length ? `; still running at the deadline: ${running.join(', ')}` : ''}`); this.name = 'TrialTimeoutError';
   }
 }
+const runnerErrorLine = /\b(?:[A-Z]\w*)?Error(?:\s+\[[A-Z0-9_]+\])?:|\b(?:ERR_[A-Z0-9_]+|E(?:ACCES|ADDRINUSE|ADDRNOTAVAIL|AGAIN|AI_[A-Z0-9_]+|BADF|BUSY|CANCELED|CONN[A-Z]+|EXIST|FAULT|FBIG|HOST[A-Z]+|INTR|INVAL|IO|ISDIR|LOOP|MFILE|NAMETOOLONG|NET[A-Z]+|NFILE|NOENT|NOMEM|NOSPC|NOSYS|NOTCONN|NOTDIR|NOTEMPTY|NOTFOUND|NOTSUP|OVERFLOW|PERM|PIPE|PROTO[A-Z]*|RANGE|ROFS|TIMEDOUT|TXTBSY|WOULDBLOCK|XDEV)):/;
+const firstRunnerErrorLine = (outputTail: string): string | null => {
+  for (const raw of outputTail.replace(ansiEscape, '').split('\n')) {
+    const line = maskSecrets(raw).trim();
+    if (line && runnerErrorLine.test(line)) return line.slice(0, 300);
+  }
+  return null;
+};
 export class TrialRunnerError extends Error {
   constructor(readonly phase: 'install' | 'build' | 'selection' | 'tests', readonly status: number | null, readonly signal: string | null, readonly files: string[], readonly finished: number, readonly outputTail: string, readonly mergeSha: string, readonly durationMs: number) {
-    super(`The trial's ${phase} runner exited (${signal ? `signal ${signal}` : `status ${status ?? 'unknown'}`}) naming no failing test${files.length ? `; ${finished} of its ${files.length} file(s) finished` : ''}`); this.name = 'TrialRunnerError';
+    const cause = phase === 'tests' && finished === 0 ? firstRunnerErrorLine(outputTail) : null;
+    super(`The trial's ${phase} runner exited (${signal ? `signal ${signal}` : `status ${status ?? 'unknown'}`}) naming no failing test${files.length ? `; ${finished} of its ${files.length} file(s) finished` : ''}${cause ? `: ${cause}` : ''}`); this.name = 'TrialRunnerError';
   }
 }
 export class TrialReadOnlyError extends Error {

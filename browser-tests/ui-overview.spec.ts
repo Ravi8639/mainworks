@@ -312,7 +312,8 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     // Diagnostics retains the configured account incident and its route for both roles.
     await page.getByRole('button', { name: 'Incidents and health' }).click();
     await page.locator('[data-incident="accounts"]').getByRole('button', { name: 'Open accounts' }).click();
-    await expect(page.getByRole('heading', { name: 'Agents', exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Accounts', exact: true, level: 1 })).toBeVisible();
+    await expect(page.locator('[data-setting="agents"]')).toContainText('Account rejected.');
     await onboarding();
     await apiOk(plane.url, 'test-loop', 'first-run/issues', { body: { issues: [{ number: 1, title: 'Fix the About typo', body: 'Correct teh to the.', labels: ['small'], url: 'https://github.com/fixture/shop/issues/1' }] } });
     await apiOk(plane.url, 'test-loop', 'agent-registry/observe', { body: { host: 'build-host', observations: [{ account: 'builder', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null }, smoke: { result: 'pass', reason: null } }] } });

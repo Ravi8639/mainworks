@@ -42,7 +42,13 @@ export const commands = {
   requirements: z.object({ owner: createSchema.shape.owner, description: createSchema.shape.description.optional(), why: createSchema.shape.why, simplest: createSchema.shape.simplest, expectedPolicyRevision: z.number().int().positive(), reason: z.string().trim().min(1).max(2000), criteria: criteriaSchema(50), dependencies: z.array(dependencyRefSchema).max(50), plannedFiles: createSchema.shape.plannedFiles, landsAlone: createSchema.shape.landsAlone, answers: retiredField, rule: retiredField, exclusiveResources: resourcesSchema, producerProofs: createSchema.shape.producerProofs }).strict(),
   unblock: z.object({ reason: z.string().trim().min(1).max(2000), expectedRevision: z.number().int().positive().optional() }).strict(),
   // GY-3298: hold a released item out of dispatch (release clears it), and message its worker.
-  hold: z.object({ reason: z.string().trim().min(1).max(2000), expectedRevision: z.number().int().positive().optional() }).strict(),
+  hold: z.object({ reason: z.string().trim().min(1).max(2000), expectedRevision: z.number().int().positive().optional(),
+    // GY-4917: the condition the loop releases the hold on.
+    until: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('item'), key: z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, 'Name the item as KEY-N') }).strict(),
+      z.object({ kind: z.literal('deployed'), sha: z.string().regex(/^[0-9a-f]{7,40}$/, 'Name the commit as a hex SHA') }).strict(),
+      z.object({ kind: z.literal('time'), at: z.string().datetime({ offset: true }) }).strict(),
+    ]).optional() }).strict(),
   // GY-3393: the owner's taste of a delivered item, from the Work page's Taste feed. A send-back
   // carries its note; the note becomes a follow-up item's reason and a proposed master lesson.
   taste: z.object({ verdict: z.enum(['good', 'send-back']), note: z.string().trim().min(1).max(2000).optional() }).strict()

@@ -5,6 +5,7 @@ import { noRelease, servedFor, type ReleaseView } from './release.js';
 import type { PipelineTimeline } from '../pipeline-speed.js';
 import { assignment } from './assignment.js';
 import { ciCheckRefusalPattern, mergeWriterTrialPattern } from './gates.js';
+import { smokeProof } from './proof.js';
 import { statusDuration, type StatusDuration } from './duration.js';
 import { plainReason, statusSince } from './plain-status.js';
 import { noServe, plainStage, waitingLabel, type ServeView } from './plain-stage.js';
@@ -133,7 +134,8 @@ export function waitsOn(step: StepId, gate: Gate | undefined, work: Work, now: n
       // Every proof the acceptance gate demands: the item's own and the obligations it inherits from
       // another change's deferred proof. A proof the gate still refuses — unproven, inherited and
       // unproven, or no longer independent — is open, so the count never reads complete while it refuses.
-      const own = work.criteria.filter(c => !c.bootstrap).flatMap(c => c.proofs);
+      // GY-4900: smoke is the batch gate's to judge after the merge, so it is no proof passed here.
+      const own = work.criteria.filter(c => !c.bootstrap).flatMap(c => c.proofs).filter(proof => proof !== smokeProof);
       const refused = reasons.map(reason => reason.match(/^(?:AC-\d+|Bootstrap obligation inherited from \S+ \S+): (\S+) needs /)?.[1] ?? reason.match(/^Trusted (\S+) evidence from /)?.[1]);
       const open = new Set(refused.filter((proof): proof is string => !!proof));
       const total = new Set([...own, ...open]).size;

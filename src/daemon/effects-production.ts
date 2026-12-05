@@ -45,6 +45,8 @@ import { runOnboardingTime } from '../onboarding-time.js';
 import { postAlert } from './delivery-alerts.js';
 import { postSlackText, slackAlertsOn } from '../master/slack.js';
 import { readServeRecord, serveRecordPath } from '../serve-app.js';
+import { commitServed } from './hold-release.js';
+import { gitRunnerFor } from '../merge-writer/local-observation.js';
 import type { RelandInput } from '../merge-writer/serve-revert.js';
 import { worktreeRoot } from '../install/worktree-root.js';
 import { ensureTrialImage } from '../install/trial-image.js';
@@ -253,6 +255,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
+    deployed: sha => commitServed(sha, readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip, gitRunnerFor(worktreeRoot(root, current()))),
     // GY-3348: the host's CPU before every launch, and its hottest sensor (GY-3373); each null where unreadable.
     cpuPressure: async () => {
       const read = (path: string) => readFile(path, 'utf8').then(text => text, () => null);
@@ -395,7 +398,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
         serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
         ...(createWork ? { createWork,
           attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),
-        gate: { root, repository: config.repository, previews: (commit: string) => runServedPreviewCases({ root, commit }), onboarding: (commit: string) => runOnboardingTime({ root, commit, builderRoot: root }), warmImage: (commit: string) => warmCommitOnHosts({ root, commit, run }), deploy: (commit: string) => deployProject(root, installDirectory(installIdFor(config.repository)), commit), catalogHosts: (commit: string, deadline: number) => catalogHosts({ root, commit, run, deadline }) },
+        gate: { root, repository: config.repository, previews: (commit: string) => runServedPreviewCases({ root, commit }), onboarding: (commit: string) => runOnboardingTime({ root, commit, builderRoot: root }), warmImage: (commit: string) => warmCommitOnHosts({ root, commit, run }), deploy: (commit: string) => deployProject(root, installDirectory(installIdFor(config.repository)), commit, (path, body) => mutate(path, body)), catalogHosts: (commit: string, deadline: number) => catalogHosts({ root, commit, run, deadline }) },
       };
     },
     adoptRuns: loopRunAdoption(root, current, deps.fetcher),

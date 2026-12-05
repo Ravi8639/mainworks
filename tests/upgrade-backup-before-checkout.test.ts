@@ -55,7 +55,7 @@ describe('upgrade-backup-before-checkout', { concurrency: 2 }, () => {
         const currentSchema = await schemaOf(url);
         const inputs = inputsFor(root, newer, url, join(directory, 'backups', 'before.json'), currentSchema);
         const plan = upgradePlan(inputs);
-        assert.deepEqual(plan.steps.map(step => step.id), ['backup', 'checkout', 'npm-ci', 'redeploy', 'restart', 'refresh', 'health'], 'the backup precedes the checkout move');
+        assert.deepEqual(plan.steps.map(step => step.id), ['checks', 'backup', 'checkout', 'npm-ci', 'redeploy', 'restart', 'refresh', 'health'], 'the backup precedes the checkout move');
 
         const live = liveEffects(inputs, join(directory, 'upgrade.json'));
         const seen: string[] = [];
@@ -64,7 +64,7 @@ describe('upgrade-backup-before-checkout', { concurrency: 2 }, () => {
           if (step.id === 'backup' || step.id === 'checkout') await live.run(step);
         } });
         assert.deepEqual(result, { ok: true, steps: plan.steps.map(step => step.id) }, 'an upgrade from generation N to N+1 completes every step');
-        assert.equal(seen[0], `backup@${previous}`, 'the backup ran while the checkout still held the running release');
+        assert.equal(seen[1], `backup@${previous}`, 'the backup ran while the checkout still held the running release');
         assert.equal(JSON.parse(readFileSync(inputs.backupFile, 'utf8')).schemaVersion, currentSchema, 'the backup carries the database\'s own generation');
         assert.equal(checkoutRelease(root).revision, newer, 'the checkout moved after the backup');
 
@@ -74,7 +74,7 @@ describe('upgrade-backup-before-checkout', { concurrency: 2 }, () => {
         const deadLive = liveEffects(dead, join(directory, 'upgrade.json'));
         const ran: string[] = [];
         const failed = await runUpgrade(upgradePlan(dead), { record: deadLive.record, async run(step) { ran.push(step.id); if (step.id === 'backup' || step.id === 'checkout') await deadLive.run(step); } });
-        assert.deepEqual(ran, ['backup'], 'nothing runs after the failed backup');
+        assert.deepEqual(ran, ['checks', 'backup'], 'nothing runs after the failed backup');
         assert.equal(checkoutRelease(root).revision, previous, 'the CLI checkout is untouched');
         assert.ok(!existsSync(dead.backupFile));
         assert.ok(!failed.ok);

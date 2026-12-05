@@ -3,8 +3,10 @@ import { defineCommands } from './registry.js';
 export const upgradeCommands = defineCommands([{
   name: 'upgrade',
   help: [
-    '  upgrade [--to VERSION] [--plan]',
-    '                                Back up the database, move the CLI checkout (then npm ci),',
+    '  upgrade [--to VERSION] [--plan] [--skip-checks REASON]',
+    '                                Build the target and run e2e:smoke on it as the batch gate does',
+    '                                (--skip-checks: the owner\'s reason to skip), then back up the',
+    '                                database, move the CLI checkout (then npm ci),',
     '                                redeploy the server, restart loop and executors, refresh the',
     '                                generated files, and check /healthz, to Mainworks\' main tip',
     '                                (or the dated release VERSION);',

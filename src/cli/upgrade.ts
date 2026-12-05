@@ -35,8 +35,13 @@ import { stateDirectory } from '../install/layout.js';
 import { unitLauncherCheckout } from '../loop-code.js';
 import { cliCommit } from '../protocol-version.js';
 import { processStartTicks } from '../tmp-reclaim.js';
+import { gateLimitMs } from '../batch-gate.js';
+import { smokeProof } from '../model/proof.js';
+import { runMergeTrial, trialFailureReason } from '../merge-writer/executor.js';
+import { trialHiddenPaths } from '../merge-writer/trial.js';
+import { defaultWorktreeRoot } from '../install/worktree-root.js';
 
-export type UpgradeStepId = 'checkout' | 'npm-ci' | 'backup' | 'redeploy' | 'restart' | 'refresh' | 'health';
+export type UpgradeStepId = 'checks' | 'checkout' | 'npm-ci' | 'backup' | 'redeploy' | 'restart' | 'refresh' | 'health';
 export interface UpgradeStep { id: UpgradeStepId; title: string; command: string }
 export interface UpgradeTarget { version: string; revision: string; schema: number | null }
 export interface UpgradeInputs {
@@ -46,6 +51,8 @@ export interface UpgradeInputs {
   cliChanges: string[];
   image?: string;
   databaseUrl?: string | null;
+  /** The owner's reason to deploy without the build and smoke checks (`--skip-checks REASON`). */
+  skipChecks?: string;
 }
 export interface UpgradePlan {
   from: Release; to: UpgradeTarget; databaseSchema: number | null; steps: UpgradeStep[]; rollback: string; cliChanges: string[];
@@ -113,6 +120,9 @@ export function upgradePlan(inputs: UpgradeInputs): UpgradePlan {
   const redeploy = install ? `${cli(cliRoot, 'install', ...install.slice(0, -1), '--plan')} && ${cli(cliRoot, 'install', ...install)}` : `no install record for this repository: redeploy ${shellWord(image)} by hand`;
   const url = inputs.url ? ['--url', inputs.url] : [];
   const steps: UpgradeStep[] = [
+    inputs.skipChecks
+      ? { id: 'checks', title: `Skipped by the owner: ${inputs.skipChecks}`, command: `--skip-checks ${shellWord(inputs.skipChecks)}` }
+      : { id: 'checks', title: `Build ${target.revision.slice(0, 12)} and run ${smokeProof} on it, as the batch gate does, before anything changes`, command: `merge trial of ${target.revision.slice(0, 12)} with ${smokeProof}` },
     { id: 'backup', title: `Back up the database at generation ${databaseSchema ?? 'unknown'} (DATABASE_URL) with the running release, before anything changes`, command: `mainworks db backup ${shellWord(inputs.backupFile)}` },
     { id: 'checkout', title: `Check out ${target.version} (${target.revision.slice(0, 12)}) detached in the CLI checkout`, command: `git -C ${JSON.stringify(cliRoot)} checkout --detach ${shellWord(target.revision)}` },
     { id: 'npm-ci', title: 'Install the dependencies the target\'s lockfile names', command: `npm ci --prefix ${JSON.stringify(cliRoot)}` },
@@ -131,9 +141,27 @@ export function upgradePlan(inputs: UpgradeInputs): UpgradePlan {
     rollforward: migrates ? `the server migrates the database from generation ${databaseSchema} to ${target.schema} when it redeploys, and ${restoreRelease} refuses it after that: fix the failing step and rerun mainworks upgrade --to ${shellWord(target.version)}, or restore ${shellWord(inputs.backupFile)} with mainworks db restore into an empty database migrated by ${restoreRelease} before rolling back` : null };
 }
 
-/** The one-line failure the command prints: nothing to roll back when the first step failed. */
+/** Build the target and run the shared smoke case on it through the merge trial the batch gate runs; throws one line naming the failing step. */
+export async function checkTarget(cliRoot: string, revision: string, trial: typeof runMergeTrial = runMergeTrial) {
+  const run = await trial({ root: cliRoot, base: defaultWorktreeRoot(cliRoot, 'mainworks-upgrade'), mergeSha: revision, changedFiles: [], timeoutMs: gateLimitMs, key: 'upgrade',
+    retries: 0, attribute: false, reproduce: false, secretScan: false, hidden: trialHiddenPaths(undefined), remote: { hosts: [] }, proofs: [], e2eProofs: [smokeProof], proofFiles: [] });
+  const smoke = run.e2e?.find(entry => entry.proof === smokeProof);
+  const reason = trialFailureReason({ run }) ?? (smoke?.executed && !smoke.failed ? null : `${smokeProof} did not run`);
+  if (reason) throw new Error(`${reason.split('\n')[0]} on ${revision.slice(0, 12)}`);
+}
+
+/** The owner's `--skip-checks REASON`, or undefined without the flag; a flag with no reason is refused. */
+export function skipChecksReason(flags: readonly string[]): string | undefined {
+  const index = flags.indexOf('--skip-checks');
+  if (index < 0) return undefined;
+  const reason = flags[index + 1]?.trim();
+  if (!reason || reason.startsWith('--')) throw new Error('upgrade --skip-checks needs the owner\'s reason, e.g. --skip-checks "gate runner stuck"; nothing was changed');
+  return reason;
+}
+
+/** The one-line failure the command prints: nothing to roll back when no step after the checks ran. */
 export const upgradeFailure = (result: Extract<UpgradeResult, { ok: false }>) =>
-  result.steps.length ? `upgrade stopped at ${result.failed}: ${result.error}\nrollback: ${result.rollback}` : `upgrade stopped at ${result.failed}: ${result.error}; nothing was changed`;
+  result.steps.some(id => id !== 'checks') ? `upgrade stopped at ${result.failed}: ${result.error}\nrollback: ${result.rollback}` : `upgrade stopped at ${result.failed}: ${result.error}; nothing was changed`;
 
 /** Run the plan's steps in order, stopping at the first that fails with its name and the rollback command. */
 export async function runUpgrade(plan: UpgradePlan, effects: UpgradeEffects): Promise<UpgradeResult> {
@@ -242,7 +270,7 @@ export async function loopUnitCliCommit(repoRoot: string, host: LoopSupervisorHo
 }
 
 /** The real effect of each step. */
-export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHealthFn: (url: string) => Promise<HealthResponse> = url => fetchHealth(url), options: { host?: LoopSupervisorHost } = {}): UpgradeEffects {
+export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHealthFn: (url: string) => Promise<HealthResponse> = url => fetchHealth(url), options: { host?: LoopSupervisorHost; trial?: typeof runMergeTrial } = {}): UpgradeEffects {
   const shell = (command: string, cwd: string) => {
     const run = spawnSync(command, { cwd, shell: true, stdio: 'inherit' });
     if (run.status !== 0) throw new Error(`\`${command}\` exited ${run.status ?? run.signal}`);
@@ -250,7 +278,8 @@ export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHeal
   return {
     async record(entry) { await mkdir(resolve(recordFile, '..'), { recursive: true }); await writeFile(recordFile, `${JSON.stringify({ at: new Date().toISOString(), ...entry }, null, 2)}\n`); },
     async run(step) {
-      if (step.id === 'backup') {
+      if (step.id === 'checks') { if (!inputs.skipChecks) await checkTarget(inputs.cliRoot, inputs.target.revision, options.trial); }
+      else if (step.id === 'backup') {
         const databaseUrl = inputs.databaseUrl === undefined ? process.env.DATABASE_URL : inputs.databaseUrl;
         if (!databaseUrl) throw new Error('Set DATABASE_URL to the Mainworks database so the upgrade can back it up before the server migrates it');
         await mkdir(resolve(inputs.backupFile, '..'), { recursive: true });
@@ -539,13 +568,14 @@ export async function runUpgradeCommand(context: Parameters<import('./registry.j
     ]).then(() => undefined);
   }
   const cliRoot = installationRoot, repoRoot = context.repositoryRoot();
+  const skipChecks = skipChecksReason(flags);
   if (!flags.includes('--plan')) git(cliRoot, 'fetch', '--tags', '--force', 'origin', graphyardBaseBranch);
   const repository = repositoryFromRemote(git(repoRoot, 'remote', 'get-url', 'origin'));
   const directory = repository ? installDirectory(installIdFor(repository)) : null;
   const url = setting('URL') || context.connection?.url ? context.base : null;
   const target = resolveTarget(cliRoot, flagValue('--to'));
   const install = directory ? await readInstallRecord(directory) : null;
-  const inputs: UpgradeInputs = { cliRoot, repoRoot, current: checkoutRelease(cliRoot), target, cliChanges: cliChangesOf(cliRoot), databaseSchema: await databaseSchemaOf(url), url, install,
+  const inputs: UpgradeInputs = { cliRoot, repoRoot, current: checkoutRelease(cliRoot), target, ...(skipChecks ? { skipChecks } : {}), cliChanges: cliChangesOf(cliRoot), databaseSchema: await databaseSchemaOf(url), url, install,
     backupFile: join(directory ?? stateDirectory(repoRoot), 'backups', `before-${target.version}-${Date.now()}.json`) };
   const plan = upgradePlan(inputs);
   console.log(renderPlan(plan));
@@ -554,7 +584,7 @@ export async function runUpgradeCommand(context: Parameters<import('./registry.j
   if (!databaseUrl) throw new Error('Set DATABASE_URL to the Mainworks database so the upgrade can back it up before the server migrates it; nothing was changed');
   if (!url) throw new Error('Set GRAPHYARD_URL so the upgrade can read /healthz after the redeploy; nothing was changed');
   const result = await runUpgrade(plan, liveEffects(inputs, join(stateDirectory(repoRoot), 'upgrade.json')));
-  if (result.ok) { await migrateHerdr(repoRoot); await writeUserLauncher().catch(() => {}); console.log(`upgraded to ${target.version}`); return; }
+  if (result.ok) { await migrateHerdr(repoRoot); await writeUserLauncher().catch(() => {}); console.log(`upgraded to ${target.version}${skipChecks ? ` without build and smoke checks (owner: ${skipChecks})` : ''}`); return; }
   process.exitCode = 1;
   console.error(upgradeFailure(result));
 }

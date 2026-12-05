@@ -8,16 +8,19 @@ import { humanAsk } from '../../src/model/human-ask';
 import { idempotencyKey } from '../idempotency-key';
 import LiveTerminal, { type TerminalHandle } from '../components/live-terminal';
 import { MoreDetails, PageHeader } from '../components/page-layout';
+import ProductPage from './product';
 import { deliveredEntries, queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
-import { goalOrder, heldLine, leadFeed, ledgerKinds, notMovingLine, type FeedDecision, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
+import { goalOrder, leadFeed, ledgerKinds, type FeedDecision, type FeedRepair, type LeadEntry, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
 
 type Message = { id: number; from: string; to?: string; source?: string; thread: string; text: string; at: string; replies: { id: number; by: string; text: string; at: string }[] };
 type Entry = { id: number; who: string; text: string; at: string };
-type MasterTab = 'conversation' | 'live' | 'history' | 'messages';
+type MasterTab = 'conversation' | 'live' | 'history' | 'product' | 'messages';
 
-// The page answers to #lead and to its old address #master (GY-3598), each with its tab after a slash.
-function masterTabFromHash(hash: string): MasterTab {
-  return (/^#(?:master|lead)\/(live|history|messages)$/.exec(hash)?.[1] as MasterTab | undefined) ?? 'conversation';
+// The page answers to #lead and to its old address #master (GY-3598), each with its tab after a slash;
+// the old Product page's #product opens the Product tab (GY-4958).
+export function masterTabFromHash(hash: string): MasterTab {
+  if (hash === '#product') return 'product';
+  return (/^#(?:master|lead)\/(live|history|product|messages)$/.exec(hash)?.[1] as MasterTab | undefined) ?? 'conversation';
 }
 
 /** GY-3345: messages between this Lead and other installs' Leads, one thread per conversation, oldest entry first. */
@@ -88,14 +91,6 @@ export function unattachedStatus(lastAttached: string | null | undefined, now: n
   return { words: 'Lead is not attached here', age: minutes === null ? null : minutes < 1 ? 'last attached just now' : `last attached ${formatDuration(minutes)} ago`, state: 'unattached' };
 }
 
-/** The Waiting on you line: each open request named by what it is, in the owner's words. */
-export function waitingLine(requests: readonly HumanRequestRow[]): string {
-  if (requests.length === 0) return 'Nothing waits on you; a decision only you can make shows here.';
-  const noun = new Map([['goals-and-priorities', 'priority call'], ['money-or-accounts', 'spend approval'], ['credentials-for-people', 'credential']]);
-  const names = requests.map(row => noun.get(row.request.kind) ?? row.request.kind);
-  return `${requests.length} ${requests.length === 1 ? 'thing' : 'things'}: ${names.join(', ')}`;
-}
-
 /**
  * The Lead page (GY-3211, GY-3602): a conversation with the Lead. Its replies are cards acted on
  * where they stand — approvals answered, decisions undone or questioned, incidents and filings
@@ -115,7 +110,6 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [tab, setTab] = useState<MasterTab>(() => masterTabFromHash(typeof location === 'undefined' ? '' : location.hash));
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
-  const [railOpen, setRailOpen] = useState(true);
   const [pane, setPane] = useState<Pane>({ session: null, mode: 'connecting', reason: '' });
   // GY-4822: what was sent while no Lead session was attached, kept in this browser across reloads.
   const [queue, setQueue] = useState<QueuedMessage[]>(() => readQueue());
@@ -152,6 +146,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     { id: 'conversation', label: 'Conversation' },
     { id: 'live', label: 'Live session' },
     { id: 'history', label: 'History' },
+    { id: 'product', label: 'Product' },
     ...(showMessagesTab ? [{ id: 'messages' as const, label: 'Messages' }] : []),
   ];
   const activeTab: MasterTab = tab === 'messages' && !showMessagesTab ? 'conversation' : tab;
@@ -270,27 +265,68 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     void load();
   };
   const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : leadStatus(pane, now);
-  /** Workload summaries stay in the status rail, or below the other tabs. */
-  const statusBoxes = (className: string) => <>
-    {stalled.length > 0 && <details className={`lead-summary ${className}`} data-not-moving aria-label="Not moving">
-      <summary>Not moving ({stalled.length})</summary>
-      <ul className="master-owes">
-        {stalled.map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
+  const conversation = entries.filter(entry => entry.kind !== 'approval');
+  const approvals = entries.flatMap(entry => entry.kind === 'approval' ? [entry] : []);
+  const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
+  /** One collapsed line with its count; open, each row is the item's title and a short status with its age. */
+  const summaryList = (label: string, attribute: 'data-not-moving' | 'data-held', rows: { key: string; title: string; stage: string; ageMs: number; id?: string }[], state: (row: { stage: string }) => string) =>
+    rows.length > 0 && <details className="lead-summary" {...{ [attribute]: '' }} aria-label={label}>
+      <summary>{label} ({rows.length})</summary>
+      <ul className="lead-rows">
+        {rows.map(row => <li key={row.key}>
+          {row.id ? <button type="button" className="text-button" onClick={() => setSelected(row.id!)}>{row.title}</button> : <span>{row.title}</span>}
+          <span className="muted">{state(row)} · {formatDuration(row.ageMs / 60_000)}</span>
         </li>)}
       </ul>
-    </details>}
-    {held.length > 0 && <details className={`lead-summary ${className}`} data-held aria-label="Held">
-      <summary>Held ({held.length})</summary>
-      <ul className="master-owes">
-        {held.map(entry => <li key={entry.key}>
-          {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
-        </li>)}
-      </ul>
-    </details>}
+    </details>;
+  const card = (entry: LeadEntry) => <>
+    {entry.kind === 'message' && <div className="lead-message"><span className="lead-name">{entry.who}{entry.mark && <span className="lead-mark" data-lead-mark={entry.mark}>{entry.mark}</span>}</span><p>{entry.text}</p></div>}
+    {entry.kind === 'approval' && <article className="lead-card approval">
+      <div className="lead-kind">Needs your approval · {decisionNoun(entry.row)}</div>
+      <h3>{humanAsk(entry.row.request)}</h3>
+      {entry.row.request.recommendation && <p className="lead-why">Recommended: {entry.row.request.recommendation}</p>}
+      <p className="muted">Waiting {formatAge(entry.row.request.at, now)}</p>
+      {refusalFor(entry.row) ? <>
+        <div className="lead-actions">{(choicesOf(entry.row).length ? choicesOf(entry.row) : [{ label: 'Answer', body: {} as Record<string, unknown> }]).map(choice => <button key={choice.label} type="button" disabled title={refusalFor(entry.row)!}>{choice.label}</button>)}</div>
+        <p className="muted">{refusalFor(entry.row)}</p>
+      </> : choicesOf(entry.row).length ? <div className="lead-actions">{choicesOf(entry.row).map(choice => <button key={choice.label} type="button" disabled={busy}
+          onClick={() => choice.input === 'none' ? void action(entry.row.id, entry.row.answer.post.command, choice.body) : setSelected(entry.row.id)}>{choice.label}</button>)}</div>
+        : <div className="lead-actions"><button type="button" disabled={busy} onClick={() => setSelected(entry.row.id)}>Answer in your own words</button></div>}
+    </article>}
+    {entry.kind === 'decision' && <article className="lead-card decision">
+      <div className="lead-kind">Decision</div>
+      <p className="lead-what">{entry.what}</p>
+      {entry.why && <MoreDetails className="lead-why" summary="Why">{entry.why}</MoreDetails>}
+      <div className="lead-actions">
+        <button type="button" disabled={!maySteer || busy} title={!maySteer ? watchNote : undefined} onClick={() => prefill(`Why: ${entry.what}`)}>Ask why</button>
+        <button type="button" disabled={!maySteer || busy} title={!maySteer ? watchNote : undefined} onClick={() => prefill(`Do it differently: ${entry.what}`)}>Do it differently</button>
+        {entry.undo && <button type="button" disabled={busy || !maySteer} title={!maySteer ? watchNote : undefined} onClick={() => void undo(entry)}>Undo</button>}
+      </div>
+    </article>}
+    {entry.kind === 'incident' && <article className="lead-card incident">
+      <div className="lead-kind">Incident</div>
+      <p className="lead-what">{entry.incident.key} {entry.incident.status === 'failed' ? 'failed to deploy' : 'is not live yet'}</p>
+      <p className="lead-why">{entry.incident.reason}</p>
+      <p className="muted">The Lead keeps the release line moving; you are not needed.</p>
+      <div className="lead-actions"><button type="button" onClick={() => setSelected(entry.incident.workId)}>Open the Task</button></div>
+    </article>}
+    {entry.kind === 'task' && <article className="lead-card task">
+      <div className="lead-kind">Filed</div>
+      <p className="lead-what"><button type="button" className="text-button" onClick={() => setSelected(entry.item.id)}>{entry.item.title}</button></p>
+    </article>}
+    {entry.kind === 'repair' && <article className="lead-card repair" data-repair-verdict={entry.verdict}>
+      <div className="lead-kind">Host repair · {entry.verdict === 'passed' ? 'Passed' : 'Failed'}</div>
+      <p className="lead-what">{repairWhat(entry)} — {entry.step === 'deploy-restart' ? 'deploy restart' : entry.step === 'trial-image' ? 'trial image build' : entry.step} {entry.verdict === 'passed' ? 'cleared' : 'still fails, escalated to operator'}</p>
+      <MoreDetails className="lead-why" summary="Details">
+        <p className="muted">{entry.repairKind} on {entry.step} · Requested by {entry.requestedBy}</p>
+        <p><code>{entry.command}</code></p>
+        {entry.reason && <p>{entry.reason}</p>}
+        {entry.outputTail && <pre className="repair-output">{entry.outputTail}</pre>}
+      </MoreDetails>
+    </article>}
   </>;
   return <>
-    <PageHeader title="Lead" fact="Steer the Lead and act on its cards."/>
+    <PageHeader title="Lead" fact={<span className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</span>}/>
     <div className="tabs master-tabs" role="tablist" aria-label="Lead views">
       {tabs.map((entry, index) => <button
         key={entry.id}
@@ -312,102 +348,52 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           handle={api => { terminal.current = api; }}
           onSession={(session, mode, reason) => setPane({ session, mode, reason })}/>
       </div>
+      {/* GY-4958: decisions, the latest update and the composer first; held and not-moving work one line each. */}
       {activeTab === 'conversation' && <section className="lead-conversation" aria-label="Conversation with the Lead">
-        <div className="lead-status-row">
-          <p className="lead-status" role="status" data-lead-state={line.state}>
-            <span className="lead-dot" aria-hidden="true"/>
-            {line.words}{line.age && <> · {line.age}</>}
-          </p>
-          <button type="button" className="text-button" data-rail-toggle aria-expanded={railOpen} aria-controls="lead-status-rail" onClick={() => setRailOpen(open => !open)}>{railOpen ? 'Hide status rail' : 'Show status rail'}</button>
-        </div>
-        <div className="lead-body">
-          <div className="lead-feed-col">
-            <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
-              {entries.map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>
-                {entry.kind === 'message' && <div className="lead-message"><span className="lead-name">{entry.who}{entry.mark && <span className="lead-mark" data-lead-mark={entry.mark}>{entry.mark}</span>}</span><p>{entry.text}</p></div>}
-                {entry.kind === 'approval' && <article className="lead-card approval">
-                  <div className="lead-kind">Needs your approval · {decisionNoun(entry.row)}</div>
-                  <h3>{humanAsk(entry.row.request)}</h3>
-                  {entry.row.request.recommendation && <p className="lead-why">Recommended: {entry.row.request.recommendation}</p>}
-                  <p className="muted">Waiting {formatAge(entry.row.request.at, now)}</p>
-                  {refusalFor(entry.row) ? <>
-                    <div className="lead-actions">{(choicesOf(entry.row).length ? choicesOf(entry.row) : [{ label: 'Answer', body: {} as Record<string, unknown> }]).map(choice => <button key={choice.label} type="button" disabled title={refusalFor(entry.row)!}>{choice.label}</button>)}</div>
-                    <p className="muted">{refusalFor(entry.row)}</p>
-                  </> : choicesOf(entry.row).length ? <div className="lead-actions">{choicesOf(entry.row).map(choice => <button key={choice.label} type="button" disabled={busy}
-                      onClick={() => choice.input === 'none' ? void action(entry.row.id, entry.row.answer.post.command, choice.body) : setSelected(entry.row.id)}>{choice.label}</button>)}</div>
-                    : <div className="lead-actions"><button type="button" disabled={busy} onClick={() => setSelected(entry.row.id)}>Answer in your own words</button></div>}
-                </article>}
-                {entry.kind === 'decision' && <article className="lead-card decision">
-                  <div className="lead-kind">Decision</div>
-                  <p className="lead-what">{entry.what}</p>
-                  {entry.why && <MoreDetails className="lead-why" summary="Why">{entry.why}</MoreDetails>}
-                  <div className="lead-actions">
-                    <button type="button" disabled={!maySteer || busy} title={!maySteer ? watchNote : undefined} onClick={() => prefill(`Why: ${entry.what}`)}>Ask why</button>
-                    <button type="button" disabled={!maySteer || busy} title={!maySteer ? watchNote : undefined} onClick={() => prefill(`Do it differently: ${entry.what}`)}>Do it differently</button>
-                    {entry.undo && <button type="button" disabled={busy || !maySteer} onClick={() => void undo(entry)}>Undo</button>}
-                  </div>
-                  {!maySteer && <p className="muted">{watchNote}</p>}
-                </article>}
-                {entry.kind === 'incident' && <article className="lead-card incident">
-                  <div className="lead-kind">Incident</div>
-                  <p className="lead-what">{entry.incident.key} {entry.incident.status === 'failed' ? 'failed to deploy' : 'is not live yet'}</p>
-                  <p className="lead-why">{entry.incident.reason}</p>
-                  <p className="muted">The Lead keeps the release line moving; you are not needed.</p>
-                  <div className="lead-actions"><button type="button" onClick={() => setSelected(entry.incident.workId)}>Open the Task</button></div>
-                </article>}
-                {entry.kind === 'task' && <article className="lead-card task">
-                  <div className="lead-kind">Filed</div>
-                  <p className="lead-what"><button type="button" className="text-button" onClick={() => setSelected(entry.item.id)}>{entry.item.title}</button></p>
-                </article>}
-                {entry.kind === 'repair' && <article className="lead-card repair" data-repair-verdict={entry.verdict}>
-                  <div className="lead-kind">Host repair · {entry.verdict === 'passed' ? 'Passed' : 'Failed'}</div>
-                  <p className="lead-what">{entry.repairKind === 'docker-builder-prune' ? 'Pruned Docker build cache' : entry.repairKind} — {entry.step === 'deploy-restart' ? 'deploy restart' : entry.step === 'trial-image' ? 'trial image build' : entry.step} {entry.verdict === 'passed' ? 'cleared' : 'still fails, escalated to operator'}</p>
-                  <MoreDetails className="lead-why" summary="Details">
-                    <p className="muted">{entry.repairKind} on {entry.step} · Requested by {entry.requestedBy}</p>
-                    <p><code>{entry.command}</code></p>
-                    {entry.reason && <p>{entry.reason}</p>}
-                    {entry.outputTail && <pre className="repair-output">{entry.outputTail}</pre>}
-                  </MoreDetails>
-                </article>}
-              </li>)}
-              {entries.length === 0 && <li className="lead-entry lead-empty"><p className="muted">Nothing yet: message the Lead, or wait for its replies.</p></li>}
-            </ol>
-            {maySteer ? <form className="lead-box" onSubmit={event => { event.preventDefault(); send(); }}>
-              <button type="button" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>＋</button>
-              <input type="file" accept="image/png,image/jpeg" hidden ref={fileInput} onChange={event => { const file = event.target.files?.[0]; if (file) attach([file]); event.target.value = ''; }}/>
-              <label htmlFor="lead-message" className="sr-only">Message the Lead</label>
-              <input id="lead-message" ref={box} value={draft} onChange={event => setDraft(event.target.value)} onPaste={pasteImage} placeholder="Tell the Lead what to do, or paste a screenshot"/>
-              <button type="submit" disabled={!draft.trim()}>Send</button>
-            </form> : <p className="lead-box lead-box-note muted">{watchNote}</p>}
-            {maySteer && boxNote && <p className="lead-box-note muted" role="alert">{boxNote}</p>}
-            {maySteer && !boxNote && (missing && unattachedLong
-              ? <p className="lead-box-note muted">Messages you send are queued in this browser and go to the Lead when it attaches.</p>
-              : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
-          </div>
-          {railOpen && <aside id="lead-status-rail" className="lead-rail" aria-label="Lead context">
-            {statusBoxes('lead-rail-section')}
-            <div data-goal-order>
-              <h3>Goal order</h3>
-              {goals.length ? <ol>{goals.map(goal => <li key={goal.id}><button className="text-button" onClick={() => setSelected(goal.id)}><span data-title>{goal.title}</span></button></li>)}</ol> : <p className="muted">No open goals; file one on Work and it shows here.</p>}
-            </div>
-            <div>
-              <h3>Waiting on you</h3>
-              <p>{waitingLine(requests)}</p>
-            </div>
-            <div>
-              <h3>Who can steer</h3>
-              <p>{operator ? 'You' : 'The operator'}</p>
-            </div>
-            {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
-          </aside>}
-        </div>
+        {approvals.length > 0 && <details className="lead-summary" data-decisions aria-label="Decisions">
+          <summary>Decisions ({approvals.length})</summary>
+          <ol className="lead-decision-cards">{approvals.map(entry => <li key={entry.row.id + entry.row.request.at} className="lead-entry" data-kind="approval">{card(entry)}</li>)}</ol>
+        </details>}
+        <h2 className="lead-heading">Latest update</h2>
+        <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
+          {conversation.map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
+          {conversation.length === 0 && <li className="lead-entry lead-empty"><p className="muted">Nothing yet: message the Lead, or wait for its replies.</p></li>}
+        </ol>
+        {maySteer ? <form className="lead-box" onSubmit={event => { event.preventDefault(); send(); }}>
+          <button type="button" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>＋</button>
+          <input type="file" accept="image/png,image/jpeg" hidden ref={fileInput} onChange={event => { const file = event.target.files?.[0]; if (file) attach([file]); event.target.value = ''; }}/>
+          <label htmlFor="lead-message" className="sr-only">Message the Lead</label>
+          <input id="lead-message" ref={box} value={draft} onChange={event => setDraft(event.target.value)} onPaste={pasteImage} placeholder="Tell the Lead what to do, or paste a screenshot"/>
+          <button type="submit" disabled={!draft.trim()}>Send</button>
+        </form> : <p className="lead-box lead-box-note muted">{watchNote}</p>}
+        {maySteer && boxNote && <p className="lead-box-note muted" role="alert">{boxNote}</p>}
+        {maySteer && !boxNote && (missing && unattachedLong
+          ? <p className="lead-box-note muted">Messages you send are queued in this browser and go to the Lead when it attaches.</p>
+          : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
+        {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
+        {summaryList('Held', 'data-held', held, () => 'held')}
+        {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails className="lead-summary" summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
       </section>}
-      {/* GY-3514: what people typed into the Lead, newest first. */}
-      {activeTab === 'history' && <section className="panel typed-input" aria-label="Typed into the Lead"><h2>Typed into the Lead</h2>
-        {typed.length > 0
-          ? <ol>{typed.map((entry, index) => <li key={index}><b>{entry.who}</b> <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time> <code>{entry.text}</code></li>)}</ol>
-          : <p className="muted">Nothing typed into the Lead yet; what you send shows here.</p>}
+      {/* GY-4958: what the Lead did to recover, newest first, one short line each; what was typed into it below. */}
+      {activeTab === 'history' && <section className="panel lead-history" aria-label="History">
+        <h2>Recovery events <span className="count">{recovery.length}</span></h2>
+        {recovery.length > 0
+          ? <ul className="lead-rows">{recovery.map((entry, index) => <li key={index}>{historyRow(entry, setSelected)}<span className="muted">{formatAge(new Date(entry.at).toISOString(), now)}</span></li>)}</ul>
+          : <p className="muted">No recovery events yet; the Lead's decisions and repairs show here.</p>}
+        {/* GY-3514: what people typed into the Lead, newest first. */}
+        <MoreDetails className="typed-input" summary={`Typed into the Lead (${typed.length})`}>
+          {typed.length > 0
+            ? <ol>{typed.map((entry, index) => <li key={index}><b>{entry.who}</b> <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time> <code>{entry.text}</code></li>)}</ol>
+            : <p className="muted">Nothing typed into the Lead yet; what you send shows here.</p>}
+        </MoreDetails>
       </section>}
+      {activeTab === 'product' && <div className="lead-product">
+        <section className="panel" data-goal-order aria-label="Goal order">
+          <h2>Goal order</h2>
+          {goals.length ? <ol className="lead-rows">{goals.map(goal => <li key={goal.id}><button type="button" className="text-button" onClick={() => setSelected(goal.id)}><span data-title>{goal.title}</span></button></li>)}</ol> : <p className="muted">No open goals; file one on Work and it shows here.</p>}
+        </section>
+        <ProductPage api={api}/>
+      </div>}
       {activeTab === 'messages' && threads.length > 0 && <section className="panel master-messages" aria-label="Messages with other installs">
         {threads.map(thread => <article key={thread.entries[0]!.id} className="master-thread" aria-label={`Thread with ${thread.peer}`}>
           <h2>With {thread.peer}</h2>
@@ -415,8 +401,17 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         </article>)}
       </section>}
     </div>
-    {activeTab !== 'conversation' && statusBoxes('panel')}
   </>;
+}
+
+const repairWhat = (entry: FeedRepair) => entry.repairKind === 'docker-builder-prune' ? 'Pruned Docker build cache' : entry.repairKind;
+/** One History row: what the Lead did, in a few words, opening its Task when it has one. */
+function historyRow(entry: LeadEntry, open: (id: string) => void) {
+  if (entry.kind === 'repair') return <span>{repairWhat(entry)} · {entry.verdict === 'passed' ? 'cleared' : 'failed'}</span>;
+  if (entry.kind === 'incident') return <button type="button" className="text-button" onClick={() => open(entry.incident.workId)}>{entry.incident.key} · {entry.incident.status === 'failed' ? 'deploy failed' : 'not live'}</button>;
+  if (entry.kind === 'task') return <button type="button" className="text-button" onClick={() => open(entry.item.id)}>Filed {entry.item.title}</button>;
+  if (entry.kind === 'decision') return <span>{entry.what}</span>;
+  return null;
 }
 
 /**

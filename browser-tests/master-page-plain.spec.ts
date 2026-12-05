@@ -60,7 +60,7 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
       await expect(owes.locator('summary')).toHaveText('Not moving (1)', settled);
       await owes.locator('summary').click();
       await expect(owes).toContainText('Watch a worker');
-      await expect(owes).toContainText(/in \S+, next:/);
+      await expect(owes).toContainText(/· \d+[mhd]/);
       await expect(owes).not.toContainText(blocker);
 
       // Nothing above the terminal carries a message body; messages live in the Messages tab, hidden until selected.

@@ -404,7 +404,6 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .main:has(.master-tabs) .text-button,.main:has(.master-tabs) .palette-button{padding:3px 10px;min-height:0}
 .main:has(.master-tabs) .page-heading{margin:0}
 .main:has(.master-tabs)>:not(.master-tabpanel){flex-shrink:0}
-.main:has(.master-tabs)>[data-not-moving],.main:has(.master-tabs)>[data-held]{max-height:28dvh;overflow-y:auto}
 .master-tabs{flex-shrink:0}
 .master-tabpanel{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
 .master-tabpanel>.live-terminal,.master-tabpanel>.terminal-mount>.live-terminal{flex:1;min-height:0;height:auto}
@@ -412,11 +411,10 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 /* Behind another tab the pane keeps its laid-out size, so showing it never resizes or rescrolls the terminal. */
 .master-tabpanel{position:relative}
 .master-tabpanel>.terminal-mount[hidden]{position:absolute;inset:0;visibility:hidden}
-.master-tabpanel>.typed-input,.master-tabpanel>.master-messages{flex:1;min-height:0;margin-top:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.master-tabpanel>.lead-history,.master-tabpanel>.lead-product,.master-tabpanel>.master-messages{flex:1;min-height:0;margin-top:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 /* GY-3602: the Lead conversation — the page never scrolls; the feed scrolls inside its panel. */
 .lead-conversation{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-.lead-status-row{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--space-3)}
-.lead-status{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
+.lead-status{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
 .lead-dot{width:8px;height:8px;border-radius:50%;background:var(--backlog);flex-shrink:0}
 .lead-status[data-lead-state='working'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}
@@ -424,9 +422,17 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 /* GY-4822: a message's mark — Queued while no Lead session is attached, Delivered once it is typed into the pane. */
 .lead-mark{margin-left:6px;color:var(--needs-you)}
 .lead-mark[data-lead-mark='Delivered']{color:var(--shipped)}
-.lead-body{flex:1;min-height:0;display:flex;gap:var(--space-4)}
-.lead-feed-col{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
-.lead-feed{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0 0 var(--space-3);list-style:none;display:flex;flex-direction:column;gap:10px}
+/* GY-4958: Conversation — decisions, the latest update, the composer, then held and not-moving work one line each. */
+.lead-heading{margin:var(--space-2) 0 6px;font-size:var(--type-small);font-weight:600}
+.lead-conversation>.lead-summary{flex-shrink:0;max-height:28dvh;overflow-y:auto}
+.lead-decision-cards{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.lead-rows{list-style:none;margin:0;padding:0}
+.lead-rows li{display:flex;justify-content:space-between;align-items:baseline;gap:var(--space-3);padding:6px 0;border-bottom:1px solid var(--border);font-size:13px;min-width:0}
+.lead-rows li:last-child{border-bottom:0}
+.lead-rows li>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.lead-rows li>.muted{flex-shrink:0;white-space:nowrap}
+.lead-product{display:flex;flex-direction:column;gap:var(--space-3)}
+.lead-feed{flex:1;min-height:96px;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0 0 var(--space-3);list-style:none;display:flex;flex-direction:column;gap:10px}
 .lead-entry{display:flex}
 .lead-entry[data-kind='message']{justify-content:flex-end}
 .lead-message{max-width:68%;background:color-mix(in srgb,var(--shipped) 16%,var(--bg));border-radius:12px 12px 3px 12px;padding:9px 13px;min-width:0}
@@ -447,15 +453,10 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .lead-box input{flex:1;min-width:0}
 .lead-box button[type='submit']{white-space:nowrap}
 .lead-box-note{margin:0;padding-top:6px}
-.lead-rail{flex:0 0 300px;min-width:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-3);border-left:1px solid var(--border);padding-left:var(--space-4)}
-.lead-rail h3,.lead-rail-section h2{margin:0 0 6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3)}
-.lead-rail p{margin:0;font-size:var(--type-small)}
-.lead-rail ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:var(--type-small)}
-.lead-rail ol .text-button{text-align:left}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-@media(max-width:1000px){.lead-body{flex-direction:column;overflow-y:auto}.lead-feed-col{flex:1 0 240px;overflow:hidden}.lead-rail{flex:0 0 auto;max-height:36dvh;border-left:0;border-top:1px solid var(--border);padding:var(--space-3) 0 0;flex-direction:column;gap:var(--space-3)}.lead-rail ol{gap:2px}.lead-card{max-width:92%}.lead-message{max-width:88%}}
+@media(max-width:1000px){.lead-card{max-width:92%}.lead-message{max-width:88%}}
 @media(max-width:1000px){.main:has(.master-tabs){padding:var(--space-3) var(--space-5) 24px}}
-@media(max-width:650px){.shell:has(.master-tabs){display:flex;flex-direction:column;height:100dvh;overflow:hidden}.main:has(.master-tabs){flex:1;height:auto;min-height:0;padding:12px var(--space-4) 68px;gap:var(--space-2)}.main:has(.master-tabs)>[data-not-moving],.main:has(.master-tabs)>[data-held]{max-height:22dvh}}
+@media(max-width:650px){.shell:has(.master-tabs){display:flex;flex-direction:column;height:100dvh;overflow:hidden}.main:has(.master-tabs){flex:1;height:auto;min-height:0;padding:12px var(--space-4) 68px;gap:var(--space-2)}.lead-conversation>.lead-summary{max-height:22dvh}}
 /* GY-3345: threads with other installs' Masters, in the Messages tab; long words wrap, never widen the page. */
 .stall-alarm{margin:0 0 var(--space-2);padding:var(--space-2) var(--space-3);border-left:3px solid var(--blocked);border-radius:var(--radius);background:var(--raised);color:var(--text);overflow-wrap:anywhere}
 .master-messages{min-width:0;margin-top:8px}
@@ -815,7 +816,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 /* Workload summaries expand without taking space from the conversation. */
 .lead-summary{border-top:1px solid var(--border);padding:6px 0;font-size:var(--type-small)}
 .lead-summary>summary{cursor:pointer;font-weight:600}
-.lead-summary .master-owes{margin-top:8px}
+.lead-summary .lead-rows{margin-top:4px}
 /* GY-4953: six destinations — a left sidebar on desktop, a fixed bottom bar under 575 px (docs/design/factory-ui). */
 .shell-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:168px minmax(0,1fr)}
 .shell-body>.main-nav{position:sticky;top:0;align-self:start;height:calc(100vh - 48px);display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:2px;padding:12px 8px;border-right:1px solid var(--border)}

@@ -54,14 +54,14 @@ for (const width of [390, 1280]) {
     await expect(section).toBeVisible({ timeout: 15_000 });
     await expect(section.locator('summary')).toHaveText('Not moving (2)');
     await section.locator('summary').click();
-    await expect(section).toContainText(`DEMO-104 ${item104.title}`);
+    await expect(section).toContainText(item104.title);
     await expect(section).toContainText('1h 25m');
     await expect(section).toContainText('review');
     await expect(section).toContainText('a reviewer');
-    await expect(section).toContainText(`DEMO-105 ${item105.title}`);
+    await expect(section).toContainText(item105.title);
     await expect(section).toContainText('45m');
     await expect(section).toContainText('build');
-    await expect(section).toContainText('nobody');
+    await expect(section).toContainText('no owner');
     await expect(section).not.toContainText('Waiting for staging database credentials');
 
     // AC-5: Not moving replaces Blocked; no Blocked panel exists and no item appears twice anywhere on the page (panels or Goal order rail, by key or title).
@@ -69,8 +69,8 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('heading', { name: /^Blocked\b/ })).toHaveCount(0);
     const openItems = state.work.filter((w: any) => w.stage !== 'done').map((w: any) => ({ key: w.key as string, title: w.title as string }));
     const occurrences = await page.evaluate((items) => {
-      const buttons = [...document.querySelectorAll('details.lead-summary li button, aside.lead-rail li button')].map(el => el.textContent ?? '');
-      const railText = document.querySelector('aside.lead-rail [data-goal-order]')?.textContent ?? '';
+      const buttons = [...document.querySelectorAll('details.lead-summary li button, [data-goal-order] li button')].map(el => el.textContent ?? '');
+      const railText = document.querySelector('[data-goal-order]')?.textContent ?? '';
       return items.map(item => ({
         key: item.key,
         count: buttons.filter(text => text.includes(item.key) || text.includes(item.title)).length,
@@ -87,7 +87,7 @@ for (const width of [390, 1280]) {
     expect(overflow, `no horizontal scroll at ${width} px`).toBe(0);
 
     // Clicking a line opens the item with that line's own title.
-    await section.getByRole('button', { name: /DEMO-104/ }).click();
+    await section.getByRole('button', { name: item104.title }).click();
     await expect(page.getByRole('heading', { name: item104.title, level: 1 })).toBeVisible();
     await page.getByRole('button', { name: '← Back' }).click();
     await expect(section).toBeVisible({ timeout: 15_000 });
@@ -154,7 +154,6 @@ test('e2e:lead-page-shows-not-moving-items — 5+ not-moving items at 390x844 ne
   const metrics = await page.evaluate(() => {
     const feed = document.querySelector('.lead-feed')?.getBoundingClientRect();
     const box = document.querySelector('.lead-box')?.getBoundingClientRect();
-    const rail = document.querySelector('.lead-rail')?.getBoundingClientRect();
     return {
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
@@ -162,11 +161,10 @@ test('e2e:lead-page-shows-not-moving-items — 5+ not-moving items at 390x844 ne
       clientHeight: document.documentElement.clientHeight,
       feedHeight: feed?.height ?? 0,
       boxBottom: box?.bottom ?? 0,
-      railTop: rail?.top ?? 0,
     };
   });
   expect(metrics.scrollWidth, 'no horizontal scroll at 390 px').toBe(metrics.clientWidth);
   expect(metrics.scrollHeight, 'document never scrolls on Lead page').toBe(metrics.clientHeight);
   expect(metrics.feedHeight, 'conversation feed keeps visible height').toBeGreaterThanOrEqual(40);
-  expect(metrics.boxBottom, 'watching footer never overlaps the Lead context rail').toBeLessThanOrEqual(metrics.railTop + 1);
+  expect(metrics.boxBottom, 'the watching footer sits above Not moving').toBeLessThanOrEqual((await section.boundingBox())!.y + 1);
 });

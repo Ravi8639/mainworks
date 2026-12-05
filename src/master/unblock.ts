@@ -7,11 +7,13 @@ import { setting } from '../setting.js';
 
 /** How many times `master unblock` writes before a stale-revision refusal is reported (GY-1103). */
 export const unblockAttempts = 3;
+/** How many times `master release` writes before a stale-revision refusal is reported (GY-4742). */
+export const releaseAttempts = 5;
 /**
  * The Idempotency-Key of one write: a caller's GRAPHYARD_REQUEST_ID on the first, suffixed on each
  * retry since a retry binds a different revision; a fresh key when the caller names none.
  */
-export const attemptKey = (attempt: number, request = setting('REQUEST_ID')) => request ? (attempt > 1 ? `${request}:unblock-${attempt}` : request) : randomUUID();
+export const attemptKey = (attempt: number, request = setting('REQUEST_ID'), action = 'unblock') => request ? (attempt > 1 ? `${request}:${action}-${attempt}` : request) : randomUUID();
 const staleRevision = (error: unknown) => error instanceof Error && /Task revision changed/.test(error.message);
 
 /**
@@ -30,6 +32,32 @@ export async function unblockWithRetry<T>(work: Work, write: (work: Work, attemp
       const fresh = await reload(work.key);
       if (!fresh.blocker) throw new Error(`${work.key} is no longer blocked at revision ${fresh.revision}; nothing was unblocked`);
       if (fresh.blocker !== judged) throw new Error(`${work.key}'s blocker changed at revision ${fresh.revision}, so it was not unblocked: was ${JSON.stringify(judged)}, now ${JSON.stringify(fresh.blocker)}`);
+      work = fresh;
+    }
+  }
+}
+
+/**
+ * GY-4742: releasing a held item right after `master hold` races with the trial cancel's
+ * `merge-writer.trial` / `merge-writer.refused` writes and the observation woken by `hold`.
+ * Reload and retry on stale revision while the same hold (or unreleased backlog state) still
+ * stands, up to `releaseAttempts` writes; report if the item was already released or its hold
+ * changed instead of silently overwriting a different state.
+ */
+export async function releaseWithRetry<T>(work: Work, write: (work: Work, attempt: number) => Promise<T>, reload: (key: string) => Promise<Work>): Promise<T> {
+  const wasHeld = Boolean(work.hold), judgedReason = work.holdReason;
+  for (let attempt = 1; ; attempt++) {
+    try { return await write(work, attempt); }
+    catch (error) {
+      if (attempt >= releaseAttempts || !staleRevision(error)) throw error;
+      const fresh = await reload(work.key);
+      if (wasHeld) {
+        if (!fresh.hold) throw new Error(`${work.key} is no longer held at revision ${fresh.revision}; nothing was released`);
+        if (fresh.holdReason !== judgedReason) throw new Error(`${work.key}'s hold changed at revision ${fresh.revision}, so it was not released: was ${JSON.stringify(judgedReason)}, now ${JSON.stringify(fresh.holdReason)}`);
+      } else {
+        if (fresh.ready && !fresh.hold) throw new Error(`${work.key} is already released at revision ${fresh.revision}; nothing was released`);
+        if (fresh.hold) throw new Error(`${work.key} was held at revision ${fresh.revision}, so it was not released`);
+      }
       work = fresh;
     }
   }

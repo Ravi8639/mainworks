@@ -120,6 +120,52 @@ test('integration:smoke-steps-run-in-parallel — a parallel run fails at the sa
   }
 });
 
+/**
+ * A loaded 8-core machine (load 6, so 2 free cores): a step's work takes 300 ms at full speed and slows with the
+ * cores the running steps ask for (four each) beyond the free ones; the timing-sensitive steps have a 1 s limit.
+ */
+function loadedMachine() {
+  let running = 0;
+  const run: ProcessRunner = async (command, _args, options) => {
+    running++;
+    const ms = 300 * Math.max(1, (running * 4) / 2);
+    await new Promise(resolve => setTimeout(resolve, Math.min(ms, options.timeoutMs)));
+    running--;
+    if (ms > options.timeoutMs) return { code: null, output: `${command} timed out`, timedOut: true };
+    return command.includes('exit 1') ? { code: 1, output: `${command} failed`, timedOut: false } : { code: 0, output: `${command} passed`, timedOut: false };
+  };
+  return run;
+}
+const loadedCase = (): CaseFile => {
+  const steps: E2eStep[] = ['pass-1', 'timing-1', 'fail-1', 'timing-2', 'pass-2', 'fail-2', 'timing-3', 'pass-3']
+    .map(name => ({ kind: 'command', name, timeoutSeconds: name.startsWith('timing') ? 1 : 30, run: `echo ${name}${name.startsWith('fail') ? '; exit 1' : ''}` }));
+  return { file: 'e2e/cases/loaded.json', definition: parseCase('e2e/cases/loaded.json', JSON.stringify({ id: 'loaded', title: 'Loaded', tags: ['api'], target: 'any', steps })) };
+};
+async function runLoaded(lanes: StepLane[] | undefined, serial: boolean) {
+  const directory = await temporaryDirectory('smoke-loaded'), target = await serve();
+  try {
+    const report = await runCases([loadedCase()], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), processRunner: loadedMachine(),
+      hostEnvironment: { PATH: process.env.PATH ?? '', [keepGoingVariable]: '1', ...(serial ? { [serialStepsVariable]: '1' } : {}) }, ...(lanes ? { lanes } : {}) });
+    const outcome = report.cases[0]!;
+    return { outcome, failing: outcome.attemptResults.at(-1)!.failures!.map(entry => `${entry.index + 1} ${entry.name}`) };
+  } finally { await target.close(); }
+}
+
+test('integration:smoke-steps-run-in-parallel — on a loaded machine, step slots follow free cores, so parallel and serial runs fail exactly the same steps', async () => {
+  const serial = await runLoaded(undefined, true);
+  assert.deepEqual(serial.failing, ['3 fail-1', '6 fail-2'], 'serially only the failing steps fail; the timing-sensitive ones pass');
+  // Production lanes on this machine's reading: 8 cores at load 6 give one slot, so no step is slowed past its limit.
+  const scaled = defaultStepLanes(loadedMachine(), {}, 8, 6);
+  assert.equal(scaled[0]!.slots, 1);
+  const parallel = await runLoaded(defaultStepLanes(loadedMachine(), {}, 8, 6), false);
+  assert.deepEqual(parallel.failing, serial.failing);
+  assert.equal(parallel.outcome.executed, serial.outcome.executed);
+  assert.equal(parallel.outcome.attempts, 1);
+  // Slots that ignore the load (two for eight cores) slow the timing-sensitive steps past their limit: the failure AC-4 rules out.
+  const blind = await runLoaded(defaultStepLanes(loadedMachine(), {}, 8, 0), false);
+  assert.ok(blind.failing.some(step => step.includes('timing')), `slots blind to load time out passing steps: ${blind.failing.join(', ')}`);
+});
+
 test('integration:smoke-steps-run-in-parallel — a build machine that drops a relayed step hands it back to this machine, and every step runs once', async () => {
   const directory = await temporaryDirectory('smoke-remote-lane'), log = join(directory, 'steps.log'), target = await serve();
   let relayed = 0;

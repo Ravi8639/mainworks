@@ -42,8 +42,8 @@ const PAUSE_MS = 520;
  * GY-4804: `tests/locked-read-pinned.test.ts` failed in GY-4744's merge trial on b599d84ae00f (12-03;
  * the first reconcile tick took 7.4 s on a build machine at load 46) and passed on its rerun. Under
  * that file's own seam a real pause of the host on one locked hold of `unit:locked-read-relative-bound`
- * reached the 500 ms bounds: the opening read was never taken off the clock, and a commit other than
- * the one the seam stalls was, at most, once.
+ * reached the 500 ms bounds: the opening read was never taken off the clock, and only one other
+ * commit ever was.
  *
  * This preload reaches the real `tests/locked-read.test.ts` process through the file it tests: the
  * file hands its environment down, so `NODE_OPTIONS` loads this seam there beneath the stall seam the

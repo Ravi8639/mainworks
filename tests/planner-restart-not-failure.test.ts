@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -98,13 +99,7 @@ test(`${proof} — a Running planner record from an earlier loop process is inte
     let interruptedResult: string | undefined;
     let cycleCount = 0;
 
-    await runDaemon(f.config, reloaded, f.effects, {
-      intervalMs: 60_000,
-      identity: { pid: process.pid, host: f.config.hostId },
-      now: f.now,
-      log: line => f.logs.push(line),
-      process: fakeProcess as any,
-      delay: async () => {
+    await runDaemon(f.config, reloaded, f.effects, daemonOptionsFixture({ intervalMs: 60_000, identity: { pid: process.pid, host: f.config.hostId }, now: f.now, log: line => f.logs.push(line), process: fakeProcess as any, delay: async () => {
         cycleCount += 1;
         if (cycleCount === 1) {
           interruptedResult = reloaded.planner?.result;
@@ -115,8 +110,7 @@ test(`${proof} — a Running planner record from an earlier loop process is inte
           return;
         }
         fakeProcess.emit('SIGTERM');
-      },
-    });
+      } }));
 
     assert.equal(seenInterrupted, true, 'fresh loop ran its first recovery cycle');
     assert.match(interruptedResult ?? '', /interrupted/i, 'first cycle records interrupted by restart');
@@ -206,13 +200,7 @@ test(`${proof} — a Running planner record that ends without an outcome in the 
 
     const reloaded = await readDaemonState(process.cwd(), f2.config);
     f2.advance(26);
-    await runDaemon(f2.config, reloaded, f2.effects, {
-      once: true,
-      intervalMs: 60_000,
-      identity: { pid: process.pid, host: f2.config.hostId },
-      now: f2.now,
-      log: line => f2.logs.push(line),
-    });
+    await runDaemon(f2.config, reloaded, f2.effects, daemonOptionsFixture({ once: true, intervalMs: 60_000, identity: { pid: process.pid, host: f2.config.hostId }, now: f2.now, log: line => f2.logs.push(line) }));
     assert.match(reloaded.planner?.result ?? '', /failed.*time bound/i, 'expired Running record across restart is still a failure');
     assert.equal(reloaded.planner?.failures, 1, 'expired Running record increments failures');
     assert.ok(reloaded.planner?.nextAt, 'expired Running record sets backoff nextAt');

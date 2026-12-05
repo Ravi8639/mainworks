@@ -86,8 +86,7 @@ export interface GateRecord {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     whole?: boolean; step?: string; progress?: string; waitedMs?: number; seenAt?: string;
     run?: { commit: string; input: string; directory: string }; newestFails?: Record<string, number>;
-    /** GY-4960: the batch was cut with the owner's gateSmoke=off, so its outcome says smoke was skipped however the setting stands when it settles. */
-    smokeOff?: boolean;
+    smokeOff?: boolean; // GY-4960: cut with the owner's gateSmoke=off, so the outcome says smoke was skipped however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
   attempt: { recuts: number; timeouts: number };
@@ -155,8 +154,7 @@ export interface GatePorts {
   machines?(): readonly FlakeBurstMachine[];
   /** GY-4726: the Mainworks commit this loop runs; a master-fault hold records it (as `held.serving`) and reruns once it changes. */
   servingCommit?(): string | null;
-  /** GY-4960: whether this gate runs the shared smoke; false while the owner's `lead config gateSmoke=off` stands. */
-  runsSmoke?(): boolean;
+  runsSmoke?(): boolean; // GY-4960: whether this gate runs the shared smoke; false while the owner's `lead config gateSmoke=off` stands
   publish?(commit: string): Promise<void>;
   codeSize?(commit: string): Promise<{ source: number; tests: number } | null>;
   checkpoint?(): Promise<void>;
@@ -272,16 +270,11 @@ export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, rec
   return ['build', ...cases.map(id => `e2e:${id}`), 'affected'];
 }
 
-/** GY-4960: what a batch's outcome says when the owner's setting left its smoke out. */
-const smokeSkipped = `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)`;
-
 export function gateOutcomeReason(outcome: GateOutcome): string | null {
   if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.fallback ? ` (${outcome.fallback})` : ''}`;
   if (outcome.outcome === 'timeout') return `past ${minutes(outcome.boundMs)} minutes`;
-  if (outcome.outcome === 'verified') return [
-    outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null,
-    outcome.smokeOff ? smokeSkipped : null,
-  ].filter(Boolean).join('; ') || null;
+  // GY-4960: a batch that left smoke out by the owner's setting says so, beside any flaky check that kept it.
+  if (outcome.outcome === 'verified') return [outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null, outcome.smokeOff ? `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)` : null].filter(Boolean).join('; ') || null;
   return 'reason' in outcome ? outcome.reason : null;
 }
 
@@ -318,8 +311,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const at = () => iso(ports.now());
   const landings = await ports.landings(verified, tip), files = adopted?.files?.length ? adopted.files : await ports.files(verified, tip);
   const whole = adopted?.checks?.length ? adopted.whole ?? false : catalogFits(record, ports.now());
-  // GY-4960: a batch adopted after a restart keeps the case list it was cut with, and says so if that list left smoke out.
-  const smokeOff = adopted ? !!adopted.smokeOff : ports.runsSmoke?.() === false;
+  const smokeOff = adopted ? !!adopted.smokeOff : ports.runsSmoke?.() === false; // GY-4960: a batch adopted after a restart keeps the case list it was cut with, and says so if that list left smoke out
   const checks = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings, whole, smokeOff);
   const finished: Record<string, string[]> = adopted?.results ?? {};
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };

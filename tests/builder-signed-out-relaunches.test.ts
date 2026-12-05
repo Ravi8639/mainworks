@@ -34,7 +34,7 @@ test('unit:builder-signed-out-relaunches — a Builder login refusal after start
     await workers.configure([
       { name: 'signed-out', kind: 'cursor', wait: true, smokePass: true,
         afterWait: `console.error("Authentication required. Please run 'agent login' first."); process.exit(1);` },
-      { name: 'next', kind: 'codex' },
+      { name: 'next', kind: 'cursor' },
     ]);
     const executable = join(workers.homes.get('signed-out')!, 'bin/cursor-agent');
     await writeFile(executable, (await readFile(executable, 'utf8')).replace("if (args.includes('Reply with the single word OK.'))", "if (args.includes('Reply with the single word OK.') && fs.existsSync(home + '/release') && !fs.existsSync(home + '/signed-in')) { console.error(\"Authentication required. Please run 'agent login' first.\"); process.exit(1); }\nif (args.includes('Reply with the single word OK.'))"));
@@ -63,7 +63,7 @@ test('unit:builder-signed-out-relaunches — a Builder login refusal after start
     assert.equal(lines.length, 1);
     assert.match(lines[0]!.text, /signed-out.*agent login/);
     const next = await workers.dispatch(stopped);
-    assert.equal(next.runtime, 'codex');
+    assert.equal(next.runtime, 'cursor', 'another account of the same runtime stays eligible');
     await workers.submitted(work.id, next.epoch);
     const doc = await workers.registry.document(coordinator);
     const account = doc.accounts.find(account => account.name === 'signed-out')!;

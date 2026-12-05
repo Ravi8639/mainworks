@@ -37,5 +37,6 @@ createServer((request, response) => {
   const cases = await runTrialE2eCases({ worktree, mergeSha: 'a'.repeat(40), proofs, env: { PATH: process.env.PATH!, HOME: worktree }, scratch: worktree, budgetMs: 100_000,
     holds: async path => existsSync(join(worktree, path)), log: () => {} });
   assert.equal(cases.filter(entry => entry.failed).length, 0, JSON.stringify(cases.filter(entry => entry.failed)));
-  assert.deepEqual(cases.find(entry => entry.case === 'slow-preview'), { proof: 'e2e:slow-preview', case: 'slow-preview', executed: 1, failed: 0 });
+  const { target: _target, durationMs: _durationMs, steps: _steps, ...slowVerdict } = cases.find(entry => entry.case === 'slow-preview') ?? {};
+  assert.deepEqual(slowVerdict, { proof: 'e2e:slow-preview', case: 'slow-preview', executed: 1, failed: 0 });
 });

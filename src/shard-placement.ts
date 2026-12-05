@@ -57,7 +57,7 @@ export async function runShardsOnHosts<R>(input: { count: number; hosts: readonl
     }
     if (inFlight.size) await Promise.race(inFlight);
     else if (!busy.size || failure || input.stopped?.()) break;
-    else { busy.clear(); await sleepMs(25); }
+    else { busy.clear(); await sleepMs(250); }
   }
   if (failure) throw (failure as { error: unknown }).error;
   return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...dropped] };

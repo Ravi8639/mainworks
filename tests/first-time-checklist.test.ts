@@ -75,7 +75,7 @@ test('unit:first-time-panel-copy — Home shows the checklist only once Help ask
   const statusLine = html.indexOf('overview-stations');
   assert.ok(statusLine >= 0 && statusLine < html.indexOf('<section class="panel first-time"'), 'inside details, after the state counts');
 
-  assert.match(home([]), /Onboarding/, 'unfinished onboarding remains reachable from Overview');
+  assert.equal(checklist(home([])), null, 'the first-run page, with no merged work, shows no checklist');
   const forReader = checklist(home(boardWork(), reader));
   assert.ok(forReader, 'a reader is shown the checklist too: it shows to whoever has not dismissed it');
   assert.equal(words(forReader), words(panel), 'the same checklist');

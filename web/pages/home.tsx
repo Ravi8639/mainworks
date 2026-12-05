@@ -4,6 +4,7 @@ import type { Dashboard } from './dashboard';
 import { PageHeader } from '../components/page-layout';
 import { hostOwnerAddKind, itemHumanOnlyRows, openHumanOnly } from '../../src/model/human-request';
 import { humanAsk } from '../../src/model/human-ask';
+import { incidentsFromStatus } from '../../src/model/incidents';
 import { formatDuration } from '../../src/model/duration';
 import { classify } from '../groups';
 import { workState } from '../work-state';
@@ -15,7 +16,7 @@ import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist, { checklistShown } from '../components/home-checklist';
 import { friendlyName } from '../fun';
-import { dashboardCounts } from '../../src/model/dashboard-snapshot';
+import { dashboardCounts, verifiedLive } from '../../src/model/dashboard-snapshot';
 import { releaseView } from '../../src/model/release';
 import type { FlowReport } from '../../src/server/flow';
 
@@ -24,7 +25,7 @@ type State = typeof states[number];
 
 export default function HomePage(dashboard: Dashboard) {
   const { work, status, observedAt, api, setView, setFilter, setSelected } = dashboard;
-  const [detail, setDetail] = useState<string | null>(() => checklistShown() ? 'Guide' : null);
+  const [detail, setDetail] = useState<string | null>(() => checklistShown() && ((dashboard.counts?.delivered ?? 0) > 0 || hasMergedWork(work)) ? 'Guide' : null);
   const [closed, setClosed] = useState<Work[]>([]);
   const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   const [flow, setFlow] = useState<FlowReport | null>(null);
@@ -35,14 +36,20 @@ export default function HomePage(dashboard: Dashboard) {
   const requests = itemHumanOnlyRows(humanRows);
   const ownerAdds = humanRows.filter(row => row.rule === hostOwnerAddKind);
   const outdated = hostsNeedingUpdate(status);
+  const local = status?.hosts?.find((host: { local?: boolean }) => host.local)?.host;
+  const coordinator = local ? machineName(local) : 'the main machine';
   const groups = classify(work, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
   const queues = new Set(Object.values(dashboard.board?.groups ?? {}).flat().filter(item => item.queue).map(item => item.id));
   const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id) });
   const open = work.filter(item => item.stage !== 'done' && !isClosed(item));
-  const waiting = new Set<string>(status?.live?.waiting ?? []);
+  const waiting = Array.isArray(status?.live?.waiting) ? new Set<string>(status.live.waiting) : null;
+  const release = releaseView(status);
+  const counts = dashboard.counts ?? dashboardCounts(work, now, now, release);
+  const waitingCount = waiting?.size ?? counts.awaitingRelease ?? counts.delivered;
+  const awaitsRelease = (item: Work) => item.stage === 'done' && !isClosed(item) && (waiting ? waiting.has(item.key) : !verifiedLive(item, release.environment));
   const all = [...work, ...closed.filter(item => !work.some(w => w.id === item.id))];
-  const lists: Record<State, Work[]> = { Building: [], 'In review': [], Queued: [], Held: [], 'Awaiting release': all.filter(item => waiting.has(item.key)) };
+  const lists: Record<State, Work[]> = { Building: [], 'In review': [], Queued: [], Held: [], 'Awaiting release': all.filter(awaitsRelease) };
   for (const item of open) {
     const state = label(item);
     if (state.blocked) lists.Held.push(item);
@@ -51,14 +58,17 @@ export default function HomePage(dashboard: Dashboard) {
     else if (['In review', 'Waiting for review'].includes(state.label)) lists['In review'].push(item);
     else lists.Queued.push(item);
   }
-  const counts = dashboard.counts ?? dashboardCounts(work, now, now, releaseView(status));
   const goals = [...new Set(open.flatMap(item => item.goal ? [item.goal] : []))].sort().map(goal => ({ goal, ...counts.goals[goal], age: age(open.filter(item => item.goal === goal).map(item => item.createdAt).sort()[0]) }));
   const held = [...lists.Held].sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
   const releaseSince = status?.releaseCheck?.since;
-  const bottleneck = releaseSince ? { title: 'Release delayed', at: releaseSince, owner: 'Lead', count: waiting.size, list: 'Awaiting release' }
-    : held.length ? { title: held[0].hold ? 'Work held' : 'Work blocked', at: held[0].blockedAt ?? held[0].stageEnteredAt,
+  const incident = incidentsFromStatus(status ?? {}, work, now)[0];
+  const incidentItem = work.find(item => item.id === incident?.action?.item);
+  const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' };
+  const incidentHost = status?.hosts?.find((host: { away?: boolean; update?: boolean }) => host.away && !host.update);
+  const bottleneck = releaseSince ? { title: 'Release delayed', at: releaseSince, owner: 'Lead', count: waitingCount, list: 'Awaiting release' }
+    : held.length ? { title: held.every(item => item.hold) ? 'Work held' : 'Work blocked', at: held[0].blockedAt ?? held[0].stageEnteredAt,
       owner: held[0].lease && Date.parse(held[0].lease.expiresAt) > now ? friendlyName(held[0].lease.owner) ?? held[0].lease.owner : 'Lead', count: held.length, list: 'Held' }
-    : status?.setup?.stallAlarm ? { title: 'Work stalled', at: null, owner: 'Lead', count: open.length, list: 'Queued' } : null;
+    : status?.setup?.stallAlarm ? { title: 'Work stalled', at: null, owner: 'Lead', count: open.length, list: 'Queued' } : incident ? { title: incidentNames[incident.kind], at: incidentItem?.stageEnteredAt ?? (incident.kind === 'machine-away' ? incidentHost?.since ?? incidentHost?.at : null), owner: incidentItem?.lease && Date.parse(incidentItem.lease.expiresAt) > now ? friendlyName(incidentItem.lease.owner) ?? incidentItem.lease.owner : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', count: open.length, list: 'Work' } : null;
 
   useEffect(() => {
     if (detail !== 'Awaiting release' && !detail?.startsWith('goal:')) return;
@@ -73,12 +83,12 @@ export default function HomePage(dashboard: Dashboard) {
     void api('flow').then(value => { if (active) setFlow(value); }, () => {});
     return () => { active = false; };
   }, [detail, api]);
-  const rows = detail === 'Recovery' ? lists[bottleneck?.list as State] ?? [] : detail?.startsWith('goal:') ? all.filter(item => item.goal === detail.slice(5) && !isClosed(item)) : lists[detail as State];
+  const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal === detail.slice(5) && !isClosed(item)) : lists[detail as State];
   const itemRows = (items: Work[]) => <ul className="overview-items">{items.map(item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>)}</ul>;
   return <div className="overview-console">
     <PageHeader title="Overview" fact=""/>
     {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneck.title} · {bottleneck.at ? age(bottleneck.at) : 'Age unknown'}</span><span>{bottleneck.owner} · {bottleneck.count} affected ›</span></button></div>}
-    <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waiting.size : lists[state].length}</strong> {state}</button>)}</section>
+    <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
     </section>
@@ -96,8 +106,9 @@ export default function HomePage(dashboard: Dashboard) {
       {detail === 'Work' && <><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button>{itemRows(open)}</>}
       {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}
       {detail === 'Guide' && <FirstTimeChecklist force/>}
-      {detail === 'Machines' && <>{outdated.map(host => <p key={host} data-host-action={host}>{machineName(host)} · <code>{hostUpdateCommand(host)}</code></p>)}{ownerAdds.map(row => <p key={row.work} data-host-owner-add={row.work}>{row.work} · <code>{row.request.needed}</code></p>)}</>}
+
     </section>}
+    <div className="panel" hidden={detail !== 'Machines'}>{outdated.map(host => <p key={host} data-host-action={host}>{machineName(host)} · Takes no test work until a one-time update; updating it moves test work off {coordinator}. Run <code>{hostUpdateCommand(host)}</code> in a terminal.</p>)}{ownerAdds.map(row => <p key={row.work} data-host-owner-add={row.work}>{row.work} · <code>{row.request.needed}</code></p>)}</div>
     <div hidden={detail !== 'Activity'}><HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/></div>
   </div>;
 }

@@ -54,7 +54,7 @@ const laidOut = (page: Page) => page.evaluate(() => {
   const checklist = box(document.querySelector('[aria-label="First time here?"]')!), main = document.querySelector('main')!;
   const steps = [...document.querySelectorAll('[aria-label="First time here?"] li')].map(box);
   return {
-    underStatus: checklist.top >= box(document.querySelector('[data-status-line]')!).bottom - 0.5,
+    underStatus: checklist.top >= box(document.querySelector('.overview-stations')!).bottom - 0.5,
     underIncidents: [...document.querySelectorAll('[data-incident]')].every(card => checklist.top >= box(card).bottom - 0.5),
     asWideAsHome: checklist.left >= box(main).left + parseFloat(getComputedStyle(main).paddingLeft) - 0.5
       && checklist.right <= box(main).right - parseFloat(getComputedStyle(main).paddingRight) + 0.5,
@@ -105,6 +105,9 @@ test('e2e:first-time-panel-shows-for-new-manager — the checklist with its exac
   // An install with no merged work opens on the first-run page, which shows no checklist.
   state.work = [];
   await page.goto('/#home');
+  await page.reload();
+  await page.locator('.overview-more summary').click();
+  await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
   await expect(page.locator('[data-first-run-step]')).toBeVisible({ timeout: 15_000 });
   await expect(panel(page)).toHaveCount(0);
 

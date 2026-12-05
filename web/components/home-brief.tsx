@@ -1,14 +1,14 @@
 import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { type Work } from '../../src/model';
 import { formatDuration } from '../../src/model/duration';
 import { mergedAt } from '../groups';
 
 /**
  * GY-3671: what changed since this person last looked (counted from their own last visit), the
- * active goals, and a box that sends its text to the Lead. GY-4763: Home's lists sit between the first and the rest.
+ * a box that sends its text to the Lead. Overview keeps this activity behind Details.
  */
-interface Props { counts?: DashboardCounts; work: Work[]; status: any; now: number; api(path: string, data?: unknown): Promise<any>; children?: ReactNode }
+interface Props { counts?: DashboardCounts; work: Work[]; status: any; now: number; api(path: string, data?: unknown): Promise<any> }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -18,7 +18,7 @@ const decisions = (work: Work[], since: number) => [
   ...work.flatMap(w => w.lastRework && Date.parse(w.lastRework.at) > since ? [{ at: w.lastRework.at, text: `The Lead sent “${w.title}” back: ${w.lastRework.reason}`, ask: `Why did you send “${w.title}” back?`, other: `Instead of sending “${w.title}” back, ` }] : []),
 ].sort((a, b) => b.at.localeCompare(a.at));
 
-export default function HomeBrief({ work: openWork, counts, status, now, api, children }: Props) {
+export default function HomeBrief({ work: openWork, counts, status, now, api }: Props) {
   const [closed, setClosed] = useState<Work[] | null>(null);
   const work = [...openWork, ...(closed ?? []).filter(w => !openWork.some(o => o.id === w.id))];
   const [since, setSince] = useState<number | null | undefined>(undefined), [failed, setFailed] = useState(false);
@@ -50,7 +50,6 @@ export default function HomeBrief({ work: openWork, counts, status, now, api, ch
         {bullets.length > 0 && <ul>{bullets.map(b => <li key={b.text}>{b.text}{operator && 'decision' in b && <> <button type="button" className="text-button" onClick={() => setDraft(b.decision.ask)}>Ask why</button> · <button type="button" className="text-button" onClick={() => setDraft(b.decision.other)}>Do it differently</button></>}</li>)}</ul>}
       </>}
     </section>}
-    {children}
     {failed && <p className="muted" role="alert">Could not load recent activity. Reload to try again.</p>}
     {operator && <form className="panel tell-lead" aria-label="Tell the Lead" onSubmit={event => { event.preventDefault(); if (draft.trim()) void send(); }}>
       <label htmlFor="tell-lead">Tell the Lead</label>

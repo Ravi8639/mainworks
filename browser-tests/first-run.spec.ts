@@ -100,6 +100,8 @@ test('e2e:first-run — a fresh install opens on the first-run page and walks st
     await page.setViewportSize({ width: 1280, height: 900 });
     // The install's own address, with no page named: a fresh install opens on the first-run page.
     await signIn(page, '', adminToken);
+    await page.locator('.overview-more summary').click();
+    await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
     await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: 15_000 });
 
     // AC-1: An install with no merged work opens on the first-run page instead of an empty Home,

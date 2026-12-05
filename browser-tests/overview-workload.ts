@@ -48,6 +48,7 @@ export async function overviewWorkload(engine: Engine) {
       } finally { await store.close(); }
     }
   }));
+  await engine.store.pool.query("SELECT setval(pg_get_serial_sequence('work_items','number'), 5000, false)");
   const building = await lifecycle(engine, operator, input('Build the next change'), { claim: worker });
   return { held, queued, building, recent, step };
 }

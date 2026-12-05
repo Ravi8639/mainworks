@@ -131,6 +131,7 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
 
 /** The loop's master-session effect (GY-898): `launch` starts the session with the handover folded into its first request, on the registry's `master` role. */
 export interface MasterSessionEffects {
+  /** Refuses with `noNativeConversation` set when the master's runtime records none (agy, GY-4966): there is nothing to recover. */
   initialize?: (master: MasterSessionState, handle?: HerdrAgent, prompts?: string[]) => Promise<Continuity>;
   launch: (handover: string, previous?: Continuity | null, options?: { exclude?: string[] }) => Promise<Omit<MasterLaunch, 'delivery'>>;
   /** Delivers an actionable cause even when the runtime still labels the pane working. */
@@ -160,6 +161,7 @@ export const masterSessionEffects = (root: string, config: () => MasterConfig, r
     const runtime = registry.runtimes.find(entry => entry.name === login?.runtime);
     const kind = master.runtime ?? handle?.agent ?? selected?.kind ?? runtime?.launch.kind;
     if (!kind) throw new Error('Cannot identify the existing master runtime; retaining its state instead of starting cold');
+    if (kind === 'agy') throw Object.assign(new Error('An agy master records no native conversation to recover'), { noNativeConversation: true });
     assertConversationRuntime(kind);
     const variable = runtime?.launch.homeVariable ?? (kind === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME');
     const environment = { ...runtime?.launch.environment, ...(login?.credential.home ? { [variable]: login.credential.home } : {}), ...accountHomeEnvironment(kind, login?.credential.home) };

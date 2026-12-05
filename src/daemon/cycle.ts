@@ -919,11 +919,14 @@ async function masterSession(cycle: Cycle, open: Work[]) {
       if (state.actions[recoveryKey]?.state === 'failed') await note(cycle, recoveryKey, 'session', null, 'done', 'Master continuity recovery succeeded');
       await effects.persist(state);
     } catch (error) {
-      recoveryFailed = true;
-      recoveryError = message(error);
-      const detail = `Master continuity recovery failed; retrying next cycle and retaining its state: ${recoveryError}`;
-      if (state.actions[recoveryKey]?.detail !== detail) await note(cycle, recoveryKey, 'session', null, 'failed', detail);
-      else touchStanding(state, recoveryKey, iso(cycle.now()));
+      // GY-4966: after an agy master's failover clears its runtime, its account names agy: nothing to recover.
+      if (!(error as { noNativeConversation?: boolean })?.noNativeConversation) {
+        recoveryFailed = true;
+        recoveryError = message(error);
+        const detail = `Master continuity recovery failed; retrying next cycle and retaining its state: ${recoveryError}`;
+        if (state.actions[recoveryKey]?.detail !== detail) await note(cycle, recoveryKey, 'session', null, 'failed', detail);
+        else touchStanding(state, recoveryKey, iso(cycle.now()));
+      }
     }
   }
   if (!handle) {

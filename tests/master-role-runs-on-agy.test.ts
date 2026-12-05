@@ -12,7 +12,7 @@ import { registryCommand, type RegistryCommandApi } from '../src/cli/master-regi
 import { registryDocFixture, memoryRegistry } from './helpers/registry-fixture.js';
 import type { FleetClient } from '../src/fleet.js';
 import { selectFleetSession } from '../src/fleet.js';
-import { launchMasterSession, masterProfile } from '../src/master/master-session.js';
+import { launchMasterSession, masterProfile, masterSessionEffects } from '../src/master/master-session.js';
 import { assertConversationRuntime } from '../src/master/conversation.js';
 import { masterConfinementVariable } from '../src/master/confinement.js';
 import { recordObservedExhaustion } from '../src/master/environments.js';
@@ -161,4 +161,39 @@ test('integration:master-role-runs-on-agy — an agy master pane showing its pro
   assert.equal(observed.launched, 1, 'the next master launches in the same cycle');
   assert.equal(state.master.account, 'claude-c', 'the role\'s next account runs the master');
   assert.deepEqual(mem.live().map(session => session.account), ['claude-c']);
+});
+
+test('integration:master-role-runs-on-agy — after an agy master fails over, a cycle with no master pane and a failing relaunch records no conversation recovery failure', async () => {
+  const master = (await loopConfigWithToken('master-agy-after-failover', { cliPath: '/bin/graphyard' })).config;
+  const mem = memoryRegistry(undefined, { now: () => clock });
+  mem.mutate('apply', {
+    runtimes: [agyRuntime, ...proposedRuntimes.filter(runtime => runtime.name === 'claude')], models: [{ name: 'neon', id: null }],
+    accounts: ['agy', 'claude-c'].map(name => ({ name, runtime: name === 'agy' ? 'agy' : 'claude', model: 'neon', credential: { host: HOST, home: null } })),
+    roles: [{ name: 'master', accounts: ['agy', 'claude-c'], concurrency: 1 }], reason: 'fixture',
+  });
+  const handovers: string[] = [];
+  // The production recovery, reading the registry from a control plane that serves the fixture's document.
+  const { initialize } = masterSessionEffects(await temporaryDirectory('master-agy-root'), () => master);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => String(url).endsWith('/api/agent-registry/document') ? new Response(JSON.stringify(mem.current())) : realFetch(url)) as typeof fetch;
+  try {
+    const effects = loopEffects({
+      snapshot: async () => ({ work: [], now: iso(clock) }),
+      agents: () => [], herdr: () => ({ agents: [], available: true }),
+      dispatch: async () => { throw new Error('no worker dispatch in this test'); },
+      masterSession: {
+        initialize,
+        launch: async handover => { handovers.push(handover); throw new Error('No healthy agent account for master profile master: agy quota is exhausted; claude-c quota is exhausted'); },
+      },
+      persist: async () => {},
+    });
+    const state = loopState(master);
+    // What the failover leaves: runtime cleared, the spent agy account and its start kept, no continuity.
+    state.master = { ...state.master, agentName: null, pane: null, runtime: null, account: 'agy', startedAt: iso(clock - 3_600_000), continuity: null };
+    for (let cycle = 0; cycle < 2; cycle++) await runCycle(master, state, effects, () => clock + cycle * 60_000);
+    assert.deepEqual(Object.values(state.actions).filter(action => /continuity recovery failed/.test(action.detail)).map(action => action.detail), [], 'no recovery failure is recorded');
+    assert.deepEqual(state.master.recoveryFailures, []);
+    assert.ok(handovers.length >= 1, 'the relaunch is attempted');
+    assert.ok(handovers.every(handover => !/NOT been recovered/.test(handover)), 'the relaunch carries no recovery-failure handoff');
+  } finally { globalThis.fetch = realFetch; }
 });

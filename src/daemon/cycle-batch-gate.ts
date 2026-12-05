@@ -373,8 +373,8 @@ async function rolloutCommit(root: string, repository: string, reads: MergeWrite
   return deployed?.tip && deployed.repository?.toLowerCase() === repository.toLowerCase() ? deployed.tip : (await reads.fetch()).toLowerCase();
 }
 
-/** Start one gate and scheduled diagnostics beside the cycle; neither blocks merges. */
-export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'snapshot' | 'now' | 'log'>) {
+/** Start one gate and scheduled diagnostics beside the cycle; neither blocks merges. `config` is the cycle's; a hand-built cycle without one gates with smoke on. */
+export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'snapshot' | 'now' | 'log'> & Partial<Pick<Cycle, 'config'>>) {
   const rawReads = cycle.effects.mergeWriter, gate = rawReads?.gate;
   // GY-3450: a drain never stops the gate — it is the deploy path; the diagnostics wait it out (GY-3304).
   if (!rawReads?.git || !gate) return null;
@@ -469,7 +469,8 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       async handle => { gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } }; await checkpoint().catch(() => undefined); }, progress, true)
       .then(result => { if (!stopped.has(cycle.state) && gated.inFlight?.run?.commit === sha && gated.inFlight.run.input === input) { gated.inFlight = { ...gated.inFlight, run: undefined, progress: undefined }; void checkpoint().catch(() => undefined); } return result; }));
   };
-  const ports = batchGatePorts({ ...reading, git, trial }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state);
+  const ports = { ...batchGatePorts({ ...reading, git, trial }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state), runsSmoke: () => live.runsSmoke!() };
+  live.runsSmoke = () => cycle.config?.run.gateSmoke?.enabled !== false; // GY-4960: every batch a flight cuts reads the setting as the cycle that reloaded it, so gateSmoke=off reaches a flight already retrying
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).
   ports.waiting = () => heavyWait || (!!gated.inFlight && trialStartWaiting('gate', gate.slots, trialStartOwner(gate.root, gated.inFlight.tip)));
   const note = (key: string, state: 'done' | 'failed', detail: string) => standingLine(cycle, key, 'merge', state, detail.slice(0, 1900));

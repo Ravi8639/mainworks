@@ -487,7 +487,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       trialCriticalPath: trialCriticalPath(timings),
     }))(readTrialTimings(root)),
     // GY-3119: the batch gate on main — the verified commit that serves, the gate in flight with its current step, the last run's outcome with its reason or failing check (GY-3141), a held batch and the revert rate over the last 20 merges.
-    batchGate: gateSummary(gateRecord),
+    // GY-4960: and whether the release check runs the shared smoke (the install's gateSmoke setting), with who last changed it and when.
+    batchGate: gateSummary(gateRecord, master.run.gateSmoke),
     // GY-4116: the deploy commands run for the latest verified commit: each run's commit, times, exit and masked output tail, or the line naming what to add.
     deploys: gateRecord?.deploy ? { lines: deployLines(gateRecord.deploy), runs: gateRecord.deploy.runs } : null,
     // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change.

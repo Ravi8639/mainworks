@@ -118,7 +118,7 @@ for (const role of ['admin', 'reader'] as const) {
     try {
       await releaseFixture(plane.url, repo.head);
       await apiOk(plane.url, operatorToken, 'scenarios', { body: caseDefinition });
-      await plane.engine.execute({ id: 'operator', role: 'admin' }, 'create', null, { type: 'chore', title: 'Judge Delivery layout', criteria: [{ id: 'AC-1', text: 'Owner can read the release', proofs: ['manual:delivery-layout', 'e2e:delivery-check'] }] }, randomUUID());
+      await plane.engine.execute({ id: 'operator', role: 'admin' }, 'create', null, { type: 'chore', title: 'Judge Delivery layout', criteria: [{ id: 'AC-1', text: 'Owner can read the release', proofs: ['manual:delivery-layout', 'check:delivery-judgement', 'e2e:delivery-check'] }], closedQuestions: [{ criterion: 'AC-1', proof: 'check:delivery-judgement', question: 'Is delivery readable?', criteria: ['yes', 'no'], pass: 'yes', state: [{ kind: 'criterion' }] }] }, randomUUID());
       // More than a page: both passing and failed runs, with real step evidence.
       for (let index = 0; index < 25; index++) await apiOk(plane.url, operatorToken, 'scenarios/delivery-check/runs', { body: {
         revision: 1, runId: `delivery-run-${index}`, baseUrl: plane.url, sha: repo.head, environment: 'local', durationMs: 10,
@@ -148,6 +148,13 @@ for (const role of ['admin', 'reader'] as const) {
       await expect(page.getByRole('region', { name: 'Coverage overview' })).toBeVisible();
       const feature = page.locator('[data-feature="Delivery"]');
       await feature.click(); await expect(feature).toHaveAttribute('aria-pressed', 'true'); await feature.click();
+      for (const label of ['Only failing', 'Required', 'Optional']) {
+        const chip = page.getByRole('button', { name: label, exact: true });
+        await chip.click(); await chip.click();
+      }
+      await page.getByRole('searchbox', { name: 'Search cases' }).fill('delivery-check');
+      await page.getByRole('searchbox', { name: 'Search cases' }).fill('');
+      await openFold(page, 'How this works');
       await page.getByRole('button', { name: 'By item and criterion', exact: true }).click();
       for (const filter of ['Failing', 'Flaky', 'Never run', 'All']) await page.getByRole('button', { name: new RegExp(`^${filter} `) }).click();
       await page.getByRole('searchbox', { name: 'Filter by item' }).fill('no match');
@@ -163,6 +170,13 @@ for (const role of ['admin', 'reader'] as const) {
       await openFold(page, 'Lifecycle, waits and cleanup');
       await openFold(page, 'Manual and judged proofs');
       await expect(page.locator('[data-proof="manual:delivery-layout"]')).toBeVisible();
+      await expect(page.locator('[data-proof="check:delivery-judgement"]')).toBeVisible();
+      await page.locator('[data-proof="manual:delivery-layout"]').getByRole('link').click();
+      await expect(page.getByRole('article', { name: 'Judge Delivery layout' })).toBeVisible();
+      await page.getByRole('button', { name: '← Back' }).click();
+      await openFold(page, 'Latest test runs');
+      await expect(page.getByRole('button', { name: 'Define test cases' })).toHaveCount(role === 'admin' ? 1 : 0);
+      if (role === 'admin') await page.getByRole('button', { name: 'Define test cases' }).click();
       await go(page, 'scenarios'); await openFold(page, 'Case definitions');
       await openFold(page, 'Version history');
       await openFold(page, 'Raw');
@@ -188,7 +202,27 @@ for (const role of ['admin', 'reader'] as const) {
       for (const fold of ['Membership', 'Rollbacks', 'Incidents', 'Selection history']) await openFold(page, fold);
       await expect(page.getByText(/Last provider notification/)).toBeVisible();
       await expect(page.getByText(/release-two/).first()).toBeVisible();
-      await page.screenshot({ path: info.outputPath(`delivery-controls-${role}.png`), fullPage: true });
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`delivery-controls-${role}-${width}.png`), fullPage: true });
+      }
+      for (const [path, tab, fold, retry] of [
+        ['delivery', 'releases', 'Release history and reverts', 'Retry loading releases'],
+        ['tests', 'tests', null, 'Retry loading tests'],
+        ['scenarios', 'scenarios', 'Case definitions', 'Retry loading test cases'],
+      ] as const) {
+        await go(page, 'work');
+        await page.route(`**/api/${path}`, route => route.abort('connectionrefused'));
+        await go(page, tab);
+        if (fold) await openFold(page, fold);
+        const button = page.getByRole('button', { name: retry });
+        await expect(button).toBeVisible();
+        await expect(page.getByRole('alert')).toHaveCount(1);
+        await page.unroute(`**/api/${path}`);
+        await button.click();
+        await expect(button).toHaveCount(0);
+      }
     } finally { await plane.close(); restore(); }
   });
 }
@@ -198,6 +232,7 @@ import { itemObservation } from '../tests/helpers/observation-fixture';
 import { deliverThroughLedger } from '../tests/helpers/ledger-delivery';
 import { randomUUID } from 'node:crypto';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { deriveNotMoving } from '../src/daemon/stall-alarm';
 
 // The full workload is written through lifecycle commands and the merge writer's ledger,
 // rather than cloning a completed work document into Postgres.
@@ -238,6 +273,9 @@ test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop an
     expect(fleet.filter(item => item.stage === 'done')).toHaveLength(4000);
     expect(fleet.filter(item => item.hold)).toHaveLength(5);
     expect(fleet.filter(item => item.blocker)).toHaveLength(25);
+    // Advance the read clock, not the stored history, to inspect this persisted workload after the stall threshold.
+    const later = Date.now() + 31 * 60_000;
+    expect(deriveNotMoving(fleet, later).notMoving).toHaveLength(25);
     await writeFile(join(repo.root, 'check.mjs'), 'process.exit(1);\n');
     repo.git('add', 'check.mjs'); repo.git('commit', '-qm', 'Failed release candidate'); repo.git('push', '-q', 'origin', 'main');
     const gate = bootstrapGate('fixture/shop', repo.head);
@@ -247,11 +285,15 @@ test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop an
     }), gate);
     await writeGateRecord(gateRecordPath(repo.root), gate);
     await signInWithLink(page, plane.url, 'delivery');
+    await expect(page.getByLabel('Merged on main', { exact: true })).toContainText(repo.git('rev-parse', 'HEAD').slice(0, 8));
+    await expect(page.locator('.delivery-row').first()).toContainText(/Failed|Held/);
     for (const state of ['failed', 'stale']) {
       if (state === 'stale') {
         healthy = false;
         await observedServing(repo.root, Date.now() + 61_000);
         await expect.poll(async () => (await apiOk(plane.url, operatorToken, 'status')).deliveryStatus.observed?.stale).toBe(true);
+        await go(page, 'releases');
+        await expect(page.getByLabel('Observed serving', { exact: true })).toContainText('Stale', { timeout: 20_000 });
       }
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });

@@ -127,7 +127,8 @@ const lastWords: Record<string, string> = { passed: 'passed', failed: 'failed', 
  */
 function WhereTestsRun({ environments, compact = false }: { environments: EnvironmentRow[]; compact?: boolean }) {
   const named = environments.filter(row => row.lifecycle);
-  return <details className={compact ? 'delivery-row' : 'panel more-details'}><summary>{compact ? <><strong>Where tests run</strong><span>{environments.length} hosts · {environments.map(row => row.last?.at).filter(Boolean).sort().at(-1) ? ago(environments.map(row => row.last?.at).filter(Boolean).sort().at(-1)!) : '—'}</span></> : 'Details'}</summary><section className="where-tests-run" aria-label="Where tests run"><h3>Where tests run</h3>
+  const last = environments.map(row => row.last?.at).filter((at): at is string => !!at).sort().at(-1);
+  return <details className={compact ? 'delivery-row' : 'panel more-details'}><summary>{compact ? <><strong>Where tests run</strong><span>{environments.length} hosts · {last ? ago(last) : '—'}</span></> : 'Details'}</summary><section className="where-tests-run" aria-label="Where tests run"><h3>Where tests run</h3>
     <p className="muted">Where the app under test runs. The test runner itself always runs on this host.</p>
     <ul>{environments.map(row => <li key={row.name} data-environment={row.name}><strong className="mono">{row.name}</strong> · {row.where} · {row.when} · last run{' '}
       {row.last ? <><span className={row.last.outcome === 'passed' ? 'pass' : row.last.outcome === 'failed' ? 'fail' : 'amber'}>{lastWords[row.last.outcome] ?? row.last.outcome}</span> {ago(row.last.at)}{row.last.ms !== null ? ` in ${Math.round(row.last.ms / 1000)} s` : ''}</> : 'never'}</li>)}</ul>

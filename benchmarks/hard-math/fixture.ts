@@ -19,7 +19,7 @@ import { chromium } from '@playwright/test';
 import { transform } from 'esbuild';
 import type { WarmBrowser } from './artifact.js';
 import { mergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
-import { mergeHeads, runMergeTrial } from '../../src/merge-writer/executor.js';
+import { mergeOne, runMergeTrial } from '../../src/merge-writer/executor.js';
 import { runTrialE2eGroup } from '../../src/merge-writer/e2e-trial.js';
 import { trialHarness } from '../../src/merge-writer/trial-container.js';
 import { defaultChildRun } from '../../src/child-runner.js';
@@ -195,7 +195,7 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
   let ready:{component:string;item:any}[]=[];
   const land=async()=>{
     let landedTip:string|null=null;
-    for(const result of await mergeHeads(writer,ready.map(r=>r.item))) {if('error' in result) throw result.error;assert.equal(result.outcome.outcome,'merged',JSON.stringify(result.outcome));landedTip=result.outcome.mergeSha;}
+    for(const {item} of ready) {const outcome=await mergeOne(writer,item);assert.equal(outcome.outcome,'merged',JSON.stringify(outcome));if(outcome.outcome==='merged') landedTip=outcome.mergeSha;}
     ready=[];
     waveBaseTip=landedTip?Promise.resolve(landedTip):null;
   };

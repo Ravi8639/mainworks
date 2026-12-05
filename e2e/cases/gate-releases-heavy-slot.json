@@ -8,7 +8,7 @@
     {
       "kind": "command",
       "name": "a timed-out gate frees its slot for the queued merge trial within one cycle",
-      "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:gate-releases-heavy-slot tests/gate-releases-heavy-slot.test.ts",
+      "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=integration:gate-releases-heavy-slot tests/gate-releases-heavy-slot.test.ts",
       "timeoutSeconds": 300
     }
   ]

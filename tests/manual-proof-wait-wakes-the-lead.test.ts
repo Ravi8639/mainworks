@@ -7,7 +7,7 @@ import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { flowNumbers, type FlowItem } from '../src/flow-numbers.js';
-import { trialAheadOfReviewReason } from '../src/model/merge-queue.js';
+import { awaitsReviewReason } from '../src/model/merge-queue.js';
 import type { Work } from '../src/model.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -37,7 +37,7 @@ function signoffItem(overrides: Partial<Work> = {}): Work {
       intentAt: at,
       pushedAt: null,
       observedTip: null,
-      refusal: { kind: 'merge', reason: trialAheadOfReviewReason('GY-42', [acceptanceRefusal()]), cause: 'ahead-of-review' },
+      refusal: { kind: 'merge', reason: awaitsReviewReason('GY-42', [acceptanceRefusal()]), cause: 'ahead-of-review' },
       trial: { head, mergeSha: 'c'.repeat(40), proofs: {} },
       events: 3,
     },
@@ -213,7 +213,7 @@ test('unit:manual-proof-wait-wakes-the-lead — flow numbers split acceptance wa
     attempts: [{ claimedAt: ago(120), endedAt: ago(90), end: 'submitted' }],
     events: [
       stage('acceptance', 60),
-      { kind: 'merge.refused', at: ago(55), head, reason: trialAheadOfReviewReason('GY-10', [acceptanceRefusal()]) },
+      { kind: 'merge.refused', at: ago(55), head, reason: awaitsReviewReason('GY-10', [acceptanceRefusal()]) },
       stage('merge', 15),
       stage('done', 10),
     ],

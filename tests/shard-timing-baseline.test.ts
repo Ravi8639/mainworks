@@ -36,7 +36,7 @@ test('unit:shard-timing-baseline — the baseline lists measured durations, and 
 });
 
 // GY-3715: the six files most often a trial's slowest took 80 to 125 seconds each; the baseline records each under 30.
-const slowestSix = ['tests/lease-survives-message-and-unblock.test.ts', 'tests/headless-workers.test.ts', 'tests/trial-loop-process-restart.test.ts',
+const slowestSix = ['tests/lease-survives-message-and-unblock.test.ts', 'tests/headless-workers.test.ts',
   'tests/trial-merge.test.ts', 'tests/headless-claude-usage-limit.test.ts', 'tests/headless-workers-registry-kinds.test.ts'];
 
 test('unit:slowest-six-test-files-under-30s — each of the six files that were most often a trial\'s slowest records under 30 seconds in the timing baseline', async () => {

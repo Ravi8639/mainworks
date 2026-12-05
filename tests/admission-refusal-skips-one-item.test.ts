@@ -12,14 +12,13 @@ import { recordMergeEvent } from '../src/server/merge-record.js';
 import type { Services } from '../src/server/routes.js';
 import type { Store } from '../src/store.js';
 import { loopEffects } from './helpers/loop-fixture.js';
-import { base, candidateOf, cycleConfig, iso, mergeTrialRunFixture, mergeWriterReadsFixture, sha } from './helpers/merge-writer-cycle.js';
+import { base, candidateOf, cycleConfig, iso, mergeWriterReadsFixture, sha } from './helpers/merge-writer-cycle.js';
 import { useTestStore } from './helpers/test-store.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 const start = Date.parse('2031-05-01T00:00:00Z');
 const config = cycleConfig();
 const coordinator: Principal = { id: 'writer', role: 'coordinator' };
-const passingTrial = mergeTrialRunFixture({ files: ['src/app.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } });
 
 let store: Store, engine: Engine;
 useTestStore('admission-refusal-skips-one-item', { repository: 'fixture/admission-skip' }, ctx => {
@@ -77,27 +76,21 @@ async function seedOpenDependency(key: string): Promise<Work> {
 const realRecord = (work: Pick<Work, 'id'> & { mergeLedger?: Work['mergeLedger']; mergeAttempt?: { id: string; write: number } | null }, event: MergeRecordEvent) =>
   recordMergeEvent({ engine } as Services, coordinator, work.id, event, mergeRecordKey(work, event));
 
-test('integration:admission-refusal-skips-one-item — push-passed-trial admission refusal (unfinished dependency) skips that item and trials the other in the same cycle', async () => {
+test('integration:admission-refusal-skips-one-item — a landing refused admission (unfinished dependency) is recorded on that item and the other approved item lands in the same cycle', async () => {
   const dep = await seedOpenDependency('GY-9001');
   const blocked = await seedApprovedItem('GY-9002', 30, [dep.id]);
   const other = await seedApprovedItem('GY-9003', 10);
 
-  // Blocked item already passed its trial on base so pushPassedTrial tries to land it first.
-  const blockedHead = blocked.candidate!.sha;
-  const blockedMerge = sha(`merge:${blockedHead}`);
-  await realRecord(blocked, { kind: 'intent', head: blockedHead, baseTip: base, mergeSha: blockedMerge, risk: 'normal', at: iso(start) });
-  await realRecord(blocked, { kind: 'trial', head: blockedHead, baseTip: base, mergeSha: blockedMerge, outcome: 'verdict', build: 'pass', tests: passingTrial.tests, files: passingTrial.files, proofs: passingTrial.proofs, durationMs: 1, attempts: [] });
-
   let tip = base;
   const held = new Set<string>([base]);
-  const trials: string[] = [];
+  const trials: string[] = [], pushed: string[] = [];
   const reads = mergeWriterReadsFixture({
     parallel: 1,
     now: () => start,
     fetch: async () => tip,
     merge: async head => ({ mergeSha: sha(`merge:${head}`), files: ['src/app.ts'] }),
-    trial: async (_mergeSha, _files, target) => { trials.push(target.key); return passingTrial; },
-    push: async (commit, expected) => { if (tip !== expected) return 'rejected'; tip = commit; held.add(commit); return 'pushed'; },
+    trial: async (_mergeSha, _files, target) => { trials.push(target.key); throw new Error('a head lands without a trial'); },
+    push: async (commit, expected) => { if (tip !== expected) return 'rejected'; tip = commit; held.add(commit); pushed.push(commit); return 'pushed'; },
     holds: async commit => held.has(commit),
     record: realRecord,
   });
@@ -105,31 +98,24 @@ test('integration:admission-refusal-skips-one-item — push-passed-trial admissi
   const loadWork = async () => (await Promise.all([dep.id, blocked.id, other.id].map(id => store.workDocument(id)))).filter((item): item is Work => !!item);
   const state = emptyDaemonState(config);
   const logs: string[] = [];
-  const effects = loopEffects({
-    snapshot: async () => ({ work: await loadWork(), now: iso(start) }),
-    mergeWriter: reads,
-    persist: async () => {},
-  });
+  const effects = loopEffects({ snapshot: async () => ({ work: await loadWork(), now: iso(start) }), mergeWriter: reads, persist: async () => {} });
 
   const first = await runCycle(config, state, effects, () => start, undefined, line => logs.push(line));
+  await mergeWriterIdle(state);
   assert.equal(state.stepFailures['merge writer'], undefined, `merge writer step must not fail: ${JSON.stringify(state.stepFailures)}`);
   assert.ok(!logs.some(line => /the merge writer step failed/.test(line)), `unexpected step failure log: ${logs.join('\n')}`);
-  assert.ok(first.actions.some(action => action.work === blocked.key && action.state === 'failed' && /Dependency GY-9001 is unfinished/.test(action.detail)),
-    `expected refusal action for ${blocked.key}, got ${JSON.stringify(first.actions)}`);
+  assert.ok(first.actions.some(action => action.work === blocked.key && action.state === 'failed' && /refused admission: .*Dependency GY-9001 is unfinished/.test(action.detail)),
+    `expected an admission refusal action for ${blocked.key}, got ${JSON.stringify(first.actions)}`);
   assert.ok(state.mergeWriter.refusals.some(refusal => refusal.key === blocked.key && /Dependency GY-9001 is unfinished/.test(refusal.reason)),
-    `expected refusal recorded in writer state for ${blocked.key}`);
-
-  await mergeWriterIdle(state);
-  assert.deepEqual(trials, [other.key], 'the other approved item must be trialled in the same cycle');
-
-  const second = await runCycle(config, state, effects, () => start + 1000, undefined, line => logs.push(line));
-  assert.equal(state.stepFailures['merge writer'], undefined);
+    `expected the refusal recorded on ${blocked.key}`);
+  assert.ok(!state.mergeWriter.queue.some(entry => entry.key === blocked.key), 'the refused item is dropped from this cycle');
+  assert.deepEqual(trials, [], 'no head is trialled');
+  assert.ok(pushed.includes(sha(`merge:${other.candidate!.sha}`)), 'the other approved item lands in the same cycle');
   assert.equal((await store.workDocument(other.id))?.stage, 'done', 'the other item lands and finishes');
   assert.notEqual((await store.workDocument(blocked.id))?.stage, 'done', 'the refused item stays unmerged');
-  assert.ok(second.actions.some(action => action.work === other.key && action.state === 'done'));
 });
 
-test('integration:admission-refusal-skips-one-item — reconcile-intents admission refusal (unfinished dependency) skips that item and trials the other in the same cycle, then reconciles once dependency finishes', async () => {
+test('integration:admission-refusal-skips-one-item — reconcile-intents admission refusal (unfinished dependency) holds that item and the other approved item lands in the same cycle, then it reconciles once its dependency finishes', async () => {
   const dep = await seedOpenDependency('GY-9011');
   const blocked = await seedApprovedItem('GY-9012', 30, [dep.id]);
   const other = await seedApprovedItem('GY-9013', 10);
@@ -138,7 +124,6 @@ test('integration:admission-refusal-skips-one-item — reconcile-intents admissi
   const blockedHead = blocked.candidate!.sha;
   const blockedMerge = sha(`merge:${blockedHead}`);
   await realRecord(blocked, { kind: 'intent', head: blockedHead, baseTip: base, mergeSha: blockedMerge, risk: 'normal', at: iso(start) });
-  await realRecord(blocked, { kind: 'trial', head: blockedHead, baseTip: base, mergeSha: blockedMerge, outcome: 'verdict', build: 'pass', tests: passingTrial.tests, files: passingTrial.files, proofs: passingTrial.proofs, durationMs: 1, attempts: [] });
 
   let tip = blockedMerge;
   const held = new Set<string>([base, blockedMerge]);
@@ -148,7 +133,7 @@ test('integration:admission-refusal-skips-one-item — reconcile-intents admissi
     now: () => start,
     fetch: async () => tip,
     merge: async head => ({ mergeSha: sha(`merge:${head}`), files: ['src/app.ts'] }),
-    trial: async (_mergeSha, _files, target) => { trials.push(target.key); return passingTrial; },
+    trial: async (_mergeSha, _files, target) => { trials.push(target.key); throw new Error('a head lands without a trial'); },
     push: async (commit, expected) => { if (tip !== expected) return 'rejected'; tip = commit; held.add(commit); return 'pushed'; },
     holds: async commit => held.has(commit),
     record: realRecord,
@@ -171,10 +156,8 @@ test('integration:admission-refusal-skips-one-item — reconcile-intents admissi
   assert.ok(state.mergeWriter.refusals.some(refusal => refusal.key === blocked.key && /Dependency GY-9011 is unfinished/.test(refusal.reason)));
 
   await mergeWriterIdle(state);
-  assert.deepEqual(trials, [other.key], 'the other approved item must be trialled in the same cycle despite the held open intent');
-
-  await runCycle(config, state, effects, () => start + 1000, undefined, line => logs.push(line));
-  assert.equal((await store.workDocument(other.id))?.stage, 'done', 'the other item lands and finishes');
+  assert.deepEqual(trials, [], 'no head is trialled');
+  assert.equal((await store.workDocument(other.id))?.stage, 'done', 'the other item lands in the same cycle despite the held open intent');
   assert.notEqual((await store.workDocument(blocked.id))?.stage, 'done', 'the refused item stays unmerged while dependency is unfinished');
 
   // Inverse: once the dependency finishes, the next cycle reconciles the previously refused item cleanly.
@@ -190,7 +173,6 @@ test('integration:admission-refusal-skips-one-item — transient 500 on merge-re
   const item = await seedApprovedItem('GY-9021', 20);
   const head = item.candidate!.sha, mergeSha = sha(`merge:${head}`);
   await realRecord(item, { kind: 'intent', head, baseTip: base, mergeSha, risk: 'normal', at: iso(start) });
-  await realRecord(item, { kind: 'trial', head, baseTip: base, mergeSha, outcome: 'verdict', build: 'pass', tests: passingTrial.tests, files: passingTrial.files, proofs: passingTrial.proofs, durationMs: 1, attempts: [] });
 
   const reads = mergeWriterReadsFixture({
     parallel: 1,

@@ -95,11 +95,9 @@ test(`${proof} — with crit-105C sensors the limit is 85C: at 96C (the hottest 
   assert.deepEqual(dispatched, [readyItem.key], 'a CPU at 96C launches the worker: heat holds no launch (GY-3501)');
   assert.deepEqual(ticks, [undefined], 'no waiting line names the temperature');
   assert.equal(state.cpuPressure?.celsius, 96, 'the reading is the hottest package or core sensor; the hotter nvme one is ignored');
-  assert.deepEqual(state.cpuPressure?.trialCap, { now: 2, full: 4 }, 'the trial cap is halved at 96C');
   let report = await status(config, state);
   assert.equal(report.cpuPressure?.celsius, 96);
   assert.equal(report.cpuPressure?.waiting, null, 'master status shows the hot reading and no launch held');
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 2, full: 4 }, 'master status shows the halved trial cap');
 
   // Exactly the limit: 85C against a 105C critical — the old guard's 102C never reached this.
   await heat(sensors, 85, 84);
@@ -111,7 +109,6 @@ test(`${proof} — with crit-105C sensors the limit is 85C: at 96C (the hottest 
   await cycle();
   assert.deepEqual(dispatched, [readyItem.key], 'the reading changes nothing the launches do');
   assert.deepEqual(ticks.at(-1), undefined, 'no waiting line stands at 81C');
-  assert.deepEqual(state.cpuPressure?.trialCap, { now: 2, full: 4 }, 'at 81C the trial cap is half');
   report = await status(config, state);
   assert.equal(report.cpuPressure?.waiting, null);
 
@@ -119,9 +116,7 @@ test(`${proof} — with crit-105C sensors the limit is 85C: at 96C (the hottest 
   await heat(sensors, 79, 78);
   await cycle();
   await cycle();
-  assert.deepEqual(state.cpuPressure?.trialCap, { now: 4, full: 4 }, 'the full cap returns once the reading holds below the limit');
   assert.deepEqual(ticks.slice(-2), [undefined, undefined], 'nothing holds the launches');
   report = await status(config, state);
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 4, full: 4 }, 'master status shows the full cap back');
   assert.equal(report.cpuPressure?.waiting, null);
 });

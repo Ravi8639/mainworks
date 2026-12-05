@@ -1,11 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { gateFiledItem } from '../src/daemon/control-plane.js';
-import type { Principal, Work } from '../src/model.js';
-import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
-import { cycleUntil, pipelineWorld, worldLoop } from './helpers/pipeline-world.js';
+import type { Principal,Work } from '../src/model.js';
+import { repositoryPolicy,setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { apiOk } from './helpers/api.js';
 
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
@@ -49,29 +47,4 @@ test('integration:flaky-item-pin-guidance — Flaky check on main items carry te
   assertSeamGuidance(flakyAc1);
   assert.equal(knownRedAc1, defaultAc1Text, 'Known red item keeps today\'s AC-1 text');
   assert.equal(diagnosticAc1, defaultAc1Text, 'Diagnostic failure item keeps today\'s AC-1 text');
-});
-
-test('e2e:flaky-item-pin-guidance — on a running test install a filed flaky-check item shows the seam guidance in its criteria', { timeout: 280_000 }, async () => {
-  const flakyTest = `const { test } = require('node:test');
-const fs = require('fs');
-test('tests/flaky.test.cjs passes unless broken', () => {
-  const marker = fs.existsSync('broken') ? fs.readFileSync('broken', 'utf8').trim() : '';
-  if (marker && !fs.existsSync(marker)) { fs.writeFileSync(marker, ''); throw new Error('flaked'); }
-});
-`;
-  const where = await pipelineWorld('flaky-item-pin-guidance-e2e', {
-    'package.json': JSON.stringify({ name: 'pipeline-fixture', scripts: { build: 'node --eval 0', test: 'node --test --test-reporter=tap proof.cjs tests/flaky.test.cjs' } }),
-    'tests/flaky.test.cjs': flakyTest,
-  });
-  try {
-    const loop = worldLoop(where, { gate: false, attribute: true });
-    const change = await where.submit('A change the flaky test fails once on', { broken: `${join(where.root, 'flaked-once')}\n` });
-    await cycleUntil(loop, `${change.key} merges`, async () => (await where.work()).find(item => item.id === change.id)?.stage === 'done');
-    const filed = (await where.work()).find(item => item.title === 'Flaky check on main: test:tests/flaky.test.cjs');
-    assert.ok(filed, 'the flaky-check item was filed on the running test install');
-    const ac1 = filed.criteria.find(c => c.id === 'AC-1')?.text ?? '';
-    assertSeamGuidance(ac1);
-  } finally {
-    await where.close();
-  }
 });

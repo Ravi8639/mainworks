@@ -1,6 +1,6 @@
 {
   "id": "drop-worker-host-verification",
-  "title": "Complete submits directly to review and the merge trial",
+  "title": "Complete submits directly to review",
   "description": "With all heavy-job slots occupied, complete submits the head without worker verification. Master status records none, and the real merge trial refuses the deliberately failing candidate.",
   "tags": ["trial"],
   "target": "any",

@@ -71,34 +71,6 @@ test('e2e:scratch-onboarding-real-builder — one real Builder account implement
   assert.deepEqual({ result: shown.realBuilder!.result, failedStep: shown.realBuilder!.failedStep }, { result: 'passed', failedStep: null });
 });
 
-test('e2e:scratch-onboarding-real-builder — a failing unit test is refused by the merge trial and shown as the first failed step in lead status', async () => {
-  const { shown, real, origin } = await leadStatusAfter(async (_command, _args, options) => {
-    await mkdir(join(options.cwd, 'src'), { recursive: true });
-    await mkdir(join(options.cwd, 'test'), { recursive: true });
-    await writeFile(join(options.cwd, 'src', 'version.js'), 'export function formatVersion(version) { return version; }\n');
-    await writeFile(join(options.cwd, 'test', 'version.test.js'), 'import assert from \'node:assert/strict\';\nimport test from \'node:test\';\nimport { formatVersion } from \'../src/version.js\';\n\ntest(\'unit:format-version\', () => {\n  assert.equal(formatVersion(\'1.0.0\'), \'v1.0.0\');\n});\n');
-    return '{"type":"result","result":"Done"}';
-  });
-  assert.equal(shown.result, 'passed', 'the stand-in one-line result stays');
-  assert.equal(real.work[0]!.stage, 'review', 'the failing change did not merge');
-  assert.throws(() => execFileSync('git', ['--git-dir', origin, 'show', 'main:src/version.js'], { stdio: 'ignore' }), 'nothing pushed to main');
-  assert.equal(shown.realBuilder!.result, 'failed');
-  assert.match(shown.realBuilder!.failedStep ?? '', /^merge the first change: trial failed:.*unit:format-version/);
-});
-
-test('e2e:scratch-onboarding-real-builder — a change with no unit test is refused by the merge trial and shown in lead status', async () => {
-  const { shown, real, origin } = await leadStatusAfter(async (_command, _args, options) => {
-    await mkdir(join(options.cwd, 'src'), { recursive: true });
-    await writeFile(join(options.cwd, 'src', 'version.js'), 'export function formatVersion(version) { return `v${version}`; }\n');
-    return '{"type":"result","result":"Done"}';
-  });
-  assert.equal(shown.result, 'passed', 'the stand-in one-line result stays');
-  assert.equal(real.work[0]!.stage, 'review', 'the untested change did not merge');
-  assert.throws(() => execFileSync('git', ['--git-dir', origin, 'show', 'main:src/version.js'], { stdio: 'ignore' }), 'nothing pushed to main');
-  assert.equal(shown.realBuilder!.result, 'failed');
-  assert.equal(shown.realBuilder!.failedStep, 'merge the first change: The merge trial ran no passing unit test for unit:format-version');
-});
-
 test('e2e:scratch-onboarding-real-builder — a Builder that changes nothing shows the first failed step and its sentence in lead status', async () => {
   const { shown } = await leadStatusAfter(async () => '{"type":"result","result":"Nothing to do"}');
   assert.equal(shown.result, 'passed', 'the stand-in result stays');

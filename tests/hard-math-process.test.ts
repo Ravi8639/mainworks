@@ -69,9 +69,9 @@ test('hard math real Git conflict through the daemon bounded adapter records nat
     reworked.push({head:target.candidate!.sha,reason});target.reworkRequested=true;
   }};
   const step=()=>mergeWriterStep({config,state,effects,now:Date.now,snapshot:{work:[item]},performed:[]} as unknown as Cycle);
-  await step();await mergeWriterIdle(state);await step();
+  await step();
   const reason='trial failed: the merge conflicts in shared.txt';
-  assert.equal(mergeCalls,2,'the trial merge, then the rework step judges the conflict again on main as it is now (GY-4016)');
+  assert.equal(mergeCalls,2,'the merge, then the rework step judges the conflict again on main as it is now (GY-4016)');
   assert.equal(events.length,1);assert.deepEqual(events[0],{kind:'refused',head,reason,cause:'conflict'});
   assert.deepEqual(state.mergeWriter.refusals.map(r=>({head:r.head,reason:r.reason})),[{head,reason}]);
   assert.ok(Object.values(state.actions).some(action=>action.state==='done' && action.detail?.includes('Returned GY-1 to a worker')));

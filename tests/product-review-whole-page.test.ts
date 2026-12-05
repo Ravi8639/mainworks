@@ -121,9 +121,10 @@ test('integration:product-review-whole-page — the product review request of a 
   assert.ok(!(await text('before-home-1280.txt')).includes('after the change') && (await text('after-home-1280.txt')).includes('after the change'));
   assert.ok(!(await text('before-home-390.txt')).includes('after the change') && (await text('after-home-390.txt')).includes('after the change'));
   assert.notDeepEqual(await readFile(join(directory!, 'before-home-1280.png')), await readFile(join(directory!, 'after-home-1280.png')), 'the pair differs');
-  // The pages are the real dashboard on the large fixture: its header counts the delivered volume.
-  const shipped = /(\d{3,})\s+shipped this week/.exec(await text('after-home-1280.txt'))?.[1];
-  assert.ok(shipped && Number(shipped) >= 4000, `the header counts the 4,000 delivered items: ${shipped}`);
+  // The pages are the real dashboard on the large fixture: Home's active goals count the delivered volume.
+  const shipped = [...(await text('after-home-1280.txt')).matchAll(/(\d+)\s+of\s+\d+\s+tasks?\s+shipped/g)]
+    .reduce((sum, match) => sum + Number(match[1]), 0);
+  assert.ok(shipped >= 1900, `Home counts the large fixture's delivered items under active goals: ${shipped}`);
   // A head that changes only src/ is given no capture, as it is given no product review.
   const elsewhere = await fx.insert('GY-9602', fx.commits.head, { type: 'bug', observation: { ...shaped.observation!, files: ['feature-a.ts'], scopeFiles: [] } } as never);
   let plain = '';

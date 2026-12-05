@@ -311,18 +311,21 @@ export async function saveProducerProfile(root: string, profileInput: unknown, v
  * identity paths, the environment inventory — is onboarding's or the operator's: no CLI path
  * writes it, and the master's harness grants no direct edit of master.json, so re-pointing a credential can never be a routine master action.
  */
-export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerWipCap', 'githubCallSharePercent', 'leadSandbox'] as const;
+export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'gateSmoke', 'plannerWipCap', 'githubCallSharePercent', 'leadSandbox'] as const;
 const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerWipCap', 'githubCallSharePercent', 'leadSandbox'] as const;
 /** GY-3446: the temporary limits, each set with `until=TIME`; `hostHeavyJobs` is the host-wide strict cap every install here shares. */
 const temporaryFields = ['trialCap', 'launchHotCelsius', 'hostHeavyJobs'] as const;
 type TemporaryLimit = { value: number; until: string } | null;
 type PlannerSetting = { enabled: false; by: string; at: string } | 'off' | null;
+/** GY-4960: what `lead config gateSmoke=off|on` asks for, or the recorded change `saveMasterSettings` writes. */
+export type GateSmokeSetting = { enabled: boolean; by: string; at: string } | 'off' | 'on';
 export interface MasterOwnedSettings {
   intervalSeconds?: number | null; proofWorkflow?: string | null; smokeWorkflow?: string | null;
   productionEnvironment?: string | null; reviewerProfile?: string | null; producerTimeoutMinutes?: number | null; acknowledgementSeconds?: number | null; inactivityMinutes?: number | null; quotaCeilingPercent?: number | null;
   masterSessionMinutes?: number | null; masterHeartbeatMinutes?: number | null;
   trialCap?: TemporaryLimit; launchHotCelsius?: TemporaryLimit; hostHeavyJobs?: TemporaryLimit | 'auto';
   planner?: PlannerSetting;
+  gateSmoke?: GateSmokeSetting;
   plannerWipCap?: number | null;
   githubCallSharePercent?: number | null;
   leadSandbox?: 'off' | null;
@@ -353,6 +356,11 @@ export function masterSettingsFromArgs(args: string[], now = Date.now()): Master
       if (value === 'on' || value === '' || value === 'null') { settings.leadSandbox = null; continue; }
       throw new Error('leadSandbox takes on or off');
     }
+    // GY-4960: gateSmoke=off leaves the shared smoke out of the batch gate's case list; gateSmoke=on runs it again.
+    if (field === 'gateSmoke') {
+      if (value === 'off' || value === 'on') { settings.gateSmoke = value; continue; }
+      throw new Error('gateSmoke takes on or off');
+    }
     if ((temporaryFields as readonly string[]).includes(field)) {
       if (value !== '' && value !== 'null' && !/^[0-9]+$/.test(value)) throw new Error(`${field} takes a whole number`);
       if (value !== '' && value !== 'null' && !(Date.parse(until ?? '') > now)) throw new Error(`${field} is temporary: add until=TIME, a future ISO time such as 2026-11-18T16:00:00Z, when it reverts to its default`);
@@ -378,6 +386,8 @@ export async function saveMasterSettings(root: string, changes: MasterOwnedSetti
   const unknown = Object.keys(changes).filter(field => field !== 'accounts' && !(masterOwnedRunFields as readonly string[]).includes(field));
   if (unknown.length) throw new Error(`saveMasterSettings changes only what the master owns (${masterOwnedRunFields.join(', ')} and accounts), never ${unknown.join(', ')}`);
   if (changes.planner === 'off') throw new Error('planner=off requires the master operator-agent identity');
+  // GY-4960: gateSmoke is changed only through `lead config`, which records the operator-agent identity that asked.
+  if (changes.gateSmoke === 'off' || changes.gateSmoke === 'on') throw new Error('gateSmoke=off|on requires the master operator-agent identity');
   const run: Record<string, unknown> = { ...config.run }, changed: string[] = [];
   for (const field of masterOwnedRunFields) {
     const value = changes[field];

@@ -44,6 +44,13 @@ The detail the [getting-started guide](setup.md) leaves out.
 - `mainworks lead status` says when the Lead runs unconfined; `leadSandbox=on` restores the sandbox.
 - Builders, reviewers, planners and caretakers stay sandboxed either way.
 
+## Release check without smoke
+
+- While the shared smoke case is red, `mainworks lead config gateSmoke=off` leaves it out of each release check on this install, so merged work goes live sooner.
+- The release check's outcome says smoke was skipped; `mainworks lead status` shows the setting under `batchGate`.
+- The daily run still covers smoke and files each failing step; a merge that changes a smoke step still runs it in its own trial.
+- `mainworks lead config gateSmoke=on` runs smoke in the release check again.
+
 ## Compute machines
 
 - A compute machine lends Mainworks its CPU and nothing else.

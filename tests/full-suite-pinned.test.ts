@@ -44,4 +44,7 @@ test('unit:full-suite-pinned — with 12 merge trials in flight on a 24-core Lea
   const suite = launched.find(request => request.changedFiles.includes('package.json'))!;
   assert.equal(suite.timeoutMs, gateLimitMs, 'the full suite keeps the fixed 2700 s limit');
   assert.equal(suite.cores ?? null, null, `the full suite runs on the whole machine, not ${suite.cores} cores of it`);
+  const catalog = launched.filter(request => !request.changedFiles.length);
+  assert.ok(catalog.length > 0, `the catalog lanes launched: ${JSON.stringify(launched.map(request => request.changedFiles))}`);
+  assert.ok(catalog.every(request => request.cores === 2), `catalog lanes still share the machine: ${catalog.map(request => request.cores).join(', ')}`);
 });

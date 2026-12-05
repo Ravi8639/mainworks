@@ -18,7 +18,7 @@ import { temporaryDirectory } from './temp-dirs.js';
  * `beforeExit`, silencing the failing exit code of any process that starts a cluster — this suite's
  * runner and complete's recheck runner among them.
  */
-export async function startPostgres(port?: number, template?: Parameters<typeof copyTemplateCluster>[2], parent?: string) {
+export async function startPostgres(port?: number, template?: Parameters<typeof copyTemplateCluster>[2], parent?: string, log: (line: string) => void = () => {}) {
   const reservation = port === undefined ? await reserveTestPorts() : undefined;
   port ??= reservation!.base;
   const databaseDir = await temporaryDirectory('postgres', parent);
@@ -26,7 +26,7 @@ export async function startPostgres(port?: number, template?: Parameters<typeof 
   try {
     await copyTemplateCluster(databaseDir, port, template);
     await appendFile(join(databaseDir, 'postgresql.auto.conf'), 'max_connections = 500\n');
-    const cluster = await startCluster({ data: databaseDir } as LocalPaths, port, await postgresBinaries());
+    const cluster = await startCluster({ data: databaseDir } as LocalPaths, port, await postgresBinaries(), log);
     return { url: `postgres://graphyard:testing-only@127.0.0.1:${port}/postgres`,
       stop: async () => { try { await cluster.stop(); } finally { await remove(); reservation?.release(); } } };
   } catch (error) { await remove(); reservation?.release(); throw error; }
@@ -46,9 +46,9 @@ async function clusterUrl() {
   return (await localCluster).url;
 }
 
-/** A fresh empty database. Keep its URL when testing migrations, replicas or child servers. */
-export async function databaseUrl(label: string, { migrated = false }: { migrated?: boolean } = {}): Promise<string> {
-  const url = new URL(await clusterUrl());
+/** A fresh empty database. Keep its URL when testing migrations, replicas or child servers. `cluster` names a cluster the caller started and stops itself, instead of this process's shared one. */
+export async function databaseUrl(label: string, { migrated = false, cluster }: { migrated?: boolean; cluster?: string } = {}): Promise<string> {
+  const url = new URL(cluster ?? await clusterUrl());
   const name = `${label.replace(/[^a-z0-9_]/gi, '_').slice(0, 24)}_${randomUUID().replaceAll('-', '')}`;
   const client = new pg.Client({ connectionString: url.href });
   await client.connect();
@@ -74,8 +74,8 @@ export async function databaseUrl(label: string, { migrated = false }: { migrate
 }
 
 /** Return a Store on a fresh database; callers initialise it and await store.close() in teardown. */
-export async function withDatabase(label: string, options?: ConstructorParameters<typeof Store>[1] & { migrated?: boolean }): Promise<Store> {
-  return new Store(await databaseUrl(label, { migrated: options?.migrated }), options);
+export async function withDatabase(label: string, options?: ConstructorParameters<typeof Store>[1] & { migrated?: boolean; cluster?: string }): Promise<Store> {
+  return new Store(await databaseUrl(label, { migrated: options?.migrated, cluster: options?.cluster }), options);
 }
 
 /** Disable only this database, disconnecting its clients without disrupting other files. */

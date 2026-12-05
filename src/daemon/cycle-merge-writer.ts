@@ -9,11 +9,12 @@ import { availableParallelism } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { batchGateBusySlots, busyTrialSlots } from './trial-slots.js';
 import { githubApiUrl, githubCall, isGithubHttps, noteGithubCycle, readGithubRateLimit, type GithubRateLimit, type GithubCallSource } from './github-calls.js';
-import { trialHeatFault, trialSlotCount } from '../merge-writer/trial-load.js';
+import { gateTrialKey, trialHeatFault, trialSlotCount } from '../merge-writer/trial-load.js';
 import { trialAffordableFiles } from '../merge-writer/trial.js';
 import type { ChildRun } from '../child-runner.js';
 import type { MasterConfig } from '../master/profiles.js';
 import { exactApproval, carriedApproval, type Work } from '../model.js';
+import { parkedOnHuman } from '../model/human-request.js';
 import { isReworkCause, type MergeLedgerState, type MergeRefusalCause } from '../model/merge-ledger.js';
 import { mergeWriterTrialGround } from '../model/rework-ground.js';
 import { installIdFor } from '../install/types.js';
@@ -26,14 +27,16 @@ import { awaitsMerge } from '../model/merge-queue.js';
 import { itemPreviewStep, type ItemPreviewPorts, type LivePreview } from '../merge-writer/preview.js';
 import type { PreviewCaseRun } from '../merge-writer/served-previews.js';
 import { relandItemFor, relandTitle, runServeRevert, type RelandInput } from '../merge-writer/serve-revert.js';
-import { remoteTrialSlots, slotsDirectoryVariable, testMergeLabel, waitStep, withHeavyJob, withTrialHeavyJob } from '../master/verification-slots.js';
+import { gateSlot, heavyJobsDirectory, heldSlots, projectVariable, readHeavyDrain, readMachines, reclaimStaleSlot, remoteTrialSlots, slotsDirectoryVariable, testMergeLabel, waitStep, withHeavyJob, withTrialHeavyJob, writeMachines, type HeavyDrain } from '../master/verification-slots.js';
 import { machineName } from '../model/machine-load.js';
+import { benchHost, hostBenchMs } from '../hosts.js';
 import { adoptTrialRun, finishedTrialRun, launchTrialRun, stopTrialRun, trialRunsDirectory, type TrialRunHandle, type TrialRunRequest } from '../merge-writer/trial-run.js';
+import { processGroupId, processIdentity, readRunMeta, runAlive } from '../runner/pi.js';
 import { loadProjectDelivery } from '../model-boundary/project-applications.js';
-import { standingBaseFailure } from '../merge-writer/base-failure-hold.js';
+import { baseFailureStands, standingBaseFailure } from '../merge-writer/base-failure-hold.js';
 import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
-import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
+import { baseFailureHoldMs, isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, pushPassedTrial, mergeHeads, mergeBatches, type HeadResult, firstParentHolds, keyReusedRefusal, mergeRecordStatus, mergeQueue, parseBaseFailureReason, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, staleLeaseRejection, trialE2eProofsOf, trialRefusalHeld, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../merge-writer/executor.js';
 import { mainworksVerifiedRef, publishedVersion } from '../release.js';
 import { message, storeAction, type DaemonActionKind, type DaemonState } from './state.js';
 import { cpuPressureHeld, trialCapNow } from './cpu-pressure.js';
@@ -41,7 +44,6 @@ import { standingLimit } from '../master/profiles.js';
 import { reportTrialHostFault, reportTrialImageFault, reportTrialNetworkFault, reportTrialSandboxFault } from './control-plane.js';
 import { reworkReasonMax } from './rework.js';
 import type { Cycle } from './cycle.js';
-import { heavyJobsDirectory, readHeavyDrain, type HeavyDrain } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import { formatAge } from '../model/duration.js';
 
@@ -89,10 +91,10 @@ const keepRefusal = (writer: MergeWriterState, { key, id, head, reason, cause }:
   if (owesRework) oweRework(writer, { key, id, head, reason: reason.slice(0, 2000), cause, refusedAt: at });
 };
 
-/** What a trial reads of the item it carries, in this process or detached: its proofs, whether it reproduces, its approved selector, and the host it runs on. */
-const trialItemInputs = (item: Parameters<MergePorts['trial']>[2], trialHost: string | undefined) => {
+/** What a trial reads of the item it carries, in this process or detached: its proofs, whether it reproduces, its approved selector, and the host it runs on. `files` is what the merge changes, which decides whether the trial runs the shared smoke case itself (GY-4900). */
+const trialItemInputs = (item: Parameters<MergePorts['trial']>[2], trialHost: string | undefined, files: readonly string[]) => {
   const selectorApproved = 'observation' in item && (!!exactApproval(item as Work) || !!carriedApproval(item as Work));
-  return { proofs: criterionProofs(item), e2eProofs: e2eProofsOf(item), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(selectorApproved ? { selectorApproved: true as const } : {}), ...(trialHost ? { trialHost } : {}) };
+  return { proofs: criterionProofs(item), e2eProofs: trialE2eProofsOf(item, files), checkProofs: checkProofsOf(item), reproduce: item.type !== 'chore', ...(selectorApproved ? { selectorApproved: true as const } : {}), ...(trialHost ? { trialHost } : {}) };
 };
 
 /** GY-3290: every trial (merge, batch gate, diagnostic, revert; in process or detached) is one heavy job: it waits for a slot of the host budget every project shares, naming the holders as its step. */
@@ -159,7 +161,7 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
       return { mergeSha: merged.mergeSha, files: changes.map(([, path]) => path), addedOrModified: changes.filter(([status]) => status === 'A' || status === 'M').map(([, path]) => path), added: changes.filter(([status]) => status === 'A').map(([, path]) => path) };
     },
     // Proof files are discovered inside each retried attempt (GY-1832), so a git grep that fails or times out is timed and retried like the trial's other reads.
-    trial: async (mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => heavyTrial(item.key, onStep, signal, trialHost => (options.trial ?? runMergeTrial)({ root, base: options.base, caches: true, mergeSha, changedFiles: files, ...trialItemInputs(item, trialHost), proofFiles: [],
+    trial: async (mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => heavyTrial(item.key, onStep, signal, trialHost => (options.trial ?? runMergeTrial)({ root, base: options.base, caches: true, mergeSha, changedFiles: files, ...trialItemInputs(item, trialHost, files), proofFiles: [],
       discoverProofFiles: runOptions => proofTestFiles(run, root, mergeSha, criterionProofs(item), runOptions), ...(item.environments ? { e2eOrigins: item.environments } : {}), key: item.key, run, environment: options.environment, hidden, ...(baseTip ? { baseTip } : {}), ...(onStep ? { onStep } : {}), ...(onTiming ? { onTiming } : {}), ...(signal ? { signal } : {}), ...trialShareAllowance(share, timeoutMs) })),
     // GY-1902: an item citing a case bound to a declared static application is previewed from the coordinator checkout, its record written through the merge-record route.
     itemPreviews: { root, base: options.base, timeoutMs: trialTimeoutMinutes * 60_000, run, hostEnvironment: options.environment, now: options.now,
@@ -207,6 +209,40 @@ async function tipFailureHolds(reads: MergeWriterReads, due: readonly Work[], ex
     return reason === null ? none : { red: true, held: new Set(due.filter(work => !exempt(work)).map(work => work.id)), reason };
   } catch { return none; }
 }
+/** GY-4815: re-queues items whose current candidate was refused only for a base failure that main has since cleared. */
+async function requeueClearedBaseFailures(
+  cycle: RetryCycle,
+  reads: MergeWriterReads,
+  record: MergePorts['record'],
+  items: readonly Work[],
+  ledger: Record<string, MergeLedgerState>,
+): Promise<boolean> {
+  if (!reads.git) return false;
+  const candidates = items.flatMap(work => {
+    const head = work.candidate?.sha.toLowerCase(), state = ledger[work.key];
+    if (!head || work.stage === 'done' || !work.submission || work.observation?.source !== 'control-plane' || work.reworkRequested || work.hold || parkedOnHuman(work) || work.observation?.merged) return [];
+    if (!state || state.state !== 'refused' || state.head !== head || state.refusal?.kind !== 'merge' || state.refusal.cause !== 'host-fault') return [];
+    const parsed = parseBaseFailureReason(state.refusal.reason);
+    return parsed ? [{ work, head, state, parsed }] : [];
+  });
+  if (!candidates.length) return false;
+  let tip: string;
+  try { tip = (await reads.fetch()).toLowerCase(); } catch { return false; }
+  const stands = new Map<string, boolean>();
+  let changed = false;
+  for (const { work, head, state, parsed } of candidates) {
+    const key = `${parsed.tip}:${parsed.files.join(',')}`;
+    if (!stands.has(key)) stands.set(key, !!(await baseFailureStands(args => reads.git!(args), parsed, tip)));
+    if (stands.get(key)) continue;
+    const reason = `${reads.baseBranch} moved to ${tip.slice(0, 12)} and cleared the base failure on ${parsed.tip.slice(0, 12)}, so head ${head.slice(0, 12)} is queued again for trial`;
+    try { await record(work, { kind: 'refused', head, reason, cause: 'stale' }); } catch { continue; }
+    ledger[work.key] = { ...state, state: 'refused', head, refusal: { kind: 'merge', reason, cause: 'stale' }, events: state.events + 1 };
+    recordAction(cycle, `merge-writer-base-clear:${work.key}:${head}`, work.key, 'done', `Re-queued ${work.key} head ${head.slice(0, 12)} for trial: ${reads.baseBranch} ${tip.slice(0, 12)} cleared the base failure on ${parsed.tip.slice(0, 12)}`, 1);
+    changed = true;
+  }
+  return changed;
+}
+
 const baseFailureHolds = (reads: MergeWriterReads, ledger: Readonly<Record<string, MergeLedgerState>>, due: readonly Work[]) =>
   reads.git && Object.values(ledger).some(entry => entry.state === 'refused' && entry.refusal?.cause === 'host-fault')
     ? tipFailureHolds(reads, due, work => isHotfix(work) || isBaseRepair(work), async tip => (await standingBaseFailure(args => reads.git!(args), ledger, tip))?.reason ?? null)
@@ -219,7 +255,7 @@ const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]) => {
 };
 
 export type RevertSettled = { ok: true } | { ok: false; reason: string; retry?: boolean };
-interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; done?: Promise<void>; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle> }
+interface Flight { key: string; id: string; head: string; startedAt: string; settled: { results: HeadResult[] } | { error: unknown } | { revert: RevertSettled } | null; done?: Promise<void>; revert?: RevertFlight; trials?: Set<RunningTrial>; keys?: string[]; attempt?: string; slots?: number; adopted?: Map<string, TrialRunHandle>; reworked?: Set<string> }
 interface RunningTrial { heads: { key: string; head: string }[]; controller: AbortController }
 const flights = new WeakMap<DaemonState, Set<Flight>>();
 const flightsOf = (state: DaemonState) => { let live = flights.get(state); if (!live) flights.set(state, live = new Set()); return live; };
@@ -276,10 +312,55 @@ function carriedHeadStale(work: readonly Work[], key: string, head: string): str
   if (current !== head) return `${key}'s head ${head.slice(0, 12)} was replaced by ${current ? current.slice(0, 12) : 'no candidate'}`;
   if (item.reworkRequested) return `${key}'s head ${head.slice(0, 12)} was returned for rework`;
   if (item.hold) return `${key} was held`;
+  if (parkedOnHuman(item)) return `${key} was parked`;
   return null;
 }
 
 const cancelReason = (reason: unknown) => reason instanceof TrialCancelledError ? reason.reason : reason instanceof Error ? reason.message : String(reason);
+
+/** How long an in-flight position's step has run on the cycle's clock; null when it names no moment. */
+const stepAge = (position: { startedAt: string; stepStartedAt?: string }, now: number): number | null => {
+  const at = Date.parse(position.stepStartedAt ?? position.startedAt);
+  return Number.isFinite(at) ? Math.max(0, now - at) : null;
+};
+
+/** Replace the first stalled remote step per head; its replacement keeps the normal timeout bound.
+ * run-e2e has no shard silence watch. Only a step explicitly running on the assigned host can
+ * bench it: local fallbacks, image builds and slot waits are not evidence against that host.
+ */
+async function replaceStalledHostTrials(cycle: Cycle, live: Set<Flight>): Promise<Set<string>> {
+  const { state, now } = cycle, writer = state.mergeWriter, replaced = new Set<string>(), stalled: { flight: Flight; heads: string[] }[] = [];
+  // A trial and its outer slot wrapper share heads; cancel both before the next cycle uses the replacement marker.
+  const previousReplacements = [...writer.stallReplacements ?? []];
+  const slots = heavyJobsDirectory();
+  let machines = readMachines(slots) ?? [];
+  for (const flight of live) {
+    if (flight.settled) continue;
+    for (const running of flight.trials ?? []) {
+      const position = running.heads.map(({ key }) => writer.inFlights?.find(entry => entry.key === key)).find(entry => entry?.host && entry.host !== 'this machine');
+      const age = position ? stepAge(position, now()) : null;
+      if (!position?.host || age === null || age < mergeStallMs || running.controller.signal.aborted) continue;
+      if (!position.step?.endsWith(` on ${position.host}`)) continue;
+      if (running.heads.some(({ key, head }) => previousReplacements.some(entry => entry.key === key && entry.head === head))) continue;
+      const host = position.host, minutes = Math.floor(age / 60_000), target = machines.find(machine => machineName(machine.name) === host)?.name ?? host;
+      await benchHost(target, `its merge trial of ${running.heads.map(({ key }) => key).join(', ')} went ${minutes} min in '${position.step}' without advancing`).catch(() => {});
+      if (machines.length) { machines = machines.map(machine => machineName(machine.name) === host ? { ...machine, away: true } : machine); writeMachines(slots, machines); }
+      for (const { key, head } of running.heads) {
+        const replacements = writer.stallReplacements ??= [];
+        if (!replacements.some(entry => entry.key === key && entry.head === head)) writer.stallReplacements = [...replacements, { key, head }].slice(-mergeWriterKeptQueue);
+      }
+      running.controller.abort(new TrialCancelledError(`its trial went ${minutes} min in '${position.step}' without advancing, so ${host} is treated as a host fault: the trial was cancelled, ${host} benched for ${Math.round(hostBenchMs / 60_000)} minutes and the head is tried on another machine`));
+      stalled.push({ flight, heads: running.heads.map(({ key }) => key) });
+    }
+  }
+  if (!stalled.length) return replaced;
+  // A flight whose trials all ended with this cancel settles now, its result recorded before the head is queued again; another settles when its running trial does.
+  const settled = stalled.filter(({ flight }) => [...flight.trials ?? []].every(running => running.controller.signal.aborted)).map(({ flight }) => flight.done).filter((done): done is Promise<void> => !!done);
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.allSettled(settled), new Promise<void>(done => { timer = setTimeout(done, 10_000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
+  for (const { flight, heads } of stalled) if (flight.settled) for (const key of heads) replaced.add(key);
+  return replaced;
+}
 
 const itemPreviews = new WeakMap<DaemonState, Map<string, LivePreview>>();
 export const mergeWriterInFlight = (state: DaemonState) => [...flights.get(state) ?? []].some(flight => !flight.settled);
@@ -453,6 +534,27 @@ export async function replayUnconfirmed(cycle: RetryCycle, record: MergePorts['r
 
 /** The action key a pending rework of `key`'s `head` is recorded under. */
 export const mergeWriterReworkKey = (key: string, head: string) => `${mergeWriterActionKey(key, head)}:rework`;
+
+/** Re-checks a conflict refusal against main (GY-4016) and applies its rework immediately (GY-4819); returns true once settled, false to fall back to `writer.reworks`. */
+async function reworkConflictRefusal(cycle: Pick<Cycle, 'state' | 'effects' | 'now' | 'performed'>, reads: MergeWriterReads, item: Work, head: string, reason: string): Promise<boolean> {
+  const writer = cycle.state.mergeWriter;
+  if (!cycle.effects.rework || hasUnconfirmed(writer, item.id)) return false;
+  const key = mergeWriterReworkKey(item.key, head), attempts = (cycle.state.actions[key]?.attempts ?? 0) + 1;
+  try {
+    const tip = await reads.fetch(), merged = await reads.merge(head, tip, item);
+    if (!('conflict' in merged)) {
+      await attemptRecorder(writer, reads.record, randomUUID(), () => nowIso(cycle))(item, { kind: 'refused', head, reason: `${reads.baseBranch} moved to ${tip.slice(0, 12)}, onto which head ${head.slice(0, 12)} merges without conflict, so the head is queued again for its trial there`, cause: 'stale' });
+      recordAction(cycle, key, item.key, 'done', `${item.key} head ${head.slice(0, 12)} now merges cleanly onto ${reads.baseBranch} ${tip.slice(0, 12)}: it is trialled there instead of returned to a worker`, attempts, 'judgement');
+      return true;
+    }
+  } catch { return false; }
+  const rework = trialFailureRework(item, head, reason, 'conflict');
+  try {
+    await cycle.effects.rework(item, rework.reason, rework.input.binding);
+    recordAction(cycle, key, item.key, 'done', `Returned ${item.key} to a worker on the merge writer's refusal of head ${head}`, attempts, 'judgement');
+    return true;
+  } catch { return false; }
+}
 
 /** Requests every owed rework (AC-3) unless already applied; re-checks conflicts against main (GY-4016). */
 async function requestPendingReworks(cycle: ServeRevertCycle, reads: MergeWriterReads): Promise<boolean> {
@@ -718,24 +820,25 @@ function mergeFlightTrials(reads: MergeWriterReads, state: DaemonState, persist:
         if (handle.mergeSha === mergeSha) return awaitRun(state, handle, onStep, onTiming, signal, onLog);
         handle.cancel(`the base tip moved under ${item.key}'s landing, so the adopted trial of ${handle.mergeSha.slice(0, 12)} no longer names its merge commit`);
       }
-      if (!launch) return reads.trial(mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs);
+      const entry = state.mergeWriter.inFlights?.find(candidate => candidate.key === item.key), host = trialHost ? machineName(trialHost) : 'this machine';
+      if (!launch) { if (entry) { entry.host = host; void persist().catch(() => {}); } return reads.trial(mergeSha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs); }
       await reads.ensureTrialImage?.();
+      signal?.throwIfAborted();
       const launched = launch({ key: item.key, head: heads?.[0]?.head ?? mergeSha, mergeSha, baseTip: baseTip?.toLowerCase() ?? null, changedFiles: [...files], cores: null,
-        ...trialItemInputs(item, trialHost), ...trialShareAllowance(share, timeoutMs, reads.cores), ...(share === 1 && reads.cores ? { cores: reads.cores } : {}) });
-      const entry = state.mergeWriter.inFlights?.find(candidate => candidate.key === item.key);
-      if (entry) { entry.host = trialHost ? machineName(trialHost) : 'this machine'; entry.run = { directory: launched.directory, mergeSha }; await persist().catch(() => {}); }
+        ...trialItemInputs(item, trialHost, files), ...trialShareAllowance(share, timeoutMs, reads.cores), ...(share === 1 && reads.cores ? { cores: reads.cores } : {}) });
+      if (entry) { entry.host = host; entry.run = { directory: launched.directory, mergeSha }; await persist().catch(() => {}); }
       return awaitRun(state, launched, onStep, onTiming, signal, onLog);
     }).finally(() => { if (signal && onAbort) signal.removeEventListener('abort', onAbort); });
   } };
 }
 
-/** GY-3120, GY-3159: starts one merge flight beside the cycle for `heads`, persisting in-flight entries first. */
-async function startMergeFlight(cycle: Pick<Cycle, 'state' | 'effects' | 'now'> & Partial<Pick<Cycle, 'log'>>, reads: MergeWriterReads, heads: readonly Work[], options: { adopted?: Map<string, TrialRunHandle> } = {}) {
+/** GY-3120, GY-3159: starts one merge flight beside the cycle for `heads`, persisting in-flight entries first. `replaced` names the heads whose stalled trials this cycle cancelled and settled; the snapshot still shows their closed intent open. */
+async function startMergeFlight(cycle: ServeRevertCycle & Partial<Pick<Cycle, 'log'>>, reads: MergeWriterReads, heads: readonly Work[], options: { adopted?: Map<string, TrialRunHandle>; replaced?: ReadonlySet<string> } = {}) {
   const { state, effects } = cycle, writer = state.mergeWriter, live = flightsOf(state);
   const running = new Set([...live].flatMap(flight => flight.keys ?? [flight.key]));
   const runningHeads = new Set([...live].map(flight => flight.head).concat((writer.inFlights ?? []).filter(position => running.has(position.key)).map(position => position.head)));
   heads = heads.filter(work => !running.has(work.key) && !runningHeads.has(work.candidate!.sha.toLowerCase())
-    && (options.adopted?.has(work.key) || (work.mergeLedger?.state !== 'intent' && !(writer.unconfirmed ?? []).some(entry => entry.key === work.key && entry.event.kind === 'intent'))));
+    && (options.adopted?.has(work.key) || options.replaced?.has(work.key) || (work.mergeLedger?.state !== 'intent' && !(writer.unconfirmed ?? []).some(entry => entry.key === work.key && entry.event.kind === 'intent'))));
   if (!heads.length) return;
   const at = () => nowIso(cycle), first = heads[0]!;
   const carried = new Map((writer.inFlights ?? []).filter(entry => options.adopted?.has(entry.key)).map(entry => [entry.key, entry]));
@@ -765,7 +868,16 @@ async function startMergeFlight(cycle: Pick<Cycle, 'state' | 'effects' | 'now'> 
     void recorder(reporting, { kind: 'trial-step', head: position.head, step, at: startedAt, ...(report?.output ? { output: report.output.slice(-4000) } : {}), ...(report?.tests ? { tests: report.tests } : {}) }).catch(() => {});
   };
   entry.done = mergeHeads(timedMergePorts({ ...cancellableTrials(mergeFlightTrials(reads, state, () => effects.persist(state), options.adopted, cycle.log), entry.trials!), machines: reads.machines ?? (() => state.hosts), record: recorder }, writer, () => effects.persist(state)), heads, onStep)
-    .then(results => { entry.settled = { results }; }, error => { entry.settled = { error }; });
+    .then(async results => {
+      for (const result of results) {
+        if ('outcome' in result && result.outcome.outcome === 'refused' && result.outcome.cause === 'conflict') {
+          if (await reworkConflictRefusal(cycle, reads, result.work, result.work.candidate?.sha.toLowerCase() ?? entry.head, result.outcome.reason)) {
+            (entry.reworked ??= new Set()).add(result.work.key);
+          }
+        }
+      }
+      entry.settled = { results };
+    }, error => { entry.settled = { error }; });
 }
 
 /** GY-3159: adopts detached trial runs left by a restart before open intents can be settled as refused. */
@@ -863,7 +975,7 @@ async function settleFlights(cycle: Cycle, reads: MergeWriterReads, live: Set<Fl
           ? `Merged ${itemKey} head ${head} as ${outcome.mergeSha} onto ${outcome.baseTip} with ${outcome.pushes} push(es); ${reads.baseBranch} observed at ${outcome.observedTip} and the item delivered`
           : `Reconciled ${itemKey} head ${head}: ${reads.baseBranch} already held ${outcome.mergeSha} (observed at ${outcome.observedTip}), so it was delivered without a second push`);
       } else {
-        keepRefusal(writer, { key: itemKey, id, head, reason: outcome.reason, cause: outcome.cause }, nowIso(cycle), outcome.outcome === 'refused');
+        keepRefusal(writer, { key: itemKey, id, head, reason: outcome.reason, cause: outcome.cause }, nowIso(cycle), outcome.outcome === 'refused' && !flight.reworked?.has(itemKey));
         action('failed', outcome.outcome === 'requeued' && outcome.cause === 'ahead-of-review'
           ? `Merge of ${itemKey} head ${head} settled ahead of review: ${outcome.reason}; the trial's result is kept and the head lands once the same head is approved`
           : outcome.outcome === 'requeued' ? `Merge of ${itemKey} head ${head} refused: ${outcome.reason} (${outcome.pushes} leased pushes rejected); the head stays queued`
@@ -900,6 +1012,101 @@ function pruneStaleInFlights(cycle: RetryCycle, reads: MergeWriterReads): boolea
   return true;
 }
 
+const orphanKillGraceMs = 10_000;
+interface TrackedOrphan { pid: number; pgid: number | null; identity: string | null; label: string; termedAt: number; killed: boolean; timer?: NodeJS.Timeout }
+const trackedOrphans = new WeakMap<DaemonState, Map<string, TrackedOrphan>>();
+
+function signalProcessGroup(pid: number, pgid: number | null, identity: string | null, signal: NodeJS.Signals): void {
+  if (!pid || pid === process.pid || !runAlive({ pid, identity })) return;
+  const ownPgid = processGroupId(process.pid);
+  if (pgid && pgid > 0 && pgid !== ownPgid) {
+    try { process.kill(-pgid, signal); return; } catch { /* fall back to pid if group is gone */ }
+  }
+  try { process.kill(pid, signal); } catch { /* already gone */ }
+}
+
+async function reclaimAfterKill(directory: string, slot: number): Promise<boolean> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (await reclaimStaleSlot(directory, slot)) return true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
+/**
+ * GY-4898: ends trial processes holding heavy-job slots that no in-flight trial of this running loop
+ * owns — SIGTERM to the holder's process group, then SIGKILL 10 seconds later if still alive, freeing
+ * the slot. Never signals holders owned by an in-flight trial, a deploy, the batch gate, or another project.
+ */
+async function reapOrphanTrialSlots(cycle: Cycle, live: ReadonlySet<Flight>): Promise<void> {
+  const slotsDir = setting(slotsDirectoryVariable), project = cycle.config?.repository ?? setting(projectVariable);
+  if (!slotsDir || !project) return;
+  const ownedPids = new Set<number>([process.pid]), ownedPgids = new Set<number>(), inFlightKeysWithoutRun = new Set<string>();
+  const ownPgid = processGroupId(process.pid);
+  if (ownPgid) ownedPgids.add(ownPgid);
+  const trackRunDirectory = (directory: string): boolean => {
+    const meta = readRunMeta(directory);
+    if (!meta?.pid || !runAlive(meta)) return false;
+    ownedPids.add(meta.pid);
+    ownedPgids.add(processGroupId(meta.pid) ?? meta.pid);
+    return true;
+  };
+  for (const flight of live) {
+    if (flight.settled) continue;
+    for (const key of flight.keys ?? [flight.key]) {
+      let hasRun = false;
+      const inFlight = cycle.state.mergeWriter.inFlights?.find(entry => entry.key === key);
+      if (inFlight?.run?.directory && trackRunDirectory(inFlight.run.directory)) hasRun = true;
+      const adopted = flight.adopted?.get(key);
+      if (adopted?.directory && trackRunDirectory(adopted.directory)) hasRun = true;
+      if (!hasRun) inFlightKeysWithoutRun.add(key);
+    }
+  }
+  let tracked = trackedOrphans.get(cycle.state);
+  if (!tracked) trackedOrphans.set(cycle.state, tracked = new Map());
+  const seen = new Set<string>(), now = cycle.now(), log = cycle.log ?? (() => {});
+  for (const entry of heldSlots(slotsDir)) {
+    const owner = entry.owner;
+    if (!owner || entry.slot === gateSlot || owner.project !== project || owner.step === 'batch gate') continue;
+    const match = /^test merge (\S+)(?: shard \d+)?$/.exec(owner.label);
+    if (!match || match[1] === gateTrialKey) continue;
+    const key = match[1]!;
+    if (!Number.isInteger(owner.pid) || owner.pid <= 0 || ownedPids.has(owner.pid)) continue;
+    const holderPgid = processGroupId(owner.pid);
+    if ((holderPgid !== null && ownedPgids.has(holderPgid)) || inFlightKeysWithoutRun.has(key)) continue;
+    if (await reclaimStaleSlot(slotsDir, entry.slot)) continue;
+    const identity = processIdentity(owner.pid), trackKey = `${entry.slot}:${owner.pid}:${identity ?? ''}`;
+    seen.add(trackKey);
+    const existing = tracked.get(trackKey);
+    if (!existing) {
+      const record: TrackedOrphan = { pid: owner.pid, pgid: holderPgid, identity, label: owner.label, termedAt: now, killed: false };
+      tracked.set(trackKey, record);
+      log(`[mainworks-master] ending orphan trial slot-${entry.slot} (${owner.label}, pid ${owner.pid}): sending SIGTERM`);
+      signalProcessGroup(owner.pid, holderPgid, identity, 'SIGTERM');
+      record.timer = setTimeout(() => {
+        if (record.killed || !runAlive({ pid: record.pid, identity: record.identity })) return;
+        record.killed = true;
+        log(`[mainworks-master] orphan trial slot-${entry.slot} (${record.label}, pid ${record.pid}) still alive after 10s: sending SIGKILL`);
+        signalProcessGroup(record.pid, record.pgid, record.identity, 'SIGKILL');
+        void reclaimAfterKill(slotsDir, entry.slot);
+      }, orphanKillGraceMs);
+      record.timer.unref();
+    } else if (!existing.killed && now - existing.termedAt >= orphanKillGraceMs) {
+      if (existing.timer) clearTimeout(existing.timer);
+      existing.killed = true;
+      log(`[mainworks-master] orphan trial slot-${entry.slot} (${owner.label}, pid ${owner.pid}) still alive after 10s: sending SIGKILL`);
+      signalProcessGroup(owner.pid, existing.pgid, existing.identity, 'SIGKILL');
+      await reclaimAfterKill(slotsDir, entry.slot);
+    }
+  }
+  for (const [trackKey, record] of tracked) {
+    if (!seen.has(trackKey)) {
+      if (record.timer) clearTimeout(record.timer);
+      tracked.delete(trackKey);
+    }
+  }
+}
+
 /** Cycle step 6b': settles finished flights, requests owed reworks, reconciles open intents, and launches due merge flights. */
 export async function mergeWriterStep(cycle: Cycle) {
   const { state, effects, now, snapshot } = cycle;
@@ -930,6 +1137,7 @@ export async function mergeWriterStep(cycle: Cycle) {
       if (stale && !running.controller.signal.aborted) running.controller.abort(new TrialCancelledError(stale));
     }
   }
+  const replaced = await replaceStalledHostTrials(cycle, live);
   for (const [directory, collect] of awaitedRuns.get(state) ?? []) {
     const finished = await finishedTrialRun(directory);
     if (finished) collect(finished);
@@ -947,6 +1155,7 @@ export async function mergeWriterStep(cycle: Cycle) {
   const heldByUnconfirmed = (key: string) => unconfirmedBefore.has(key) || (writer.unconfirmed ?? []).some(entry => entry.key === key);
   if (!flying(state) && !writer.inFlight?.revert && reads.adoptTrialRun
     && await adoptRestartedTrials(cycle, reads, snapshotLedger(snapshot.work), heldByUnconfirmed)) changed = true;
+  await reapOrphanTrialSlots(cycle, live);
   const localCap = trialSlotCount(reads.cores ?? availableParallelism(), reads.parallel ?? 1, await trialAffordableFiles(reads.memory));
   const remoteCap = remoteTrialSlots(heavyJobsDirectory());
   const fullCap = Math.min(localCap + remoteCap, standingLimit(cycle.config?.run.trialCap, now()) ?? Infinity);
@@ -967,6 +1176,13 @@ export async function mergeWriterStep(cycle: Cycle) {
       try {
         const landed = await pushPassedTrial({ ...reads, record }, item);
         if (!landed) continue;
+        if ('refused' in landed) {
+          const { head, reason, cause } = landed.refused;
+          const handled = cause === 'conflict' && await reworkConflictRefusal(cycle, reads, item, head, reason);
+          keepRefusal(writer, { key: item.key, id: item.id, head, reason, cause }, at(), !handled);
+          changed = true; settledNow.add(item.key);
+          continue;
+        }
         if (landed.untrialled) writer.untrialledLandings = (writer.untrialledLandings ?? 0) + 1;
       } catch (error) { await persistUnconfirmed(error); }
       writer.lastMergeAt = at();
@@ -1000,16 +1216,22 @@ export async function mergeWriterStep(cycle: Cycle) {
       counted.reason = null;
       changed = true;
     }
-    if (reconciled.every(entry => entry.outcome === 'held')) {
-      const held = new Set(reconciled.map(entry => entry.key));
-      const queue = mergeQueue(free.filter(item => !held.has(item.key)), ledger, now()), ordered = queue.queue;
-      const holding = await baseFailureHolds(reads, ledger, queue.due), gateHolding = await gateFailureHolds(reads, queue.due);
+    // GY-4709: a head whose stalled trial this cycle cancelled starts its next trial in this same cycle; the snapshot still shows the intent just requeued.
+    const requeued = new Set(reconciled.filter(entry => entry.outcome === 'requeued' && replaced.has(entry.key)).map(entry => entry.key));
+    if (reconciled.every(entry => entry.outcome === 'held' || requeued.has(entry.key))) {
+      const held = new Set(reconciled.filter(entry => entry.outcome === 'held').map(entry => entry.key)), closed = Object.fromEntries(Object.entries(ledger).filter(([key]) => !requeued.has(key)));
+      const eligible = free.filter(item => !held.has(item.key));
+      if (await requeueClearedBaseFailures(cycle, reads, record, eligible, closed)) changed = true;
+      const queue = mergeQueue(eligible, closed, now()), ordered = queue.queue;
+      const holding = await baseFailureHolds(reads, closed, queue.due), gateHolding = await gateFailureHolds(reads, queue.due);
       const summary = ordered.slice(0, mergeWriterKeptQueue).map(entry =>
         holding.held.has(entry.id) ? { ...entry, waiting: `a green ${reads.baseBranch}: ${holding.reason}`.slice(0, 500) }
           : gateHolding.held.has(entry.id) ? { ...entry, waiting: `the batch gate on ${reads.baseBranch}: ${gateHolding.reason}`.slice(0, 500) } : entry);
       if (JSON.stringify(summary) !== JSON.stringify(writer.queue)) { writer.queue = summary; changed = true; }
       const kept = writer.timeouts.filter(entry => busy.has(entry.key) || heldByUnconfirmed(entry.key) || ordered.some(queued => queued.key === entry.key && queued.head === entry.head));
       if (kept.length !== writer.timeouts.length) { writer.timeouts = kept; changed = true; }
+      const replacements = writer.stallReplacements?.filter(entry => busy.has(entry.key) || heldByUnconfirmed(entry.key) || ordered.some(queued => queued.key === entry.key && queued.head === entry.head));
+      if (replacements && replacements.length !== writer.stallReplacements!.length) { writer.stallReplacements = replacements; changed = true; }
       for (const work of queue.due.filter(entry => holding.held.has(entry.id))) {
         const head = work.candidate!.sha.toLowerCase(), prior = ledger[work.key];
         if (prior?.state === 'refused' && prior.head === head && prior.refusal?.reason === holding.reason) continue;
@@ -1023,7 +1245,7 @@ export async function mergeWriterStep(cycle: Cycle) {
       const due = next?.candidate && !state.diskHeadroom && !reads.drain?.() && (reads.admit?.() ?? true) ? next : null;
       const freeSlots = Math.max(0, (gateHolding.red ? admitSlots : parallel) - busySlots);
       const heads = mergeBatches(runnable.map(entry => queue.due.find(work => work.id === entry.id)).filter((work): work is Work => !!work)).slice(0, freeSlots).flat();
-      if (due?.candidate && heads.length) await startMergeFlight(cycle, reads, heads);
+      if (due?.candidate && heads.length) await startMergeFlight(cycle, reads, heads, { replaced: requeued });
     }
   }
   const pushHold = gatePushHold(state) ?? undefined;
@@ -1049,8 +1271,8 @@ export type MergeWriterSummary = {
 export const mergeWriterSummary = (writer: MergeWriterState | null | undefined, now?: number): MergeWriterSummary => {
   if (!writer) return { queue: [], inFlight: null, lastMergeAt: null, refusals: [], reworks: [] };
   const timed = <T extends { startedAt: string; stepStartedAt?: string }>(entry: T) => {
-    const at = Date.parse(entry.stepStartedAt ?? entry.startedAt);
-    return Number.isFinite(at) && now !== undefined ? { ...entry, stepMs: Math.max(0, now - at), stalled: now - at >= mergeStallMs } : entry;
+    const age = now === undefined ? null : stepAge(entry, now);
+    return age === null ? entry : { ...entry, stepMs: age, stalled: age >= mergeStallMs };
   };
   const inFlight = writer.inFlight && timed(writer.inFlight);
   return { trials: writer.trials, stepMedians: trialStepMedians(writer.trials ?? []), queue: writer.queue, inFlight, ...(writer.inFlights ? { inFlights: writer.inFlights.map(timed) } : {}), lastMergeAt: writer.lastMergeAt, untrialledLandings: writer.untrialledLandings ?? 0, refusals: writer.refusals, reworks: writer.reworks, progress: writer.progress, motionBoundMs: writer.motionBoundMs, serveRevert: writer.serveRevert, ...(writer.pushHold ? { pushHold: writer.pushHold } : {}), ...(writer.unconfirmed?.length ? { unconfirmed: writer.unconfirmed.map(entry => unconfirmedWriteLine(entry, now ?? Date.now())) } : {}) };

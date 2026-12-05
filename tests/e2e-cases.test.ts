@@ -494,6 +494,30 @@ test('unit:e2e-command-step-runs — a command step runs through the shell in th
   assert.deepEqual(lastLines(''), []); assert.deepEqual(lastLines('a\r\nb\n\n'), ['a', 'b']);
 });
 
+test('unit:e2e-command-timeout-reports-tail — a timed-out command step includes the last 2 KB of redacted stdout and stderr in its failing-step reason', async () => {
+  const dir = await repository({});
+  await secretsFile(dir, 'any', 'API_KEY=secret-val-999\n');
+  const script = [
+    `process.stdout.write('EARLY-MARKER ' + 'a'.repeat(3000) + '\\n');`,
+    `process.stderr.write('PHASE-WAITING secret-val-999\\n');`,
+    `setInterval(() => {}, 1000);`,
+  ].join('\n');
+  await writeFile(join(dir, 'hang.cjs'), script);
+  const cases = await loadCases(await repository({
+    'hang.json': commandCase('hang', `${JSON.stringify(process.execPath)} hang.cjs`, {
+      secrets: ['API_KEY'],
+      steps: [{ kind: 'command', run: `${JSON.stringify(process.execPath)} hang.cjs`, timeoutSeconds: 1 }],
+    }),
+  }));
+  const report = await runCases(cases, generalOptions(dir));
+  const reason = report.cases[0].failingStep!.reason;
+  assert.match(reason, /the command did not finish within 1 s/);
+  assert.match(reason, /PHASE-WAITING \[secret:API_KEY\]/, `last 2 KB of stderr is included and redacted; got: ${JSON.stringify(report.cases[0].attemptResults[0].steps)}`);
+  assert.doesNotMatch(reason, /EARLY-MARKER/, 'output older than the last 2 KB is excluded');
+  assert.doesNotMatch(reason, /secret-val-999/, 'secrets are never leaked in timeout reasons');
+  assert.ok(reason.length <= 2120, `timeout reason stays bounded (${reason.length})`);
+});
+
 test('unit:e2e-command-child-error — the reproduced initdb locale failure names the child error instead of its final Pipe stack frame', async () => {
   const dir = await repository({});
   const error = 'Error: Postgres init script failed (code: 1, signal: null). ERROR OUTPUT: initdb: error: invalid locale settings; check LANG and LC_* environment variables';
@@ -709,6 +733,46 @@ test('unit:e2e-http-step-waits — a GET step with waitSeconds asks again until 
 test('integration:e2e-cases — the shipped catalog loads and every case parses', async () => {
   const shipped = await loadCases(root);
   assert.ok(shipped.length > 0, 'e2e/cases/ ships cases');
+});
+
+test('integration:e2e-cases — CaseOutcome.durationMs equals the sum of recorded attemptResults durations even when the clock ticks between readings (GY-4877)', async () => {
+  const sha = '8'.repeat(40);
+  const cases = verdictCases({ 'duration-single': { required: true }, 'duration-retried': { required: true } });
+  await syncCases(apiAs(operator), cases);
+
+  // Every now() reading ticks by 1 ms, simulating the 1 ms clock boundary between attemptResults and CaseOutcome,
+  // while each attempt's fetcher advances the clock by a fixed duration.
+  let clock = 1_000;
+  const now = () => ++clock;
+  const attemptAdvances: Record<string, number[]> = { 'duration-single': [15], 'duration-retried': [10, 25] };
+  const calls = new Map<string, number>();
+  const fetcher = (async (target: URL | string) => {
+    const path = new URL(String(target)).pathname;
+    if (path === '/healthz') return new Response(JSON.stringify({ ok: true, commit: sha }));
+    const id = path.slice('/api/'.length), n = calls.get(id) ?? 0;
+    calls.set(id, n + 1);
+    clock += attemptAdvances[id]?.[n] ?? 0;
+    const status = id === 'duration-retried' && n === 0 ? 500 : 200;
+    return new Response(status === 200 ? '{}' : '{"error":"transient"}', { status });
+  }) as typeof fetch;
+
+  const report = await runCases(cases, { url: 'https://uat.example.test', token: 't', runId: 'rc-duration-gy4877', fetcher, retries: 1, now });
+  await recordRuns(apiAs(operator), cases, report);
+
+  const single = report.cases.find(entry => entry.id === 'duration-single')!;
+  assert.equal(single.attemptResults.length, 1);
+  assert.equal(single.durationMs, single.attemptResults[0].durationMs, 'single-attempt CaseOutcome.durationMs matches its attemptResult');
+  const singleRuns = (await call('tests/duration-single/runs', operator)).body.runs as CaseRun[];
+  assert.equal(singleRuns.length, 1);
+  assert.equal(singleRuns[0].e2e!.durationMs, single.durationMs, 'recorded run durationMs equals CaseOutcome.durationMs');
+
+  const retried = report.cases.find(entry => entry.id === 'duration-retried')!;
+  assert.equal(retried.attemptResults.length, 2);
+  const retriedSum = retried.attemptResults.reduce((total, attempt) => total + attempt.durationMs, 0);
+  assert.equal(retried.durationMs, retriedSum, 'retried CaseOutcome.durationMs equals the sum of its attemptResults');
+  const retriedRuns = (await call('tests/duration-retried/runs', operator)).body.runs as CaseRun[];
+  assert.equal(retriedRuns.length, 2);
+  assert.equal(retriedRuns.reduce((total, run) => total + run.e2e!.durationMs, 0), retried.durationMs, 'sum of recorded attempt runs equals CaseOutcome.durationMs');
 });
 
 test('unit:e2e-cases-pinned — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {

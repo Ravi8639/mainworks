@@ -798,5 +798,3 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
 }
-/* GY-4652: at phone width the two-word wait labels wrap and the goal tag shrinks, so the task title keeps its room. */
-@media(max-width:650px){.sessions-table.work-table [data-col=state]{max-width:76px}.sessions-table.work-table .goal-tag{flex:0 1 auto;min-width:0;max-width:96px}}

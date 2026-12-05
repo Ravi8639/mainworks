@@ -53,7 +53,7 @@ import { ensureTrialImage } from '../install/trial-image.js';
 import { controlPlaneRecordPath, deployOnce, readControlPlaneRecord, updateNowPath } from '../deploy-watch.js';
 import { watchPorts } from '../cli/upgrade.js';
 import { loopCodeRoot, runningCheckoutRoot } from './checkout-state.js';
-import { readRelease } from '../protocol-version.js';
+import { loadedRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
@@ -77,6 +77,13 @@ import { installDirectory, readInstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
 import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, loopUnitOf, restartEndedBySupervisorStop } from '../install/loop-unit.js';
 import { deployProject } from '../deploy-commands.js';
+
+/**
+ * The release this process loaded (GY-4830): the checkout its code comes from, read when first asked and held for
+ * the process. Its commit is one `rev-parse`; whether tracked files differ is a full status of that checkout, which
+ * the loop owes once at its startup, not once per construction of these effects. A read that finds no commit is not held.
+ */
+let runningRelease: ReturnType<typeof loadedRelease> | undefined;
 
 /** Effects bound to the real coordinator process; `config` may be a live source the loop reloads. */
 export function daemonEffects(root: string, source: MasterConfig | (() => MasterConfig), deps: {
@@ -424,8 +431,11 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // GY-3335: the loop's own machinery, like dispatch beside it, under the coordinator credential.
     resubmit,
     get release() { return current().operatorAgent ? release : undefined; },
-    // The release this process loaded: the checkout its code comes from, read once at startup.
-    loadedRelease: readRelease(runningCheckoutRoot()),
+    // The release this process loaded: the checkout its code comes from, read when first asked and held for the process.
+    get loadedRelease() {
+      if (!runningRelease?.commit) runningRelease = loadedRelease(runningCheckoutRoot());
+      return runningRelease;
+    },
     notify: async state => { await run('systemd-notify', state === 'ready' ? ['--ready'] : ['WATCHDOG=1']); },
     // GY-3233: control-plane faults go to the upstream install while the live configuration names one.
     get fileUpstream() { const upstream = current().upstream; return upstream ? upstreamFiler(upstream, fetcher) : undefined; },

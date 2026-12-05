@@ -48,6 +48,15 @@ export function cliCommit(root: string, run: SyncRun = syncRun): string | null {
   try { const value = run('git', ['-C', root, 'rev-parse', 'HEAD']).trim(); return commitPattern.test(value) ? value.toLowerCase() : null; }
   catch { return null; }
 }
+/** Whether `root`'s tracked files differ from its HEAD; null when git cannot say. */
+function trackedFilesDiffer(root: string, run: SyncRun): boolean | null {
+  try {
+    const changed = run('git', ['-C', root, 'status', '--porcelain', '--untracked-files=no']).split('\n').filter(line => line.trim().length > 3);
+    return changed.some(line => line.slice(3).trim() !== 'AGENTS.md')
+      || (changed.length > 0 && !managedBlockConfined(run('git', ['-C', root, 'show', 'HEAD:AGENTS.md']), readFileSync(join(root, 'AGENTS.md'), 'utf8')));
+  } catch { return null; }
+}
+
 /**
  * The release a process loads from `root`, read once at its startup: the commit, and whether tracked
  * files differ from it (a dirty checkout runs code no commit names). AGENTS.md differing only inside
@@ -55,12 +64,16 @@ export function cliCommit(root: string, run: SyncRun = syncRun): string | null {
  */
 export function readRelease(root: string, run: SyncRun = syncRun): { commit: string | null; dirty: boolean | null } {
   const commit = cliCommit(root, run);
+  return commit ? { commit, dirty: trackedFilesDiffer(root, run) } : { commit: null, dirty: null };
+}
+/**
+ * `readRelease` for the code a process is running: the commit now, and whether tracked files differ from it the
+ * first time `dirty` is read, then held. The commit is one `rev-parse`; the status walks every tracked file of
+ * `root`, which a loop owes once at its startup and never for constructing its effects (GY-4830).
+ */
+export function loadedRelease(root: string, run: SyncRun = syncRun): { commit: string | null; dirty: boolean | null } {
+  const commit = cliCommit(root, run);
   if (!commit) return { commit: null, dirty: null };
-  let dirty: boolean | null;
-  try {
-    const changed = run('git', ['-C', root, 'status', '--porcelain', '--untracked-files=no']).split('\n').filter(line => line.trim().length > 3);
-    dirty = changed.some(line => line.slice(3).trim() !== 'AGENTS.md')
-      || (changed.length > 0 && !managedBlockConfined(run('git', ['-C', root, 'show', 'HEAD:AGENTS.md']), readFileSync(join(root, 'AGENTS.md'), 'utf8')));
-  } catch { dirty = null; }
-  return { commit, dirty };
+  let dirty: boolean | null | undefined;
+  return { commit, get dirty() { if (dirty === undefined) dirty = trackedFilesDiffer(root, run); return dirty; } };
 }

@@ -142,8 +142,14 @@ test('unit:overdue-threshold-applied — twenty-nine minutes is not red, thirty-
 // ---- AC-4: the red state survives greyscale, colour blindness and a screen reader -------------
 
 test('integration:overdue-legible-without-colour — an overdue duration is marked in words and in shape, not in colour alone', async () => {
-  const late = boardCard(held('GY-15', 91));
-  const fresh = boardCard(held('GY-15', 9));
+  // GY-4949: a Work row's Now cell is the age alone, marked overdue by class (colour and a CSS triangle) with the
+  // threshold in its tooltip; the word itself is real text on the item's own page, checked below.
+  const lateRow = boardCard(held('GY-15', 91));
+  assert.match(lateRow, /data-col="now"><span class="status-age overdue" title="In this status for 1h 31m — longer than the 30m an item may hold one status before it counts as stopped">1h 31m<\/span>/);
+  assert.match(boardCard(held('GY-15', 9)), /data-col="now"><span class="status-age" title="In this status for 9m">9m<\/span>/);
+  assert.match(await read('web/style.css'), /\.work-table \.status-age\.overdue::before\{content:'▲ '/);
+  const late = itemView(held('GY-15', 91));
+  const fresh = itemView(held('GY-15', 9));
   // The word is real text on the page, so a screen reader announces it and greyscale keeps it.
   assert.ok(visibleWords(late).includes('overdue'), `the word is visible text: ${visibleWords(late).join(' ')}`);
   assert.ok(!visibleWords(fresh).includes('overdue'));

@@ -276,10 +276,9 @@ export async function recordMergeEvent(services: Services, actor: Principal, id:
       // seen reconciled; a settled delivery is never evaluated again, so without this re-read a
       // done item shows a pending merge gate forever.
       Object.assign(work!, evaluate(work!, all, now));
-      // Proof gaps count proofs executed in the merged trial (GY-3281): the trial is the producer
-      // the acceptance gate already read, so the delivered item owes no authority it cannot show.
-      const executed = new Set(Object.entries(work!.mergeLedger?.trial?.proofs ?? {}).filter(([, counts]) => counts.executed > 0).map(([proof]) => proof));
-      if (executed.size && work!.proofGaps?.length) work!.proofGaps = work!.proofGaps.filter(proof => !executed.has(proof));
+      // Proof gaps (GY-3281): the batch gate on main runs a delivered item's mechanical proofs, so it
+      // owes no producer authority for them; only its `manual:` attestations keep a gap.
+      if (work!.proofGaps?.length) work!.proofGaps = work!.proofGaps.filter(proof => proof.startsWith('manual:'));
       // What the delivery still owes, in the same transaction: nothing retries against it (GY-185).
       settleDelivered(work!, all, now);
       await save(db, work!, actor.id, deliveredReason, now, { mergeSha: data.mergeSha, observedTip: data.observedTip, mergedAt });

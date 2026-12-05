@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mergeWriterStep } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { mergeCandidateHoldCause, mergeOne, reconcileIntents, type MergeRecordEvent } from '../src/merge-writer/executor.js';
-import { awaitsMerge, mergeQueue, trialRefusalHeld } from '../src/model/merge-queue.js';
+import { mergeCandidateHoldCause,mergeOne,reconcileIntents,type MergeRecordEvent } from '../src/merge-writer/executor.js';
+import { awaitsMerge,mergeQueue,trialRefusalHeld } from '../src/model/merge-queue.js';
 import { trialFailedGround } from '../src/model/rework-ground.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model/work.js';
 import './helpers/temp-dirs.js';
-import { mergeTrialRunFixture, cycleConfig, iso, ledgerOf, mergePortsFixture, refusedLedger, sha, testStageItem } from './helpers/merge-writer-cycle.js';
+import { cycleConfig,iso,ledgerOf,mergePortsFixture,refusedLedger,sha,testStageItem } from './helpers/merge-writer-cycle.js';
 
 const start = Date.parse('2030-06-01T00:00:00Z');
 const config = cycleConfig({ run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
@@ -17,7 +17,7 @@ const config = cycleConfig({ run: { mergeWriter: { deployKeyFile: '/keys/deploy'
 const item = (id: string, key: string, head: string, base: string, extra: Partial<Work> = {}): Work =>
   ({ ...testStageItem(key, 1, start, { createdAt: start - 60_000, head, baseTip: base }), id, stage: 'test', ...extra });
 
-test('integration:merge-refusal-typed-cause host-fault refusal starting like a trial failure stays queued with no rework, and differently-worded conflict still returns for sync', async () => {
+test('integration:merge-refusal-typed-cause host-fault refusal starting like a trial failure stays queued with no rework and lands, and differently-worded conflict still returns for sync', async () => {
   const base = sha('base-tip'), hostFaultHead = sha('host-fault-head'), conflictHead = sha('conflict-head');
   const hostFaultLedger = refusedLedger('GY-1', hostFaultHead, base, 'trial failed: docker daemon restarted mid-run', 'host-fault');
   const conflictLedger = refusedLedger('GY-2', conflictHead, base, 'merge collided in src/app.ts', 'conflict');
@@ -32,21 +32,20 @@ test('integration:merge-refusal-typed-cause host-fault refusal starting like a t
   // Host-fault refusal whose sentence starts with "trial failed" is NOT a trial failure: head stays queued, no rework ground.
   assert.equal(trialRefusalHeld(hostFaultWork.candidate, hostFaultWork.mergeLedger), null, 'host-fault refusal is not held as a trial failure');
   assert.equal(trialFailedGround(hostFaultWork), null, 'host-fault refusal grounds no rework');
-  assert.equal(awaitsMerge(hostFaultWork, { 'GY-1': hostFaultLedger }, start), true, 'host-fault head stays queued');
+  assert.equal(awaitsMerge(hostFaultWork, { 'GY-1': hostFaultLedger }), true, 'host-fault head stays queued');
 
   // Differently-worded conflict refusal IS held for rework and dropped from the queue.
   assert.ok(trialRefusalHeld(conflictWork.candidate, conflictWork.mergeLedger), 'conflict refusal is held for rework');
-  assert.equal(awaitsMerge(conflictWork, { 'GY-2': conflictLedger }, start), false, 'conflict head leaves the queue for sync');
+  assert.equal(awaitsMerge(conflictWork, { 'GY-2': conflictLedger }), false, 'conflict head leaves the queue for sync');
 
   const queue = mergeQueue([hostFaultWork, conflictWork], { 'GY-1': hostFaultLedger, 'GY-2': conflictLedger }, start);
   assert.deepEqual(queue.due.map(entry => entry.key), ['GY-1'], 'only the host-fault head stays queued');
 
-  // Run a mergeWriterStep: GY-1 stays queued with no rework, GY-2 is re-checked for conflict and returned for sync.
+  // Run a mergeWriterStep: GY-1 lands with no rework, GY-2 is re-checked for conflict and returned for sync.
   const state = emptyDaemonState(config);
   const reworked: { key: string; reason: string }[] = [];
   const performed: any[] = [];
-  const reads = { ...mergePortsFixture({ now: () => start, fetch: async () => base, merge: async () => ({ conflict: ['src/app.ts'] }),
-    trial: async () => { throw new Error('trial should not run when admit is false'); } }), admit: () => false };
+  const reads = { ...mergePortsFixture({ now: () => start, fetch: async () => base, merge: async head => head === conflictHead ? { conflict: ['src/app.ts'] } : { mergeSha: sha('merge-1'), files: ['src/app.ts'] } }) };
 
   await mergeWriterStep({
     state,
@@ -63,7 +62,7 @@ test('integration:merge-refusal-typed-cause host-fault refusal starting like a t
   assert.deepEqual(reworked.map(entry => entry.key), ['GY-2'], 'only the conflict head is returned for rework; host-fault gets no rework');
   assert.match(reworked[0]!.reason, /The base moved: run sync GY-2/, 'differently-worded conflict still returns for sync');
   assert.equal(state.mergeWriter.reworks.length, 0, 'no pending rework remains');
-  assert.deepEqual(state.mergeWriter.queue.map(entry => entry.key), ['GY-1'], 'host-fault head remains in the queue');
+  assert.ok(Object.values(state.actions).some(action => /^Merged GY-1 head/.test(action.detail)), 'the host-fault head lands');
 });
 
 test('integration:merge-refusal-typed-cause merge writer sets typed cause on every refusal and cycle-merge-writer uses no refusal text prefixes', async () => {
@@ -80,35 +79,13 @@ test('integration:merge-refusal-typed-cause merge writer sets typed cause on eve
   assert.equal((conflictOutcome as { cause?: string }).cause, 'conflict');
   assert.equal((conflictEvents.at(-1) as { cause?: string }).cause, 'conflict');
 
-  // 2. Trial failure refusal carries cause: 'trial-failed'
-  const failEvents: MergeRecordEvent[] = [];
-  const failOutcome = await mergeOne(mergePortsFixture({
-    now: () => start, fetch: async () => base, merge: async () => ({ mergeSha, files: ['src/a.ts'] }),
-    trial: async () => ({ build: 'fail', tests: { passed: 0, failed: [], files: 0 }, durationMs: 1, logTail: '', files: [], proofs: {} }),
-    record: async (_item, event) => { failEvents.push(event); },
-  }), work);
-  assert.equal(failOutcome.outcome, 'refused');
-  assert.equal((failOutcome as { cause?: string }).cause, 'trial-failed');
-  assert.equal((failEvents.at(-1) as { cause?: string }).cause, 'trial-failed');
-
-  // 3. Base failure refusal carries cause: 'host-fault'
-  const baseFailEvents: MergeRecordEvent[] = [];
-  const baseFailOutcome = await mergeOne(mergePortsFixture({
-    now: () => start, fetch: async () => base, merge: async () => ({ mergeSha, files: ['src/a.ts'] }),
-    trial: async () => (mergeTrialRunFixture({ tests: { passed: 0, failed: ['tests/a.test.ts'], files: 1 }, files: ['tests/a.test.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } }, base: { tip: base, files: ['tests/a.test.ts'], tests: ['unit:a'], cases: ['unit:a'] } })),
-    record: async (_item, event) => { baseFailEvents.push(event); },
-  }), work);
-  assert.equal(baseFailOutcome.outcome, 'requeued');
-  assert.equal((baseFailOutcome as { cause?: string }).cause, 'host-fault');
-  assert.equal((baseFailEvents.at(-1) as { cause?: string }).cause, 'host-fault');
-
   // 4. Ahead-of-review hold carries cause: 'ahead-of-review'
   const unreviewed = item('w1', 'GY-1', head, base, { gates: ['ready', 'build'].map(name => ({ name, passed: true, reasons: [] })) });
   const aheadEvents: MergeRecordEvent[] = [];
   const aheadOutcome = await mergeOne(mergePortsFixture({
     now: () => start, fetch: async () => base, merge: async () => ({ mergeSha, files: ['src/a.ts'] }),
     trial: async () => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: ['tests/a.test.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }),
-    holdOpening: async () => null, hold: async selected => mergeCandidateHoldCause(unreviewed, selected),
+    hold: async selected => mergeCandidateHoldCause(unreviewed, selected),
     record: async (_item, event) => { aheadEvents.push(event); },
   }), unreviewed);
   assert.equal(aheadOutcome.outcome, 'requeued');

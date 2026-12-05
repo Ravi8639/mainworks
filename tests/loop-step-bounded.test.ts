@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep, verifiedPushWaitMs } from '../src/daemon/cycle-batch-gate.js';
 import { mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
-import { Launcher, runCycle, tickWaitMs } from '../src/daemon/cycle.js';
+import { Launcher, runCycle, tickWaitMs, writeWaitMs } from '../src/daemon/cycle.js';
 import { diskHeadroomKey, reclaimWaitMs } from '../src/daemon/disk-headroom.js';
 import { daemonEffects } from '../src/daemon/effects.js';
 import { mainworksRepository } from '../src/scenarios.js';
@@ -387,6 +387,44 @@ test('unit:loop-step-bounded — a slow verified-ref catch-up push runs beside t
   await firstFlight?.diagnostics;
   await batchGateStep(cycle);
   assert.equal(pushes, 1, 'a published verified commit is not pushed again');
+});
+
+// GY-4992: the dispatch step awaited its control-plane writes (hold releases, backlog releases,
+// reworks) one after another, each under the 30 s request bound, after the registry read's own 30 s
+// bound, so a slow control plane took the step past its 60 s timeout. The writes now wait out
+// writeWaitMs and finish beside the cycle, one batch at a time.
+test('unit:loop-step-bounded — slow control-plane writes run beside the cycle: the dispatch step settles, the writes are not started twice, and their outcome is recorded when they end', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.parse('2030-04-02T12:00:00Z');
+  const held = workFixture({ key: 'GY-7', ready: false, stage: 'build', hold: true, holdUntil: { kind: 'time', at: '2030-04-02T11:00:00.000Z' } });
+  let releases = 0, finish!: () => void;
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [held], now: new Date(now).toISOString() }),
+    release: () => { releases++; return new Promise(resolve => { finish = () => resolve({ ...held, ready: true, hold: false }); }); },
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  let firstDone = false;
+  const first = runCycle(config, state, effects, () => now, launcher, line => lines.push(line)).finally(() => { firstDone = true; });
+  await settle();
+  assert.equal(releases, 1, 'the hold release started');
+  assert.equal(firstDone, false, 'the cycle gives fast writes their bounded wait first');
+  t.mock.timers.tick(writeWaitMs);
+  await settle();
+  assert.ok(firstDone, 'the cycle settled once the write wait expired, long before the 60 s step timeout');
+  await first;
+  assert.ok(!lines.some(line => line.includes('the dispatch step failed')), lines.join('\n'));
+
+  let secondDone = false;
+  const second = runCycle(config, state, effects, () => now + 30_000, launcher, line => lines.push(line)).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while the writes still run settles without waiting');
+  await second;
+  assert.equal(releases, 1, 'a hold release still running is not started again');
+
+  finish();
+  await settle();
+  assert.equal(state.actions[`hold-release:${held.id}:${held.revision}`]?.state, 'done', 'the settled release is recorded');
 });
 
 // GY-4968: when the control plane stops answering (e.g. its SSH tunnel times out), closeStep made

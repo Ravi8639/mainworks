@@ -46,7 +46,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 
 ## Release check without smoke
 
-`mainworks lead config gateSmoke=off` leaves the shared smoke case out of each release check on this install, so merged work goes live sooner. The daily run still covers smoke and files each failing step. `mainworks lead config gateSmoke=on` runs smoke in the release check again.
+`mainworks lead config gateSmoke=off` leaves the shared smoke case out of each release check on this install. The daily run still covers smoke and files each failing step. `mainworks lead config gateSmoke=on` runs smoke in the release check again.
 
 ## Compute machines
 

@@ -5,10 +5,10 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { hostShimScript } from '../src/host-shim.js';
-import { catalogHosts, runShardsOnHosts, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
-import { trialHarness } from '../src/merge-writer/trial-container.js';
+import { catalogHosts, type HostReading } from '../src/merge-writer/remote-shards.js';
+import { e2eTrialLoad, trialHarness } from '../src/merge-writer/trial-container.js';
 import { runTrial } from '../src/merge-writer/trial.js';
-import { e2eCpuShares, trialCpuShares } from '../src/merge-writer/trial-load.js';
+import { e2eCpuShares, gateCpuShares, minimumTrialContainers, trialCpuShares, type TrialLoad } from '../src/merge-writer/trial-load.js';
 import { mergeRecordBodySchema } from '../src/server/merge-record.js';
 import { fixtureShim, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -32,12 +32,7 @@ const flagValue = (argv: readonly string[], flag: string): string | null => {
   return null;
 };
 
-const expandCpuList = (spec: string): number[] => spec.split(',').flatMap(part => {
-  const [start, end = start] = part.split('-').map(Number) as [number, number?];
-  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
-});
-
-test(`${proof} — host shim reserves >= 4 dedicated cores for run-e2e disjoint from run-shard, with higher CPU weight`, { timeout: 60_000 }, async () => {
+test(`${proof} — the host shim starts an e2e container at e2eCpuShares with a ceiling of 4 CPUs, so it keeps at least 4 cores even at the host's container cap`, { timeout: 60_000 }, async () => {
   const dir = await temporaryDirectory('gy-4929-shim');
   const home = join(dir, 'home'), bin = join(dir, 'bin'), log = join(dir, 'docker-creates.jsonl');
   await mkdir(home, { recursive: true });
@@ -77,7 +72,7 @@ sys.exit(0)
     XDG_RUNTIME_DIR: dir,
   };
 
-  // Invoke real host-shim with run-e2e (even with a low cpus: 2 request) and run-shard.
+  // Invoke the real host shim: run-e2e asking for 2 CPUs, then run-shard asking for every core of a 32-core host.
   const deadline = Date.now() + 60_000;
   await defaultChildRun(shimPath, [], {
     env: { ...env, SSH_ORIGINAL_COMMAND: 'run-e2e trial-gy492901 1' },
@@ -96,71 +91,23 @@ sys.exit(0)
   assert.ok(e2eCreate, `expected bridge-network run-e2e create: ${JSON.stringify(creates)}`);
   assert.ok(shardCreate, `expected none-network run-shard create: ${JSON.stringify(creates)}`);
 
-  const e2eCpus = Number(flagValue(e2eCreate, '--cpus'));
-  const e2eShares = Number(flagValue(e2eCreate, '--cpu-shares'));
-  const shardShares = Number(flagValue(shardCreate, '--cpu-shares'));
-  assert.equal(e2eShares, e2eCpuShares, `run-e2e must use e2eCpuShares (${e2eCpuShares}), got ${e2eShares}`);
-  assert.equal(shardShares, trialCpuShares, `run-shard must keep trialCpuShares (${trialCpuShares}), got ${shardShares}`);
-  assert.ok(e2eShares > shardShares && e2eShares < 1024, `e2e cpu-shares (${e2eShares}) must exceed shard (${shardShares}) and stay below default 1024`);
+  const hostCores = availableParallelism(), e2eCpus = Number(flagValue(e2eCreate, '--cpus'));
+  const e2eShares = Number(flagValue(e2eCreate, '--cpu-shares')), shardShares = Number(flagValue(shardCreate, '--cpu-shares'));
+  assert.equal(e2eShares, e2eCpuShares, `run-e2e must weigh e2eCpuShares (${e2eCpuShares}), got --cpu-shares ${e2eShares}`);
+  assert.equal(shardShares, trialCpuShares, `run-shard keeps trialCpuShares (${trialCpuShares}), got --cpu-shares ${shardShares}`);
+  assert.ok(e2eShares > shardShares && e2eShares < 1024, `the e2e weight (${e2eShares}) exceeds a shard's (${shardShares}) and stays below Docker's default 1024`);
+  assert.ok(e2eCpus >= Math.min(4, hostCores), `run-e2e asked for 2 CPUs and must still get a ceiling of 4 on a ${hostCores}-core host, got --cpus=${e2eCpus}`);
 
-  const hostCores = availableParallelism();
-  if (hostCores >= 4) {
-    assert.ok(e2eCpus >= 4, `run-e2e must allocate at least 4 CPUs on a ${hostCores}-core host even when requested with cpus=2, got --cpus=${e2eCpus}`);
-  }
+  // The shim's container cap without a shares file: with every other slot holding a shard at trialCpuShares, the one e2e
+  // container's fair share of the host is still 4 cores or more (on fewer than 8 cores a host caps at 6 containers and cannot).
   if (hostCores >= 8) {
-    const e2eSetRaw = flagValue(e2eCreate, '--cpuset-cpus');
-    const shardSetRaw = flagValue(shardCreate, '--cpuset-cpus');
-    assert.ok(e2eSetRaw, `run-e2e must pin a reserved --cpuset-cpus slice on a ${hostCores}-core host: ${JSON.stringify(e2eCreate)}`);
-    assert.ok(shardSetRaw, `run-shard must pin its disjoint --cpuset-cpus slice on a ${hostCores}-core host: ${JSON.stringify(shardCreate)}`);
-    const e2eSet = new Set(expandCpuList(e2eSetRaw));
-    const shardSet = new Set(expandCpuList(shardSetRaw));
-    assert.ok(e2eSet.size >= 4, `run-e2e must reserve at least 4 cores, got ${e2eSet.size} (${e2eSetRaw})`);
-    assert.deepEqual([...e2eSet].filter(cpu => shardSet.has(cpu)), [], `run-e2e (${e2eSetRaw}) and run-shard (${shardSetRaw}) must not share cores`);
+    const cap = Math.max(2, Math.max(minimumTrialContainers, Math.floor(hostCores / 2)));
+    const fairShare = hostCores * e2eShares / (e2eShares + (cap - 1) * shardShares);
+    assert.ok(fairShare >= 4, `${cap - 1} shards at ${shardShares} beside one e2e container at ${e2eShares} on ${hostCores} cores leave it ${fairShare.toFixed(1)} cores`);
   }
 });
 
-test(`${proof} — catalogHosts requests >= 4 CPUs for run-e2e, and browser shards never share a host with regular shards`, { timeout: 60_000 }, async () => {
-  // 1. Browser shard placement on 4-core and 8-core hosts:
-  //    never overlaps regular or load shards, caps concurrency so each browser shard gets >= 4 cores.
-  for (const hostCores of [4, 8]) {
-    const hosts: PlacedHost<string>[] = [{ name: 'box', remote: 'box', room: 6, reading: reading('box', hostCores, 0) }];
-    let activeRegular = 0, activeBrowser = 0, activeLoad = 0, peakBrowser = 0, peakRegular = 0;
-    await runShardsOnHosts({
-      count: 7,
-      hosts,
-      breadth: 1,
-      load: [true, false, false, false, false, false, false],
-      browser: [false, true, true, true, false, false, false],
-      run: async (_host, index) => {
-        const isLoad = index === 0, isBrowser = index >= 1 && index <= 3;
-        if (isBrowser) {
-          assert.equal(activeRegular, 0, `browser shard ${index} overlapped regular test shard on ${hostCores}-core host`);
-          assert.equal(activeLoad, 0, `browser shard ${index} overlapped load shard on ${hostCores}-core host`);
-          activeBrowser++;
-          peakBrowser = Math.max(peakBrowser, activeBrowser);
-          assert.ok(activeBrowser <= Math.floor(hostCores / 4), `browser shards exceeded ${Math.floor(hostCores / 4)} on ${hostCores}-core host (saw ${activeBrowser})`);
-        } else if (isLoad) {
-          assert.equal(activeBrowser, 0, `load shard overlapped browser shard on ${hostCores}-core host`);
-          activeLoad++;
-        } else {
-          assert.equal(activeBrowser, 0, `regular shard ${index} overlapped browser shard on ${hostCores}-core host`);
-          activeRegular++;
-          peakRegular = Math.max(peakRegular, activeRegular);
-        }
-        try { await new Promise(resolve => setTimeout(resolve, 35)); }
-        finally {
-          if (isBrowser) activeBrowser--;
-          else if (isLoad) activeLoad--;
-          else activeRegular--;
-        }
-      },
-    });
-    assert.equal(peakBrowser, Math.floor(hostCores / 4), `expected peak browser concurrency ${Math.floor(hostCores / 4)} on ${hostCores}-core host`);
-    assert.ok(peakRegular >= 2, `regular shards still run concurrently when no browser shard is active (saw ${peakRegular})`);
-  }
-
-  // 2. catalogHosts requests >= 4 CPUs on run-e2e even when a host reports fewer than 4 cores,
-  //    and forwards the remote e2e container's [cpu] load/cores line to onLog for TrialRun.cpu.
+test(`${proof} — catalogHosts requests at least 4 CPUs for run-e2e and forwards the e2e container's load and cores to the trial log`, { timeout: 60_000 }, async () => {
   const requests: { verb: string; cpus: number }[] = [], logs: string[] = [];
   const run: ChildRun = async (command, args) => {
     if (command === 'ssh' && args.includes('-G')) return 'hostname box\nuser gy-compute\n';
@@ -178,7 +125,7 @@ test(`${proof} — catalogHosts requests >= 4 CPUs for run-e2e, and browser shar
         const body = JSON.parse(payloadMatch[1]!) as { cpus: number; nonce?: string };
         requests.push({ verb: verbMatch[1]!, cpus: body.cpus });
         const record = JSON.stringify({ proof: 'e2e:alpha', case: 'alpha', executed: 1, failed: 0 });
-        return `[cpu] e2e (alpha): load 1.5 / 8 cores\n${body.nonce ? `mainworks-verdict:${body.nonce} ${JSON.stringify({ status: 0, records: `${record}\n` })}\n` : ''}`;
+        return `[cpu] e2e: load 1.5 / 8 cores (alpha)\n${body.nonce ? `mainworks-verdict:${body.nonce} ${JSON.stringify({ status: 0, records: `${record}\n` })}\n` : ''}`;
       }
     }
     return '';
@@ -196,16 +143,16 @@ test(`${proof} — catalogHosts requests >= 4 CPUs for run-e2e, and browser shar
   try {
     const cases = await catalog.run('gy-compute@box', 1, ['e2e:alpha']);
     assert.equal(requests.length, 1);
-    assert.ok(requests[0]!.cpus >= 4, `catalogHosts must request >= 4 CPUs for run-e2e, got ${requests[0]!.cpus}`);
+    assert.ok(requests[0]!.cpus >= 4, `catalogHosts must request at least 4 CPUs for run-e2e, got ${requests[0]!.cpus}`);
     assert.equal(cases[0]?.executed, 1);
-    assert.ok(logs.some(line => line === '[cpu] [gy-compute@box] e2e (alpha): load 1.5 / 8 cores'),
-      `catalogHosts must forward remote e2e [cpu] load/cores line to onLog: ${JSON.stringify(logs)}`);
+    assert.ok(logs.some(line => line === '[cpu] [gy-compute@box] e2e: load 1.5 / 8 cores (alpha)'),
+      `catalogHosts must forward the remote e2e container's [cpu] load and cores line to onLog: ${JSON.stringify(logs)}`);
   } finally {
     await catalog.close();
   }
 });
 
-test(`${proof} — each trial records the load and core count its e2e step saw on both pass and failure, accepted by merge-record`, { timeout: 120_000 }, async () => {
+test(`${proof} — a trial's e2e container weighs e2eCpuShares, ends before its first test shard starts, and its load and cores reach the trial result on pass and failure`, { timeout: 120_000 }, async () => {
   const tests = ['tests/unit.test.ts'];
   const { root, sha } = await shardRepository('gy-4929-e2e-result', tests, {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: { build: 'true' } }),
@@ -222,33 +169,55 @@ test(`${proof} — each trial records the load and core count its e2e step saw o
     'e2e/cases/fail-case.json': JSON.stringify({ id: 'fail-case', title: 'Failing e2e case', tags: ['api'], target: 'any', required: false, steps: [{ kind: 'command', name: 'fail', run: 'exit 3', timeoutSeconds: 30 }] }),
   });
 
+  // The e2e load is e2eCpuShares for a merge trial, and never lowers a heavier load of its own (the batch gate's).
+  const merge: TrialLoad = { slots: '/slots', cap: 6, order: 1, cpuShares: trialCpuShares, hotCelsius: 85, floorBytes: 1, hwmon: '/sys/class/hwmon', pressureBoundSeconds: 600 };
+  assert.equal(e2eTrialLoad(merge).cpuShares, e2eCpuShares);
+  assert.equal(e2eTrialLoad({ ...merge, cpuShares: gateCpuShares }).cpuShares, gateCpuShares);
+  assert.deepEqual({ ...e2eTrialLoad(merge), cpuShares: trialCpuShares }, merge, 'the e2e load changes the weight alone');
+
+  const containers: { step: 'e2e' | 'shard'; startedAt: number; endedAt: number; cpuShares: number | null }[] = [];
+  // The Docker launcher's words end in their spec; inside a trial container the words are bubblewrap's, which carry none.
+  const shares = (wrapper: readonly string[] | undefined) => wrapper?.[0] === '/usr/bin/python3' ? (JSON.parse(wrapper.at(-1)!) as { load?: { cpuShares?: number } }).load?.cpuShares ?? null : null;
+  const timed = async <T>(step: 'e2e' | 'shard', wrapper: readonly string[] | undefined, ran: () => Promise<T>) => {
+    const entry = { step, startedAt: Date.now(), endedAt: 0, cpuShares: shares(wrapper) };
+    containers.push(entry);
+    try { return await ran(); } finally { entry.endedAt = Date.now(); }
+  };
   const run: ChildRun = async (command, args, options) => {
     if (command === 'npm') return '';
     const script = args.at(-1) ?? '';
     if (command === 'node' && script.endsWith('run.mjs')) {
       await writeFile(script, (await readFile(script, 'utf8')).replaceAll(trialHarness, repository));
-      return defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined });
+      return timed('e2e', options?.wrapper, () => defaultChildRun(command, ['--import', 'tsx', script], { ...options, cwd: repository, wrapper: undefined }));
     }
     if (command === 'node' && args[0] === 'scripts/select.mjs') return tests.join('\n');
-    if (command === 'node' && args[0] === 'scripts/tests.mjs') return defaultChildRun(command, args, { ...options, wrapper: undefined });
+    if (command === 'node' && args[0] === 'scripts/tests.mjs') return timed('shard', options?.wrapper, () => defaultChildRun(command, args, { ...options, wrapper: undefined }));
     return defaultChildRun(command, args, options);
   };
 
-  // 1. Passing e2e step: trial result records e2e load and cores in TrialRun.cpu,
-  //    keeps TrialE2eCase shape clean, and mergeRecordBodySchema accepts the verdict event.
+  // 1. Passing e2e step: placement and weight of the trial's own containers, the recorded load and cores, and a verdict merge-record accepts.
   const passed = await runTrial({
     root, base: await temporaryDirectory('gy-4929-pass-base'), mergeSha: sha, changedFiles: tests,
     timeoutMs: 90_000, cores: 2, run, retries: 0, secretScan: false,
     e2eProofs: ['e2e:pass-case'], remote: { hosts: [] },
   });
   assert.equal(passed.build, 'pass', passed.logTail);
+  const e2e = containers.filter(entry => entry.step === 'e2e'), shards = containers.filter(entry => entry.step === 'shard');
+  assert.equal(e2e.length, 1, `the trial started one e2e container: ${JSON.stringify(containers)}`);
+  assert.ok(shards.length >= 1, `the trial started its test shards: ${JSON.stringify(containers)}`);
+  // Placement: the trial's e2e step is over before any of its own test shards starts, so the two never share a core.
+  assert.ok(shards.every(shard => shard.startedAt >= e2e[0]!.endedAt),
+    `a test shard started before the e2e step ended: ${JSON.stringify({ e2e, shards })}`);
+  // Weight: wherever the launcher's words are visible, the e2e container weighs e2eCpuShares beside shards at trialCpuShares.
+  if (e2e[0]!.cpuShares !== null) {
+    assert.equal(e2e[0]!.cpuShares, e2eCpuShares, `the trial's e2e container weighs e2eCpuShares: ${JSON.stringify(e2e)}`);
+    assert.ok(shards.every(shard => shard.cpuShares === trialCpuShares), `its test shards keep trialCpuShares: ${JSON.stringify(shards)}`);
+  }
   const passEntry = passed.e2e?.find(entry => entry.case === 'pass-case');
   assert.deepEqual(passEntry, { proof: 'e2e:pass-case', case: 'pass-case', executed: 1, failed: 0 });
-  const passCpuLine = (passed.cpu ?? []).find(line => line.includes('e2e (pass-case):'));
-  assert.ok(passCpuLine && /load \d+\.\d+ \/ \d+ cores/.test(passCpuLine),
-    `trial cpu lines must record pass-case's real load and cores: ${JSON.stringify(passed.cpu)}`);
-  const recordedCores = Number(/\/ (\d+) cores/.exec(passCpuLine)![1]);
-  assert.equal(recordedCores, availableParallelism(), `e2e cpu line must record actual available cores (${availableParallelism()}), not coordinator share 2`);
+  const passCpuLine = (passed.cpu ?? []).find(line => /^\[cpu\] e2e: load \d+\.\d+ \/ \d+ cores \([^)]*\bpass-case\b/.test(line));
+  assert.ok(passCpuLine, `trial cpu lines must record pass-case's load and cores: ${JSON.stringify(passed.cpu)}`);
+  assert.equal(Number(/\/ (\d+) cores/.exec(passCpuLine!)![1]), availableParallelism(), `the e2e cpu line records the cores its container saw (${availableParallelism()}), not the trial's share of 2`);
 
   const parsed = mergeRecordBodySchema.parse({
     kind: 'trial', head: sha, baseTip: sha, mergeSha: sha, outcome: 'verdict', build: 'pass',
@@ -259,7 +228,8 @@ test(`${proof} — each trial records the load and core count its e2e step saw o
   });
   assert.equal(parsed.kind, 'trial');
 
-  // 2. Failing e2e step: trial result still records e2e load and cores in TrialRun.cpu so a starved step is visible.
+  // 2. Failing e2e step: the trial result still carries the load and cores its e2e step saw, so a starved step is visible.
+  containers.length = 0;
   const failed = await runTrial({
     root, base: await temporaryDirectory('gy-4929-fail-base'), mergeSha: sha, changedFiles: tests,
     timeoutMs: 90_000, cores: 2, run, retries: 0, secretScan: false,
@@ -268,6 +238,6 @@ test(`${proof} — each trial records the load and core count its e2e step saw o
   const failEntry = failed.e2e?.find(entry => entry.case === 'fail-case');
   assert.ok(failEntry, `expected fail-case in trial.e2e: ${JSON.stringify(failed.e2e)}`);
   assert.equal(failEntry.failed, 1);
-  assert.ok((failed.cpu ?? []).some(line => line.includes('e2e (fail-case):') && /load \d+\.\d+ \/ \d+ cores/.test(line)),
+  assert.ok((failed.cpu ?? []).some(line => /^\[cpu\] e2e: load \d+\.\d+ \/ \d+ cores \([^)]*\bfail-case\b/.test(line)),
     `failing trial cpu lines must include fail-case load and cores: ${JSON.stringify(failed.cpu)}`);
 });

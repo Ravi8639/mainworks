@@ -275,7 +275,8 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
     for (const proof of proofs) if (!named.has(proof)) cases.push({ proof, case: proof.slice(4), executed: 0, failed: 1, ...serve });
     return cases;
   } finally {
-    input.log(`[cpu] e2e (${proofs.map(proof => proof.slice(4)).join(', ')}): load ${Math.max(loadBefore, loadavg()[0] ?? 0).toFixed(1)} / ${availableParallelism()} cores`);
+    // GY-4929: the load and cores this step's container saw, numbers first so a long case list never cuts them off (a trial keeps 300 characters of a line).
+    input.log(`[cpu] e2e: load ${Math.max(loadBefore, loadavg()[0] ?? 0).toFixed(1)} / ${availableParallelism()} cores (${proofs.map(proof => proof.slice(4)).join(', ')})`);
     await served?.close().catch(error => input.log(`the served head was not stopped cleanly: ${error instanceof Error ? error.message : String(error)}`));
   }
 }

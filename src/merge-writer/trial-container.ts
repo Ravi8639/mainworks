@@ -205,8 +205,10 @@ export function trialContainerWords(writable: readonly (string | null)[], depend
 /** One trial's container words for any network: every container of the trial stops at `deadline` and counts under `load` (GY-3189), a compose-network group's too, unless it starts unqueued (GY-3787). `image` is the image the trial runs in — the repository's own (GY-3275) — else the standard one. `.e2e` weighs the trial's e2e and browser steps at e2eCpuShares (GY-4929), never below the load's own weight. */
 export const trialContainerBoundary = (writable: readonly (string | null)[], dependencies: readonly string[], deadline: number, load: TrialLoad, image?: string, overlays: readonly [string, string][] = []) => {
   const words = (weight: TrialLoad) => (network?: string, queued = true) => trialContainerWords(writable, dependencies, image, network, deadline, queued ? weight : undefined, overlays);
-  return Object.assign(words(load), { e2e: words({ ...load, cpuShares: Math.max(load.cpuShares ?? trialCpuShares, e2eCpuShares) }) });
+  return Object.assign(words(load), { e2e: words(e2eTrialLoad(load)) });
 };
+/** GY-4929: the load of a trial's e2e containers: e2eCpuShares, never below the load's own weight (the batch gate's stays). */
+export const e2eTrialLoad = (load: TrialLoad): TrialLoad => ({ ...load, cpuShares: Math.max(load.cpuShares ?? trialCpuShares, e2eCpuShares) });
 
 /** Dependencies referenced by a linked checkout and its shared install: the checkout's Git directory when it resolves — a root that names none contributes nothing. */
 export function trialContainerDependencies(root: string): string[] {

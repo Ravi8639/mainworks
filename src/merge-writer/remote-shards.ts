@@ -628,7 +628,9 @@ export async function catalogHosts(input: { root: string; commit: string; baseTi
     run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {
       const files = cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), reading = readings.find(entry => entry.name === host);
       const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, String(remainingMs(input.deadline)), ...(input.screenshots ? ['screenshots'] : [])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e');
-      for (const line of ended.out.split('\n')) if (line.trim().startsWith('[cpu] ')) input.onLog?.(line.trim().replace(/^\[cpu\] /, `[cpu] [${host}] `));
+      // GY-4929: the e2e container's own reading of its load and cores reaches the trial log; the harness prints it last, so the last match is never a case's text.
+      const cpu = ended.out.split('\n').map(line => line.trim()).filter(line => /^\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(/.test(line)).at(-1);
+      if (cpu) input.onLog?.(cpu.replace(/^\[cpu\] /, `[cpu] [${host}] `));
       return ended.verdictError ? cases.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, failingStep: ended.verdictError! })) : ended.records.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as TrialE2eCase);
     },
     close: () => session.close(),

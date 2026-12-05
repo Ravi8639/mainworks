@@ -811,6 +811,11 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
 }
+
+/* Workload summaries expand without taking space from the conversation. */
+.lead-summary{border-top:1px solid var(--border);padding:6px 0;font-size:var(--type-small)}
+.lead-summary>summary{cursor:pointer;font-weight:600}
+.lead-summary .master-owes{margin-top:8px}
 /* GY-4953: six destinations — a left sidebar on desktop, a fixed bottom bar under 575 px (docs/design/factory-ui). */
 .shell-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:168px minmax(0,1fr)}
 .shell-body>.main-nav{position:sticky;top:0;align-self:start;height:calc(100vh - 48px);display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:2px;padding:12px 8px;border-right:1px solid var(--border)}

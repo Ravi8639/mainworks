@@ -85,7 +85,7 @@ for (const viewport of viewports) test(`every page is captured at ${viewport.nam
     await shot(name);
     await page.getByRole('button', { name: '← Back' }).click();
   }
-  await page.getByRole('button', { name: 'Every request and answer →' }).click();
+  await page.getByRole('button', { name: /^Human requests/ }).click();
   await shot('needs-you');
   await nav(page, 'Settings', phone);
   await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Help', exact: true }).click();

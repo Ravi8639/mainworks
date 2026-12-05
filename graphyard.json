@@ -201,5 +201,13 @@
         "Startup migrations must finish before readiness succeeds."
       ]
     }
-  ]
+  ],
+  "architecture": {
+    "components": [
+      {
+        "name": "control-plane server",
+        "service": "server"
+      }
+    ]
+  }
 }

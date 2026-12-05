@@ -23,6 +23,7 @@ import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/rep
 import { loadMasterConfig, saveWorkerProfile } from '../src/master/config.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { spawnHeadless, type HeadlessExec } from '../src/headless-session.js';
+import { liveRun } from '../src/runner/registry.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
@@ -69,6 +70,17 @@ test('integration:submitted-worker-exits-clean — a supervised worker stopped b
   const http = server(engine, credentials);
   const { port, close } = await listen(http);
   const url = `http://127.0.0.1:${port}`;
+  const firstSupervisorHeartbeat = (workId: string) => new Promise<void>(resolveHeartbeat => {
+    const onRequest = (req: { method?: string; url?: string }, res: { statusCode: number; once: (event: string, fn: () => void) => void }) => {
+      if (req.method !== 'POST' || req.url !== `/api/work/${workId}/heartbeat`) return;
+      res.once('finish', () => {
+        if (res.statusCode !== 200) return;
+        http.off('request', onRequest);
+        resolveHeartbeat();
+      });
+    };
+    http.on('request', onRequest);
+  });
 
   try {
     const cliPath = resolve(process.cwd(), 'bin', 'mainworks.mjs');
@@ -146,6 +158,7 @@ setTimeout(() => {}, 30_000);
         error => { onResult({ ok: false, error }); throw error; },
       );
 
+    const submittedWatchReady = firstSupervisorHeartbeat(submittedWork.id);
     await withEnv({
       PATH: `${binDir}:${process.env.PATH ?? ''}`,
       TEST_WORKER_MODE: 'submit',
@@ -156,7 +169,9 @@ setTimeout(() => {}, 30_000);
       await dispatchWork(root, submittedWork, workerProfile, {
         coordinatorRoot: root,
         headless: trackingExec(result => { submittedRunResult = result; }),
-        startupMs: 200,
+        renew: async (_root, _key, epoch) => engine.execute(worker, 'heartbeat', submittedWork.id, { epoch }, randomUUID()),
+        renewIntervalMs: 1_000,
+        startupMs: () => submittedWatchReady,
         probe: workerRegistry.probe,
         prepare: async () => {
           const claimed = await engine.execute(worker, 'claim', submittedWork.id, {}, randomUUID());
@@ -177,8 +192,12 @@ setTimeout(() => {}, 30_000);
     }, 'worker submitted its head', 10_000, 50);
     await until(() => submittedRunResult !== null, 'supervisor stopped the submitted worker', 15_000, 50);
 
-    // Allow post-exit settleHeadless to finish before checking server state and master status.
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await until(
+      () => !liveRun(workerProfile.agentName) && workerRegistry.sessions().every(session => session.endedAt !== null),
+      'post-exit settlement finished',
+      10_000,
+      50,
+    );
 
     assert.equal(submittedRunResult!.ok, true, `Expected supervisor for submitted worker to exit 0, got error: ${submittedRunResult!.error instanceof Error ? submittedRunResult!.error.message : String(submittedRunResult!.error)}`);
     const fetchedSubmitted = (await api(url, coordinator.token, `work/${submittedWork.key}`)).body as Work & { containedFailures?: ContainedStepFailure[] };
@@ -202,6 +221,7 @@ setTimeout(() => {}, 30_000);
     const refusedEpoch = 1;
 
     let refusedRunResult: { ok: boolean; error: unknown } | null = null;
+    const refusedWatchReady = firstSupervisorHeartbeat(refusedWork.id);
     await withEnv({
       PATH: `${binDir}:${process.env.PATH ?? ''}`,
       TEST_WORKER_MODE: 'hang',
@@ -209,7 +229,9 @@ setTimeout(() => {}, 30_000);
       await dispatchWork(root, refusedWork, workerProfile, {
         coordinatorRoot: root,
         headless: trackingExec(result => { refusedRunResult = result; }),
-        startupMs: 200,
+        renew: async (_root, _key, epoch) => engine.execute(worker, 'heartbeat', refusedWork.id, { epoch }, randomUUID()),
+        renewIntervalMs: 1_000,
+        startupMs: () => refusedWatchReady,
         probe: workerRegistry.probe,
         prepare: async () => {
           const claimed = await engine.execute(worker, 'claim', refusedWork.id, {}, randomUUID());

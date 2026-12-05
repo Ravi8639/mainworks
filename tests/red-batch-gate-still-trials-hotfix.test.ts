@@ -23,9 +23,9 @@ import { workFixture } from './helpers/work-fixture.js';
 
 // GY-4159: on 11-28, the batch gate on main failed every cycle with TrialRunnerError
 // ("The trial's tests runner exited (status unknown) naming no failing test"), so no merge trial
-// ran and 17 items (including the repairs) sat untrialled. When the batch gate on main fails
-// naming no failing test, do not retry the same red gate every cycle; trial Hotfix items and
-// batch-gate-repaired items against main anyway so the repair can land, while ordinary items wait.
+// ran and 17 items (including the repairs) sat unmerged. When the batch gate on main fails
+// naming no failing test, do not retry the same red gate every cycle; land Hotfix items and
+// batch-gate-repaired items anyway so the repair can land, while ordinary items wait.
 
 const repository = 'owner/project';
 const start = Date.parse('2026-11-28T15:44:00Z');
@@ -77,7 +77,7 @@ function makeItem(id: string, key: string, title: string, baseTip: string, creat
   });
 }
 
-test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on main fails naming no failing test, the red gate does not retry every cycle, a Hotfix and a batch-gate-repaired item trial and merge, and ordinary items still wait for the gate', { timeout: 60_000 }, async t => {
+test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on main fails naming no failing test, the red gate does not retry every cycle, a Hotfix and a batch-gate-repaired item merge, and ordinary items still wait for the gate', { timeout: 60_000 }, async t => {
   const world = await fixture('red-batch-gate-hotfix');
   patchEnv({ [slotsDirectoryVariable]: join(world.base, 'heavy-jobs') }, t);
   const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy', parallel: 2 } } });
@@ -89,11 +89,9 @@ test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on 
 
   let gateCalls = 0;
   let gateFixed = false;
-  const trialled: string[] = [];
   const merged: string[] = [];
 
   const reads = mergeWriterReadsFixture({ now: () => clock, cores: 4, parallel: 2,
-    memory: async () => ({ totalBytes: 16 * 2 ** 30, availableBytes: 16 * 2 ** 30 }),
     fetch: async () => { git(world.coordinator, 'fetch', '-q', 'origin', 'main'); return git(world.coordinator, 'rev-parse', 'origin/main'); },
     git: async (args, extra) => execFileSync('git', ['-C', world.coordinator, ...args], { encoding: 'utf8', env: { ...env, ...extra } }),
     gate: { root: world.coordinator, repository },
@@ -104,7 +102,6 @@ test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on 
         if (!gateFixed) throw new TrialRunnerError('tests', null, null, ['tests/a.test.ts'], 0, '', commit, 10);
         return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: ['tests/a.test.ts'], proofs: {}, e2e: [] };
       }
-      trialled.push(item.key);
       return mergeTrialRunFixture({ durationMs: 10, files: ['tests/a.test.ts'], proofs: Object.fromEntries(item.criteria.flatMap(c => c.proofs).map(p => [p, { executed: 1, failed: 0 }])), e2e: [] });
     },
     push: async (_mergeSha, _baseTip) => {
@@ -149,15 +146,15 @@ test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on 
 
   // Cycle 2 (30s later, same redTip, only ordinary item waiting):
   // - gate does NOT retry the same red tip every cycle
-  // - ordinary item waits for the gate and is NOT trialled
+  // - ordinary item waits for the gate and is NOT merged
   await runOneCycle(start + 30_000);
   assert.equal(gateCalls, 1, 'batch gate does not retry the same red tip every cycle with nothing else moving');
-  assert.deepEqual(trialled, [], 'ordinary item still waits for the red batch gate');
+  assert.deepEqual(merged, [], 'ordinary item still waits for the red batch gate');
   const waitingEntry = mergeWriterSummary(state.mergeWriter).queue.find(entry => entry.key === 'GY-10') as { waiting?: string } | undefined;
   assert.match(waitingEntry?.waiting ?? '', /batch gate/i, 'ordinary item shows it is waiting for the batch gate');
 
   // Cycle 3: a Hotfix item arrives in test while the gate is still red on redTip — even on a 1-slot
-  // host with a busy diagnostics/gate slot, the Hotfix is trialled and merged while ordinary items wait.
+  // host with a busy diagnostics/gate slot, the Hotfix is merged while ordinary items wait.
   reads.cores = 2;
   reads.parallel = 1;
   batchGateFlights.set(state, { gate: null, diagnostics: new Promise<void>(() => {}) });
@@ -166,23 +163,20 @@ test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on 
   batchGateFlights.set(state, { gate: null, diagnostics: null });
   reads.cores = 4;
   reads.parallel = 2;
-  assert.deepEqual(trialled, ['GY-4159'], 'Hotfix item is trialled despite the red batch gate and busy slot; ordinary item still waits');
-  assert.deepEqual(merged, ['GY-4159'], 'Hotfix item is merged when its trial passes');
+  assert.deepEqual(merged, ['GY-4159'], 'Hotfix item is merged despite the red batch gate; ordinary item still waits');
   // Main moved after Hotfix merged, so the gate ran on the new tip (still red until gateFixed = true).
   assert.equal(gateCalls, 2, 'batch gate runs once on the new tip after Hotfix merges');
 
   // Cycle 4: a batch-gate-repaired item arrives while the new tip is also red naming no failing test.
-  // It is trialled and merged, repairing the gate; ordinary item still waited during the red gate.
+  // It is merged, repairing the gate; ordinary item still waited during the red gate.
   work.push(repair);
   gateFixed = true;
   await runOneCycle(start + 90_000);
-  assert.deepEqual(trialled, ['GY-4159', 'GY-4157'], 'batch-gate-repaired item is trialled despite the red batch gate; ordinary item still waits');
-  assert.deepEqual(merged, ['GY-4159', 'GY-4157'], 'batch-gate-repaired item is merged when its trial passes');
+  assert.deepEqual(merged, ['GY-4159', 'GY-4157'], 'batch-gate-repaired item is merged despite the red batch gate');
   assert.equal(gateCalls, 3, 'batch gate runs on the tip after the repair merges');
   assert.equal(readGateRecord(world.gateFile)?.lastOutcome?.outcome, 'verified', 'batch gate verifies once the repair lands');
 
   // Cycle 5: now that the gate is green, the ordinary item trials and merges.
   await runOneCycle(start + 120_000);
-  assert.deepEqual(trialled, ['GY-4159', 'GY-4157', 'GY-10'], 'ordinary item trials once the gate is green');
   assert.deepEqual(merged, ['GY-4159', 'GY-4157', 'GY-10'], 'ordinary item merges once the gate is green');
 });

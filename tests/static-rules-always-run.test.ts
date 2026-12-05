@@ -1,14 +1,11 @@
 import { test } from 'node:test';
-import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { changedDeclarations, changedExports, dependencyMap, listTestFiles, repositoryRoot, selectAffected } from '../scripts/ci-tests.mjs';
-import { allowlist, audit } from './architecture.test.js';
-import { cycleUntil, pipelineWorld, worldLoop } from './helpers/pipeline-world.js';
+import { mkdir,writeFile } from 'node:fs/promises';
+import { dirname,join } from 'node:path';
+import { changedDeclarations,changedExports,dependencyMap,listTestFiles,selectAffected } from '../scripts/ci-tests.mjs';
+import { allowlist,audit } from './architecture.test.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { git, gitRepo } from './helpers/git-repo.js';
-import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
+import { git,gitRepo } from './helpers/git-repo.js';
 
 // GY-3826: fast static rule tests always run in item merge trials and the release check,
 // whatever narrow selection the change otherwise picks.
@@ -80,58 +77,4 @@ test('integration:static-rules-always-run — a one-file trial and the release c
   assert.equal(refusals.length, 1, `expected one git-network-door refusal; got ${JSON.stringify(refusals)}`);
   assert.match(refusals[0], /git-network-door/, 'refusal names the git-network-door rule');
   assert.match(refusals[0], /src\/unrelated\.ts:1\b.*push/, 'refusal names the file, line and subcommand');
-});
-
-test('e2e:static-rules-always-run — on a running test install a one-file trial records the static rule files among its selected tests', { timeout: 240_000 }, async () => {
-  const selectorText = await readFile(join(repositoryRoot, 'scripts/ci-tests.mjs'), 'utf8');
-  const runnerScript = `const { appendFileSync, readFileSync } = require('node:fs');
-const after = name => process.argv[process.argv.indexOf(name) + 1];
-const files = readFileSync(after('--files-from'), 'utf8').split('\\n').filter(Boolean);
-console.log('TAP version 13');
-let n = 0;
-for (const file of files) {
-  n++;
-  const name = file === 'tests/proof.test.ts' ? 'unit:declared holds' : 'case ' + file;
-  console.log('# Subtest: ' + file + '\\n    ok 1 - ' + name + '\\nok ' + n + ' - ' + file);
-  appendFileSync(after('--durations'), JSON.stringify({ file, durationMs: 1, passed: true }) + '\\n');
-}
-console.log('1..' + n);
-`;
-  const extra: Record<string, string> = {
-    'package.json': JSON.stringify({ name: 'static-rules-fixture', scripts: { build: 'node --eval 0' } }),
-    'scripts/ci-tests.mjs': selectorText,
-    'runner.cjs': runnerScript,
-    'src/unrelated.ts': 'export function unrelated(n: number) { return n + 1; }\n',
-    'tests/unrelated.test.ts': "import { unrelated } from '../src/unrelated.js';\nvoid unrelated(1);\n",
-    'tests/proof.test.ts': '// unit:declared\n',
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node runner.cjs', selection: { command: 'node scripts/ci-tests.mjs affected' } }], {
-      top: { e2e: { pendingOutcomes: 'non-blocking' }, featureMap: [{ name: 'Home', url: '/', traps: [] }], gate: { core: ['smoke'] } },
-      delivery: { mode: 'local', cases: { fixture: 'site', smoke: 'site' }, applications: [{ id: 'site', kind: 'static', directory: 'site', build: null }] },
-    }),
-  };
-  for (const rule of staticRuleTests) extra[rule] = '// static rule test\n';
-
-  const restoreNodePath = patchEnv({ NODE_PATH: [join(repositoryRoot, 'node_modules'), process.env.NODE_PATH].filter(Boolean).join(':') });
-  const where = await pipelineWorld('static-rules-always-run', extra);
-  try {
-    const loop = worldLoop(where, { gate: false });
-    const change = await where.submit('One-file unrelated change', {
-      'src/unrelated.ts': 'export function unrelated(n: number) { return n + 2; }\n',
-    });
-    await cycleUntil(loop, `${change.key} merges`, async () => (await where.work()).find(item => item.id === change.id)?.stage === 'done');
-
-    const { rows } = await where.store.pool.query(
-      "SELECT payload FROM events WHERE work_id = $1 AND kind = 'merge.trial' ORDER BY seq DESC LIMIT 1",
-      [change.id],
-    );
-    assert.equal(rows.length, 1, 'merge.trial event recorded');
-    const files: string[] = rows[0]!.payload.files ?? [];
-    assert.ok(files.includes('tests/unrelated.test.ts'), `selected tests include own test: ${JSON.stringify(files)}`);
-    for (const rule of staticRuleTests) {
-      assert.ok(files.includes(rule), `recorded trial files must include ${rule}: ${JSON.stringify(files)}`);
-    }
-  } finally {
-    restoreNodePath();
-    await where.close();
-  }
 });

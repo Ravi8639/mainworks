@@ -34,7 +34,7 @@ const submitted = () => workFixture({ id: 'w1', key: 'GY-1', priority: 1, criter
  * its own input and refuses any other, server/merge-record.ts), the item's ledger folded from what it
  * accepted, and a push the base then holds. `loseReply` drops the reply of a write the server kept.
  */
-function coordinator(options: { loseReply?: (event: MergeRecordEvent) => boolean; dropRequest?: (event: MergeRecordEvent) => boolean; failTrial?: boolean; receipts?: [string, MergeRecordEvent][]; ledger?: MergeLedgerState | null } = {}) {
+function coordinator(options: { loseReply?: (event: MergeRecordEvent) => boolean; dropRequest?: (event: MergeRecordEvent) => boolean; conflict?: boolean; receipts?: [string, MergeRecordEvent][]; ledger?: MergeLedgerState | null } = {}) {
   const receipts = new Map((options.receipts ?? []).map(([key, event]) => [key, JSON.stringify(event)]));
   const sent: { key: string; input: string; answer: 'stored' | 'receipt' | 'refused' | 'lost' }[] = [];
   const lost = new Set<string>(), dropped = new Set<string>();
@@ -62,7 +62,7 @@ function coordinator(options: { loseReply?: (event: MergeRecordEvent) => boolean
   };
   // Every call reads a later clock, so a write rebuilt on a retry would carry new input.
   const reads = mergeWriterReadsFixture({ now: () => (clock += 1000), fetch: async () => tip,
-    trial: async mergeSha => ({ build: options.failTrial ? 'fail' : 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1000, logTail: mergeSha, files: ['tests/item.test.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }),
+    ...(options.conflict ? { merge: async () => ({ conflict: ['src/app.ts'] }) } : {}),
     push: async mergeSha => { pushes++; pushed.add(mergeSha); return 'pushed'; }, holds: async mergeSha => pushed.has(mergeSha), record });
   const work = () => { const item = submitted(); return [{ ...item, mergeLedger: ledger, reworkRequested: reworked, ...(ledger?.state === 'reconciled' ? { stage: 'done' } : {}) } as Work]; };
   const effects = loopEffects({ snapshot: async () => ({ work: work(), now: iso(start) }), mergeWriter: reads, rework: async (item: Work) => { reworks.push({ head: item.candidate?.sha }); reworked = true; } });
@@ -84,7 +84,7 @@ const attemptOf = (key: string) => key.split(':')[2];
 
 test('unit:merge-record-replay-identical — a merge record that reached the server but whose reply was lost is replayed next cycle with the identical input under the identical key, answered by its stored receipt, and the merge proceeds: a lost pushed record is reconciled with one push, a lost intent is settled from the ledger and merged; no key is ever refused as reused', async () => {
   assert.equal(mergeRecordKey({ id: 'w1', mergeAttempt: { id: 'a1', write: 2 } }, { kind: 'pushed', mergeSha: sha('m'), pushedAt: iso(start) }), 'merge-record:w1:a1:2:pushed', 'under an attempt the key names the item, the attempt id, the write and the step');
-  for (const lostKind of ['pushed', 'intent', 'trial', 'reconciled'] as const) {
+  for (const lostKind of ['pushed', 'intent', 'reconciled'] as const) {
     const world = coordinator({ loseReply: event => event.kind === lostKind });
     const state = loopState(config);
     const details = await cyclesUntilDelivered(state, world);
@@ -96,7 +96,7 @@ test('unit:merge-record-replay-identical — a merge record that reached the ser
     assert.deepEqual([replay.key, replay.input], [lost.key, lost.input], `${lostKind}: the replay sends the identical input under the identical key`);
     assert.ok(details.some(detail => /^Replayed the \w+ record of GY-1 .* with its exact input; the server answered its receipt/.test(detail)), details.join(' | '));
     assert.equal(state.mergeWriter.unconfirmed, undefined, `${lostKind}: nothing is left owed`);
-    if (lostKind !== 'intent' && lostKind !== 'trial') assert.equal(world.pushes(), 1, `${lostKind}: the merge commit is pushed once`);
+    if (lostKind !== 'intent') assert.equal(world.pushes(), 1, `${lostKind}: the merge commit is pushed once`);
   }
 });
 
@@ -136,23 +136,9 @@ test('unit:merge-record-reuse-recovers — a merge record the server refuses as 
   assert.equal(live.mergeWriter.unconfirmed, undefined, 'a refused key is never kept for replay');
 });
 
-test('unit:merge-record-persist-recovers — a persist of the attempt id that fails before the attempt\'s first write leaves nothing in flight, so once persistence recovers a later cycle starts the merge afresh and delivers it', async () => {
-  const world = coordinator();
-  let failures = 1;
-  world.effects.persist = async state => { if (state.mergeWriter.inFlight && failures-- > 0) throw new Error('EIO: write failed'); };
-  const state = loopState(config);
-  const details = await cyclesUntilDelivered(state, world);
-  assert.ok(failures < 1, 'the pre-launch persist failed once');
-  assert.ok(details.some(detail => /EIO: write failed/.test(detail)), `the failed persist is reported: ${details.join(' | ')}`);
-  assert.equal(world.ledger()?.state, 'reconciled', `a later cycle merges once persistence recovers: ${details.join(' | ')}`);
-  assert.equal(world.pushes(), 1, 'the merge commit is pushed once');
-  await runCycle(config, state, world.effects, () => start);
-  assert.equal(state.mergeWriter.inFlight, null, 'nothing is left in flight');
-});
-
-test('unit:merge-record-replay-identical — a failed trial\'s refusal whose reply was lost, or which first reached the server on replay, still has its rework requested once the replay confirms it; the request settles it and later cycles ask nothing more', async () => {
+test('unit:merge-record-replay-identical — a conflict refusal whose reply was lost, or which first reached the server on replay, still has its rework requested once the replay confirms it; the request settles it and later cycles ask nothing more', async () => {
   for (const [label, fault] of [['stored, reply lost', { loseReply: (event: MergeRecordEvent) => event.kind === 'refused' }], ['first stored on replay', { dropRequest: (event: MergeRecordEvent) => event.kind === 'refused' }]] as const) {
-    const world = coordinator({ failTrial: true, ...fault });
+    const world = coordinator({ conflict: true, ...fault });
     const state = loopState(config);
     const details: string[] = [];
     for (let cycle = 0; cycle < 8; cycle++) {

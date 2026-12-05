@@ -32,7 +32,7 @@ test('integration:planner-sees-open-and-closed-items — planner sees all open t
         capabilities: [],
         scope: { repositories: [config.repository], workItems: ['*'] },
         token: operatorAgentToken,
-        reason: 'Provision the master operator-agent identity for the planner-sees-rejected e2e test',
+        reason: 'Provision the master operator-agent identity for the planner-sees-open-and-closed-items test',
       },
     });
 

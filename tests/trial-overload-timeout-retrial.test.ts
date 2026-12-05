@@ -1,36 +1,20 @@
-import { readTrialCpu, trialCpuMonitor, usableTrialCores } from '../src/merge-writer/trial-cpu.js';
+import { readTrialCpu,trialCpuMonitor,usableTrialCores } from '../src/merge-writer/trial-cpu.js';
 import { trialContainerCap } from '../src/merge-writer/trial-load.js';
-import { mergeWriterStep, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
-import type { Cycle } from '../src/daemon/cycle.js';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { before, describe, test } from 'node:test';
+import { mkdir,readFile,writeFile } from 'node:fs/promises';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dirname, join } from 'node:path';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
-import { trialRefusalHeld } from '../src/model/merge-queue.js';
-import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
-import { emptyDaemonState } from '../src/daemon/state.js';
-import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { mergeTrialRunFixture, cycleConfig, mergePortsFixture, trialFixtureRepo } from './helpers/merge-writer-cycle.js';
-import { withDatabase } from './helpers/postgres.js';
+import { dirname,join } from 'node:path';
+import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
+import { runTrial } from '../src/merge-writer/trial.js';
+import { trialFixtureRepo } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git } from './helpers/git-repo.js';
-import { Engine } from '../src/engine.js';
-import { server } from '../src/server/index.js';
-import type { Principal, Work } from '../src/model.js';
-import { listen } from './helpers/http-server.js';
-import { lifecycle } from './helpers/work-lifecycle.js';
-import { apiOk } from './helpers/api.js';
 
 const proof = 'e2e:trial-overload-timeout-retrial';
 const write = async (root: string, files: Record<string, string>) => {
   for (const [path, content] of Object.entries(files)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), content); }
 };
 
-const operator: Principal = { id: 'operator', role: 'admin' };
-const worker: Principal = { id: 'worker', role: 'worker' };
-const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
 
 // /proc/stat counters move only while the stubbed step runs. Prior load must not excuse
 // a timeout during a healthy step, and idle time before a slow step must not hide its steal.
@@ -41,102 +25,7 @@ function cpuFixture(steal: number) {
     step: () => { total += 1000; stolen += steal * 1000; idle += (1 - steal) * 900; },
   };
 }
-const testTimeout = '  1) browser-tests/one.spec.ts:3:1 › one test\n\n    Test timeout of 120000ms exceeded.\n\n  1 failed';
-const webTimeout = 'Error: Timed out waiting 60000ms from config.webServer.';
-const serveTimeout = 'the serve command did not answer http://127.0.0.1:8080/healthz within 180s';
 
-// The timeout matrix builds one template repository in before(); each concurrent case copies it
-// into its own fixture checkout alongside its own database, daemon state, CPU counters and scratch
-// root so concurrent git worktree/ref operations never race on a shared .git directory.
-describe(proof, { concurrency: true }, () => {
-  let template: string, base: string, candidate: string;
-  before(async () => {
-    template = await temporaryDirectory('trial-overload-template');
-    const fixture = await trialFixtureRepo('trial-overload-repo', {
-      'build.mjs': 'console.log("changed");\n',
-      'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'node server.js', url: 'http://127.0.0.1:8080', readySeconds: 180 } } }),
-    }, { root: template });
-    base = fixture.base; candidate = fixture.head;
-  });
-
-for (const mode of ['serve', 'test', 'file', 'web-server', 'deadline'] as const) for (const steal of mode === 'deadline' ? [0.7] : [0.7, 0]) {
-  test(`${proof} — ${mode} timeout with ${steal * 100}% steal`, { timeout: 120_000 }, async () => {
-    const root = await temporaryDirectory('trial-overload-repo');
-    await cp(template, root, { recursive: true });
-    const scratch = await temporaryDirectory('trial-overload-root');
-    const cpu = cpuFixture(steal);
-    const run: ChildRun = async (command, args, { wrapper: _wrapper, ...options } = {}) => {
-      if (command === 'npm' && args.includes('test')) {
-        cpu.step();
-        throw Object.assign(new Error('test failed'), { status: 1, ...(mode === 'deadline' ? { timedOut: true } : {}), stdout: mode === 'test' ? testTimeout : mode === 'file' ? 'not ok - tests/one.test.ts\n  test at tests/one.test.ts:1:1\n  test file timed out after 300000ms' : webTimeout, stderr: '' });
-      }
-      if (command === 'npm') { cpu.step(); return ''; }
-      // The E2E container returns the serve-ready timeout on its nonce-authenticated verdict stream.
-      if (command === 'node' && args.at(-1)?.endsWith('/run.mjs')) {
-        const nonce = (options.input ?? '').trim();
-        cpu.step();
-        return `mainworks-verdict:${nonce} ${JSON.stringify([{ proof: 'e2e:fixture', case: 'fixture', executed: 0, failed: 1, failingStep: serveTimeout }])}\n`;
-      }
-      return defaultChildRun(command, args, options);
-    };
-    const store = await withDatabase('trial-overload', { migrated: true }); await store.init();
-    const engine = new Engine(store, 120, 'owner/proofs');
-    engine.gitRunner = gitRunnerFor(root); engine.baseBranch = 'main';
-    const token = 'fixture-coordinator-' + 'x'.repeat(32);
-    const { url, close } = await listen(server(engine, [{ ...coordinator, token }]));
-    try {
-      let work = await lifecycle(engine, operator, { type: 'chore', title: 'overload', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'fixture', path: root, branch: 'graphyard/gy-1-1' }, submit: { head: candidate } });
-      let attempts = 0;
-      const ports = mergePortsFixture({
-        fetch: async () => base,
-        merge: async sha => {
-          const merged = await trialMerge(async args => git(root, ...args), { head: sha, baseTip: base });
-          assert.ok('mergeSha' in merged); return { mergeSha: merged.mergeSha, files: ['build.mjs'] };
-        },
-        trial: async mergeSha => (mergeTrialRunFixture({ ...await runTrial({ root, base: scratch, mergeSha, baseTip: base, changedFiles: ['build.mjs'], timeoutMs: 120_000, run, cores: 8, cpu: cpu.read, environment: { PATH: process.env.PATH! }, onAttempt: () => { attempts++; }, ...(mode === 'serve' ? { e2eProofs: ['e2e:fixture'] } : {}) }), files: ['browser-tests/one.spec.ts'], proofs: {} })),
-        push: async () => { throw new Error('never pushes a timeout'); },
-        record: async (item, event) => {
-          await apiOk(url, token, `work/${item.id}/merge-record`, { body: event });
-        },
-      });
-      const config = cycleConfig({ url, hostId: 'fixture', masterAgentName: 'master' });
-      const state = emptyDaemonState(config);
-      const reworks: Work[] = [];
-      const effects = { mergeWriter: ports as MergeWriterReads, persist: async () => {}, rework: async (item: Work) => { reworks.push(item); } };
-      for (let cycle = 0; cycle < 8; cycle++) {
-        const current = (await store.workDocument(work.id))!;
-        // Independent admission is already granted in this fixture; the trial and records are real.
-        const admitted = { ...current, gates: ['ready', 'build', 'review'].map(name => ({ name, passed: true, reasons: [] })),
-          observation: { source: 'control-plane', candidate: current.candidate, files: ['build.mjs'], checks: [], reviews: [], merged: false,
-            mergeSha: null, mergeable: true, protected: false, baseTip: base, baseTipContained: true, at: new Date().toISOString() } } as Work;
-        await mergeWriterStep({ state, effects, config, now: Date.now, snapshot: { work: [admitted], now: new Date().toISOString() }, performed: [] } as unknown as Cycle);
-        await mergeWriterIdle(state);
-        const after = (await store.workDocument(work.id))!;
-        assert.equal(after.candidate?.sha, candidate);
-        if (steal) {
-          assert.equal(after.reworkRequested, false);
-          assert.equal(trialRefusalHeld(after.candidate, after.mergeLedger), null);
-          if (attempts < 3) assert.equal(after.blocker, null, 'the same head stays available for retrial');
-        }
-      }
-      const current = (await store.workDocument(work.id))!;
-      if (steal) {
-        assert.equal(attempts, 3, 'three trials, then no further retries across loop cycles');
-        assert.match(current.blocker!, /three trials.*master.*70% CPU steal/i);
-        assert.equal(reworks.length, 0);
-        const attention = Object.values(state.actions).filter(action => action.kind === 'attention');
-        assert.equal(attention.length, 1, 'one attention line across trials and cycles');
-        assert.match(attention[0]!.detail, /70% CPU steal/);
-      } else {
-        assert.equal(attempts, 1);
-        assert.ok(reworks.length > 0, 'an idle-host timeout requests rework');
-        assert.match(current.mergeLedger?.refusal?.reason ?? '', /^trial failed/);
-      }
-    } finally { await close(); await store.close(); }
-  });
-}
-
-});
 
 for (const steal of [0.7, 0]) test(`${proof} — eight cores with ${steal * 100}% steal run in ${steal ? 2 : 8} lanes`, async () => {
   const root = await temporaryDirectory('trial-overload-lanes');

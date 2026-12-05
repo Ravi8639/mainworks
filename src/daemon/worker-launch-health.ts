@@ -48,6 +48,9 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   // end, so this one's is unknown here, not lost.
   const endedAtLaunch = !end && !!session.endedAt && Date.parse(session.endedAt) - Date.parse(session.startedAt) < launchStartMs(config);
   if ((leaseMissing && !endedAtLaunch && end?.end !== 'released' && end?.end !== 'submitted') || /Lease missing, expired, or superseded/.test(screen)) {
+    // A newer attempt already claimed or submitted the item: this one was replaced, not lost; nothing to wake the Lead for.
+    const newest = Math.max(item.epoch, item.submission?.epoch ?? 0);
+    if (epoch < newest) return `${item.key} attempt ${epoch} superseded by attempt ${newest}`;
     const reason = `${item.key} epoch ${epoch}: ${leaseLossReason}`;
     await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
       attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);

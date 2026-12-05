@@ -24,7 +24,7 @@ import { stateDirectory } from '../install/layout.js';
 export const trialRunsDirectory = (root: string) => join(stateDirectory(root), 'trial-runs');
 
 /** What one merge flight asks a detached trial run to do: everything `runMergeTrial` reads that is not a function; the launch fills where it runs. */
-export interface TrialRunRequest { key: string; head: string; mergeSha: string; baseTip: string | null; changedFiles: string[]; proofs: string[]; e2eProofs: string[]; checkProofs?: string[]; timeoutMs: number; reproduce: boolean; cores: number | null; selectorApproved?: boolean; /** GY-4176: the ready build machine this trial runs whole on; absent, runs locally. */ trialHost?: string }
+export interface TrialRunRequest { key: string; head: string; mergeSha: string; baseTip: string | null; changedFiles: string[]; proofs: string[]; e2eProofs: string[]; checkProofs?: string[]; timeoutMs: number; reproduce: boolean; cores: number | null; selectorApproved?: boolean; /** GY-4176: the ready build machine this trial runs whole on; absent, runs locally. */ trialHost?: string; /** GY-4880: keep local-only catalog lanes on this machine. */ localOnly?: boolean }
 /** The run's persisted input (GY-3159): the request plus where the trial checks out, what it must not read, and when it started. */
 export interface TrialRunSpec extends TrialRunRequest { version: 1; root: string; base: string; hidden: string[]; startedAt: string }
 
@@ -182,18 +182,6 @@ export async function adoptTrialRun(ref: { key: string; head: string; mergeSha: 
   const meta = readRunMeta(ref.directory);
   if (!meta || !runAlive(meta)) return null;
   return { directory: ref.directory, mergeSha: ref.mergeSha, ...watchTrialRun(ref.directory, meta, spec, { pollMs: options.pollMs, fromStart: false }) };
-}
-
-/**
- * GY-3564: a run that has finished, read straight from its files — its recorded verdict, or the
- * failure of a run that exited with none — so a flight whose watcher never delivered the
- * completion still settles. Null while the run has written neither.
- */
-export async function finishedTrialRun(directory: string): Promise<{ run: MergeTrialRun } | { error: Error } | null> {
-  const outcome = await readOutcome(directory) ?? await afterExit(() => readOutcome(directory), () => readExit(directory));
-  if (!outcome) return null;
-  if ('exit' in outcome) return { error: new Error(`the detached trial run in ${directory} exited ${outcome.exit} and reached no verdict`) };
-  return outcome.ok ? { run: outcome.run } : { error: reconstructTrialError(outcome.error) };
 }
 
 /**

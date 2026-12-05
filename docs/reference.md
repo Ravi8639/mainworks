@@ -28,7 +28,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 ## Host
 
 - Docker and Compose: on an AppArmor host up loads the `mainworks-trial` profile with sudo.
-- Merge trials need Docker and Compose even for `--local`.
+- Batch gate trials need Docker and Compose even for `--local`.
 - Fair sharing: each worker, reviewer and producer session gets equal CPU and disk weight.
 - Each session also gets a memory share: host memory in proportion to cores divided by live sessions, never under two cores.
 - A lone session may use the whole machine.
@@ -47,7 +47,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 ## Compute machines
 
 - A compute machine lends Mainworks its CPU and nothing else.
-- Merge trials and worker checks send it test shards first, falling back to the coordinator only when none has room.
+- Batch gate trials and worker checks send it test shards first, falling back to the coordinator only when none has room.
 - Add one with `mainworks host add you@HOST` in a terminal. It asks for that machine's sudo password once.
 - It creates the unprivileged `gy-compute` user (no sudo, not in the docker group) with rootless Docker.
 - It limits this machine's SSH key there to `graphyard-host-shim`: no shell.

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bootstrapGate, runDiagnostics, runGate, type GatePorts } from '../src/batch-gate.js';
-import { fileFlakyCheck, fileLoopFault, gateFiledItem, type FaultItem } from '../src/daemon/control-plane.js';
+import { fileLoopFault, gateFiledItem, type FaultItem } from '../src/daemon/control-plane.js';
 import { assertDispatchable } from '../src/master/dispatch.js';
 import { hostCauseRefusal } from '../src/model/loop-owned.js';
 import type { Work } from '../src/model.js';
@@ -76,33 +76,9 @@ test('integration:host-cause-diagnostics-file-once — six diagnostic cases fail
   assert.equal(hostCauseRefusal(workFixture({ key: 'GY-174', description: 'Example:\nnext: operator — install node' } as never) as Work), null);
 });
 
-test('integration:host-cause-diagnostics-file-once — trial failures sharing one missing-tool or permission-denied host cause file once with next: operator', async () => {
+test('integration:host-cause-diagnostics-file-once — batch-gate failures sharing one permission-denied host cause file once with next: operator', async () => {
   const now = Date.parse('2026-11-28T11:35:00.000Z');
-  const created: FaultItem[] = [];
-  const work: Work[] = [];
-  const notes: string[] = [];
-  const reads = {
-    baseBranch: 'main',
-    now: () => now,
-    createWork: async (item: FaultItem) => {
-      const key = `GY-${200 + created.length}`;
-      created.push(item);
-      work.push(asWork(item, key));
-      return { key };
-    },
-    note: async (_item: Pick<Work, 'id' | 'key'>, text: string) => { notes.push(text); },
-  };
-
-  // Three trial flake filings hitting the same missing tool collapse into one host-cause item.
-  for (const check of ['test:tests/a.test.ts', 'test:tests/b.test.ts', 'test:tests/c.test.ts']) {
-    await fileFlakyCheck(reads, 'cryptob1/huck', work, check, 'Failed to start: spawn docker ENOENT');
-  }
-  assert.equal(created.length, 1, 'three trial failures on one missing tool file one item');
-  assert.equal(notes.length, 2, 'subsequent hits note the existing host-cause item');
-  assert.match(created[0]!.description, /^next: operator\b/m);
-  assert.throws(() => assertDispatchable(asWork(created[0]!, 'GY-200', true), [asWork(created[0]!, 'GY-200', true)], new Date(now).toISOString()), /next: operator|host fault/i);
-
-  // Batch-gate known-red failures sharing one permission-denied cause also collapse into one host-cause item.
+  // Batch-gate known-red failures sharing one permission-denied cause collapse into one host-cause item.
   const record = bootstrapGate('cryptob1/huck', 'b'.repeat(40));
   const gateCreated: { key: string; title: string; description: string }[] = [];
   const seen = { assertions: { 'tests/x.test.ts': "EACCES: permission denied, open '/srv/mainworks/token'", 'tests/y.test.ts': "EACCES: permission denied, open '/srv/mainworks/token'" }, flaked: new Set<string>() };

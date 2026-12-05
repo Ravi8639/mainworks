@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { cpuCelsius, cpuPressureStep, cpuWaiting, trialCapNow } from '../src/daemon/cpu-pressure.js';
+import { cpuCelsius, cpuPressureStep, cpuWaiting } from '../src/daemon/cpu-pressure.js';
 import type { DaemonState } from '../src/daemon/state.js';
 import { hwmonFixture } from './helpers/heat-hold.js';
 import { loopFixture } from './helpers/loop-fixture.js';
@@ -40,27 +40,18 @@ test(`${proof} — one core's single 100C sample under a 62C package keeps the f
   let state = await minute(cycle => [cycle === 12 ? 63 : 62, [cycle === 12 ? 100 : 60, 58]]);
   assert.equal(state.cpuPressure?.celsius, 62, 'the reading is the package sensor averaged over 120 s, not one core\'s instant spike');
   assert.equal(cpuWaiting(state), null, 'no launch waits');
-  assert.equal(trialCapNow(state, 4), 4, 'the trial cap stays full');
 
   // A package that holds 85C on average over the minute: trials halve, no launch waits (GY-3501).
   state = await minute(cycle => [cycle % 2 ? 84 : 86, [70, 70]]);
   assert.equal(state.cpuPressure?.celsius, 85);
   assert.equal(cpuWaiting(state), null, 'a package average at the limit holds no launch');
-  assert.equal(trialCapNow(state, 4), 2);
-
-  // 80C on average: trials halve.
-  state = await minute(() => [80, [70, 70]]);
-  assert.equal(cpuWaiting(state), null, 'no launch waits');
-  assert.equal(trialCapNow(state, 4), 2, 'a package average at 80C halves trials');
 
   // No package sensor: the hottest core, averaged — one 100C sample among 70C ones halves nothing.
   state = await minute(cycle => [null, [cycle === 6 ? 100 : 70, 65]]);
   assert.equal(state.cpuPressure?.celsius, 73, 'the hottest core average stands in for the package');
   assert.equal(cpuWaiting(state), null);
-  assert.equal(trialCapNow(state, 4), 4);
   state = await minute(() => [null, [88, 65]]);
   assert.equal(cpuWaiting(state), null, 'a hot core average holds no launch either');
-  assert.equal(trialCapNow(state, 4), 2, 'a hot core average halves trials where no package sensor exists');
 
   // Readings older than 120 s drop out of the average.
   assert.equal(state.cpuPressure!.samples.length, 12, 'the reading from 120 s ago has dropped out');

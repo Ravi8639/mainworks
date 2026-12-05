@@ -10,6 +10,9 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { loopConfigWithToken, loopEffects } from './helpers/loop-fixture.js';
 import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { patchEnv } from './helpers/env.js';
+// The loop's real cycle records this fixture's repository on the host registry (hosts.json); keep it off the operator's.
+patchEnv({ MAINWORKS_CLUSTER_HOME: await temporaryDirectory('finished-worktree-is-reclaimed-cluster') });
 import { gitRepo } from './helpers/git-repo.js';
 
 // GY-3691: the loop's close step removes a finished item's working copy within a cycle, and an

@@ -7,8 +7,7 @@ import { formatDuration } from '../../src/model/duration';
 import { CandidatePr } from '../candidate';
 import TaskKey from '../components/task-key';
 import { stepHeld } from '../../src/model/pr-steps';
-import Term from '../components/term';
-import { Agent, BuildLine, failedTrial } from '../fun';
+import { Agent, failedTrial } from '../fun';
 import { workState } from '../work-state';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
@@ -72,31 +71,29 @@ function Flow({ api }: { api: Dashboard['api'] }) {
   return <FlowLine flow={flow}/>;
 }
 
+/** GY-4955: the flow numbers behind one Flow details disclosure under the list; the header keeps only its one fact. */
 export function FlowLine({ flow }: { flow?: FlowReport | null }) {
   const day = flow?.['24h'];
   if (!day) return null;
   const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
-  return <>
-    <div className="flow-line">Last 24 hours: <span data-flow-attempts>{day.attemptsPerHour.toFixed(1)} attempts an hour</span> · <span data-flow-yield>{percent(day.firstPassYield)} first pass</span> · <span className="muted" data-flow-age>as of {flow!.ageSeconds} s ago</span>{' '}
-      <details className="flow-details"><summary>Flow details →</summary><div className="flow-fold">
-        <table className="sessions-table compact-table flow-table" aria-label="Wait at each station, last 24 hours">
-          <thead><tr><th scope="col">Station</th><th scope="col">Median</th><th scope="col">Slowest tenth</th><th scope="col">Oldest</th></tr></thead>
-          <tbody>{flowStations.map(station => { const at = day.stations[station]; return <tr key={station} data-station={station}>
-            <th scope="row">{cap(station)}</th><td data-label="Median">{at ? plainDuration(at.median) : '—'}</td><td data-label="Slowest tenth">{at ? plainDuration(at.p90) : '—'}</td><td data-label="Oldest">{at ? `${at.oldest.key} · ${plainDuration(at.oldest.minutes)}` : '—'}</td></tr>; })}</tbody>
-        </table>
-        <table className="sessions-table compact-table flow-table" aria-label="Sent back, last 24 hours">
-          <thead><tr><th scope="col">Sent back by</th><th scope="col">Times</th></tr></thead>
-          <tbody>{reworkCauses.map(cause => <tr key={cause} data-cause={cause}><th scope="row">{cap(cause)}</th><td data-label="Times">{day.rework[cause]}</td></tr>)}</tbody>
-        </table>
-        {day.reviewReasons?.length ? <p className="muted" data-review-reasons>Review reasons: {day.reviewReasons.map(reason => `${cap(reason.label)} ${reason.count}`).join(' · ')}</p> : null}
-        {day.flakyChecks?.length ? <p className="muted" data-flaky-checks>Flaky checks: {day.flakyChecks.map(flaky => `${flaky.check} ${flaky.count}`).join(' · ')}</p> : null}
-        {day.trialFailures?.length ? <p className="muted" data-trial-failures>Failing checks: {day.trialFailures.map(failing => `${failing.check} ${failing.count}`).join(' · ')}</p> : null}
-        {flow!.onboarding?.map(line => <p key={line.repository} className="muted" data-flow-onboarding>{line.repository}: {line.waiting ? `no merge yet, waiting ${plainDuration(line.minutes)}` : `${plainDuration(line.minutes)} from connection to first merge · ${line.firstRealMinutes == null ? 'no real item merged yet' : `${plainDuration(line.firstRealMinutes)} to first real item`}`}</p>)}
-        <p className="muted">Flaky trials {percent(day.flakyRate)} of {day.trials}. Merges reverted {percent(day.revertRate)}.</p>
-      </div></details>
-    </div>
+  return <details className="flow-details" data-flow-details><summary>Flow details</summary><div className="flow-fold">
+    <p className="flow-line">Last 24 hours: <span data-flow-attempts>{day.attemptsPerHour.toFixed(1)} attempts an hour</span> · <span data-flow-yield>{percent(day.firstPassYield)} first pass</span> · <span className="muted" data-flow-age>as of {flow!.ageSeconds} s ago</span></p>
     {flow?.attention && <p className="flow-line flow-attention" data-flow-attention>{flow.attention.text}</p>}
-  </>;
+    <table className="sessions-table compact-table flow-table" aria-label="Wait at each station, last 24 hours">
+      <thead><tr><th scope="col">Station</th><th scope="col">Median</th><th scope="col">Slowest tenth</th><th scope="col">Oldest</th></tr></thead>
+      <tbody>{flowStations.map(station => { const at = day.stations[station]; return <tr key={station} data-station={station}>
+        <th scope="row">{cap(station)}</th><td data-label="Median">{at ? plainDuration(at.median) : '—'}</td><td data-label="Slowest tenth">{at ? plainDuration(at.p90) : '—'}</td><td data-label="Oldest">{at ? `${at.oldest.key} · ${plainDuration(at.oldest.minutes)}` : '—'}</td></tr>; })}</tbody>
+    </table>
+    <table className="sessions-table compact-table flow-table" aria-label="Sent back, last 24 hours">
+      <thead><tr><th scope="col">Sent back by</th><th scope="col">Times</th></tr></thead>
+      <tbody>{reworkCauses.map(cause => <tr key={cause} data-cause={cause}><th scope="row">{cap(cause)}</th><td data-label="Times">{day.rework[cause]}</td></tr>)}</tbody>
+    </table>
+    {day.reviewReasons?.length ? <p className="muted" data-review-reasons>Review reasons: {day.reviewReasons.map(reason => `${cap(reason.label)} ${reason.count}`).join(' · ')}</p> : null}
+    {day.flakyChecks?.length ? <p className="muted" data-flaky-checks>Flaky checks: {day.flakyChecks.map(flaky => `${flaky.check} ${flaky.count}`).join(' · ')}</p> : null}
+    {day.trialFailures?.length ? <p className="muted" data-trial-failures>Failing checks: {day.trialFailures.map(failing => `${failing.check} ${failing.count}`).join(' · ')}</p> : null}
+    {flow!.onboarding?.map(line => <p key={line.repository} className="muted" data-flow-onboarding>{line.repository}: {line.waiting ? `no merge yet, waiting ${plainDuration(line.minutes)}` : `${plainDuration(line.minutes)} from connection to first merge · ${line.firstRealMinutes == null ? 'no real item merged yet' : `${plainDuration(line.firstRealMinutes)} to first real item`}`}</p>)}
+    <p className="muted">Flaky trials {percent(day.flakyRate)} of {day.trials}. Merges reverted {percent(day.revertRate)}.</p>
+  </div></details>;
 }
 
 /** GY-4763: the dense table behind compact Bet/Goal filter chips; it holds the chip state, so `WorkList` itself stays hook-free for direct unit tests. */
@@ -165,8 +162,10 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   if (totals) counts['shipped-today'] = totals.mergedToday;
   const needle = query.trim().toLowerCase().replace(/^#/, '');
   const pr = (item: Work) => item.candidate?.pr ?? item.submission?.pr;
+  // GY-4955: a commit matches by its first four or more characters: the head under test, the observed merge or the recorded delivery.
+  const commits = (item: Work) => [item.candidate?.sha, item.observation?.mergeSha, item.delivery?.mergeSha].flatMap(sha => typeof sha === 'string' ? [sha.toLowerCase()] : []);
   const shown = needle
-    ? rows.filter(({ item }) => `${item.key} ${item.title} ${item.goal ?? ''}`.toLowerCase().includes(needle) || String(pr(item) ?? '') === needle)
+    ? rows.filter(({ item }) => `${item.key} ${item.title} ${item.goal ?? ''}`.toLowerCase().includes(needle) || String(pr(item) ?? '') === needle || (/^[0-9a-f]{4,40}$/.test(needle) && commits(item).some(sha => sha.startsWith(needle))))
     : rows.filter(row => filter ? inFilter[filter](row) : row.group !== 'shipped' || row.today);
   const goalsOf = (list: Row[]) => [...new Set(list.flatMap(({ item }) => item.goal ? [item.goal] : []))].sort((a, b) => a.localeCompare(b));
   const goals = goalsOf(shown);
@@ -187,44 +186,34 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   // GY-4763 AC-2: the merge writer opens no pull request, so an installation whose control plane has observed a
   // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
   const showPr = !work.some(item => item.observation?.source === 'control-plane');
-  const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
-    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
-    <tbody>{list.map(row => {
+  // GY-4955 (docs/design/factory-ui): one line per item — key and goal, the title, Builder and revision small under it; a status of at most three words and its age on the right.
+  const table = (list: Row[]) => <><h2>Tasks</h2><div className={`work-table${showPr ? '' : ' no-pr'}`} role="list" aria-label="Work items">
+    {list.map(row => {
       const { item, group, entry, state, blocked } = row;
       const since = group === 'shipped' ? mergedAt(item)
         : item.hold && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
         : Date.parse(entry?.since ?? item.stageEnteredAt);
-      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
+      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle; a head queued for its merge is never overdue for that wait.
       const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
       const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
-      const inlineCommit = !showPr && group === 'shipped' && item.candidate && item.observation?.source === 'control-plane';
-      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
-        <td data-col="state">{state}</td>
-        <td data-col="task"><div className="task-cell"><TaskKey itemKey={item.key}/><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a>{item.goal && <span className="goal-tag" data-goal-tag={item.goal} title={item.goal}>{item.goal}</span>}{item.horizon && item.horizon !== 'now' && <span className="goal-tag" data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span>}</div></td>
-        <td data-col="now">{age}</td>
-        {/* Without a PR column a shipped control-plane row links its merge commit beside the builder; Now stays the age alone (GY-4949). */}
-        <td data-col="builder"><Builder item={item} now={now}/>{inlineCommit && <> · <CandidatePr repository={status?.repository} candidate={item.candidate!} workKey={item.key} observation={item.observation as never}/></>}</td>
-        {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>}
-      </tr>; })}
-    </tbody>
-  </table></>;
+      return <div role="listitem" key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
+        <span data-col="task" className="row-text">
+          <small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span data-goal-tag={item.goal} title={item.goal}>{item.goal}</span> : 'No goal'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
+          <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a>
+          <small className="row-sub"><span data-col="builder"><Builder item={item} now={now}/></span> · <span data-col={showPr ? 'pr' : 'revision'}>{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : showPr ? '—' : 'No commit'}</span></small>
+        </span>
+        <span className="row-end"><span data-col="state">{state}</span><small data-col="now">{age}</small></span>
+      </div>; })}
+  </div></>;
 
+  const admin = status?.actor?.role === 'admin';
   return <div className="work-console">
-    <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p><Flow api={api}/><BuildLine/></div>
-      <div className="page-actions"><div className="search"><input type="search" aria-label="Search work" placeholder="Search by title, key or PR" value={query} onChange={event => setQuery(event.target.value)}/></div>
-        {status?.actor?.role === 'admin' && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>＋ New work item</button>}</div></div>
-    {needs.length > 0 && <section className="panel needs-you-strip" aria-label="Needs you">
-      <h2>Needs you <span className="count">{needs.length}</span><button type="button" className="text-button push" onClick={() => setView('needs-you')}>Every request and answer →</button></h2>
-      {needs.slice(0, 3).map(entry => <div key={entry.id} className="need" data-need={entry.key}>
-        <span className="task-cell"><TaskKey itemKey={entry.key}/><span className="need-question" title={entry.does}>{entry.does}</span></span>
-        <span className="muted">waiting {minutes(Date.parse(entry.since), now)}</span>
-        <button type="button" onClick={() => setSelected(entry.id)}>Review request</button>
-      </div>)}
-    </section>}
-    {caretaker.length > 0 && <ul className="notice caretaker-lines" aria-label="The caretaker needs you" data-caretaker>{caretaker.map(line => <li key={line}>{line}</li>)}</ul>}
+    <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p></div>
+      <div className="page-actions"><button type="button" className="compact-btn" disabled={!admin} title={admin ? undefined : 'Only the owner can create work'} onClick={() => setCreating(true)}>＋ New work item</button></div></div>
     <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={filter === name ? 'chip active' : 'chip'} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
       {filterLabel[name]} <span className="count">{counts[name]}</span>
-    </button>)}</div>
+    </button>)}<button type="button" className={filter ? 'chip' : 'chip active'} aria-pressed={!filter} data-filter="all" onClick={() => setFilter(null)}>All</button></div>
+    <div className="search work-search"><input type="search" aria-label="Search work" placeholder="Search title, key or commit" value={query} onChange={event => setQuery(event.target.value)}/></div>
     {closedError && <p role="alert">{closedError}</p>}
     <GoalFiltered
       rows={ordered}
@@ -232,8 +221,11 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
       progress={progress}
       resetKey={`${filter}:${needle}`}
       renderTable={table}
-      empty={work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
+      empty={work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={admin && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
         : <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now; clear a filter to see other tasks.'}</p>}
     />
+    <Flow api={api}/>
+    <button type="button" className="row work-link" data-human-requests onClick={() => setView('needs-you')}><span>Human requests</span><span>{needs.length ? `${needs.length} waiting` : 'Inbox and history'} ›</span></button>
+    {caretaker.length > 0 && <ul className="caretaker-lines" aria-label="The caretaker needs you" data-caretaker>{caretaker.map(line => <li key={line}>{line}</li>)}</ul>}
   </div>;
 }

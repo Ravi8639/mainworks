@@ -999,7 +999,7 @@ async function masterSession(cycle: Cycle, open: Work[]) {
     if (!movable.length) state.master.heartbeatStreak = 0;
     return;
   }
-  const prompt = changed.length ? masterCausePrompt(changed) : `Mainworks coordinator heartbeat: open in-scope work remains. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval.`;
+  const prompt = changed.length ? masterCausePrompt(changed) : `Mainworks coordinator heartbeat: open in-scope work remains. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval; when a gate stands in the way of a better path, ask the owner in one line for permission to take it.`;
   const key = masterKey(config, 'master:wake');
   cycle.launcher.submit(key, [], async sink => {
     try {

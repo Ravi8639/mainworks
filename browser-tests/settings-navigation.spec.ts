@@ -43,8 +43,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
 
     // Product under Lead, Costs under Settings, Test cases under Delivery.
     await entry(page, 'Lead');
-    await tabs(page).getByRole('button', { name: 'Product', exact: true }).click();
-    await heading(page, 'Product');
+    await page.getByRole('tablist', { name: 'Lead views' }).getByRole('tab', { name: 'Product', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Product' })).toBeVisible();
     await entry(page, 'Settings');
     await tabs(page).getByRole('button', { name: 'Costs', exact: true }).click();
     await heading(page, 'Costs');

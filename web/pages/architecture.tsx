@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Building, Figure, Overlays } from '../../src/architecture/overlays';
-import { PageHeader, PageSection } from '../components/page-layout';
+import { EmptyState, PageHeader, PageSection } from '../components/page-layout';
 
 type ArchitectureMap = Overlays & { served: string | null };
 const sizeClass = (modules: number) => modules >= 30 ? 'l' : modules >= 8 ? 'm' : 's';
@@ -27,10 +27,10 @@ export default function ArchitecturePage({ api, observedAt }: { api: (path: stri
   const working = (id: string) => map?.figures.filter(figure => figure.counts.some(entry => entry.building === id)) ?? [];
   return <section className="architecture-page" aria-label="Architecture">
     <PageHeader title="Architecture"
-      fact={map ? `${plural(map.buildings.length, 'component')} at ${map.revision.slice(0, 7)} · ${plural(map.figures.length, 'agent')} at work${map.lobby.length ? ` · ${map.lobby.length} in the lobby` : ''}` : error ? 'The map could not be read.' : 'Reading the map…'}
+      fact={map ? `${plural(map.buildings.length, 'component')} · ${plural(map.figures.length, 'agent')} at work${map.lobby.length ? ` · ${map.lobby.length} in the lobby` : ''}` : error ? 'No map yet.' : 'Reading the map…'}
       actions={<div className="zoom" role="group" aria-label="Zoom">{(['campus', 'close'] as const).map(level =>
         <button key={level} type="button" className="text-button" aria-pressed={zoom === level} onClick={() => setZoom(level)}>{level === 'campus' ? 'Campus' : 'Close up'}</button>)}</div>}/>
-    {error && <p role="alert" className="amber">{error}</p>}
+    {error && <EmptyState title="The map could not be read.">{error}</EmptyState>}
     {map && <PageSection title="Map" label="Map">
       <div className={`campus zoom-${zoom}`}>{map.buildings.map(entry => <BuildingTile key={entry.id} building={entry} figures={map.figures} selected={entry.id === selected} select={() => setSelected(entry.id === selected ? null : entry.id)}/>)}</div>
     </PageSection>}

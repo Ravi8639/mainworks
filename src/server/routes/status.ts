@@ -33,6 +33,7 @@ import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
 import { currentMergeStep } from '../../model/merge-ledger.js';
 import { codeSizeSummary, gateRecordPath, readGateRecord } from '../../batch-gate.js';
+import { releaseCheckNotice } from '../../batch-gate-status.js';
 import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
@@ -134,8 +135,8 @@ export const statusRoutes = defineRoutes('status', [
         codeSize: codeSizeSummary(gate),
         // GY-4116: the deploy commands run for the latest verified commit, with the changes it carries, for each change's page.
         deploys: gate?.deploy ?? null,
-        // GY-3601: since when the release check on main has tried without passing, across runs and holds, for Home's incidents.
-        releaseCheck: (since => since ? { since } : null)(releaseCheckSince(gate, visibleWork)),
+        // GY-3601, GY-4934: since when the release check on main has tried without passing, and any bisect-ended notice, for Home.
+        releaseCheck: ((since, note) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}) } : null)(releaseCheckSince(gate, visibleWork), releaseCheckNotice(gate)),
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
         owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
         // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight
@@ -165,7 +166,10 @@ export const statusRoutes = defineRoutes('status', [
         // The first-run facts the Setup page and `mainworks up` read beside the App and the fleet (GY-1419):
         // whether a master loop is live, and who reviews and merges as the live loop names it (GY-1501):
         // `supervised` drops the reviewer App and reviewing account from the Setup checklist.
-        setup: { loop: !!loop?.live, supervision: loopRegistry(engine).live(observedAt)?.supervision ?? null,
+        setup: { loop: !!loop?.live,
+          // GY-4822: when the loop last named a master pane, so the Lead page says when the Lead last was attached once none reaches it.
+          leadAttachedAt: loopPanesRegistry(engine).attachedAt,
+          supervision: loopRegistry(engine).live(observedAt)?.supervision ?? null,
           // GY-3101: and whether the loop alerts the operator directly when queued work can neither start nor merge (null while the live loop names nothing, an older loop).
           alerts: loopRegistry(engine).live(observedAt)?.alerts ?? null,
           // GY-3225: and the standing checkout-trust refusal the live loop raised (an untrusted checkout carrying repository Claude configuration), for the Setup checklist's one item.
@@ -216,7 +220,7 @@ export const statusRoutes = defineRoutes('status', [
       // The loop's own read is its presence (GY-916): it merges while it lives, however long nothing is mergeable.
       const loopInterval = actor.role === 'coordinator' ? loopPresenceInterval(req.headers[loopPresenceHeader.toLowerCase()]) : null;
       if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]) }, new Date());
-      if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]));
+      if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]), new Date());
       if (loopInterval !== null) loopWhereRegistry(services.engine).observe(loopWhere(req.headers[loopWhereHeader.toLowerCase()]));
       const scope = <T extends { work: Work[]; jobs: IntegrationJob[] }>(snapshot: T) => {
         const visibleWork = operatorVisible(snapshot.work);

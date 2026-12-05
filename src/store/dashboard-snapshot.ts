@@ -1,8 +1,8 @@
 import type pg from 'pg';
-import { detoasted } from './coordination-sql.js';
 import type { Work } from '../model.js';
 import { dashboardCounts } from '../model/dashboard-snapshot.js';
 import { noRelease, type ReleaseView } from '../model/release.js';
+import { recentSessionsSql } from './closed-sql.js';
 
 /** Board fields; the whole observation, launch, trial and histories belong to the item read. */
 export function dashboardWork(work: Work): Work {
@@ -19,21 +19,17 @@ export function dashboardWork(work: Work): Work {
   } as unknown as Work;
 }
 
-// Closed counts read the stored index summary, not observation/review/trial documents.
-// Only submittedAt lives outside that index; it is selected in SQL, never sent as a whole document.
-const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'exclusiveResources', 'workspaces', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest'];
-const compactClosed = `jsonb_build_object(${fields.map(k => `'${k}', d->'${k}'`).join(',')}, 'summary', true, 'gates', '[]'::jsonb, 'evidence', '[]'::jsonb,
-  'pipeline', jsonb_build_object('submittedAt', w.document->'pipeline'->'submittedAt', 'reworkRounds', w.document->'pipeline'->'reworkRounds'),
-  'observation', jsonb_build_object('source', d->'observation'->'source', 'mergedAt', d->'observation'->'mergedAt', 'mergeSha', d->'observation'->'mergeSha'))`;
+// Done items come from the work index alone: their board fields and the pipeline fields the counts
+// read are stored there at write time (closed-sql.ts), so a poll never reads a done row's document.
+const closedSql = (sessions: boolean) => `SELECT ${sessions ? `i.closed || jsonb_build_object('sessions', ${recentSessionsSql(`COALESCE(i.sessions, '[]'::jsonb)`)})` : 'i.closed'} AS document FROM work_index i
+  WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`;
 
 export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; sessions?: boolean; after?: string | null; dayStart?: number; visible?: readonly string[]; release?: ReleaseView } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const visible = options.visible ?? null;
-    const closed = (await client.query(`SELECT ${compactClosed} || ${options.sessions ? `jsonb_build_object('sessions', (SELECT COALESCE(jsonb_agg(s), '[]'::jsonb) FROM jsonb_array_elements(COALESCE(w.document->'sessions', '[]'::jsonb)) s WHERE graphyard_timestamptz(COALESCE(s->>'endedAt', s->>'updatedAt', s->>'startedAt')) >= statement_timestamp() - interval '24 hours'))` : "'{}'::jsonb"} AS document FROM work_index i JOIN work_items w ON w.id = i.id
-      CROSS JOIN LATERAL (SELECT ${detoasted('COALESCE(i.summary, w.document)')} AS d OFFSET 0) s
-      WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`, [visible])).rows.map(r => r.document as Work);
+    const closed = (await client.query(closedSql(!!options.sessions), [visible])).rows.map(r => r.document as Work);
     const open = options.closed ? [] : (await client.query(`SELECT w.document FROM work_index i JOIN work_items w ON w.id = i.id
       WHERE i.stage <> 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`, [visible])).rows.map(r => r.document as Work);
     const now = (await client.query('SELECT statement_timestamp() AS now')).rows[0].now as Date;

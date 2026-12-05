@@ -14,8 +14,7 @@ import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist from '../components/home-checklist';
 import TaskKey from '../components/task-key';
-import { normaliseFailureLine } from '../../src/model/incidents';
-import { plainStatus } from '../../src/model/plain-status';
+import { reworkCapHeld } from '../../src/model/rework-ground';
 import type { FlowReport } from '../../src/server/flow';
 
 const stageLabel: Partial<Record<Work['stage'], string>> = { ready: 'Starting', build: 'Building', review: 'In review', test: 'Testing', acceptance: 'Proving', merge: 'Merging' };
@@ -27,25 +26,19 @@ interface BottleneckGroup {
   oldestAt: number;
 }
 
-/** A group's cause in its first item's own words; the key that names only that item stays off, since the item is listed under it. */
-const cause = (raw: string, key: string) => raw.replace(new RegExp(`\\b${key}\\b`), '').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || raw;
-
-/** Group blocked items by shared normalised root-cause blocker so repeated faults collapse into one line. */
+/** Group blocked items by their short Work status (Held, Needs Lead, Blocked); each item's own explanation lives on its task page (GY-4949). */
 function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
   const groups = new Map<string, BottleneckGroup>();
   for (const item of items) {
-    const raw = item.blocker?.trim() || plainStatus(item, now).blocking || 'Blocked';
-    const cleaned = normaliseFailureLine(raw).replace(/\(\s*\)\s*$/, '').trim();
-    const label = cause(raw, item.key);
-    const key = (cleaned || raw).toLowerCase();
+    const label = item.hold ? 'Held' : reworkCapHeld(item) ? 'Needs Lead' : 'Blocked';
     const at = Date.parse(item.blockedAt ?? item.stageEnteredAt);
     const ts = Number.isFinite(at) ? at : now;
-    const existing = groups.get(key);
+    const existing = groups.get(label);
     if (existing) {
       existing.items.push(item);
       if (ts < existing.oldestAt) existing.oldestAt = ts;
     } else {
-      groups.set(key, { key, label, items: [item], oldestAt: ts });
+      groups.set(label, { key: label, label, items: [item], oldestAt: ts });
     }
   }
   return [...groups.values()].sort((a, b) => b.items.length - a.items.length || a.oldestAt - b.oldestAt);
@@ -160,7 +153,7 @@ export default function HomePage(dashboard: Dashboard) {
             </div>
             <div className="home-bottleneck-items">{group.items.slice(0, 4).map(item => <button key={item.id} type="button" className="text-button bottleneck-item-btn" onClick={() => setSelected(item.id)} title={item.title}>{item.key} · {item.title}</button>)}{group.items.length > 4 && <span className="muted">+{group.items.length - 4} more</span>}</div>
           </li>)}</ul>
-            : <p className="muted">Nothing blocked right now; stuck items group here by cause.</p>}
+            : <p className="muted">Nothing blocked right now; blocked items show here.</p>}
         </section>
       </div>
     </HomeBrief>

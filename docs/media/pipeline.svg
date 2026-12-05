@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 132" role="img" aria-label="Mainworks pipeline: Goal, Build, Review, Merge trial, Deploy, Watch">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 132" role="img" aria-label="Mainworks pipeline: Goal, Build, Review, Merge, Deploy, Watch">
   <title>How Mainworks works</title>
-  <desc>Six stages in a row: Goal, Build, Review, Merge trial, Deploy, Watch.</desc>
+  <desc>Six stages in a row: Goal, Build, Review, Merge, Deploy, Watch.</desc>
   <style>
     :root {
       --bg: #ffffff;
@@ -61,9 +61,9 @@
   <line class="arrow" x1="468" y1="66" x2="486" y2="66"/>
   <polygon class="head" points="484,61 492,66 484,71"/>
 
-  <!-- 4. Merge trial -->
+  <!-- 4. Merge -->
   <rect class="box" x="492" y="22" width="134" height="88" rx="12"/>
-  <text class="title" x="559" y="58">Merge trial</text>
+  <text class="title" x="559" y="58">Merge</text>
   <text class="sub" x="559" y="82">Test on latest main</text>
 
   <line class="arrow" x1="626" y1="66" x2="644" y2="66"/>

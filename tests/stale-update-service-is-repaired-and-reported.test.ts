@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
@@ -42,11 +43,9 @@ test('unit:stale-update-service-is-repaired-and-reported — the loop repairs an
   const effects = loopEffects({ persist: current => writeDaemonState(config, current) });
   const state = emptyDaemonState(config), events: string[] = [];
   let clock = Date.parse('2026-11-24T02:00:00Z'), running = a;
-  const cycle = () => runDaemon(config, state, effects, { once: true, intervalMs: 60_000, identity: { pid: process.pid, host: 'machine-a' },
-    process: new EventEmitter() as unknown as NodeJS.Process, log: () => {}, root, now: () => clock, restartLoop: async () => {},
+  const cycle = () => runDaemon(config, state, effects, daemonOptionsFixture({ once: true, intervalMs: 60_000, process: new EventEmitter() as unknown as NodeJS.Process, root, now: () => clock, restartLoop: async () => {},
     deployUnit: () => ({ unit: 'graphyard-deploy.service', commit: running, busy: false }),
-    repointDeploy: unit => repointDeployUnit({ unitPath: join(unitDirectory, unit), installDir, run: (command, args) => { events.push([command, ...args].join(' ')); return ''; } }),
-    restartDeploy: async unit => { events.push(`restart ${unit}`); } });
+    repointDeploy: unit => repointDeployUnit({ unitPath: join(unitDirectory, unit), installDir, run: (command, args) => { events.push([command, ...args].join(' ')); return ''; } }), restartDeploy: async unit => { events.push(`restart ${unit}`); } }));
 
   await cycle();
   assert.deepEqual(events, ['systemctl --user daemon-reload', 'restart graphyard-deploy.service'], 'the unit is rewritten and reloaded before its restart');

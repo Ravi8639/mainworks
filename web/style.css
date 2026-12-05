@@ -350,8 +350,30 @@ details.advanced[open]>summary{margin-bottom:14px}
 .status-chip{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid currentColor}.status-chip.tone-ok{color:var(--shipped)}.status-chip.tone-busy{color:var(--moving)}.status-chip.tone-wait{color:var(--needs-you)}.status-chip.tone-bad{color:var(--blocked)}.status-chip.tone-off{color:var(--text-2)}
 .role-launches{font-size:13px;color:var(--text)}.role-launches p{margin:0 0 6px}.role-launches ul{list-style:none;padding:0;margin:0;display:grid;gap:6px}.role-launches li{line-height:1.6;overflow-wrap:anywhere}
 .role-chip{display:inline-block;padding:1px 8px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small);cursor:help}
-table.agents-table th[scope=row],table.agents-table .usage-window-label{white-space:nowrap}
-table.agents-table td.why{white-space:normal;min-width:160px;overflow-wrap:anywhere}table.agents-table small{color:var(--text-2)}table.agents-table tr[hidden]{display:none}
+table.agents-table th[scope=row],table.agents-table td{vertical-align:middle;overflow-wrap:normal;word-break:keep-all}
+@media(min-width:651px){.sessions-table.compact-table.agents-table th[scope=row],.sessions-table.compact-table.agents-table td{padding:4px var(--space-3)}}
+table.agents-table .usage-window-label,table.agents-table .account-name,table.agents-table .account-host,table.agents-table .model-name,table.agents-table .unpinned-badge{white-space:nowrap}
+table.agents-table .account-cell{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+table.agents-table .account-name{font-weight:500;color:var(--text)}
+table.agents-table .account-sub{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:var(--type-tiny);color:var(--text-2)}
+table.agents-table .account-placement{white-space:normal;overflow-wrap:break-word;color:var(--text-2)}
+table.agents-table .model-cell{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap}
+table.agents-table .unpinned-badge{cursor:help}
+table.agents-table .status-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+table.agents-table .status-note{font-size:var(--type-small);color:var(--text-2);white-space:normal;overflow-wrap:break-word}
+table.agents-table .status-until{font-size:var(--type-tiny);color:var(--text-2);white-space:nowrap}
+table.agents-table td.account-roles{white-space:normal;overflow-wrap:break-word}
+table.agents-table th.col-actions,table.agents-table td.account-actions{text-align:right;white-space:nowrap}
+table.agents-table .action-group{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px}
+table.agents-table .action-btn{background:var(--raised);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:2px 9px;font-size:var(--type-small);font-weight:500;line-height:1.3;white-space:nowrap}
+table.agents-table .action-btn:hover{border-color:var(--text-2)}
+table.agents-table .action-btn.details-toggle[aria-expanded=true]{border-color:var(--text-2);color:var(--up-next)}
+table.agents-table tr.account-details-row>td{background:var(--surface);padding:var(--space-3) var(--space-4);white-space:normal;overflow-wrap:anywhere}
+.account-diagnostics{display:grid;gap:6px;font-size:var(--type-small)}
+.account-diagnostics p{margin:0;line-height:1.5}
+.account-diagnostics .diagnostic-stderr{font-family:var(--font-mono,monospace);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0;padding:8px 10px;border-radius:6px;background:var(--bg);border:1px solid var(--border)}
+table.agents-table small{color:var(--text-2)}table.agents-table tr[hidden]{display:none}
+@media(max-width:650px){table.agents-table td.account-actions{text-align:left}table.agents-table .action-group{justify-content:flex-start;flex-wrap:wrap}table.agents-table tr.account-details-row>td::before{content:none}}
 .plan-header-row{background:var(--surface);border-top:2px solid var(--border)}
 .plan-header{padding:6px var(--space-4);text-align:left}
 .plan-header-content{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -395,7 +417,10 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .lead-dot{width:8px;height:8px;border-radius:50%;background:var(--backlog);flex-shrink:0}
 .lead-status[data-lead-state='working'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}
-.lead-status[data-lead-state='refused'] .lead-dot{background:var(--blocked)}
+.lead-status[data-lead-state='refused'] .lead-dot,.lead-status[data-lead-state='unattached'] .lead-dot{background:var(--blocked)}
+/* GY-4822: a message's mark — Queued while no Lead session is attached, Delivered once it is typed into the pane. */
+.lead-mark{margin-left:6px;color:var(--needs-you)}
+.lead-mark[data-lead-mark='Delivered']{color:var(--shipped)}
 .lead-body{flex:1;min-height:0;display:flex;gap:var(--space-4)}
 .lead-feed-col{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 .lead-feed{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0 0 var(--space-3);list-style:none;display:flex;flex-direction:column;gap:10px}
@@ -556,7 +581,13 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 .case-alarm{display:block;color:var(--blocked);font-weight:500}.case-pending{display:block;color:var(--text-2);font-size:var(--type-small)}
 .unbuilt-proofs{margin:var(--space-3) 0}.unbuilt-proofs>summary{cursor:pointer;color:var(--text-2)}
 .case-filters input[type=search]{width:auto;min-width:200px;padding:4px 12px;border-radius:999px}
-.test-matrix .matrix-cell{white-space:nowrap}.test-matrix .matrix-cell small{color:var(--text-2)}.test-matrix .matrix-totals td,.test-matrix .matrix-totals th{font-size:var(--type-small);color:var(--text-2)}.test-matrix .matrix-group th{background:var(--surface);text-align:left}
+/* GY-4829: on a phone the chip row scrolls sideways inside itself, so the search box comes first and stays in view. */
+@media(max-width:650px){.case-filters input[type=search]{order:-1}}
+.test-matrix .matrix-cell{white-space:nowrap}.test-matrix .matrix-cell small{color:var(--text-2)}.test-matrix .matrix-totals td,.test-matrix .matrix-totals th{font-size:var(--type-small);color:var(--text-2)}
+/* GY-4829: each case is one line, its title beside its id; a group is one line that unfolds its cases on click, and the failing and never-run cases sit above the lines, open. */
+.test-matrix th[scope=row] .mono{display:inline}.test-matrix th[scope=row] small{margin-left:var(--space-3)}
+.test-matrix .matrix-group th{background:var(--surface);text-align:left;padding:4px var(--space-4)}.test-matrix .matrix-group .muted{margin-left:var(--space-3)}
+@media(min-width:651px){.test-matrix .matrix-group th{padding:4px var(--space-3)}}
 .matrix-summary{margin:var(--space-2) 0;font-weight:500}.coverage-grid{width:auto}.coverage-grid td{text-align:center}.coverage-grid td.result-none{color:var(--text-2)}.matrix-help{margin:var(--space-2) 0}.matrix-help>summary{cursor:pointer;color:var(--text-2)}
 .where-tests-run ul{margin:var(--space-1) 0;padding-left:var(--space-3)}.where-tests-run li{overflow-wrap:anywhere}.where-tests-run>details>summary{cursor:pointer;color:var(--text-2)}
 
@@ -694,6 +725,7 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .infra-actions{list-style:none;margin:0;padding:0;display:grid;gap:4px}.infra-actions li{font-size:var(--type-small);overflow-wrap:anywhere;min-width:0}.infra-actions time{color:var(--text-3);font-size:11px}
 .slack-steps{list-style:none;padding:0;margin:12px 0;display:grid;gap:12px}.slack-step h3{margin:0 0 6px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.slack-step label{display:block;margin:8px 0;overflow-wrap:anywhere}.slack-step label.inline{display:inline-flex;gap:6px;margin:4px 12px 4px 0}.slack-step input[type=password],.slack-step select{display:block;width:100%;max-width:100%;box-sizing:border-box;margin-top:4px}.slack-step fieldset{border:0;padding:0;margin:8px 0;min-width:0}
 .slack-step select{margin-bottom:8px}
+.release-form label{display:block;margin:8px 0;overflow-wrap:anywhere}.release-form label.inline{display:flex;gap:6px;align-items:center}.release-form input[type=checkbox]{width:auto}.release-form input:not([type=checkbox]){display:block;width:100%;max-width:100%;box-sizing:border-box;margin-top:4px}.release-page p,.release-history li{overflow-wrap:anywhere}
 
 .run-evidence{margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);max-width:100%;box-sizing:border-box}
 .run-evidence>summary{cursor:pointer;font-size:12px;font-weight:500}

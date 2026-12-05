@@ -2,6 +2,7 @@ import { featureMapCaseId, featureMapCase, readAppOnboarding } from '../app-feat
 // Concern: GY-2965 — the merge trial serves the head and runs its bound E2E cases (AC-2).
 import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
+import { availableParallelism, loadavg } from 'node:os';
 import { declaredEnvironments, localEnvironment, type AppEnvironment } from '../app-environments.js';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -205,6 +206,7 @@ export async function runTrialE2eCases(input: {
 /** `proofs` run against `target` served from the head; every case comes back, failed naming why when it could not run. */
 export async function runTrialE2eGroup(target: ServedApplication, proofs: readonly string[], input: Parameters<typeof runTrialE2eCases>[0], origin?: string): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
+  const loadBefore = loadavg()[0] ?? 0;
   let served: Served | null = null;
   // The cases' bearer token, handed to a serve command as GRAPHYARD_E2E_TOKEN so the head it serves can accept it.
   const token = `trial-${randomUUID()}`;
@@ -217,6 +219,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
       // Whatever started is closed whatever happened while it came up: `served` holds it first.
       served = { origin: '', close: serving.close, ended: serving.ended };
       served.origin = await serving.ready;
+      input.log(`[e2e] served ${target.id} at ${served.origin}`);
     }
     // Every present case loads before any runs; one that does not parse fails as a failing step would.
     const loaded: { proof: string; caseFile: CaseFile }[] = [];
@@ -242,6 +245,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         // GY-3246: the budget above bounds the run; a release run's shared wait budget would leave a case late in a
         // whole catalog (the batch gate's diagnostics) seconds to wait for what it waits a minute for alone.
         waitUntil: Infinity,
+        onProgress: input.log,
         report: value => { report = value; },
       });
       try { await suite.run(served.origin, null); } finally { await steps.close().catch(() => {}); }
@@ -261,10 +265,15 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         else if (outcome.verdict === 'passed')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, target: served.origin, durationMs: outcome.durationMs, ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         else {
-          const step = outcome.failingStep;
-          const output = step && outcome.attemptResults.findLast(attempt => attempt.failingStep)?.steps?.find(record => record.index === step.index)?.output;
+          const step = outcome.failingStep, attempt = outcome.attemptResults.findLast(entry => entry.failingStep);
+          const outputOf = (index: number) => attempt?.steps?.find(record => record.index === index)?.output;
+          const output = step && outputOf(step.index);
+          // GY-4908: a run that kept going names every failing step, each with the end of its output.
+          const failingStep = attempt?.failures
+            ? attempt.failures.map(failed => [`step ${failed.index + 1} ${failed.name}: ${failed.reason}`, ...(outputOf(failed.index) ?? []).slice(-10)].join('\n')).join('\n')
+            : step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one';
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1, target: served.origin, durationMs: outcome.durationMs,
-            failingStep: step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one', ...(step ? { failedStep: step } : {}),
+            failingStep, ...(step ? { failedStep: step } : {}),
             ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         }
       }
@@ -280,6 +289,8 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
     for (const proof of proofs) if (!named.has(proof)) cases.push({ proof, case: proof.slice(4), executed: 0, failed: 1, ...serve });
     return cases;
   } finally {
+    // GY-4929: the load and cores this step's container saw, numbers first so a long case list never cuts them off (a trial keeps 300 characters of a line).
+    input.log(`[cpu] e2e: load ${Math.max(loadBefore, loadavg()[0] ?? 0).toFixed(1)} / ${availableParallelism()} cores (${proofs.map(proof => proof.slice(4)).join(', ')})`);
     await served?.close().catch(error => input.log(`the served head was not stopped cleanly: ${error instanceof Error ? error.message : String(error)}`));
   }
 }

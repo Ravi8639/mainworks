@@ -39,6 +39,8 @@ export type CaseVerdict = 'passed' | 'failed' | 'flaky' | 'unrun';
 interface AttemptResult {
   attempt: number; outcome: 'pass' | 'fail'; durationMs: number; executed: number; failingStep: FailingStep | null;
   hostFailure?: boolean; steps?: StepRecord[];
+  /** GY-4908: every failing step, when the run keeps going past the first (a Builder's `check trial`). */
+  failures?: FailingStep[];
 }
 export interface CaseOutcome {
   id: string; title: string; file: string;
@@ -82,6 +84,7 @@ export interface RunOptions {
   hostEnvironment?: NodeJS.ProcessEnv; processRunner?: ProcessRunner;
   signal?: AbortSignal;
   versionPath?: string;
+  onProgress?: (line: string) => void;
 }
 
 const cancelledRun = 'cancelled';
@@ -235,8 +238,8 @@ async function runStep(step: E2eStep, index: number, context: CaseContext): Prom
   if (context.pageErrors.length > before) throw new Error(`page error: ${context.pageErrors[before]}`);
 }
 
-/** Run one case once: declared secrets first, then steps in order, stopping at the first failure. */
-async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, 'url' | 'token' | 'stepTimeoutMs' | 'root' | 'artifactsDirectory' | 'hostEnvironment' | 'processRunner'>> & { runId: string; attempt: number; fetcher: typeof fetch; launcher: () => Promise<E2eLauncher>; secretsDirectory: () => string; signal?: AbortSignal; withholdSecrets?: boolean; waitPollMs?: number; maxWaitSeconds?: number; waitUntil?: number; waitBudgetMs?: number; now: () => number; sleep: (ms: number) => Promise<void>; created: (item: { id: string; key: string | null }) => void; baselineUrl?: string; judge?: CompareJudge }) {
+/** Run one case once: declared secrets first, then steps in order, stopping at the first failure unless the environment keeps going. */
+async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, 'url' | 'token' | 'stepTimeoutMs' | 'root' | 'artifactsDirectory' | 'hostEnvironment' | 'processRunner'>> & { runId: string; attempt: number; fetcher: typeof fetch; launcher: () => Promise<E2eLauncher>; secretsDirectory: () => string; signal?: AbortSignal; withholdSecrets?: boolean; waitPollMs?: number; maxWaitSeconds?: number; waitUntil?: number; waitBudgetMs?: number; now: () => number; sleep: (ms: number) => Promise<void>; created: (item: { id: string; key: string | null }) => void; baselineUrl?: string; judge?: CompareJudge; onProgress?: (line: string) => void }) {
   const { definition } = entry;
   const steps: StepRecord[] = [];
   let secrets: Record<string, string>;
@@ -264,6 +267,8 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       return page;
     } };
   let executed = 0, failingStep: FailingStep | null = null, hostFailure = false;
+  // GY-4908: a Builder's trial check runs every step and names each that failed; every other run stops at the first.
+  const keepGoing = options.hostEnvironment[keepGoingVariable] === '1', failures: FailingStep[] = [];
   const name = (step: E2eStep) => { let ran = step; try { ran = substitute(step, vars); } catch { /* the failure names the missing value */ } return describeStep(redactValues(ran, secrets)); };
   const closeOnCancel = () => { if (browser) (browser as E2eBrowser).close().catch(() => {}); };
   options.signal?.addEventListener('abort', closeOnCancel, { once: true });
@@ -271,22 +276,29 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
     for (const [index, step] of definition.steps.entries()) {
       if (options.signal?.aborted) { failingStep = { index, name: name(step), reason: 'the run was cancelled' }; break; }
       executed++;
+      const stepBudgetMs = timeoutOf(step, context);
+      options.onProgress?.(`[e2e] ${definition.id} step ${index + 1}/${definition.steps.length} (${Math.ceil(stepBudgetMs / 1000)}s): ${name(step)}`);
       try {
-        const record = await withTimeout(runStep(step, index, context), timeoutOf(step, context) + 1_000, `step ${index + 1}`);
+        const record = await withTimeout(runStep(step, index, context), stepBudgetMs + 1_000, `step ${index + 1}`);
         steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'pass', output: [] });
       } catch (error) {
         const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
         const reason = record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets);
         steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'fail', output: [reason] });
-        failingStep = { index, name: name(step), reason }; hostFailure = error instanceof E2eHostError; break;
+        const failed = { index, name: name(step), reason };
+        failingStep ??= failed; failures.push(failed); hostFailure ||= error instanceof E2eHostError;
+        if (!keepGoing || hostFailure) break;
       }
     }
   } finally {
+    options.onProgress?.(`[e2e] ${definition.id} done`);
     options.signal?.removeEventListener('abort', closeOnCancel);
     if (browser) await (browser as E2eBrowser).close().catch(() => {});
   }
-  return { executed, failingStep, steps, ...(hostFailure ? { hostFailure } : {}) };
+  return { executed, failingStep, steps, ...(hostFailure ? { hostFailure } : {}), ...(keepGoing && failures.length ? { failures } : {}) };
 }
+/** GY-4908: set to 1 in a run's environment, a case keeps running after a failing step. */
+export const keepGoingVariable = 'GRAPHYARD_E2E_KEEP_GOING';
 
 /** Run the selected cases sequentially against `url` and report each outcome. */
 export async function runCases(cases: readonly CaseFile[], options: RunOptions): Promise<E2eReport> {
@@ -312,14 +324,15 @@ export async function runCases(cases: readonly CaseFile[], options: RunOptions):
     const attemptResults: AttemptResult[] = [];
     do {
       const began = now(), attemptBudgetMs = Math.max(0, started + waitBudgetMs - began) / (retries + 1 - attemptResults.length);
-      const result = await attemptCase(entry, { url: options.url, token: options.token, stepTimeoutMs, runId, attempt: attemptResults.length + 1, fetcher, launcher: launch, signal, withholdSecrets: options.withholdSecrets, waitPollMs: options.waitPollMs, created: item => created.push({ ...item, case: id }), baselineUrl: options.baselineUrl, judge: options.judge,
+      const result = await attemptCase(entry, { url: options.url, token: options.token, stepTimeoutMs, runId, attempt: attemptResults.length + 1, fetcher, launcher: launch, signal, withholdSecrets: options.withholdSecrets, waitPollMs: options.waitPollMs, created: item => created.push({ ...item, case: id }), baselineUrl: options.baselineUrl, judge: options.judge, onProgress: options.onProgress,
         maxWaitSeconds: pendingCases.includes(id) ? 0 : options.maxWaitSeconds, waitUntil: began + attemptBudgetMs, waitBudgetMs: attemptBudgetMs, now, sleep, ...general });
       attemptResults.push({ attempt: attemptResults.length + 1, outcome: result.failingStep ? 'fail' : 'pass', durationMs: Math.max(0, now() - began), ...result });
     } while (attemptResults.at(-1)!.outcome === 'fail' && attemptResults.length <= retries && !signal?.aborted);
     const last = attemptResults.at(-1)!;
     const verdict: CaseVerdict = last.outcome === 'fail' || (attemptResults.length > 1 && !sha) ? 'failed' : attemptResults.length > 1 ? 'flaky' : 'passed';
     const pending = required && pendingCases.includes(id) && (verdict === 'failed' || verdict === 'flaky');
-    outcomes.push({ id, title, file: entry.file, outcome: last.outcome, verdict, required, durationMs: Math.max(0, now() - started), attempts: attemptResults.length, attemptResults,
+    const durationMs = attemptResults.reduce((total, attempt) => total + attempt.durationMs, 0);
+    outcomes.push({ id, title, file: entry.file, outcome: last.outcome, verdict, required, durationMs, attempts: attemptResults.length, attemptResults,
       executed: last.executed, failingStep: last.failingStep ?? attemptResults.find(attempt => attempt.failingStep)?.failingStep ?? null, ...(pending ? { pending: true } : {}) });
     if (waits) { waitLeft -= Math.min(now() - started, waitBudgetMs); waitingLeft--; }
     if (verdict === 'failed' && required && options.stopOnRequiredFailure && !pendingCases.includes(id)) stoppedBy = id;
@@ -510,7 +523,7 @@ const contractPendingCases = (contract: Pick<ReleaseContract, 'outcomes'> | null
   !contract || !pendingOutcomes?.length ? [] : [...new Set(contract.outcomes.filter(outcome => pendingOutcomes.includes(outcome.id)).flatMap(outcome => outcome.cases))]
     .filter(id => !contract.outcomes.some(outcome => !pendingOutcomes.includes(outcome.id) && outcome.cases.includes(id)));
 
-type E2eSuiteOptions = Pick<RunOptions, 'fetcher' | 'launcher' | 'stepTimeoutMs' | 'root' | 'signal' | 'withholdSecrets' | 'hostEnvironment' | 'artifactsDirectory' | 'policy' | 'processRunner' | 'versionPath' | 'waitUntil' | 'now' | 'sleep'> & {
+type E2eSuiteOptions = Pick<RunOptions, 'fetcher' | 'launcher' | 'stepTimeoutMs' | 'root' | 'signal' | 'withholdSecrets' | 'hostEnvironment' | 'artifactsDirectory' | 'policy' | 'processRunner' | 'versionPath' | 'waitUntil' | 'now' | 'sleep' | 'onProgress'> & {
   report?: (report: E2eReport) => void | Promise<void>;
   select?: (entry: CaseFile) => boolean;
   runAll?: boolean;
@@ -530,7 +543,7 @@ export const e2eSuite = (cases: readonly CaseFile[], token: string, options: E2e
     const suspendedPreviews = applicationSuspendedCases(selected, probed.previewsServed);
     const pendingCases = pendingUnder([...contractPendingCases(options.contract, candidate?.pendingOutcomes), ...suspended, ...suspendedPreviews], policy);
     const report = await runCases(selected, { url, token, environment: 'uat', runId: candidate ? `rc-${candidate.id}` : undefined, fetcher: options.fetcher, launcher: options.launcher, stepTimeoutMs: options.stepTimeoutMs,
-      root: options.root, retries: releaseRetries, waitUntil: options.waitUntil ?? (options.now ?? Date.now)() + releaseWaitBudgetMs, now: options.now, sleep: options.sleep, stopOnRequiredFailure: !options.runAll, signal: options.signal, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, pendingCases, policy, processRunner: options.processRunner, versionPath: options.versionPath });
+      root: options.root, retries: releaseRetries, waitUntil: options.waitUntil ?? (options.now ?? Date.now)() + releaseWaitBudgetMs, now: options.now, sleep: options.sleep, stopOnRequiredFailure: !options.runAll, signal: options.signal, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, pendingCases, policy, processRunner: options.processRunner, versionPath: options.versionPath, onProgress: options.onProgress });
     if (suspended.length) report.suspendedDeliveries = { cases: suspended, merger: probed.merger, repositoryWired: probed.repositoryWired };
     if (suspendedPreviews.length) report.suspendedPreviews = { cases: suspendedPreviews };
     if (!options.signal && probed.merger === 'unreadable') report.deliveryProbe = 'unreadable';

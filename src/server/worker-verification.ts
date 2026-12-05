@@ -5,12 +5,12 @@ import { save } from '../store.js';
 import { maskSecrets } from '../redaction.js';
 import type { Services } from './routes.js';
 import { dispatchWorkerVerification } from './worker-verification-queue.js';
-import type { WorkerCheckResult } from '../merge-writer/worker-check.js';
+import type { BuilderTrialResult, WorkerCheckResult } from '../merge-writer/worker-check.js';
 import type { WorkerVerificationResult } from '../cli/worker-verification.js';
 import type { VerifyRecord } from '../cli/verify.js';
 
 const schema = z.object({ head: z.string().regex(/^[a-f0-9]{40}$/), epoch: z.number().int().positive(),
-  mode: z.enum(['verify', 'check']), preserves: z.array(z.string()).max(1000).optional(),
+  mode: z.enum(['verify', 'check', 'trial']), preserves: z.array(z.string()).max(1000).optional(),
   check: z.string().min(1).max(200).optional() }).strict().refine(input => (input.mode === 'check') === !!input.check, 'A check request names exactly one check');
 
 /** The lease holder requests only its recorded criteria, never arbitrary host commands. */
@@ -30,6 +30,8 @@ export async function workerVerification(services: Services, actor: Principal, i
   const job = { host: workspace!.host, branch: workspace!.branch, work, input, baseBranch: services.engine.baseBranch };
   // GY-3283: a declared check's run is the worker's own feedback, not proof: answered, never recorded.
   if (input.mode === 'check') return dispatchWorkerVerification<WorkerCheckResult>(services, job);
+  // GY-4908: a Builder's trial check is answered the same way: no proof, no gate, the merge trial still decides.
+  if (input.mode === 'trial') return dispatchWorkerVerification<BuilderTrialResult>(services, job);
   // GY-3543: a head that already passed under this policy revision is answered from that record, not run again.
   const passed = work.passedVerification;
   if (passed?.head === input.head && passed.policyRevision === work.policyRevision) return passed.result as WorkerVerificationResult;

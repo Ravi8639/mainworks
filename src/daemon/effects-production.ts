@@ -26,7 +26,7 @@ import { dispatchReadTimeoutMs, readDispatchCursor, type DispatchCursor } from '
 import { runDispatchTick } from '../dispatch/tick.js';
 import { launchBoundMs } from '../master/launch-bound.js';
 import { masterProfile, masterSessionEffects } from '../master/master-session.js';
-import { type MasterConfig } from '../master/profiles.js';
+import { standingLimit, type MasterConfig } from '../master/profiles.js';
 import { agentToken, intentInput } from '../master/autonomy.js';
 import { listHerdrAgents, closeHerdrPane, observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreen, preservePartialWork } from '../master/launch.js';
@@ -148,7 +148,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   };
   // GY-3691: where the working copies live: the attempt worktrees and the managed worktree root.
   const workingCopyRoots = () => [worktreesDirectory(root), worktreeRoot(root, current())];
-  const verifyWorkers = workerVerificationPump(root, () => current().hostId, mutate, () => worktreeRoot(root, current()));
+  const verifyWorkers = workerVerificationPump(root, () => current().hostId, mutate, () => worktreeRoot(root, current()),
+    undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null);
   const askInvestigator = investigatorAskPump(root, () => current().hostId, mutate);
   let cursor: DispatchCursor | null = null, ticking: Promise<unknown> | null = null;
   return Object.defineProperties({

@@ -516,7 +516,7 @@ function configuredDeploy(root: string | null | undefined, repository: string) {
   return { record, configured: !!record && sameRepo(record.repository, repository) };
 }
 
-async function readMainAndPending(root: string | null | undefined, baseBranch: string, commit: string | null, read: ((args: readonly string[]) => Promise<string | null>) | null, quiet = false) {
+export async function readMainAndPending(root: string | null | undefined, baseBranch: string, commit: string | null, read: ((args: readonly string[]) => Promise<string | null>) | null, quiet = false) {
   if (!root || !read) return { main: null, pending: null };
   let main: string | null = null, pending: number | null = null;
   const safeRead = async (args: readonly string[]) => { try { return (await read(args))?.trim() ?? null; } catch { return null; } };

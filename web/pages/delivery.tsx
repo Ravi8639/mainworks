@@ -12,6 +12,7 @@ export default function DeliveryPage(dashboard: Dashboard) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at?: string | null) => at ? `${formatAge(at, now)} ago` : '—';
   const short = (sha?: string | null) => sha ? sha.slice(0, 8) : 'Unknown';
+  const results = Object.entries(facts?.check?.cases ?? {});
   const admin = status?.actor?.role === 'admin';
   const tests = <TestsPage compact api={api} token={token} canEdit={admin} setView={setView} openItem={setSelected}/>;
   return <section className="delivery-page" aria-label="Delivery">
@@ -26,9 +27,9 @@ export default function DeliveryPage(dashboard: Dashboard) {
         <p>{facts?.check?.reason ?? 'The release check runs automatically.'}</p>
         {admin && <button type="button" onClick={() => setView('release')}>Release settings</button>}
       </details>
-      <details className="delivery-row"><summary><strong>Candidate evidence</strong><span>{Object.keys(facts?.check?.cases ?? {}).length} results · {age(facts?.check?.at)}</span></summary>
+      <details className="delivery-row"><summary><strong>Candidate evidence</strong><span>{results.length} {results.length === 1 ? 'result' : 'results'} · {age(facts?.check?.at)}</span></summary>
         {facts?.check?.commit && <p>Candidate <code>{facts.check.commit}</code></p>}
-        {facts?.check?.cases && <ul>{Object.entries(facts.check.cases).map(([id, result]) => <li key={id}>{id} · {String(result)}</li>)}</ul>}
+        {results.length > 0 && <ul>{results.map(([id, result]) => <li key={id}>{id} · {String(result)}</li>)}</ul>}
         <button type="button" onClick={() => setView('tests')}>Open test evidence</button>
       </details>
       <details className="delivery-row"><summary><strong>Release history and reverts</strong><span>{status?.thisWeek?.reverts ?? 0} reverts · 7d</span></summary>

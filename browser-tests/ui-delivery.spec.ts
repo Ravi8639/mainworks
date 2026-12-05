@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openLivePlane, signInWithLink, signIn } from './signed-in';
+import { openLivePlane, signInWithLink, signIn, answered } from './signed-in';
 
 test('e2e:ui-delivery — Delivery defaults to Releases with three independent facts', async ({ page, context }) => {
   const plane = await openLivePlane(context, 'ui_delivery');
@@ -67,6 +67,7 @@ test('e2e:ui-delivery — health observation, passed release check, failed candi
   try {
     await signInWithLink(page, plane.url, 'delivery');
     await expect(page.getByLabel('Merged on main', { exact: true })).toContainText(pass.slice(0, 8));
+    await expect(page.getByLabel('Merged on main', { exact: true })).toContainText('1 awaiting release');
     await expect(page.getByLabel('Observed serving', { exact: true })).toContainText(repo.head.slice(0, 8));
     await expect(page.getByLabel('Verified live', { exact: true })).toContainText('Not verified');
     await check(pass);
@@ -298,8 +299,16 @@ test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop an
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
       for (const tab of ['releases', 'tests', 'scenarios']) {
+        const loaded = answered(page, tab === 'releases' ? 'delivery' : tab);
         await go(page, tab);
+        await loaded;
         await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
+        if (tab === 'tests') {
+          await expect(page.locator('summary').filter({ hasText: 'Latest test runs' })).not.toContainText(/Loading|Unavailable/);
+          await expect(page.locator('summary').filter({ hasText: 'Where tests run' })).toBeVisible();
+        } else {
+          await expect(page.locator('.delivery-row .page-fact')).toContainText(tab === 'releases' ? 'No environment expects a release yet.' : '0 test cases defined.');
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         const bottom = await page.locator('.delivery-page').evaluate(node => node.getBoundingClientRect().bottom);
         expect(bottom).toBeLessThan(width === 1280 ? 800 : 844);

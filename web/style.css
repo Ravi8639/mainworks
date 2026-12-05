@@ -811,6 +811,11 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
 }
+
+/* Workload summaries expand without taking space from the conversation. */
+.lead-summary{border-top:1px solid var(--border);padding:6px 0;font-size:var(--type-small)}
+.lead-summary>summary{cursor:pointer;font-weight:600}
+.lead-summary .master-owes{margin-top:8px}
 /* GY-4953: six destinations — a left sidebar on desktop, a fixed bottom bar under 575 px (docs/design/factory-ui). */
 .shell-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:168px minmax(0,1fr)}
 .shell-body>.main-nav{position:sticky;top:0;align-self:start;height:calc(100vh - 48px);display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:2px;padding:12px 8px;border-right:1px solid var(--border)}
@@ -829,3 +834,13 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   .shell-body .nav-badge{padding:0 4px;font-size:10px}
   .main{padding-bottom:76px}
 }
+
+.run-evidence{margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);max-width:100%;box-sizing:border-box}
+.run-evidence>summary{cursor:pointer;font-size:12px;font-weight:500}
+.run-screenshots{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;max-width:100%}
+.run-screenshot{margin:0;max-width:100%}
+.run-screenshot-thumb{display:block;max-width:min(280px,100%);max-height:180px;width:auto;height:auto;padding:4px}
+.run-screenshot figcaption{font-size:11px;margin-top:4px;overflow-wrap:anywhere}
+.run-steps{list-style:none;margin:8px 0 0;padding-left:0;display:grid;gap:6px;max-width:100%}
+.run-step{font-size:12px;overflow-wrap:anywhere}
+.run-step-output{margin:4px 0 0;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;font-size:11px;max-width:100%;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

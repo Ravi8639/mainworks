@@ -5,6 +5,7 @@ import { currentEvidence, evidenceIndependenceRefusals } from '../model/evidence
 import { evidenceProves, attestedProof } from '../model/mechanical-proofs.js';
 import { inheritedObligations } from '../model/bootstrap.js';
 import { evidenceBindsCandidate } from '../model/carry.js';
+import { smokeProof } from '../model/proof.js';
 import type {  } from './merge-ledger.js';
 /**
  * GY-1528. The acceptance family of a control-plane candidate. The merge writer's trial is the
@@ -23,6 +24,8 @@ function controlPlaneAcceptance(work: Work, all: Work[], now: Date): (Landabilit
     const family = proof.slice(0, Math.max(0, proof.indexOf(':')));
     if (family === 'unit' || family === 'integration' || family === 'e2e' || family === 'check') {
       const counts = tried?.proofs[proof];
+      // GY-4900: smoke the merge trial left to the batch gate is met by the gate's verdict on a commit holding the merge, never before it.
+      if (proof === smokeProof && !counts) return null;
       if (counts && counts.executed > 0 && counts.failed === 0) return null;
       const seen = !head ? 'there is no candidate' : !tried ? `the merge writer has not trialled ${head.slice(0, 12)}` : !counts ? 'the trial counted none of its cases' : `the trial ran ${counts.executed} and ${counts.failed} failed`;
       return `${proof} needs executed > 0 and failed = 0 in the merge writer's trial of this candidate; ${seen}`;

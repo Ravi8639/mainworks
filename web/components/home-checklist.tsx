@@ -2,9 +2,9 @@ import { useState } from 'react';
 
 /**
  * GY-4066: the day-one checklist on Home for a new manager. One static panel with the copy below, each page
- * it names a link to that page and its guide line a link to the owner's public guide, in a new tab. It shows
- * to whoever opens Home while this browser has not dismissed it, remembered the way web/theme.ts keeps the
- * theme: a window with no storage (private mode) just shows it again. Help links to the same guide at its top.
+ * it names a link to that page and its guide line a link to the owner's public guide, in a new tab. GY-4763:
+ * Home opens only once work has shipped, so it shows there only after Help's Show the first-time checklist,
+ * until Got it, remembered the way web/theme.ts keeps the theme. Help links to the same guide at its top.
  * GY-4071: the key says mainworks. A new name a person could read says Mainworks (GY-3872); the older
  * browser keys keep the old name only because open sessions already hold them.
  */
@@ -12,21 +12,26 @@ const KEY = 'mainworks.first-time-checklist';
 /** The owner's public guide for new factory managers. */
 export const MANAGER_GUIDE = 'https://claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
 
-/** Whether this browser dismissed the checklist. */
-export function checklistDismissed(): boolean {
-  try { return localStorage.getItem(KEY) !== null; } catch { return false; }
+/** Help's request in this page, for a browser with no storage. */
+let reopened = false;
+const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+/** GY-4763: Home only opens on a project that has shipped, so the checklist shows there only once Help asks for it, until Got it. */
+export function checklistShown(): boolean {
+  return reopened || stored() === 'shown';
 }
 /** Got it: hide the checklist on this browser from now on. */
 export function dismissChecklist() {
+  reopened = false;
   try { localStorage.setItem(KEY, '1'); } catch { /* no storage: hidden on this page only */ }
 }
-/** Help's Show the first-time checklist: forget the dismissal, so Home shows it again. */
+/** Help's Show the first-time checklist: Home shows it again until Got it. */
 export function showChecklist() {
-  try { localStorage.removeItem(KEY); } catch { /* nothing stored, nothing to forget */ }
+  reopened = true;
+  try { localStorage.setItem(KEY, 'shown'); } catch { /* no storage: shown on this page only */ }
 }
 
 export default function FirstTimeChecklist() {
-  const [hidden, setHidden] = useState(checklistDismissed);
+  const [hidden, setHidden] = useState(() => !checklistShown());
   if (hidden) return null;
   return <section className="panel first-time" aria-label="First time here?">
     <h2>First time here?</h2>

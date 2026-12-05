@@ -735,6 +735,46 @@ test('integration:e2e-cases — the shipped catalog loads and every case parses'
   assert.ok(shipped.length > 0, 'e2e/cases/ ships cases');
 });
 
+test('integration:e2e-cases — CaseOutcome.durationMs equals the sum of recorded attemptResults durations even when the clock ticks between readings (GY-4877)', async () => {
+  const sha = '8'.repeat(40);
+  const cases = verdictCases({ 'duration-single': { required: true }, 'duration-retried': { required: true } });
+  await syncCases(apiAs(operator), cases);
+
+  // Every now() reading ticks by 1 ms, simulating the 1 ms clock boundary between attemptResults and CaseOutcome,
+  // while each attempt's fetcher advances the clock by a fixed duration.
+  let clock = 1_000;
+  const now = () => ++clock;
+  const attemptAdvances: Record<string, number[]> = { 'duration-single': [15], 'duration-retried': [10, 25] };
+  const calls = new Map<string, number>();
+  const fetcher = (async (target: URL | string) => {
+    const path = new URL(String(target)).pathname;
+    if (path === '/healthz') return new Response(JSON.stringify({ ok: true, commit: sha }));
+    const id = path.slice('/api/'.length), n = calls.get(id) ?? 0;
+    calls.set(id, n + 1);
+    clock += attemptAdvances[id]?.[n] ?? 0;
+    const status = id === 'duration-retried' && n === 0 ? 500 : 200;
+    return new Response(status === 200 ? '{}' : '{"error":"transient"}', { status });
+  }) as typeof fetch;
+
+  const report = await runCases(cases, { url: 'https://uat.example.test', token: 't', runId: 'rc-duration-gy4877', fetcher, retries: 1, now });
+  await recordRuns(apiAs(operator), cases, report);
+
+  const single = report.cases.find(entry => entry.id === 'duration-single')!;
+  assert.equal(single.attemptResults.length, 1);
+  assert.equal(single.durationMs, single.attemptResults[0].durationMs, 'single-attempt CaseOutcome.durationMs matches its attemptResult');
+  const singleRuns = (await call('tests/duration-single/runs', operator)).body.runs as CaseRun[];
+  assert.equal(singleRuns.length, 1);
+  assert.equal(singleRuns[0].e2e!.durationMs, single.durationMs, 'recorded run durationMs equals CaseOutcome.durationMs');
+
+  const retried = report.cases.find(entry => entry.id === 'duration-retried')!;
+  assert.equal(retried.attemptResults.length, 2);
+  const retriedSum = retried.attemptResults.reduce((total, attempt) => total + attempt.durationMs, 0);
+  assert.equal(retried.durationMs, retriedSum, 'retried CaseOutcome.durationMs equals the sum of its attemptResults');
+  const retriedRuns = (await call('tests/duration-retried/runs', operator)).body.runs as CaseRun[];
+  assert.equal(retriedRuns.length, 2);
+  assert.equal(retriedRuns.reduce((total, run) => total + run.e2e!.durationMs, 0), retried.durationMs, 'sum of recorded attempt runs equals CaseOutcome.durationMs');
+});
+
 test('unit:e2e-cases-pinned — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {
   const dir = await repository({});
   await cp(join(root, caseDirectory, 'create-work-item.json'), join(dir, caseDirectory, 'create-work-item.json'));

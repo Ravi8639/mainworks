@@ -133,6 +133,8 @@ graphyard-(delivery|release-candidate)\.yml
 \bgraphyard trial container\b
 \(\?:graphyard\|
 graphyard\\\|mainworks
+# GY-4726: the proof id GY-4726's criteria bind, which its evidence on the control plane records
+master-fault-hold-reruns-on-new-graphyard\b
 # Trial images built before the rename, which disk use still counts and clears
 \(mainworks\|graphyard\)-
 'graphyard-trial'

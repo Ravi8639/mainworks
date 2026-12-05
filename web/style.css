@@ -805,6 +805,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .goal-row .track{display:block;height:4px;margin-top:6px;border-radius:4px;background:var(--border);overflow:hidden}.goal-row .track b{display:block;height:100%;background:var(--accent)}
 @media(max-width:575px){
   .shell-body{display:block}
+  .shell:has(.master-tabs)>.shell-body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
   .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
   .shell-body .nav-link{min-height:52px;padding:0 2px;justify-content:center;border-radius:0;font-size:11px}
   .shell-body .nav-badge{padding:0 4px;font-size:10px}

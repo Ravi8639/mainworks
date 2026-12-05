@@ -52,6 +52,8 @@ const fx = useProductReviewFixture('product-review-whole-page', {
     await writeFile(join(root, 'web/pages/home.tsx'), 'export const home = true;\n');
     await writeFile(join(root, 'build.mjs'), build(`const index = fileURLToPath(new URL('dist/index.html', import.meta.url));
 writeFileSync(index, readFileSync(index, 'utf8').replace('</body>', '<p id="fixture-after">after the change</p></body>'));
+// A slow first read must finish before the capture, even though the empty page already renders.
+writeFileSync(index, readFileSync(index, 'utf8').replace('<head>', '<head><script>const originalFetch = window.fetch.bind(window); window.fetch = (input, init) => String(input).includes("/api/work-snapshot") ? new Promise(resolve => setTimeout(resolve, 1500)).then(() => originalFetch(input, init)) : originalFetch(input, init);</script>'));
 `));
     const head = commit('head: the home page');
     return { head };

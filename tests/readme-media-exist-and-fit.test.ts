@@ -113,7 +113,7 @@ test('unit:readme-media-exist-and-fit — docs/media holds hero.gif+hero.mp4, wo
   assert.match(svg, /prefers-color-scheme:\s*dark/, 'pipeline.svg has a dark variant via prefers-color-scheme');
 
   const textOnly = svg.replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  const labels = ['Goal', 'Build', 'Review', 'Merge trial', 'Deploy', 'Watch'];
+  const labels = ['Goal', 'Build', 'Review', 'Merge', 'Deploy', 'Watch'];
   let pos = -1;
   for (const label of labels) {
     const next = textOnly.indexOf(label, pos + 1);

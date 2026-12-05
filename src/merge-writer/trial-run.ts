@@ -185,18 +185,6 @@ export async function adoptTrialRun(ref: { key: string; head: string; mergeSha: 
 }
 
 /**
- * GY-3564: a run that has finished, read straight from its files — its recorded verdict, or the
- * failure of a run that exited with none — so a flight whose watcher never delivered the
- * completion still settles. Null while the run has written neither.
- */
-export async function finishedTrialRun(directory: string): Promise<{ run: MergeTrialRun } | { error: Error } | null> {
-  const outcome = await readOutcome(directory) ?? await afterExit(() => readOutcome(directory), () => readExit(directory));
-  if (!outcome) return null;
-  if ('exit' in outcome) return { error: new Error(`the detached trial run in ${directory} exited ${outcome.exit} and reached no verdict`) };
-  return outcome.ok ? { run: outcome.run } : { error: reconstructTrialError(outcome.error) };
-}
-
-/**
  * GY-3881: once a run has ended (an exit recorded, or `gone`), its outcome read again, else its exit;
  * null while it runs. A run writes its result just before it exits, so a result that appears after
  * the caller's first read is that run's verdict, never a run that reached none.

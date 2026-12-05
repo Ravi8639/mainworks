@@ -89,7 +89,7 @@ test('unit:merge-preview — a merge is served and tested once, by its trial: th
   assert.equal('preview' in reads, false, 'the merge writer previews no merge on its own');
   const landing = ports();
   assert.equal((await mergeOne(landing.value, work())).outcome, 'merged');
-  assert.deepEqual(landing.events.map(event => event.kind), ['intent', 'trial', 'pushed', 'reconciled']);
+  assert.deepEqual(landing.events.map(event => event.kind), ['intent', 'pushed', 'reconciled']);
   assert.ok(landing.events.every(event => !('preview' in event)), 'no trial record carries a preview');
   assert.deepEqual(landing.pushes, [mergeSha]);
 });

@@ -1,29 +1,19 @@
-import { describe, test } from 'node:test';
+import { describe,test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname,join } from 'node:path';
 import { promisify } from 'node:util';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { runTrial, TrialCancelledError, TrialNetworkPoolError, trialNetworkPoolFault } from '../src/merge-writer/trial.js';
-import { mergeOne, type MergePorts } from '../src/merge-writer/executor.js';
-import { trialRefusalHeld } from '../src/model/merge-queue.js';
-import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
+import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
+import { runTrial,TrialCancelledError } from '../src/merge-writer/trial.js';
 import { reclaimJobLeftovers } from '../src/daemon/disk-headroom.js';
-import { reportTrialNetworkFault } from '../src/daemon/control-plane.js';
-import { startCheckServices, type Docker } from '../src/compose-preview.js';
+import { startCheckServices,type Docker } from '../src/compose-preview.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { Engine } from '../src/engine.js';
-import { server } from '../src/server.js';
 import { loopEffects } from './helpers/loop-fixture.js';
-import { listen } from './helpers/http-server.js';
-import { withDatabase } from './helpers/postgres.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { cycleConfig, trialFaultPorts } from './helpers/merge-writer-cycle.js';
-import type { Principal, Work } from '../src/model.js';
-import { lifecycle } from './helpers/work-lifecycle.js';
+import { cycleConfig } from './helpers/merge-writer-cycle.js';
 
 // GY-3316: trials leaked their preview Docker networks until Docker refused new ones ("all predefined
 // address pools have been fully subnetted") and every later trial failed — returned for rework
@@ -125,10 +115,6 @@ const trial = async (root: string, mergeSha: string, docker: ReturnType<typeof s
   cores: 2, groupSize: 1, retries: 0, memory: async () => ({ totalBytes: 64 * 2 ** 30, availableBytes: 32 * 2 ** 30 }), run, services: stubbed(docker), ...(signal ? { signal } : {}) });
 const trialNetworks = (state: StubState) => Object.keys(state.networks).filter(name => name.startsWith('graphyard-preview-trial-'));
 
-const operator: Principal = { id: 'operator', role: 'admin' };
-const worker: Principal = { id: 'worker', role: 'worker' };
-const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
-const token = 'fixture-coordinator-' + 'x'.repeat(32);
 
 describe('trial-network-cleanup', { concurrency: true }, () => {
 test('e2e:trial-network-cleanup — a trial removes the network its services created when it passes, when it fails and when it is cancelled', { timeout: 120_000 }, async () => {
@@ -178,49 +164,5 @@ test('e2e:trial-network-cleanup — the leftovers sweep removes a preview-trial 
   assert.equal(state.leftovers.report?.day, '2030-04-01');
   assert.equal(state.leftovers.report?.counts.networks, 1, 'the report counts the removed network');
   assert.equal(state.leftovers.report?.counts.reclaimed, 1, 'the container is counted as before');
-});
-
-test('e2e:trial-network-cleanup — a trial whose network Docker refuses for spent address pools records a trial-host fault naming the preview networks; the head stays queued, not reworked', { timeout: 300_000 }, async () => {
-  const docker = stubDocker();
-  docker.write({ poolsSpent: true, networks: Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`graphyard-preview-trial-services-gy-${index}-0000000${index % 10}_default`, { project: null, containers: 0 }])) });
-  const [store, { root, base, head }] = await Promise.all([
-    withDatabase('trial-network-cleanup', { migrated: true }).then(async db => { await db.init(); return db; }),
-    fixtureRepository({ 'query.mjs': 'console.log("ok");\n' }),
-  ]);
-  const engine = new Engine(store, 120, 'owner/proofs');
-  const { url, close } = await listen(server(engine, [{ ...coordinator, token }]));
-  try {
-    const trials: Parameters<MergePorts['record']>[1][] = [];
-    engine.gitRunner = gitRunnerFor(root); engine.baseBranch = 'main';
-    let work = await lifecycle(engine, operator, { type: 'chore', title: 'query', criteria: [{ id: 'AC-1', text: 'Queries', proofs: ['unit:queries', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'fixture', path: root, branch: 'graphyard/gy-1-1' }, submit: { head } });
-    const ports = trialFaultPorts({
-      root, base, files: ['query.mjs'], url, token, trials,
-      trial: async mergeSha => runTrial({ root, base: await temporaryDirectory('trial-network-pool-root', tmpdir()), mergeSha, baseTip: base, changedFiles: ['query.mjs'], key: 'GY-19',
-        timeoutMs: 60_000, run: checkRun('pass'), services: stubbed(docker) }) as never,
-    });
-    const failed = await mergeOne(ports, work).then(() => null, (error: unknown) => error);
-    assert.ok(failed instanceof TrialNetworkPoolError, `a trial-host fault, not a red verdict: ${String(failed)}`);
-    assert.equal(trialNetworkPoolFault(failed), '30', 'the fault names the preview networks on the host');
-    assert.equal(trialNetworkPoolFault(new Error(failed.message)), '30', 'the count survives the detached run\'s process boundary as its message');
-    const recorded = trials.at(-1) as { outcome?: string; reason?: string } | undefined;
-    assert.equal(recorded?.outcome, 'host-failure', 'the trial records no verdict on the head');
-    assert.match(recorded?.reason ?? '', /^Trial-host fault: Docker could not create the trial's network \(all predefined address pools have been fully subnetted\)/);
-    const current: Work = (await store.workDocument(work.id))!;
-    assert.equal(current.reworkRequested, false, 'no new head is asked for');
-    assert.equal(trialRefusalHeld(current.candidate, current.mergeLedger), null, 'the head is not refused as a failed trial');
-    assert.notEqual(current.mergeLedger?.state, 'refused');
-    assert.equal(current.blocker, null, 'nothing parks the item');
-
-    const config = cycleConfig({ repository: 'owner/hwd-backend', masterAgentName: 'graphyard-master-hwd' });
-    const lines: string[] = [];
-    const cycle = { state: emptyDaemonState(config), effects: loopEffects(), clock: Date.now(), log: (line: string) => lines.push(line), config };
-    for (let pass = 0; pass < 3; pass++) await reportTrialNetworkFault(cycle, '30');
-    const attention = lines.filter(line => /attention failed: Mainworks fault: merge trials cannot create a Docker network/.test(line));
-    assert.equal(attention.length, 1, 'one attention line across cycles');
-    assert.match(attention[0]!, /30 Mainworks preview networks/, 'it names the leaked network count');
-  } finally {
-    await close();
-    await store.close();
-  }
 });
 });

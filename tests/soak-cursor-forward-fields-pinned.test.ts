@@ -16,7 +16,7 @@ test('unit:soak-cursor-forward-fields-pinned — a pending verification read fin
   source = source.replace("    const persist: DaemonEffects['persist']", "    let runWrites = 0;\n    const persist: DaemonEffects['persist']");
   source = source.replace('await writeDaemonState(master, current);', 'const write = ++runWrites;\n      await writeDaemonState(master, current);');
   source = source.replace("JSON.parse(await readFile(file, 'utf8'))", "JSON.parse(await seam.read(file, restart, write))");
-  source = source.replace('      reload, delay: async () => { elapsed += cycleMs; } });', '      reload, delay: async () => { elapsed += cycleMs; } });\n    await seam.stopped?.(restart);');
+  source = source.replace('    // Progress writes run in the background;', '    await seam.stopped?.(restart);\n    // Progress writes run in the background;');
   // Preserve the fixture's own imports when running it from an isolated temporary directory.
   source = source.replace(/from '([^']+)'/g, (match, specifier: string) => specifier.startsWith('.')
     ? `from '${new URL(specifier, fixture).href}'` : match);

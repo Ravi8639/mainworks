@@ -66,10 +66,19 @@ async function open(page: Page) {
   });
   const settingsLink = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true });
   await settingsLink.waitFor({ state: 'visible' });
-  const registryLoaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry' && response.request().method() === 'GET');
+  // Deterministically exercise an already answered registry load before the helper's wait.
+  if (process.env.AGENTS_SETTINGS_RESPONSE_BEFORE_WAIT === '1') {
+    const response = page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry' && response.request().method() === 'GET');
+    await settingsLink.click();
+    await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
+    await (await response).finished();
+    console.log('agents-settings: registry answered before wait');
+  }
   await settingsLink.click();
   await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
-  await registryLoaded;
+  // Settings opens Agents directly: its GET may already be answered after either click.
+  // Wait for the loaded page, not a future response, with the existing action/test timeout.
+  await page.locator('[data-connect-account]').waitFor({ state: 'visible' });
   await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible();
   return { posted };
 }

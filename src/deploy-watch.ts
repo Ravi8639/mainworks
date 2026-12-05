@@ -189,10 +189,22 @@ export async function updateWait(tip: string, previous: string | null, ports: Pi
   return { tip, since, reason: `update to ${short(tip)} waits: ${why}` };
 }
 
+const settleWaitMs = 30 * 60_000;
+/** Why a deploy of a gate-verified tip waits for work the restart would kill (a product review's build, a trial, a verification), or null; never past 30 minutes. */
+export async function settleWait(tip: string, ports: Pick<DeployWatchPorts, 'settling'>, control: ControlPlaneRecord | null, nowFile: string): Promise<ControlPlaneRecord['waiting']> {
+  if (existsSync(nowFile)) { await rm(nowFile, { force: true }); return null; }
+  const since = control?.waiting?.since ?? new Date().toISOString();
+  if (Date.now() - Date.parse(since) >= settleWaitMs) return null;
+  const settling = await ports.settling?.().catch(() => null) ?? null;
+  return settling ? { tip, since, reason: `update to ${short(tip)} waits up to 30 minutes: ${settling}` } : null;
+}
+
 export interface DeployWatchPorts {
   fetch(): Promise<string>;
   verifiedUpstream?(): Promise<string | null>;
   busy?(): Promise<string | null>;
+  /** Loop or control-plane work a restart would kill, or null; a gate-verified tip waits for it. */
+  settling?(): Promise<string | null>;
   hotfix?(from: string, to: string): Promise<boolean>;
   head(): Promise<string>;
   checkout(commit: string): Promise<void>;
@@ -425,9 +437,9 @@ async function deployPass(file: string, ports: DeployWatchPorts, log: (line: str
     if (ports.stoppedPlane && record.tip && !record.restore) await recoverStoppedPlane(record, ports.stoppedPlane, write, emit);
     return finish('unchanged', tip === previous ? `nothing newer than ${short(previous)} is verified` : `waiting to retry failed ${short(tip)}`);
   }
-  if (followsUpstream) {
-    const control = readControlPlaneRecord(controlFile);
-    const waiting = await updateWait(tip, previous, ports, control, updateNowPath(dirname(dirname(file))));
+  if (followsUpstream || verified) {
+    const control = readControlPlaneRecord(controlFile), nowFile = updateNowPath(dirname(dirname(file)));
+    const waiting = followsUpstream ? await updateWait(tip, previous, ports, control, nowFile) : await settleWait(tip, ports, control, nowFile);
     if (waiting) return finish('unchanged', waiting.reason, { control: { waiting } });
     if (control?.waiting) await noteControl({ waiting: null });
   }

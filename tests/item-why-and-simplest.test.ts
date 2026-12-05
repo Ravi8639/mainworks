@@ -9,7 +9,7 @@ import { masterPrompt } from '../src/master/harness.js';
 import { masterGuide } from '../src/master/guide.js';
 import { workerPrompt } from '../src/master/dispatch.js';
 import { loopConfig } from './helpers/loop-fixture.js';
-import { controlPlaneUpgradeItem, stepStallItem, trialHostFaultItem } from '../src/daemon/control-plane.js';
+import { controlPlaneUpgradeItem, stepStallItem } from '../src/daemon/control-plane.js';
 import { gateFiledItem } from '../src/daemon/control-plane.js';
 import { onboardingWorkRequest } from '../src/model/onboarding-work.js';
 import { postMergeFollowUp } from '../src/model/post-merge-review.js';
@@ -54,7 +54,6 @@ test('item-why-and-simplest: every built-in creator supplies both sentences, and
     'batch gate flaky/known-red filer': gateFiledItem({ title: 'Flaky test', description: 'd', key: 'flake:test:tests/a.test.ts' }, 'main', 'cryptob1/graphyard'),
     'control-plane fault (reporter create upstream)': controlPlaneUpgradeItem({ failedStep: 'build', verified: 'a'.repeat(40) } as never),
     'stalled step filing': stepStallItem('dispatch', 'owner/project'),
-    'trial host filing': trialHostFaultItem('registry.npmjs.org', 'owner/project'),
     'onboarding filing': onboardingWorkRequest('c'.repeat(40), null, 'first'),
     'post-merge follow-up': postMergeFollowUp(delivered, 'd'.repeat(40), { text: 'A defect', path: null, line: null, paths: [] } as never, 0),
     'taste send-back follow-up': tasteFollowUp(delivered, 'The note is the reason', 'owner', '2026-01-01T00:00:00.000Z'),

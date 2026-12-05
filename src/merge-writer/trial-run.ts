@@ -12,7 +12,7 @@ import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detachedLaunch, processIdentity, readRunMeta, runAlive, runContainment, runEnvironment, runFiles, signalRun, type RunMeta } from '../runner/pi.js';
-import { setTrialAttempts, trialErrorDiagnostics, TrialCancelledError, TrialTimeoutError, TrialRunnerError, type TrialNoVerdict, type TrialStepReport } from './trial.js';
+import { reclaimTrialCheckouts, setTrialAttempts, trialCheckoutRoots, trialErrorDiagnostics, TrialCancelledError, TrialTimeoutError, TrialRunnerError, type TrialNoVerdict, type TrialStepReport } from './trial.js';
 import { TrialHeatError } from './trial-load.js';
 import { harnessModules, trialImage } from './trial-container.js';
 import { heldJobEnvironment } from '../master/verification-slots.js';
@@ -24,7 +24,7 @@ import { stateDirectory } from '../install/layout.js';
 export const trialRunsDirectory = (root: string) => join(stateDirectory(root), 'trial-runs');
 
 /** What one merge flight asks a detached trial run to do: everything `runMergeTrial` reads that is not a function; the launch fills where it runs. */
-export interface TrialRunRequest { key: string; head: string; mergeSha: string; baseTip: string | null; changedFiles: string[]; proofs: string[]; e2eProofs: string[]; checkProofs?: string[]; timeoutMs: number; reproduce: boolean; cores: number | null; selectorApproved?: boolean; /** GY-4176: the ready build machine this trial runs whole on; absent, runs locally. */ trialHost?: string }
+export interface TrialRunRequest { key: string; head: string; mergeSha: string; baseTip: string | null; changedFiles: string[]; proofs: string[]; e2eProofs: string[]; checkProofs?: string[]; timeoutMs: number; reproduce: boolean; cores: number | null; selectorApproved?: boolean; /** GY-4176: the ready build machine this trial runs whole on; absent, runs locally. */ trialHost?: string; /** GY-4880: keep local-only catalog lanes on this machine. */ localOnly?: boolean }
 /** The run's persisted input (GY-3159): the request plus where the trial checks out, what it must not read, and when it started. */
 export interface TrialRunSpec extends TrialRunRequest { version: 1; root: string; base: string; hidden: string[]; startedAt: string }
 
@@ -185,18 +185,6 @@ export async function adoptTrialRun(ref: { key: string; head: string; mergeSha: 
 }
 
 /**
- * GY-3564: a run that has finished, read straight from its files — its recorded verdict, or the
- * failure of a run that exited with none — so a flight whose watcher never delivered the
- * completion still settles. Null while the run has written neither.
- */
-export async function finishedTrialRun(directory: string): Promise<{ run: MergeTrialRun } | { error: Error } | null> {
-  const outcome = await readOutcome(directory) ?? await afterExit(() => readOutcome(directory), () => readExit(directory));
-  if (!outcome) return null;
-  if ('exit' in outcome) return { error: new Error(`the detached trial run in ${directory} exited ${outcome.exit} and reached no verdict`) };
-  return outcome.ok ? { run: outcome.run } : { error: reconstructTrialError(outcome.error) };
-}
-
-/**
  * GY-3881: once a run has ended (an exit recorded, or `gone`), its outcome read again, else its exit;
  * null while it runs. A run writes its result just before it exits, so a result that appears after
  * the caller's first read is that run's verdict, never a run that reached none.
@@ -208,13 +196,23 @@ export async function afterExit<T>(outcome: () => Promise<T | null>, exit: () =>
 }
 
 /** Stops a detached run nobody will read (a head returned, replaced or delivered): signalled, and its reason recorded beside it. */
-export async function stopTrialRun(ref: { directory: string }): Promise<void> {
+export async function stopTrialRun(ref: { directory: string }, checkoutRoots: readonly string[] = trialCheckoutRoots()): Promise<void> {
   const meta = readRunMeta(ref.directory);
   await writeStopped(ref.directory, 'the head it trials no longer awaits its merge');
-  if (meta) {
-    signalRun(meta, 'SIGTERM');
-    setTimeout(() => signalRun(meta, 'SIGKILL'), 5_000).unref();
-  }
+  if (meta) void endRun(meta, checkoutRoots);
+}
+
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms).unref());
+/**
+ * Ends a detached run: SIGTERM, SIGKILL 5 s later if it still runs, and once it is gone the trial checkouts
+ * it could not remove itself — their owner is the killed run — are taken back from the trials folder (GY-4971).
+ */
+async function endRun(meta: RunMeta, checkoutRoots: readonly string[]): Promise<void> {
+  signalRun(meta, 'SIGTERM');
+  for (const until = Date.now() + 5_000; runAlive(meta) && Date.now() < until;) await pause(100);
+  signalRun(meta, 'SIGKILL');
+  for (const until = Date.now() + 10_000; runAlive(meta) && Date.now() < until;) await pause(100);
+  for (const root of checkoutRoots) await reclaimTrialCheckouts(root).catch(() => []);
 }
 
 const writeStopped = async (directory: string, reason: string) => {
@@ -245,8 +243,7 @@ function watchTrialRun(directory: string, meta: RunMeta, spec: Pick<TrialRunSpec
   const settle = (set: () => void) => { if (settled || detached) return true; finish(); set(); return true; };
   const stopRun = (reason: string) => {
     void writeStopped(directory, reason);
-    signalRun(meta, 'SIGTERM');
-    setTimeout(() => signalRun(meta, 'SIGKILL'), 5_000).unref();
+    void endRun(meta, trialCheckoutRoots());
   };
   const readSteps = async () => {
     let text: string;

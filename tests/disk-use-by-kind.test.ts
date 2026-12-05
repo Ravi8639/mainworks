@@ -10,6 +10,9 @@ import { writeDaemonState } from '../src/daemon/state.js';
 import type { Work } from '../src/model.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { patchEnv } from './helpers/env.js';
+// The loop's real cycle records this fixture's repository on the host registry (hosts.json); keep it off the operator's.
+patchEnv({ MAINWORKS_CLUSTER_HOME: await temporaryDirectory('disk-use-by-kind-cluster') });
 
 // GY-3743: master status shows the coordinator's free disk, its 24-hour trend and the five largest
 // kinds of Mainworks disk use, read at most once an hour on the loop's existing disk check.

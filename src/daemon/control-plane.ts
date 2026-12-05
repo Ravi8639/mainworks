@@ -6,17 +6,14 @@
 // or recently done item with the same faultKey instead of filing a duplicate), and otherwise raised
 // as one attention line — never filed again per cycle. Once a day it reports the staleness the record shows.
 import { randomUUID } from 'node:crypto';
-import { cpus, hostname, loadavg } from 'node:os';
 import { controlPlaneRecordPath, controlPlaneStaleLines, readControlPlaneRecord, type ControlPlaneRecord } from '../deploy-watch.js';
 import type { Work } from '../model.js';
-import { flakeBurstFiling, type FlakeBurstMachine } from '../model/flake-burst.js';
 import { readCredentialFile } from '../private-file.js';
 import { serverOrigin } from '../repository-setup.js';
 import { mainworksRepository } from '../scenarios.js';
 import type { MasterConfig } from '../master/profiles.js';
 import { actionLine, message, storeAction } from './state.js';
 import type { Cycle } from './cycle.js';
-import { hostCause } from '../dispatch/host-cause.js';
 
 /** How long a failed upstream filing waits before the loop asks again. */
 const upstreamRetryMs = 3_600_000;
@@ -74,42 +71,6 @@ export const stepStallItem = (step: string, repository: string) => faultItem({
   description: `The master loop's ${step} step on the install for ${repository} ran past its cycle timeout. The loop logs the stall each cycle in its journal; find what the step waits on and bound it.`,
   proof: 'unit:loop-step-bounded',
   reason: 'Filed by the master loop from a stalled cycle step (GY-3233)',
-});
-
-/** GY-3249: the bug item a merge trial that cannot fetch from an external host files upstream: one per host. */
-export const trialHostFaultItem = (host: string, repository: string) => faultItem({
-  faultKey: `trial-host-fault:${host}`,
-  title: `Merge trials cannot fetch from ${host}`,
-  description: `A merge trial on the install for ${repository} failed fetching from ${host}, rerun included, so the trial host's network does not reach a host a normal build needs. The head was neither refused nor reworked and stays queued; the trial record carries the step's output. Find why the trial container cannot reach ${host} and fix it.`,
-  proof: 'unit:trial-host-reachable',
-  reason: 'Filed by the master loop from a trial-host fault (GY-3249)',
-});
-
-/** GY-3339: the bug item a merge trial whose nested sandbox AppArmor denied files upstream: one per repository. */
-export const trialSandboxFaultItem = (repository: string) => faultItem({
-  faultKey: `trial-sandbox-fault:${repository}`,
-  title: `Merge trials cannot start nested sandboxes on ${repository}'s trial host`,
-  description: `A merge trial on the install for ${repository} failed because AppArmor denied a nested bubblewrap sandbox inside the trial container. The head was neither refused nor reworked and stays queued; the trial record carries the output. mainworks doctor names the fix: load the mainworks-trial AppArmor profile on the trial host (rerun mainworks up).`,
-  proof: 'unit:trial-sandbox-starts',
-  reason: 'Filed by the master loop from a trial-host fault (GY-3339)',
-});
-
-/** GY-3275: the bug item a merge trial that cannot build a repository's own trial image files upstream: one per repository. */
-export const trialImageFaultItem = (repository: string) => faultItem({
-  faultKey: `trial-image-fault:${repository}`,
-  title: `Merge trials cannot build ${repository}'s trial image`,
-  description: `A merge trial on the install for ${repository} could not build the repository's graphyard.trial.Dockerfile image, so the trial host's Docker cannot build what the repository's base branch declares. The head was neither refused nor reworked and stays queued; the trial record carries the build's output. Fix what on the trial host kept Docker from building it, or land a head that fixes the Dockerfile (it is trialled in its own image), and let the queued head retry.`,
-  proof: 'unit:trial-image-builds',
-  reason: 'Filed by the master loop from a trial-host fault (GY-3275)',
-});
-
-/** GY-3316: the bug item a merge trial that Docker refused a network for spent address pools files upstream: one per repository. */
-export const trialNetworkFaultItem = (repository: string, networks: string) => faultItem({
-  faultKey: `trial-network-fault:${repository}`,
-  title: `Merge trials cannot create Docker networks on the install for ${repository}`,
-  description: `A merge trial on the install for ${repository} failed to create its network: all predefined address pools have been fully subnetted, with ${networks} Mainworks preview networks on the trial host. The head was neither refused nor reworked and stays queued. Find what leaks the networks and remove it; the loop's leftovers sweep removes trial networks no container uses.`,
-  proof: 'unit:trial-network-created',
-  reason: 'Filed by the master loop from a trial-host fault (GY-3316)',
 });
 
 /** Every fault item the loop files is one faultItem. */
@@ -206,22 +167,6 @@ async function reportFault(cycle: FaultCycle, item: FaultItem, fault: string) {
     note('done', `Filed ${filed?.key ?? 'an item'} to the upstream install: ${fault}`);
   } catch (error) { note('failed', `Mainworks fault: ${fault}. Could not file it to the upstream install: ${message(error)}`); }
 }
-
-/** GY-3249: a merge trial that could not fetch from `host` is reported once per host, like any Mainworks fault. */
-export const reportTrialHostFault = (cycle: FaultCycle, host: string) =>
-  reportFault(cycle, trialHostFaultItem(host, cycle.config.repository), `merge trials cannot fetch from ${host}, a host a normal build needs`);
-
-/** GY-3316: a merge trial Docker refused a network for spent address pools is reported once per repository, naming the preview networks on the host. */
-export const reportTrialNetworkFault = (cycle: FaultCycle, networks: string) =>
-  reportFault(cycle, trialNetworkFaultItem(cycle.config.repository, networks), `merge trials cannot create a Docker network on the install for ${cycle.config.repository}: its address pools are spent, with ${networks} Mainworks preview networks on the trial host`);
-
-/** GY-3275: a merge trial that cannot build a repository's own trial image is reported once per repository, like any Mainworks fault. */
-export const reportTrialImageFault = (cycle: FaultCycle) =>
-  reportFault(cycle, trialImageFaultItem(cycle.config.repository), `merge trials cannot build the repository's graphyard.trial.Dockerfile image on the install for ${cycle.config.repository}`);
-
-/** GY-3339: a merge trial whose nested sandbox AppArmor denied is reported once per repository, like any Mainworks fault. */
-export const reportTrialSandboxFault = (cycle: FaultCycle) =>
-  reportFault(cycle, trialSandboxFaultItem(cycle.config.repository), `merge trials cannot start nested sandboxes: AppArmor denies them in the trial container on the install for ${cycle.config.repository}`);
 
 /**
  * The control plane's own faults, read beside the cycle: a stuck upgrade from the record, the
@@ -405,46 +350,3 @@ export const gateFiledItem = (
   });
 };
 
-/** GY-3735: a merge trial's flake files the batch gate's own "Flaky check on main: CHECK" item, or notes the one its fault key has. */
-export const fileFlakyCheck = async (
-  reads: { createWork?: Parameters<typeof fileLoopFault>[0]['createWork']; note?: Parameters<typeof fileLoopFault>[0]['note']; git?: (args: string[]) => Promise<string>; baseBranch: string; now(): number },
-  repository: string,
-  work: readonly Work[],
-  check: string,
-  text: string,
-) => {
-  const capabilities = reads.git ? await readProjectCapabilities(reads.git, `refs/remotes/origin/${reads.baseBranch}`).catch(() => undefined) : undefined;
-  const cause = hostCause(text);
-  const input = cause
-    ? { key: `host-cause:${cause.key}`, title: `Host cause: ${cause.key}`, description: `next: operator — ${cause.fix}\n\nA trial failure on ${check} hit host cause (${cause.key}): ${text}` }
-    : { key: `flake:${check}`, title: `Flaky check on main: ${check}`, description: text };
-  return fileLoopFault(
-    { work, now: reads.now(), createWork: reads.createWork, note: reads.note },
-    gateFiledItem(input, reads.baseBranch, repository, capabilities),
-    input.description,
-  );
-};
-
-const localFlakeBurstMachine = (): FlakeBurstMachine => ({
-  host: hostname(), local: true, away: false, cores: cpus().length, busy: loadavg()[0] ?? null, celsius: null,
-});
-
-/** GY-4436: three or more checks cleared together on one trial's rerun file (or deduplicate into) one burst item naming the trial, checks, and machine load/reachability. */
-export const fileFlakeBurst = async (
-  reads: { createWork?: Parameters<typeof fileLoopFault>[0]['createWork']; note?: Parameters<typeof fileLoopFault>[0]['note']; git?: (args: string[]) => Promise<string>; baseBranch: string; now(): number },
-  repository: string,
-  work: readonly Work[],
-  input: { trial: string; checks: readonly string[]; machines?: readonly FlakeBurstMachine[] },
-) => {
-  const capabilities = reads.git ? await readProjectCapabilities(reads.git, `refs/remotes/origin/${reads.baseBranch}`).catch(() => undefined) : undefined;
-  const filing = flakeBurstFiling({
-    trial: input.trial,
-    checks: input.checks,
-    machines: input.machines?.length ? input.machines : [localFlakeBurstMachine()],
-  });
-  return fileLoopFault(
-    { work, now: reads.now(), createWork: reads.createWork, note: reads.note },
-    gateFiledItem(filing, reads.baseBranch, repository, capabilities),
-    filing.description,
-  );
-};

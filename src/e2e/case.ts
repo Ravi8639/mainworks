@@ -62,6 +62,10 @@ const commandStep = z.object({
   kind: z.literal('command'), name: text.optional(),
   /** Run through the shell in the candidate checkout with `TARGET_URL` set; exit 0 passes. */
   run: z.string().min(1).max(1500), timeoutSeconds,
+  /** GY-4951: run alone, after every earlier step and before any later one, as every non-command step does; a command step otherwise runs beside its neighbours. */
+  serial: z.boolean().optional(),
+  /** GY-4951: a step bound to a shared slot or host state keeps its order, as `serial` does. */
+  slotBound: z.boolean().optional(),
 }).strict();
 const agentStep = z.object({
   kind: z.literal('agent'), name: text.optional(),
@@ -78,6 +82,8 @@ export const caseSchema = z.object({
   id: caseId,
   title: z.string().min(1).max(200),
   description: z.string().min(1).max(2000).optional(),
+  /** Optional featureMap name this case explicitly covers (GY-4771). */
+  feature: z.string().trim().min(1).max(100).optional(),
   tags: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'a tag is lower-case letters, digits and -').max(40)).max(20).default([]),
   target: z.enum(['uat', 'any']),
   /** Whether a failure of this case can block a release; an optional case still runs and is recorded. */
@@ -243,7 +249,7 @@ export async function syncCases(api: Api, cases: readonly CaseFile[]): Promise<S
  * ledger tag segment (`rc-hold/OUTCOME/…`), so it follows the case id rule. A case may prove several
  * outcomes; the contract binds only required cases, so nothing optional ever holds a release.
  */
-const contractSchema = z.object({
+export const contractSchema = z.object({
   outcomes: z.array(z.object({
     id: caseId, title: z.string().min(1).max(200),
     criteria: z.array(text).max(20).default([]),

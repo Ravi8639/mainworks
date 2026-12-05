@@ -117,3 +117,25 @@ The detail the [getting-started guide](setup.md) leaves out.
 - **Looks good** records your call; **Send back** opens a follow-up item and proposed lesson.
 - Verified deploys publish `@cryptob1/graphyard` with npm OIDC provenance plus both GHCR images via Actions — no host publish token.
 - `mainworks guide publishing` covers owner setup.
+
+## Architecture map
+
+- `mainworks architecture --repo DIR --rev REV --out FILE` writes one revision's architecture as JSON. It reads committed files only, never the worktree.
+- `--previous FILE` keeps component ids from an earlier document. `--cache DIR` keeps each file's facts, so a repeat run reads no file.
+- Component kinds: `module` (a source directory outside workspace packages), `library` (a workspace package, app or shared), `external` (an imported npm package).
+- Each component names the rule that made it: `workspace-package`, `source-directory`, `root-modules`, `override` or `external-package`.
+- Inside a package, `src/model/**` is one component. Files directly in `src/` form `src (root modules)` when `src/` has subdirectories.
+- Tests, `node_modules`, build output, vendored code and fixtures are never modules.
+- Size signal: lines and bytes skip `.d.ts` declarations, generated files (an `@generated` or `DO NOT EDIT` header) and minified files. Module counts include them.
+- Links carry file:line evidence. Imports and literal `fetch('/path')` calls to a served route are `observed`; templated or env-var base URLs are `inferred`.
+- An import of a re-export barrel links to what the barrel re-exports.
+- Responsibility, first match wins: `override`, `manifest-description`, `readme` (first paragraph), `barrel-comment` (the directory's index or same-named entry file), `module-comment` (the most-imported module's leading comment), `names`.
+- Ids carry over by manifest name, then path, then Git rename following when half a component's modules moved.
+- A merge keeps the largest contributor's id; the others are listed under `retired` with `merged_into`.
+- Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
+
+```json
+{ "architecture": { "exclude": ["scripts"], "components": [{ "name": "engine", "paths": ["src/engine", "src/engine.ts"], "kind": "module", "responsibility": "Runs the merge loop." }] } }
+```
+
+- An entry without `paths` only sets the responsibility of the component with that name.

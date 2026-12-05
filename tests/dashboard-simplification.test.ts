@@ -152,7 +152,7 @@ test('integration:dashboard-navigation — six destinations (Overview, Work, Goa
   assert.deepEqual(tabs(dashboard(), 'tests'), ['Tests', 'Releases', 'Test cases']);
   assert.deepEqual(tabs(dashboard(), 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help', 'Advanced', 'Operator automation'], 'Operator automation sits inside the Advanced fold');
   assert.match(markup(createElement(TopBar, { ...dashboard(), view: 'agents' })), /<details class="tabs-advanced"><summary class="tab">Advanced<\/summary><button[^>]*>(<abbr[^>]*>)?Operator automation/);
-  assert.deepEqual(tabs(dashboard(), 'lead'), ['Lead', 'Product']);
+  assert.deepEqual(tabs(dashboard(), 'lead'), [], 'Product is a tab inside the Lead page (GY-4958), not a sub-page');
   assert.deepEqual(tabs(dashboard(), 'home'), [], 'Overview alone draws no tab row');
 
   // Admin-only pages are hidden from reader and worker sessions, even when configured.

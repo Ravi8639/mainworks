@@ -42,7 +42,7 @@ function writeJsonAtomic<T>(file: string, value: T, ensureDir = true): T {
 }
 
 /** GY-3528: the machines the loop read last — this machine first, then every added compute host — written beside the slots each cycle. */
-export interface Machine { name: string; local?: boolean; away: boolean; cores: number | null; busy: number | null; celsius: number | null; limit?: number | null; sensor?: string; share?: { shards: number; shardsTotal: number; shardsOthers: number } | null; factories?: string[] }
+export interface Machine { name: string; local?: boolean; away: boolean; reason?: string; cores: number | null; busy: number | null; celsius: number | null; limit?: number | null; sensor?: string; share?: { shards: number; shardsTotal: number; shardsOthers: number } | null; factories?: string[] }
 type ReadyMachine = Machine & { cores: number };
 const isReadyMachine = (machine: Machine): machine is ReadyMachine => !machine.away && !!machine.cores;
 const readyHosts = (machines: readonly Machine[]) => machines.slice(1).filter(isReadyMachine);
@@ -50,8 +50,8 @@ const scaledMachines = (directory: string) => limitFile(directory) === null ? re
 
 export const machinesFile = (directory: string) => join(directory, 'machines.json');
 export function writeMachines(directory: string, machines: readonly Machine[], now = new Date(), proc = '/proc') {
-  writeJsonAtomic(machinesFile(directory), machines.map(({ name, local, away, cores, busy, celsius, limit, sensor, share, factories }) => ({
-    name, ...(local ? { local } : {}), away, cores, busy, celsius,
+  writeJsonAtomic(machinesFile(directory), machines.map(({ name, local, away, reason, cores, busy, celsius, limit, sensor, share, factories }) => ({
+    name, ...(local ? { local } : {}), away, ...(away && reason ? { reason } : {}), cores, busy, celsius,
     ...(limit != null ? { limit } : {}), ...(sensor ? { sensor } : {}), ...(share ? { share } : {}), ...(factories?.length ? { factories: mergeFactories(factories) } : {}),
   })));
   // GY-3706 / GY-3722: track when this machine is above its cores in load while a ready host has more than half its cores free.

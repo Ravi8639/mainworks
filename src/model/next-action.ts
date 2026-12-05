@@ -74,6 +74,18 @@ export function holdNotice(work: Pick<Work, 'key' | 'hold' | 'holdReason' | 'hel
   return `${work.key} stays held${work.heldBy ? ` by ${work.heldBy}` : ''}: ${reason} — release it with: mainworks master release ${work.key} REASON`;
 }
 
+/**
+ * GY-4692: the named wait a released, unleased build-stage item carries as its next action when
+ * no action is computed — a dependency, a hold — so a withheld dispatch never reads as a dropped
+ * one. It is written onto the item only; the action queue never holds a row for it.
+ */
+export function namedWait(work: Work, account: Pick<ActionAccount, 'action' | 'wait' | 'gate' | 'refusal'>, now: Date): NextAction | null {
+  const wait = account.wait;
+  if (account.action || !wait || !work.ready || work.stage !== 'build' || (work.lease && Date.parse(work.lease.expiresAt) > now.getTime())) return null;
+  return { kind: 'wait', work: work.id, key: work.key, gate: account.gate, refusal: account.refusal, reason: wait.detail,
+    inputs: { kind: 'wait', wait: wait.kind, on: wait.on }, llmRole: null, binding: `wait:${wait.kind}:${wait.on ?? 'none'}` };
+}
+
 export function computeAccount(work: Work, all: Work[], now: Date): Computed {
   const key = work.key, id = work.id;
   const make = (kind: NextActionKind, reason: string, inputs: NextActionInputs, binding: string, gate: string | null = null, refusal: string | null = null): Computed =>

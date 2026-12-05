@@ -60,8 +60,8 @@ export default function HomePage(dashboard: Dashboard) {
   }
   const goals = [...new Set(open.flatMap(item => item.goal ? [item.goal] : []))].sort().map(goal => ({ goal, ...counts.goals[goal], age: age(open.filter(item => item.goal === goal).map(item => item.createdAt).sort()[0]) }));
   const held = [...lists.Held].sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
-  const releaseSince = status?.releaseCheck?.since;
   const incident = incidentsFromStatus(status ?? {}, work, now)[0];
+  const releaseSince = incident?.kind === 'release-check' ? status?.releaseCheck?.since : null;
   const incidentItem = work.find(item => item.id === incident?.action?.item);
   const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' };
   const incidentHost = status?.hosts?.find((host: { away?: boolean; update?: boolean }) => host.away && !host.update);
@@ -92,7 +92,7 @@ export default function HomePage(dashboard: Dashboard) {
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
     </section>
-    <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, total, verifiedLive, age }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? (verifiedLive ?? 0) / total * 100 : 0}%` }}/></span></span><span>{verifiedLive ?? 0} of {total} verified live · {age} ›</span></button>) : <p className="muted">No active goals.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
+    <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, total, verifiedLive, age }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? (verifiedLive ?? 0) / total * 100 : 0}%` }}/></span></span><span>{verifiedLive ?? 0} of {total} verified live · {age} ›</span></button>) : <p className="muted">No active goals; delegate a goal to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
     <details className="overview-more"><summary>Details</summary><div className="overview-detail-links">
       {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
       {unfinished && <button type="button" onClick={() => setDetail('Onboarding')}>Onboarding</button>}

@@ -117,7 +117,7 @@ test('e2e:first-run — a fresh install opens on the first-run page and walks st
     await expect(stepItems.nth(1)).toHaveAttribute('data-step-state', 'pending');
     await expect(stepItems.nth(2)).toHaveAttribute('data-step-state', 'pending');
     await expect(stepItems.nth(3)).toHaveAttribute('data-step-state', 'pending');
-    await expect(page.getByRole('alert')).toContainText(fetchError);
+    await expect(page.locator('.first-run').getByRole('alert')).toContainText(fetchError);
     await expect(page.locator('[data-terminal-equivalent]')).toContainText('mainworks up --repo fixture/first-run');
     await expect(page.locator('[data-terminal-equivalent]')).not.toContainText('npx mainworks');
 
@@ -151,7 +151,7 @@ test('e2e:first-run — a fresh install opens on the first-run page and walks st
       }],
     }), 'Refresh status');
     await expect(stepItems.nth(1)).toHaveAttribute('data-step-state', 'current');
-    await expect(page.getByRole('alert')).toContainText('Your Anthropic API key was rejected.');
+    await expect(page.locator('.first-run').getByRole('alert')).toContainText('Your Anthropic API key was rejected.');
     await expect(page.locator('main')).toContainText(modelId);
 
     // AC-1: Step 2 passes once a live request answers on the registered model, and ticks with Builder name and model id.

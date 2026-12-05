@@ -121,10 +121,12 @@ test('integration:product-review-whole-page — the product review request of a 
   assert.ok(!(await text('before-home-1280.txt')).includes('after the change') && (await text('after-home-1280.txt')).includes('after the change'));
   assert.ok(!(await text('before-home-390.txt')).includes('after the change') && (await text('after-home-390.txt')).includes('after the change'));
   assert.notDeepEqual(await readFile(join(directory!, 'before-home-1280.png')), await readFile(join(directory!, 'after-home-1280.png')), 'the pair differs');
-  // The pages are the real dashboard on the large fixture: Home's active goals count the delivered volume.
-  const shipped = [...(await text('after-home-1280.txt')).matchAll(/(\d+)\s+of\s+\d+\s+tasks?\s+shipped/g)]
-    .reduce((sum, match) => sum + Number(match[1]), 0);
-  assert.ok(shipped >= 1900, `Home counts the large fixture's delivered items under active goals: ${shipped}`);
+  // The real Overview preserves the delivered volume and distinguishes it from verification.
+  const overview = await text('after-home-1280.txt');
+  const goals = [...overview.matchAll(/(\d+)\s+of\s+(\d+)\s+verified live/g)];
+  assert.ok(goals.reduce((sum, match) => sum + Number(match[2]), 0) >= 1900, 'active goal totals include the delivered workload');
+  assert.match(overview, /3 of 1995 verified live/, 'only the three independently verified members count as live');
+  assert.match(overview, /0\s+Awaiting release/, 'the fixture reports no changes waiting to serve');
   // A head that changes only src/ is given no capture, as it is given no product review.
   const elsewhere = await fx.insert('GY-9602', fx.commits.head, { type: 'bug', observation: { ...shaped.observation!, files: ['feature-a.ts'], scopeFiles: [] } } as never);
   let plain = '';

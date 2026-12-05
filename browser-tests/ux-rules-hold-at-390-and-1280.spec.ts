@@ -7,7 +7,7 @@ for (const width of [390, 1280]) {
     test.setTimeout(180_000);
     const found: string[] = [];
     await open(page, 'static', width);
-    await expect(page.locator('[data-status-line]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible({ timeout: 15_000 });
     await settle(page);
     found.push(...judge('Home', await read(page), width));
 

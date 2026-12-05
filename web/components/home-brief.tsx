@@ -5,8 +5,7 @@ import { formatDuration } from '../../src/model/duration';
 import { mergedAt } from '../groups';
 
 /**
- * GY-3671: what changed since this person last looked (counted from their own last visit), the
- * a box that sends its text to the Lead. Overview keeps this activity behind Details.
+ * GY-3671: what changed since this person last looked, plus a box for messaging the Lead. Overview keeps this activity behind Details.
  */
 interface Props { counts?: DashboardCounts; work: Work[]; status: any; now: number; api(path: string, data?: unknown): Promise<any> }
 

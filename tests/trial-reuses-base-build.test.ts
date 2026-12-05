@@ -5,11 +5,11 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { mergeOne, runMergeTrial, type MergeRecordEvent } from '../src/merge-writer/executor.js';
+import { runMergeTrial, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { keptBaseBuild, keptBaseBuildMarker, keptBaseBuildSha, keptBuildLimit, runTrialAttempt } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
-import { cycleConfig, gitIdentity, mergePortsFixture, trialPolicy } from './helpers/merge-writer-cycle.js';
+import { cycleConfig, gitIdentity, trialPolicy } from './helpers/merge-writer-cycle.js';
 
 // GY-3589: a merge trial's base-tip pass reuses the base tip's kept built tree, so two trials
 // against one base commit build that commit once — the second base pass records a reused build
@@ -97,21 +97,19 @@ async function repository() {
   };
 }
 
-type TrialEvent = Extract<MergeRecordEvent, { kind: 'trial'; outcome: 'verdict' }> & { proofs?: Record<string, { executed: number; failed: number }> };
-interface Merged { outcome: Awaited<ReturnType<typeof mergeOne>>; trial: TrialEvent | undefined; steps: string[]; timings: [string, number][] }
+interface Merged { trial: MergeTrialRun; steps: string[]; timings: [string, number][] }
 
-/** One item merged through the trial runner: a caching trial (the merge writer's own) when `reuse`, else one that caches nothing. */
+/** One head merged onto the base and trialled by the merge writer's own reads: a caching trial when `reuse`, else one that caches nothing. */
 async function merge(repo: { root: string; base: string }, key: string, head: string, options: { baseRoot: string; reuse: boolean; run: ChildRun }): Promise<Merged> {
-  const events: MergeRecordEvent[] = [], steps: string[] = [], timings: [string, number][] = [];
+  const steps: string[] = [], timings: [string, number][] = [];
   const reads = mergeWriterReads(config, repo.root, options.run, { base: options.baseRoot, record: async () => {}, environment: { PATH: process.env.PATH! },
     trial: (input: Parameters<typeof runMergeTrial>[0]) => runMergeTrial({ ...input, trialHost: undefined, caches: options.reuse, remote: { hosts: [] } }) });
-  const ports = mergePortsFixture({ now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => repo.base, merge: reads.merge,
-    trial: (sha, files, item, baseTip, onStep, onTiming, heads, share, signal, timeoutMs) => reads.trial(sha, files, item, baseTip,
-      (step: string) => { steps.push(step); onStep?.(step); }, (step: string, durationMs: number) => { timings.push([step, durationMs]); onTiming?.(step, durationMs); }, heads, share, signal, timeoutMs),
-    record: async (_work, event) => { events.push(event); } });
   const work = workFixture({ id: `w-3589-${key}`, key, type: 'bug', candidate: { sha: head, baseSha: repo.base, pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' },
     submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the fix holds', proofs: [proof] }] });
-  return { outcome: await mergeOne(ports, work), trial: events.find(event => event.kind === 'trial') as TrialEvent | undefined, steps, timings };
+  const merged = await reads.merge(head, repo.base, work);
+  assert.ok(!('conflict' in merged), JSON.stringify(merged));
+  const trial = await reads.trial(merged.mergeSha, merged.files, work, repo.base, step => { steps.push(step); }, (step, durationMs) => { timings.push([step, durationMs]); });
+  return { trial, steps, timings };
 }
 
 describe(proof, { concurrency: true }, () => {
@@ -134,8 +132,8 @@ test(`${proof} — two trials on one base commit build the tip once, the second 
     const first = await merge(repo, 'GY-3589-C', headA, { baseRoot: reuseRoot, reuse: true, run });
     const second = await merge(repo, 'GY-3589-D', headB, { baseRoot: reuseRoot, reuse: true, run });
 
-    assert.equal(first.outcome.outcome, 'merged', JSON.stringify(first.outcome));
-    assert.equal(second.outcome.outcome, 'merged', JSON.stringify(second.outcome));
+    assert.equal(first.trial.build, 'pass', first.trial.logTail);
+    assert.equal(second.trial.build, 'pass', second.trial.logTail);
     assert.ok(existsSync(kept1) && existsSync(keptBaseBuildMarker(kept1)), 'the tip\'s built tree stays kept');
     assert.equal(builds.filter(cwd => cwd === treeOf(kept1)).length, 1, `the base tip's build ran once: ${JSON.stringify(builds)}`);
     assert.ok(!first.steps.includes('build: reused'), 'the first trial built the base tip itself');
@@ -148,7 +146,7 @@ test(`${proof} — two trials on one base commit build the tip once, the second 
     const headC = await repo.head('c');
     const kept2 = keptBaseBuild(reuseRoot, repo.base), tree1 = treeOf(kept1);
     const third = await merge(repo, 'GY-3589-E', headC, { baseRoot: reuseRoot, reuse: true, run });
-    assert.equal(third.outcome.outcome, 'merged', JSON.stringify(third.outcome));
+    assert.equal(third.trial.build, 'pass', third.trial.logTail);
     assert.ok(existsSync(kept2) && existsSync(keptBaseBuildMarker(kept2)), 'the new tip\'s built tree is kept');
     assert.equal(builds.filter(cwd => cwd === treeOf(kept2)).length, 1, 'the new tip\'s build ran once');
     assert.equal(builds.filter(cwd => cwd === tree1).length, 1, 'and the old tip still exactly once');
@@ -169,13 +167,13 @@ test(`${proof} — two trials on one base commit build the tip once, the second 
     runReuse(),
   ]);
   for (const plain of [plainA, plainB]) {
-    assert.equal(plain.outcome.outcome, 'merged', JSON.stringify(plain.outcome));
-    assert.deepEqual(plain.trial?.proofs?.[proof], { executed: 1, failed: 0 });
+    assert.equal(plain.trial.build, 'pass', plain.trial.logTail);
+    assert.deepEqual(plain.trial.proofs[proof], { executed: 1, failed: 0 });
   }
   // AC-1: both verdicts match the run without reuse, and the base tip's build ran once.
   for (const [reuse, plain] of [[first, plainA], [second, plainB]] as const) {
-    const verdict = ({ build, tests, proofs }: TrialEvent) => ({ build, tests, proofs });
-    assert.deepEqual(verdict(reuse.trial!), verdict(plain.trial!), 'the verdict matches the run without reuse');
+    const verdict = ({ build, tests, proofs }: MergeTrialRun) => ({ build, tests, proofs });
+    assert.deepEqual(verdict(reuse.trial), verdict(plain.trial), 'the verdict matches the run without reuse');
   }
 });
 

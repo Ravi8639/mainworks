@@ -11,7 +11,9 @@ import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { allowedCpus } from '../reserved-cpus.js';
 import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2 } from '../host-shim.js';
-import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe, type HostShareProbe } from '../hosts.js';
+import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
+import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, type HostReading } from '../shard-placement.js';
+export * from '../shard-placement.js';
 import { generateTrialVerdictNonce, harnessModules, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
 import { stateDirectory } from '../install/layout.js';
@@ -24,26 +26,15 @@ import { isMissingSignersUpdateError } from '../model/loop-presence.js';
 import { sendImagePipe, sendInTurn } from './image-send.js';
 import { shardSshSession, type ShardSshSession } from './shard-ssh.js';
 
-export interface HostReading { name: string; cores: number; busy: number; steal: number; celsius: number | null; limit: number; sensor?: string; hotCelsiusOverride?: number; away: boolean; reason?: string; compose?: boolean; sandbox?: boolean; verbs?: readonly string[]; /** GY-4812: the digest the host's helper printed; a host on another one takes this release's before its first shard. */ shim?: string | null; share?: HostShareProbe | null }
 export interface RemoteCheckEnd { out: string; status: number; steps: { step: string; ms: number }[] }
 export interface RemoteShardEnd { ok: boolean; out: string; status: number | null; records: string; verdictError?: string }
 export interface RemoteStepEnd { ok: boolean; out: string; status: number | null; verdictError?: string }
-export interface PlacedHost<R> { name: string; room: number; reading: HostReading; remote?: R }
-export interface ShardPlacement { ran: string[]; queuedWhileIdle: number; dropped: string[] }
 export interface RemoteShardRun { label?: string; at: string; wallMs: number; shards: number; remote: number; e2e?: { cases: number; remote: number }; queuedWhileIdle: number; host: string; celsius: number | null; hosts: { name: string; away: boolean; reason?: string; celsius: number | null; limit?: number; freeCores: number }[] }
 export interface HeatFallbackRecord { kind: 'check' | 'shard'; count: number; at: string; hosts: string[] }
 
-export class HostDroppedError extends Error { constructor(readonly host: string, readonly reason: string) { super(`host ${host} dropped a shard: ${reason}`); this.name = 'HostDroppedError'; } }
-export class HostBusyError extends Error { constructor(readonly host: string) { super(`host ${host} is at its heavy-job share`); this.name = 'HostBusyError'; } }
-
 export const shardHosts = async () => (await readHosts().catch(() => [])).map(host => host.target);
-export const realFreeCores = (reading: HostReading) => Math.max(0, reading.cores - reading.busy - reading.steal * reading.cores);
-export const underHeatLimit = (reading: HostReading) => !reading.away && (reading.celsius === null || reading.celsius < reading.limit);
-export const underLoadLimit = (reading: HostReading) => !reading.away && reading.busy <= reading.cores;
 export const isOverloadedHost = (reading: HostReading) => !reading.away && reading.cores > 0 && reading.busy > reading.cores;
 export const overloadedHostReason = (reading: HostReading) => `overloaded (load ${reading.busy} on ${reading.cores} cores)`;
-/** GY-4512: the one host-selection test (cool enough and not overloaded) and the reason a host fails it. */
-export const readyHost = (reading: HostReading) => underHeatLimit(reading) && underLoadLimit(reading);
 export const hostNotReadyReason = (reading: HostReading) => reading.away ? reading.reason ?? 'away'
   : !underHeatLimit(reading) ? `too hot (${reading.sensor ? `${reading.sensor} ` : ''}${reading.celsius}°C, limit ${reading.limit}°C)` : overloadedHostReason(reading);
 const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(reading);
@@ -71,15 +62,6 @@ export async function rereadHotHosts(readings: readonly HostReading[], read: (ta
 /** GY-3419/3522/3612/4036: words naming capabilities a remote shard lacks. */
 export const localOnlyTestPattern = /docker|bwrap|unshare|landlock|hard-math|delivery-pipeline|npm exec|\/var\/tmp|npm_config_cache|worktreeRoot|setupMaster/i;
 export const hostSafeMarker = '// mainworks: runs on a test machine; its local-only words are text, not use.';
-/** GY-4315 / GY-4574: load-generating test files (at most one per machine, never alongside a browser shard) and browser-launching test files (capped per machine). */
-export const loadTestFiles: readonly string[] = [
-  'tests/browser-burst-cause-pinned.test.ts', 'tests/db-speed-tests-assert-plans.test.ts', 'tests/events-retention-bounded.test.ts',
-  'tests/human-decisions-pinned.test.ts', 'tests/image-lock-step-under-load.test.ts', 'tests/locked-read-holds-under-db-load.test.ts', 'tests/master-page-ux-flakes-pinned.test.ts',
-  'tests/master-page-ux-load-bounded.test.ts', 'tests/master-page-ux-pane-change-under-load.test.ts', 'tests/master-page-ux-stable.test.ts', 'tests/pane-change-injected-delays.test.ts',
-  'tests/reconcile-contention.test.ts', 'tests/session-fair-share-live.test.ts',
-];
-const loadTestFileSet = new Set(loadTestFiles), browserTestPattern = /\bchromium\.launch\b|\bbrowser:\s*true\b|@playwright\/test\/cli|master-page-ux-(?:stable|pane-change-under-load)\.test\.ts/;
-export const isLoadTestFile = (file: string) => loadTestFileSet.has(file), maxBrowserShardsPerHost = 2, isBrowserTestFile = (file: string, text: string) => /^browser-tests\/.*\.spec\.[cm]?[jt]sx?$/i.test(file) || browserTestPattern.test(text);
 export const remoteableTestFile = (text: string) => text.includes(hostSafeMarker) || !localOnlyTestPattern.test(text);
 
 export async function testFileRemoteable(file: string, read: (file: string) => Promise<string>): Promise<boolean> {
@@ -130,42 +112,6 @@ export async function readShardHosts(targets: readonly string[], run: ChildRun, 
         ...(target && probe.sandbox ? { sandbox: true } : {}), ...(oldVerbs ? { verbs } : {}), ...(target && probe.shim ? { shim: probe.shim } : {}), ...(target && probe.share ? { share: probe.share } : {}) };
     }));
   } finally { if (!transport) await ssh.close(); }
-}
-
-/** Place `count` shards across `hosts` (local first), preferring cool remote hosts with room and most free CPU; isolates `pinned`, `load`, and `browser` shards. */
-export async function runShardsOnHosts<R>(input: { count: number; hosts: readonly PlacedHost<R>[]; breadth: number; run: (host: PlacedHost<R>, index: number) => Promise<void>; stopped?: () => boolean; pinned?: readonly boolean[]; load?: readonly boolean[]; browser?: readonly boolean[]; maxBrowserPerHost?: number }): Promise<ShardPlacement> {
-  const local = input.hosts[0], queue = Array.from({ length: input.count }, (_, index) => index), ran: string[] = [], dropped = new Set<string>(), busy = new Set<string>();
-  const browserCap = Math.max(1, input.maxBrowserPerHost ?? maxBrowserShardsPerHost), slots = new Map(input.hosts.map(host => [host.name, { run: 0, load: 0, browser: 0 }])), inFlight = new Set<Promise<void>>();
-  let queuedWhileIdle = 0, failure: { error: unknown } | null = null;
-  const usable = (host: PlacedHost<R>) => host === local || !dropped.has(host.name) && !busy.has(host.name) && readyHost(host.reading);
-  const left = (host: PlacedHost<R>) => realFreeCores(host.reading) - slots.get(host.name)!.run * input.breadth;
-  const pick = (index: number) => {
-    const isLoad = Boolean(input.load?.[index]), isBrowser = !isLoad && Boolean(input.browser?.[index]), open = input.hosts.filter(host => { const slot = slots.get(host.name)!; return usable(host) && (!input.pinned?.[index] || host === local) && slot.run < host.room && (!isLoad || !slot.load && !slot.browser) && (!isBrowser || !slot.load && slot.browser < browserCap); }), others = open.filter(host => host !== local);
-    return (others.length ? others : open).reduce<PlacedHost<R> | undefined>((best, host) => !best || left(host) > left(best) ? host : best, undefined);
-  };
-  const start = (host: PlacedHost<R>, index: number) => {
-    const isLoad = Boolean(input.load?.[index]), isBrowser = !isLoad && Boolean(input.browser?.[index]), slot = slots.get(host.name)!;
-    slot.run++; if (isLoad) slot.load++; if (isBrowser) slot.browser++;
-    const flight: Promise<void> = input.run(host, index).then(() => { ran[index] = host.name; busy.clear(); }, error => {
-      if (error instanceof HostBusyError && host !== local) { busy.add(host.name); queue.unshift(index); }
-      else if (error instanceof HostDroppedError && host !== local) { dropped.add(host.name); busy.clear(); queue.unshift(index); }
-      else failure ??= { error };
-    }).finally(() => { slot.run--; if (isLoad) slot.load--; if (isBrowser) slot.browser--; inFlight.delete(flight); });
-    inFlight.add(flight);
-  };
-  while (queue.length || inFlight.size) {
-    if (queue.length && !failure && !input.stopped?.()) {
-      let host: PlacedHost<R> | undefined;
-      const pos = queue.findIndex(index => Boolean(host = pick(index)));
-      if (pos >= 0) { start(host!, queue.splice(pos, 1)[0]!); continue; }
-      if (queue.some(index => !input.pinned?.[index]) && input.hosts.some(other => usable(other) && slots.get(other.name)!.run === 0)) queuedWhileIdle++;
-    }
-    if (inFlight.size) await Promise.race(inFlight);
-    else if (!busy.size || failure || input.stopped?.()) break;
-    else { busy.clear(); await sleepMs(25); }
-  }
-  if (failure) throw (failure as { error: unknown }).error;
-  return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...dropped] };
 }
 
 export { shardSshSession, type ShardSshSession } from './shard-ssh.js';

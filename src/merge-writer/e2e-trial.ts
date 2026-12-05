@@ -1,14 +1,15 @@
 import { featureMapCaseId, featureMapCase, readAppOnboarding } from '../app-feature-check.js';
 // Concern: GY-2965 — the merge trial serves the head and runs its bound E2E cases (AC-2).
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { availableParallelism, loadavg } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { declaredEnvironments, localEnvironment, type AppEnvironment } from '../app-environments.js';
 import { join } from 'node:path';
+import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { randomUUID } from 'node:crypto';
 import { loadCase, parseCase, type CaseFile } from '../e2e/case.js';
 import { projectCaseSuite } from '../release-project.js';
-import type { CaseOutcome, E2eReport } from '../e2e/runner.js';
+import { defaultStepLanes, relayLane, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
 import { confinedSession } from '../e2e/steps.js';
 import { composeProjectName } from '../compose-preview.js';
 import { checkoutRepositoryPolicy, parseRepositoryPolicyText } from '../model-boundary/repository-policy.js';
@@ -115,6 +116,8 @@ export async function runTrialE2eCases(input: {
   runGroup?: typeof runTrialE2eGroup;
   /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */
   origins?: Record<string, string>;
+  /** GY-4951: build machines whose lanes take independent command steps, relayed through DIRECTORY by the trial outside the container. */
+  relay?: { directory: string; hosts: readonly { name: string; slots: number }[] };
 }): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
   const pending: string[] = [];
@@ -235,6 +238,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         // GY-2997: command and agent steps run under the same confinement as the serve and static build.
         select: () => true, hostEnvironment: input.env, withholdSecrets: true, artifactsDirectory: join(input.scratch, 'e2e-artifacts'), signal: AbortSignal.timeout(Math.max(1_000, input.budgetMs)),
         processRunner: steps.run, versionPath: target.kind === 'command' ? undefined : target.versionPath,
+        ...(input.relay?.hosts.length ? { lanes: [...defaultStepLanes(steps.run, input.env), ...input.relay.hosts.map(host => relayLane(input.relay!.directory, host.name, host.slots, input.log))] } : {}),
         // GY-3246: the budget above bounds the run; a release run's shared wait budget would leave a case late in a
         // whole catalog (the batch gate's diagnostics) seconds to wait for what it waits a minute for alone.
         waitUntil: Infinity,
@@ -284,4 +288,24 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
     input.log(`[cpu] e2e: load ${Math.max(loadBefore, loadavg()[0] ?? 0).toFixed(1)} / ${availableParallelism()} cores (${proofs.map(proof => proof.slice(4)).join(', ')})`);
     await served?.close().catch(error => input.log(`the served head was not stopped cleanly: ${error instanceof Error ? error.message : String(error)}`));
   }
+}
+
+/**
+ * GY-4947: a base reproduction placed on a build machine runs a commit of the base tip carrying the head's
+ * e2e/ and tests/ (when it runs e2e cases) and edited proof files, so it needs no overlay on this machine.
+ */
+export async function reproductionCommit(input: { root: string; mergeSha: string; e2eFrom?: string; e2eProofs?: readonly string[]; candidateProofFiles?: readonly string[]; run?: ChildRun }): Promise<string> {
+  const run = input.run ?? defaultChildRun, base = input.mergeSha, head = input.e2eFrom!;
+  const git = (args: string[], env?: Record<string, string>) => Promise.resolve(run('git', ['-C', input.root, ...args], env ? { env: { ...process.env, ...env } } : undefined)).then(out => String(out).trim());
+  const changed = async (paths: readonly string[], filter?: string) => paths.length ? (await git(['diff', '--name-only', ...(filter ? [`--diff-filter=${filter}`] : []), base, head, '--', ...paths])).split('\n').filter(Boolean) : [];
+  const paths = [...new Set([...await changed(input.e2eProofs?.length ? ['e2e/', 'tests/'] : []), ...await changed(input.candidateProofFiles ?? [], 'M')])];
+  if (!paths.length) return base;
+  const scratch = await mkdtemp(join(tmpdir(), 'gy-reproduce-'));
+  try {
+    const index = { GIT_INDEX_FILE: join(scratch, 'index') };
+    await git(['read-tree', base], index);
+    await git(['reset', '-q', head, '--', ...paths], index);
+    const tree = await git(['write-tree'], index), stamp = { GIT_AUTHOR_NAME: 'Mainworks', GIT_AUTHOR_EMAIL: 'mainworks@localhost', GIT_AUTHOR_DATE: '@0 +0000', GIT_COMMITTER_NAME: 'Mainworks', GIT_COMMITTER_EMAIL: 'mainworks@localhost', GIT_COMMITTER_DATE: '@0 +0000' };
+    return await git(['commit-tree', tree, '-p', base, '-m', `base ${base.slice(0, 12)} with the tests of ${head.slice(0, 12)}`], stamp);
+  } finally { await rm(scratch, { recursive: true, force: true }); }
 }

@@ -52,8 +52,9 @@ test('integration:lead-rework-reasons — the flow groups real Lead reworks by r
   const day = report['24h'];
   assert.equal(day.rework.lead, 7);
   assert.equal(day.rework.review, 1);
-  assert.deepEqual(day.leadReasons.map(group => group.count), [4, 2, 1], 'largest group first');
-  const [hostFault, scope, diagnosis] = day.leadReasons;
+  const groups = day.leadReasons ?? [];
+  assert.deepEqual(groups.map(group => group.count), [4, 2, 1], 'largest group first');
+  const [hostFault, scope, diagnosis] = groups;
   assert.equal(hostFault.reason, '<item>: the trial host faulted on <commit>; resubmit head <commit> unchanged.');
   assert.equal(hostFault.keys.length, 3, 'up to three item keys');
   for (const key of hostFault.keys) assert.ok([a.key, b.key, c.key, d.key].includes(key), key);

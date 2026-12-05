@@ -44,7 +44,7 @@ export interface FlowNumbers {
   /** GY-3839: the top three short reasons review and product review sent heads back for, read from each verdict's first BLOCKING line. */
   reviewReasons: { label: string; count: number }[];
   /** GY-4842: Lead rework grouped by its recorded reason with item keys and commit ids folded out, largest first, each with up to three item keys. */
-  leadReasons: { reason: string; count: number; keys: string[] }[];
+  leadReasons?: { reason: string; count: number; keys: string[] }[];
   stations: Record<FlowStation, StationWait | null>;
   /** GY-3849: the five test files that most often failed a trial or release check then passed on rerun, with the latest occurrence's first failing assertion line. */
   flakyChecks: CheckCount[];

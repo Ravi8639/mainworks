@@ -20,6 +20,33 @@ export interface RunIdentity {
   kind: 'ci' | 'github-actions' | 'validation' | 'producer';
   id: string; attempt: number | string | null; url: string | null;
 }
+/** Compact per-step summary stored with a completed E2E test run (GY-4732). */
+export interface RunStepEvidence {
+  index: number;
+  name: string;
+  kind: 'http' | 'browser' | 'command' | 'agent';
+  outcome: 'pass' | 'fail';
+  output: string[];
+  verdict?: string;
+}
+
+/** Metadata for one PNG screenshot stored with a completed E2E test run (GY-4732); bytes are served by URL, never inline. */
+export interface RunScreenshotMeta {
+  name: string;
+  url: string;
+  stepIndex?: number;
+}
+
+/** Image URL for a stored test-run screenshot (GY-4732). */
+export const runScreenshotUrl = (runId: string, name: string) =>
+  `/api/tests/runs/${encodeURIComponent(runId)}/screenshots/${encodeURIComponent(name)}`;
+
+/** The run id and screenshot name a stored screenshot's URL names; null for any other URL. */
+export const runScreenshotRef = (url: string): [string, string] | null => {
+  const match = /^\/api\/tests\/runs\/([^/]+)\/screenshots\/([^/]+)$/.exec(url);
+  return match ? [decodeURIComponent(match[1]!), decodeURIComponent(match[2]!)] : null;
+};
+
 export interface ScenarioRun {
   seq: number; scenarioId: string; proof: string; result: CaseResult;
   scenarioRevision: number | null; environment: string | null; executed: number; skipped: number;
@@ -27,6 +54,10 @@ export interface ScenarioRun {
   run: RunIdentity; evidenceId: string; producer: string; at: string;
   /** Set at read time when the evidence behind the run was later revoked. */
   withdrawn?: boolean;
+  /** GY-4732: compact per-step evidence summaries captured when the run completed. */
+  steps?: RunStepEvidence[];
+  /** GY-4732: metadata and image URLs for captured PNG screenshots (never inline base64). */
+  screenshots?: RunScreenshotMeta[];
 }
 
 /** The scenario an `e2e:` proof names; post-deployment smoke is a delivery check, not a case. */

@@ -120,7 +120,9 @@ async function gateRun(world: Awaited<ReturnType<typeof gateWorld>>, scripts: Sc
     runs.push(run);
     return run;
   };
-  await writeGateRecord(world.file, gateRecord(world.verified, { repository: world.repository, diagnosticsAt: iso(world.now()) }));
+  // A new batch's verdict runs no test file; a batch cut before that change and adopted after a restart keeps its affected tests, the lanes beside its cases.
+  const inFlight = { tip: world.tip, startedAt: iso(world.now()), checks: ['build', 'e2e:graphyard-feature-map', smoke, 'affected'] };
+  await writeGateRecord(world.file, gateRecord(world.verified, { repository: world.repository, diagnosticsAt: iso(world.now()), inFlight }));
   const cycle = { ...world.cycle(world.reads({ trial })), snapshot: { work: options.work ?? [], now: new Date(world.now()).toISOString() } };
   const started = Date.now();
   const flights = await batchGateStep(cycle as Parameters<typeof batchGateStep>[0]);

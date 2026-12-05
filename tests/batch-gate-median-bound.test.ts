@@ -31,7 +31,7 @@ test('integration:batch-gate-median-bound — recorded verified runs set the bou
   assert.equal(gateBoundMs({ verifiedRuns: runs(30, 40) }), 70 * minute, 'an even count takes the middle two');
   assert.equal(gateBoundMs({ verifiedRuns: runs(61, 70, 80, 95, 110) }), gateCeilingMs, 'slow verified runs still stop at 90 minutes');
   assert.equal(gateBoundMs({ verifiedRuns: runs(5, 6, 7) }), gateLimitMs, 'a fast history never bounds a larger batch under 45 minutes');
-  const inflated = gateRecord(verified, { catalogMs: 222 * minute, gateRuns: runs(300, 400) });
+  const inflated = gateRecord(verified, { catalogMs: 222 * minute });
   assert.equal(gateBoundMs(inflated), gateLimitMs, 'cold start: with no verified run the 45-minute limit, whatever the catalog measured');
   assert.equal(gateCeilingMs, 90 * minute);
 });

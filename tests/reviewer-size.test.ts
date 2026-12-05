@@ -5,7 +5,7 @@ import { headlessReviewAnswer, reviewPrompt, reviewRetryPrompt, reviewRoundSecti
 
 const sha = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 
-test('unit:reviewer-size — src/reviewer.ts shrinks by at least 40 lines while keeping prompt text byte-identical (GY-4581)', () => {
+test('unit:reviewer-size — src/reviewer.ts keeps prompt text byte-identical (GY-4581)', () => {
   const binding = { key: 'GY-4581', pr: 12, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 3 };
   const cfg = { repository: 'acme/app', cliPath: '/opt/mainworks/bin/graphyard.mjs' };
   const checkout = { directory: '/var/lib/mainworks/review-1', worktree: '/var/lib/mainworks/review-1/checkout' };

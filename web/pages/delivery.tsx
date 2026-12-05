@@ -26,7 +26,7 @@ export default function DeliveryPage(dashboard: Dashboard) {
         <p>{facts?.check?.reason ?? 'The release check runs automatically.'}</p>
         {admin && <button type="button" onClick={() => setView('release')}>Release settings</button>}
       </details>
-      <details className="delivery-row"><summary><strong>Candidate evidence</strong><span>{facts?.check?.state ?? 'Unknown'} · {age(facts?.check?.at)}</span></summary>
+      <details className="delivery-row"><summary><strong>Candidate evidence</strong><span>{Object.keys(facts?.check?.cases ?? {}).length} results · {age(facts?.check?.at)}</span></summary>
         {facts?.check?.commit && <p>Candidate <code>{facts.check.commit}</code></p>}
         {facts?.check?.cases && <ul>{Object.entries(facts.check.cases).map(([id, result]) => <li key={id}>{id} · {String(result)}</li>)}</ul>}
         <button type="button" onClick={() => setView('tests')}>Open test evidence</button>

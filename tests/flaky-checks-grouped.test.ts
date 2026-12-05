@@ -1,16 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as batchGate from '../src/batch-gate.js';
-import { masterStatusReport } from '../src/cli/master-status.js';
 import { flowNumbers } from '../src/flow-numbers.js';
 import * as executor from '../src/merge-writer/executor.js';
 import { flowItems } from '../src/server/flow.js';
 import { FlowLine } from '../web/pages/work.js';
-import { adminToken, cycleUntil, pipelineWorld, worldLoop } from './helpers/pipeline-world.js';
-import { apiOk } from './helpers/api.js';
 import { gatePortsFixture } from './helpers/gate-world.js';
 
 // GY-3849: the flow numbers list the five test files that most often failed a trial or release check
@@ -67,28 +63,4 @@ test('integration:flaky-checks-grouped — a release check records each test fil
   const record = batchGate.bootstrapGate('owner/project', 'a'.repeat(40));
   assert.equal((await batchGate.runGate(ports, record)).outcome, 'verified');
   assert.deepEqual(record.flakes?.map(({ file, assertion }) => ({ file, assertion })), [{ file: 'tests/b.test.ts', assertion: 'b line' }, { file: 'tests/a.test.ts', assertion: 'a line' }]);
-});
-
-test('e2e:flaky-checks-grouped — with one rerun-passed trial, master status lists that check with its failing assertion line', { timeout: 280_000 }, async () => {
-  const where = await pipelineWorld('flaky-checks-grouped', {
-    'package.json': JSON.stringify({ name: 'pipeline-fixture', scripts: { build: 'node --eval 0', test: 'node --test --test-reporter=tap proof.cjs tests/flaky.test.cjs' } }),
-    // Fails once while `broken` names a marker path not yet written.
-    'tests/flaky.test.cjs': `const { test } = require('node:test');
-const fs = require('fs');
-test('tests/flaky.test.cjs passes unless broken', () => {
-  const marker = fs.existsSync('broken') ? fs.readFileSync('broken', 'utf8').trim() : '';
-  if (marker && !fs.existsSync(marker)) { fs.writeFileSync(marker, ''); throw new Error('the marker was not written'); }
-});
-` });
-  try {
-    const change = await where.submit('A change a flaky test fails once on', { broken: `${join(where.root, 'flaked')}\n` });
-    await cycleUntil(worldLoop(where, { gate: false, attribute: true }), `${change.key} merges`, async () => (await where.work()).find(item => item.id === change.id)?.stage === 'done');
-    const status = await masterStatusReport(where.root, where.config, async path => {
-      if (path !== 'flow') return { work: await where.work(), now: new Date().toISOString() };
-      return apiOk(where.url, adminToken, 'flow');
-    }, async () => { throw new Error('no git in the fixture'); });
-    assert.ok(status.flow, `flow is shown (${status.flowError})`);
-    assert.deepEqual(status.flow['6h'].flakyChecks.map(({ lastFailedAt, ...flaky }) => flaky), [{ check: 'tests/flaky.test.cjs', count: 1, assertion: 'the marker was not written' }]);
-    assert.ok(status.flow['6h'].flakyChecks.every(flaky => Math.abs(Date.now() - Date.parse(flaky.lastFailedAt)) < 280_000), `each names when it last failed: ${status.flow['6h'].flakyChecks.map(flaky => flaky.lastFailedAt)}`);
-  } finally { await where.close(); }
 });

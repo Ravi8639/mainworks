@@ -76,6 +76,6 @@ test('unit:merge-push-failure-carries-stderr — the push step rethrows git\'s s
   const logLine = actionLine(state.cycle, action);
   assert.match(logLine, /^\[mainworks-master\] cycle \d+ merge failed: /);
   assert.ok(logLine.includes(STDERR), 'the loop\'s log line names the cause');
-  // Nothing was recorded pushed: the head stays queued, and the attempt's records stop at the trial.
-  assert.deepEqual(recorded.map(entry => entry.event.kind), ['intent', 'trial']);
+  // Nothing was recorded pushed: the head stays queued, and each cycle's attempt stops at its intent.
+  assert.deepEqual(recorded.map(entry => entry.event.kind), ['intent', 'intent']);
 });

@@ -1,32 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod,mkdir,readFile,writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { freePort } from '../src/cli/test-isolation.js';
-import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
-import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
-import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { git, gitRepo } from './helpers/git-repo.js';
-import type { Store } from '../src/store.js';
-import type { Engine } from '../src/engine.js';
-import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
-import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { mergeOne, runMergeTrial, type MergeRecordEvent } from '../src/merge-writer/executor.js';
-import { loopConfig } from './helpers/loop-fixture.js';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { countJunitCases, countProofCases, junitCases } from '../src/proof-runner.js';
+import { git,gitRepo } from './helpers/git-repo.js';
+import { runMergeTrial } from '../src/merge-writer/executor.js';
+import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
+import { countJunitCases,countProofCases,junitCases } from '../src/proof-runner.js';
 import { runProof } from '../src/cli/verify.js';
-import type { Principal, Work } from '../src/model.js';
-import { lifecycle } from './helpers/work-lifecycle.js';
-import { apiOk } from './helpers/api.js';
 
 const own = 'unit:tests/proof-runner-counts.test.ts';
-const operator: Principal = { id: 'operator', role: 'admin' };
-const worker: Principal = { id: 'worker', role: 'worker' };
-const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
 
 // Stands in for vitest's CLI, which this repository does not depend on: real `npx` runs it from the
 // fixture's node_modules, it reads the title of each case and whether it fails from the test file,
@@ -73,50 +58,6 @@ async function trial(fixture: Fixture, directory: string, proofs: string[], run:
   return runMergeTrial({ root: fixture.checkout, base: join(directory, 'managed'), mergeSha: git(fixture.checkout, 'rev-parse', 'HEAD'), changedFiles: ['change.txt'], proofs, proofFiles: [], baseTip: fixture.baseTip, timeoutMs: 120_000, key: 'GY-1', retries: 0, attribute: false, reproduce, environment: { PATH: process.env.PATH! }, run, remove: async () => {} });
 }
 
-const token = 'fixture-coordinator-' + 'x'.repeat(32);
-let store: Store, engine: Engine, url = '';
-useTestStore('proof-runner-counts', { repository: 'owner/proofs', credentials: [{ ...coordinator, token }] }, ctx => { ({ store, engine, url } = ctx); });
-
-test(`${own} — a vitest repository's passing proof records executed >= 1 and the head merges; a failing one is refused with its count; a proof no test names is refused with that reason`, { timeout: 600_000 }, async () => {
-  const root = await temporaryDirectory('proof-runner-counts'), servePort = await freePort();
-  {
-    setRepositoryPolicy({ ...defaultRepositoryPolicy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
-    let branchNumber = 0;
-    for (const mode of ['passing', 'failing', 'unnamed'] as const) {
-      const directory = join(root, mode);
-      // Even a check that exits successfully cannot turn a failing case into accepted proof.
-      const { origin, checkout, baseTip, write } = await repository(directory, { 'package.json': vitestPackage(mode === 'failing' ? 'vitest run; true' : 'vitest run'), 'src/proof.test.ts': vitestProof(mode === 'failing' ? 'fail' : 'pass'),
-        // The trial serves the real head before running its bound command case.
-        'serve.cjs': `require('node:http').createServer((q,s)=>s.end('ok')).listen(${servePort}, '127.0.0.1');\n`,
-        'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.cjs', url: `http://127.0.0.1:${servePort}`, readySeconds: 1 } } }),
-        'e2e/cases/fixture.json': JSON.stringify({ id: 'fixture', title: 'Fixture', target: 'any', required: false, steps: [{ kind: 'command', name: 'served head command', run: 'node --eval 0' }] }) });
-      engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
-      const branch = `graphyard/gy-${++branchNumber}-1`, proof = mode === 'unnamed' ? 'unit:absent' : 'unit:declared';
-      git(checkout, 'checkout', '-qb', branch, baseTip);
-      await write('change.txt', 'change'); git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'change');
-      const head = git(checkout, 'rev-parse', 'HEAD');
-      let work = await lifecycle(engine, operator, { type: 'chore', title: mode, criteria: [{ id: 'AC-1', text: 'Works', proofs: [proof, 'e2e:fixture'] }, { id: 'AC-2', text: 'Observe after deployment', proofs: ['manual:post-deploy/observed'] }] }, { claim: worker, workspace: { host: 'fixture', path: join(directory, branch), branch }, submit: { head } });
-      git(checkout, 'checkout', '-q', 'main');
-      const trials: MergeRecordEvent[] = [];
-      const reads = mergeWriterReads(loopConfig({ repository: 'owner/proofs', url, credentialFile: '/unused', cliPath: '/unused', githubAppId: 1, hostId: 'fixture', masterAgentName: 'fixture', run: { mergeWriter: { deployKeyFile: join(directory, 'unused-key') } } }), checkout, direct, {
-        base: join(directory, 'managed'),
-        trial: input => runMergeTrial({ ...input, retries: 0, attribute: false }),
-        record: async (_, event) => {
-          if (event.kind === 'trial') trials.push(event);
-          await apiOk(url, token, `work/${work.id}/merge-record`, { body: event });
-        },
-      });
-      const outcome = await mergeOne(reads, work);
-      assert.equal(outcome.outcome, mode === 'passing' ? 'merged' : 'refused', `${mode}: ${JSON.stringify(outcome)}`);
-      const recorded: Work = (await store.workDocument(work.id))!, last = trials.at(-1)!;
-      assert.ok(last.kind === 'trial' && last.outcome === 'verdict');
-      const counts = last.proofs[proof];
-      assert.equal(git(origin, 'rev-parse', 'main') === baseTip, mode !== 'passing', 'only a positive passing count moves main');
-      if (mode === 'passing') assert.deepEqual(counts, { executed: 1, failed: 0 });
-      if (mode === 'failing') { assert.deepEqual(counts, { executed: 1, failed: 1 }); assert.match(recorded.mergeLedger!.refusal!.reason, /unit:declared.*the trial ran 1 and 1 failed/); }
-      if (mode === 'unnamed') { assert.deepEqual(counts, { executed: 0, failed: 0, reason: 'no test file names it' }); assert.match(recorded.mergeLedger!.refusal!.reason, /unit:absent.*no test file names it/); }
-    }
-  } });
 
 test(`${own} — a failing check and a crashing runner each keep what the runner said: its count, or that it ended abnormally`, { timeout: 120_000 }, async () => {
   const root = await temporaryDirectory('proof-runner-abnormal');

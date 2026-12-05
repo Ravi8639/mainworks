@@ -5,6 +5,7 @@ import { emptyRegistry, fleetView } from '../src/model/registry';
 import { boardStatus, boardWork, NOW } from './ui-board';
 import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
+import { openSetting } from './settings-row';
 
 // GY-3320: the dashboard has one mode. There is no Fun control anywhere, a Fun preference stored
 // before the change does nothing, and the menu and the Lead page read Lead and Workers.
@@ -35,15 +36,19 @@ test('e2e:one-mode-no-fun-toggle — no Fun control on any page, a stored Fun pr
   await expect(page.getByRole('region', { name: 'Conversation with the Lead' })).toBeVisible();
   await noFun();
   await menu.nth(5).click();
-  const tabs = page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button');
-  await tabs.filter({ hasText: /^Workers$/ }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible();
   await noFun();
+  // GY-4959: every Settings tab and each of its rows.
+  const tabs = page.getByRole('tablist', { name: 'Settings view' }).getByRole('tab');
   await expect(tabs.first()).toBeVisible(); // allInnerTexts does not wait: read the tab names once the bar has rendered.
   for (const name of await tabs.allInnerTexts()) {
     await tabs.filter({ hasText: name }).first().click();
-    await noFun();
-    await expect(page.getByRole('main').getByText(/fun mode/i)).toHaveCount(0);
+    for (const summary of await page.locator('details.settings-row > summary').all()) {
+      await summary.click();
+      await noFun();
+      await expect(page.getByRole('main').getByText(/fun mode/i)).toHaveCount(0);
+    }
   }
 });
 

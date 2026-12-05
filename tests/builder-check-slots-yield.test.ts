@@ -51,10 +51,11 @@ test('integration:builder-check-slots-yield — on a 4-slot build machine, 5 Bui
   assert.equal(builderLabels().length, 2, 'Builder checks hold half the build machine');
 
   // Three merge trials arrive: two start on the build machine within one cycle, the third on this machine.
-  const merges = await Promise.all(['GY-M1', 'GY-M2', 'GY-M3'].map((key, index) => {
-    if (index === 2) leadBusy.splice(0).forEach(held => held.release());
-    return acquireVerificationSlot({ directory: slots, label: testMergeLabel(key), step: 'merge trial', preferHost: true, pollMs: 10, signal: AbortSignal.timeout(2_000) });
-  }));
+  const merges: HeldSlot[] = [];
+  for (const key of ['GY-M1', 'GY-M2', 'GY-M3']) {
+    if (key === 'GY-M3') leadBusy.splice(0).forEach(held => held.release());
+    merges.push(await acquireVerificationSlot({ directory: slots, label: testMergeLabel(key), step: 'merge trial', preferHost: true, pollMs: 10, signal: AbortSignal.timeout(2_000) }));
+  }
   assert.equal(merges.filter(held => held.host === build).length, 2, 'two merge trials run on the build machine beside the Builder checks');
 
   // Every check runs to completion and reports its result to its Builder.

@@ -6,6 +6,7 @@ import { hostAccountsVariable } from '../src/host-accounts';
 import { applyRegistryMutation } from '../src/model-boundary/registry';
 import { emptyRegistry, proposedRuntimes } from '../src/model/registry';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:account-held-reason-plain — GY-3591 AC-2: an account held with the 2026-11-21 Claude probe
 // JSON fixture renders on the Accounts page (Settings › Agents) as its plain sentence and
@@ -41,6 +42,7 @@ async function openAccounts(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
+  await openSetting(page, 'agents');
   await expect(page.getByRole('heading', { name: 'Accounts', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 

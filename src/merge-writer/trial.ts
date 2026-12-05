@@ -14,7 +14,7 @@ import { pinnedNodePath } from '../node-pin.js';
 import { readTempOwner, tempOwnerGone, tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
 import { gitleaksIgnorePath, runSecretScan, secretScanArgv, secretScanCacheDirectory, type SecretScanInput, type SecretScanResult } from './secret-scan.js';
 import { machineName } from '../model/machine-load.js';
-import type { TrialE2eCase } from './e2e-trial.js';
+import { reproductionCommit, type TrialE2eCase } from './e2e-trial.js';
 import { underTestRunner } from '../runtime-environment.js';
 import type { HostMemoryReading } from '../master/host-memory.js';
 import { parseFailedTests } from '../model/base-failure.js';
@@ -861,8 +861,8 @@ export function setTrialAttempts(error: unknown, attempts: TrialNoVerdict[], dia
 }
 
 /** Runs `runTrialAttempt`, retrying once (`trialRetries`) on host/timeout/cancel no-verdict errors (GY-1832). */
-export async function runTrial(input: RunTrialInput): Promise<TrialRun> {
-  const attempts: TrialNoVerdict[] = [], retries = Math.max(0, Math.floor(input.retries ?? trialRetries)), selections = input.selections ?? new Map();
+export async function runTrial(given: RunTrialInput): Promise<TrialRun> {
+  const input = given.trialHost && given.e2eFrom ? { ...given, mergeSha: await reproductionCommit(given) } : given, attempts: TrialNoVerdict[] = [], retries = Math.max(0, Math.floor(input.retries ?? trialRetries)), selections = input.selections ?? new Map();
   for (let attempt = 0; ; attempt++) {
     try {
       input.onAttempt?.(attempt);

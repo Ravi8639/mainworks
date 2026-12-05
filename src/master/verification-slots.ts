@@ -339,13 +339,15 @@ export const shardsOnHost = (directory: string, host: string) => countHostSlots(
 /**
  * GY-4176 / GY-4536: ready, cool build machines with free cores and their heavy-job trial slots.
  * Only whole trials spend a host's trial slots; shards yield to whole trials (hostShardRoom).
+ * GY-4947: while this machine's load is at or over its cores, a host also gets a slot per six cores it reads free.
  */
 export function readyTrialHosts(directory: string): { name: string; slots: number; freeSlots: number; freeCores: number }[] {
   const machines = scaledMachines(directory);
   if (!machines) return [];
+  const local = machines[0]!, leadFull = !!local.cores && local.busy !== null && local.busy >= local.cores;
   return readyHosts(machines).flatMap(machine => {
     if (machine.celsius !== null && machine.celsius >= (machine.limit ?? trialHotCelsius)) return [];
-    const slots = machineSlots(machine.cores), freeCores = Math.max(0, machine.cores - (machine.busy ?? 0));
+    const freeCores = Math.max(0, machine.cores - (machine.busy ?? 0)), slots = machineSlots(machine.cores) + (leadFull ? machineSlots(freeCores) : 0);
     if (slots <= 0 || freeCores <= 0) return [];
     return [{ name: machine.name, slots, freeSlots: Math.max(0, slots - trialsOnHost(directory, machine.name)), freeCores }];
   });

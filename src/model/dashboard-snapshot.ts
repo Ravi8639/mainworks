@@ -6,7 +6,8 @@ import { noRelease, type ReleaseView } from './release.js';
 export interface DashboardCounts {
   open: number; delivered: number; closed: number; mergedToday: number; merged6h: number; mergedWeek: number;
   reviewToLive: number | null;
-  goals: Record<string, { shipped: number; total: number }>;
+  /** Per goal: its tasks, those merged, and those verified live in the release environment (GY-4956). */
+  goals: Record<string, { shipped: number; total: number; verified: number }>;
 }
 
 export function dashboardCounts(work: Work[], now: number, dayStart: number, release: ReleaseView = noRelease): DashboardCounts {
@@ -18,7 +19,8 @@ export function dashboardCounts(work: Work[], now: number, dayStart: number, rel
   const middle = Math.floor(durations.length / 2);
   const goals: DashboardCounts['goals'] = {};
   for (const w of work) if (w.goal && !isClosed(w)) {
-    const goal = goals[w.goal] ??= { shipped: 0, total: 0 }; goal.total++; if (w.stage === 'done') goal.shipped++;
+    const goal = goals[w.goal] ??= { shipped: 0, total: 0, verified: 0 }; goal.total++; if (w.stage === 'done') goal.shipped++;
+    if (w.stage === 'done' && w.releaseDeliveries?.some(entry => entry.environment === release.environment)) goal.verified++;
   }
   return { open: work.filter(w => w.stage !== 'done').length, delivered: delivered.length, closed: work.filter(isClosed).length,
     mergedToday: delivered.filter(w => mergedAt(w) >= dayStart).length,

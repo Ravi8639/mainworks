@@ -89,7 +89,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 800, height: 700 }
       if (viewport.width === 800) {
         const cut = await page.locator('[data-row]').evaluateAll(rows => rows.flatMap(row => {
           const outer = row.getBoundingClientRect();
-          return [...row.querySelectorAll('[data-col="builder"], [data-col="time"]')].filter(cell => { const box = cell.getBoundingClientRect(); return box.width > 0 && (box.left < outer.left - 1 || box.right > outer.right + 1 || box.top < outer.top - 1 || box.bottom > outer.bottom + 1); })
+          return [...row.querySelectorAll('[data-col="builder"], [data-col="now"]')].filter(cell => { const box = cell.getBoundingClientRect(); return box.width > 0 && (box.left < outer.left - 1 || box.right > outer.right + 1 || box.top < outer.top - 1 || box.bottom > outer.bottom + 1); })
             .map(cell => `${row.getAttribute('data-row')} ${cell.getAttribute('data-col')}`);
         }));
         expect.soft(cut, 'every row keeps its Builder and In state cells inside it').toEqual([]);

@@ -46,9 +46,13 @@ export async function serveRangeCommits(git: ServeRevertGit, lastVerified: strin
   });
 }
 
-/** The item a landing commit is for: its ledger's merge sha first (the head itself for a fast-forward), else the `Merge GY-N` subject the writer gave it. */
+/**
+ * The item a landing commit is for: its ledger's merge sha first (the head itself for a fast-forward),
+ * then a head fast-forwarded this cycle, whose ledger the cycle's snapshot predates, else the
+ * `Merge GY-N` subject the writer gave it.
+ */
 function serveMergeOwner(commit: Pick<ServeRangeCommit, 'sha' | 'subject'>, work: readonly Work[]): Work | null {
-  const ledged = work.find(item => item.mergeLedger?.mergeSha?.toLowerCase() === commit.sha);
+  const ledged = work.find(item => item.mergeLedger?.mergeSha?.toLowerCase() === commit.sha) ?? work.find(item => item.candidate?.sha.toLowerCase() === commit.sha);
   if (ledged) return ledged;
   const key = /^Merge (GY-\d+)\b/.exec(commit.subject)?.[1]?.toUpperCase();
   return key ? work.find(item => item.key.toUpperCase() === key) ?? null : null;

@@ -720,18 +720,20 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .need{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--space-3);align-items:center;padding:8px 0;border-top:1px solid var(--border)}
 .need-question{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.need>button{padding:7px 12px;font-size:var(--type-small)}
 .sessions-table.work-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--type-small);color:var(--text)}
-.sessions-table.work-table th{text-align:left;font-weight:500;color:var(--text-3);padding:6px 8px}
-.sessions-table.work-table td{padding:6px 8px;border-top:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
-.sessions-table.work-table th:nth-child(1){width:92px}.sessions-table.work-table th:nth-child(2){width:32%}.sessions-table.work-table th:nth-child(4){width:130px}.sessions-table.work-table th:nth-child(5){width:84px}.sessions-table.work-table th:nth-child(6){width:120px}
-.sessions-table.work-table.no-pr th:nth-child(1){width:88px}.sessions-table.work-table.no-pr th:nth-child(2){width:38%}.sessions-table.work-table.no-pr th:nth-child(4){width:140px}.sessions-table.work-table.no-pr th:nth-child(5){width:110px}
+.sessions-table.work-table th{text-align:left;font-weight:500;color:var(--text-3);padding:6px 8px;white-space:nowrap}
+.sessions-table.work-table td{padding:6px 8px;border-top:1px solid var(--border);vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sessions-table.work-table th:nth-child(1){width:132px}.sessions-table.work-table th:nth-child(3){width:76px}.sessions-table.work-table th:nth-child(4){width:160px}.sessions-table.work-table th:nth-child(5){width:96px}
+.sessions-table.work-table.no-pr th:nth-child(4){width:220px}
 .sessions-table.work-table [data-col=task] a{flex:1 1 0;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
-.sessions-table.work-table [data-col=state],.sessions-table.work-table [data-col=time]{color:var(--text-2)}
+.sessions-table.work-table .status-age.overdue::before{content:'▲ ';font-size:9px;vertical-align:1px}
+.sessions-table.work-table code{display:inline;margin:0;padding:1px 5px}
+.sessions-table.work-table [data-col=state],.sessions-table.work-table [data-col=now]{color:var(--text-2)}
 .task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}.task-row[data-stuck=true] [data-col=state]{color:var(--blocked)}
 @media(max-width:650px){.sessions-table.work-table thead{display:none}.sessions-table.work-table,.sessions-table.work-table tbody{display:block}
-  .sessions-table.work-table tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"state task time" "now now now" "builder builder pr";gap:2px var(--space-2);padding:8px 4px;border-top:1px solid var(--border)}
-  .sessions-table.work-table td{display:block;width:auto;padding:0;border:0;min-width:0}.sessions-table.work-table [data-col=state]{grid-area:state}.sessions-table.work-table [data-col=task]{grid-area:task}.sessions-table.work-table [data-col=time]{grid-area:time}
+  .sessions-table.work-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"task task" "state now" "builder pr";gap:2px var(--space-2);padding:8px 4px;border-top:1px solid var(--border)}
+  .sessions-table.work-table td{display:block;width:auto;padding:0;border:0;min-width:0}.sessions-table.work-table [data-col=state]{grid-area:state}.sessions-table.work-table [data-col=task]{grid-area:task}
   .sessions-table.work-table [data-col=now]{grid-area:now;color:var(--text-2)}.sessions-table.work-table [data-col=builder]{grid-area:builder;color:var(--text-2)}.sessions-table.work-table [data-col=pr]{grid-area:pr}
-  .sessions-table.work-table td::before{content:none}
+  .sessions-table.work-table td::before{content:none}.sessions-table.work-table .goal-tag{display:none}
   .need{grid-template-columns:minmax(0,1fr) auto}.need>button{grid-column:1/-1;justify-self:start}}
 /* GY-3603: First-run four-step onboarding page matching the Start prototype. */
 .first-run{display:flex;flex-wrap:wrap;gap:var(--space-6);align-items:flex-start}

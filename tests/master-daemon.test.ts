@@ -452,7 +452,7 @@ test('unit:fast-failure-backoff — a transient read failure costs seconds, not 
     });
   };
 
-  test('unit:daemon-single-merge-trial — a cycle with submitted heads starts exactly one trial (the merge writer\'s), a cursor preserves old shadow verdicts as passive data, and master status has no shadowGate', async () => {
+  test('unit:daemon-no-shadow-gate — a cycle with submitted heads starts no trial, a cursor preserves old shadow verdicts as passive data, and master status has no shadowGate', async () => {
     const { config } = await loopConfigWithToken('no-shadow-trial', { cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
     const work = [submitted(2, 5), submitted(1, 30)];
     const trials: string[] = [];
@@ -468,7 +468,7 @@ test('unit:fast-failure-backoff — a transient read failure costs seconds, not 
     const state = loopState(config), now = () => start;
     await runCycle(config, state, effects, now);
     await mergeWriterIdle(state);
-    assert.deepEqual(trials, [sha(`merge:${sha('head1')}`)], 'one trial, the merge writer\'s, of the oldest head');
+    assert.deepEqual(trials, [], 'a landing runs no trial');
     assert.ok(!('shadowGate' in daemonSummary(state, start, 60_000, config.hostId)), 'the loop summary has no shadowGate');
 
     // A cursor an older loop wrote preserves its shadow verdicts as passive unknown data.

@@ -107,9 +107,9 @@ test('integration:cli-waits-out-plane-restart — HTTP errors and invalid reques
     now = 0; calls = 0;
     t.mock.method(globalThis, 'fetch', async (url: string) => {
       if (url.endsWith('/healthz')) return new Response('{}');
-      calls++; now = 60_000; throw new TypeError('fetch failed');
+      calls++; now += 30_000; throw new TypeError('fetch failed');
     });
     const context = await createContext('status', undefined, [], false);
     await assert.rejects(context.api('status'), /Control plane unreachable at http:\/\/127\.0\.0\.1:4310\/api\/status after 60 seconds/);
-    assert.equal(calls, 1, 'no retry after the deadline');
+    assert.equal(calls, 3, 'retries stop 60 seconds after the first failed connection');
 });

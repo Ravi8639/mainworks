@@ -124,14 +124,17 @@ export function fileEdges(file, text, files, directories, pathPattern = buildPat
     }
     return directories.has(normal) && (!named || scans) ? Object.assign([...directories.get(normal)], { listing: true }) : [];
   };
-  const shape = moduleShape(file, text, specifier => /^\.{1,2}\//.test(specifier) ? resolveIn(posix.join(directory, specifier)) : []);
+  // A directory (`new URL('../src/', import.meta.url)`) is never a module a file loads: a test naming
+  // one lists or greps it, a listing below, not an import of every file in it.
+  const shape = moduleShape(file, text, specifier => { const targets = /^\.{1,2}\//.test(specifier) ? resolveIn(posix.join(directory, specifier)) : []; return targets.listing ? [] : targets; });
   const imports = new Set([...shape.imports]);
   if (!reads) return { imports, shape, data };
-  // Paths named in a statement's strings, relative to the file or to the repository root.
+  // Paths named in a statement's strings, relative to the file or to the repository root. A directory
+  // named relative to the file is one it reads from: a listing.
   for (const statement of shape.statements.flatMap(statement => [statement, ...statement.members])) {
     const found = new Set(), named = new Set();
     for (const [, up, path] of statement.strings.join('\n').matchAll(pathPattern)) {
-      const relative = up ? resolveIn(posix.join(directory, up + path), true) : [], targets = relative.length ? relative : resolveIn(path, true);
+      const relative = up ? resolveIn(posix.join(directory, up + path)) : [], targets = relative.length ? relative : resolveIn(path, true);
       for (const target of targets) if (!imports.has(target)) { found.add(target); data.add(target); if (!targets.listing) named.add(target); }
     }
     statement.read = named; statement.listed = new Set([...found].filter(target => !named.has(target)));

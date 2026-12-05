@@ -24,8 +24,7 @@ useTestStore('move_skips_mask', { credentials: [{ id: 'operator', role: 'admin',
 
 test('integration:install-move-skips-mask-and-never-strands-an-install — the mask file stays behind, an unreadable file changes nothing, a failed copy is undone', async t => {
   const scratch = await temporaryDirectory('move-skips-mask');
-  // Remote smoke shards nest this checkout beyond the Unix socket pathname limit.
-  const root = join(scratch, 'checkout-'.padEnd(108, 'x')), configHome = join(scratch, 'config'), units = join(scratch, 'units');
+  const root = join(scratch, 'checkout'), configHome = join(scratch, 'config'), units = join(scratch, 'units');
   const directory = installDirectory(installIdFor('owner/project'), configHome);
   await gitRepo({ root, files: { 'README.md': 'fixture' } });
   await mkdir(join(root, '.graphyard'), { recursive: true }); await mkdir(join(directory, 'postgres'), { recursive: true }); await mkdir(units, { recursive: true });

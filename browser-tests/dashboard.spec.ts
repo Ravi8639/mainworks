@@ -3,6 +3,7 @@ import { boardFromStatus } from '../src/model/board';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { FIXTURE_TOKEN, installApiFixture, signIn } from './signed-in';
 import { dashboardScenarioCases } from './dashboard-scenarios';
+import { openSetting } from './settings-row';
 
 // GY-4066: a sign-in may take as long as the page itself allows it (VERIFY_TIMEOUT_MS), so each test's
 // budget covers one sign-in and the test after it.
@@ -89,8 +90,7 @@ async function sidebarEntry(page: Page, entry: string) {
     await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
   } else if (entry === 'Workers') {
-    await mainNav.getByRole('link', { name: 'Settings', exact: true }).click();
-    await tabs.getByRole('button', { name: 'Workers', exact: true }).click();
+    await openSetting(page, 'workers');
   }
 }
 async function openPage(page: Page, section: 'Work' | 'Tests' | 'Settings', tab: string) {
@@ -189,7 +189,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     expect(boxes.heading!.top).toBeGreaterThanOrEqual(boxes.bar!.bottom - 1);
     void overlap;
     // A destination with pages: its tab row sits in the same header, below the bar and above the heading.
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Delivery/ }).click();
     await expect(tabs).toBeVisible();
     expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
     const settings = await page.evaluate(() => ({ top: document.querySelector('header.main-top-bar')!.getBoundingClientRect().bottom, tabs: document.querySelector('nav.tabs')!.getBoundingClientRect(), heading: document.querySelector('.main h1')!.getBoundingClientRect().top }));
@@ -239,7 +239,7 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   await expect(page.locator('.stage-strip')).toHaveCount(0);
   // GY-3600: one row of filters, each with its count; pressing one shows exactly its rows, pressing it again shows every task.
   const filters = page.getByRole('group', { name: 'Filter work' }).getByRole('button');
-  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0', 'All']);
   await expect(page.locator('[data-row]')).toHaveCount(1);
   await filters.nth(0).click();
   await expect(filters.nth(0)).toHaveAttribute('aria-pressed', 'true');
@@ -248,7 +248,7 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   const blockedFilter = page.getByRole('button', { name: 'Blocked 0', exact: true });
   await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(0);
-  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0', 'All']);
   await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(1);
 });
@@ -329,7 +329,9 @@ test('both dialogs move, trap, and restore focus and close with Escape; an item 
 test('reader has no creation controls; graph filters and search still work', async ({ page }) => {
   await fixture(page, 'reader'); await login(page);
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: '＋ New work item' })).toHaveCount(0);
+  // GY-4955: the reader sees creation disabled, saying who may create.
+  await expect(page.getByRole('button', { name: '＋ New work item' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '＋ New work item' })).toHaveAttribute('title', 'Only the owner can create work');
   await page.getByLabel('Search work').fill('no matches');
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toHaveCount(0);
   await page.getByLabel('Search work').fill('GY-1');

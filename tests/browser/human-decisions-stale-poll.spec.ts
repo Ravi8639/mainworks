@@ -38,7 +38,7 @@ test('an older poll cannot undo a successful answer', async ({ page }) => {
   });
   await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
   await held;
-  await page.getByRole('button', { name: 'Every request and answer →' }).click();
+  await page.getByRole('button', { name: /^Human requests/ }).click();
   await page.locator('.human-request').getByRole('button', { name: 'Approve up to €50/month' }).click();
   await expect(page.getByRole('region', { name: 'Recently answered' })).toContainText('Approve up to €50/month');
   const response = page.waitForResponse('**/api/status');

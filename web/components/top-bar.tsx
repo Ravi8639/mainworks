@@ -218,6 +218,49 @@ function caretakerSummary(status: Dashboard['status'], work: Work[], now: number
 /** Where Pause team keeps each role's concurrency so Resume team brings it back. */
 const pausedConcurrencyKey = 'graphyard.pausedConcurrency';
 
+/** The worker and reviewer roles Pause team stops, and whether every one of them is paused now. */
+export function teamPause(status: Dashboard['status']) {
+  const roles: { role: string; accounts: string[]; concurrency: number }[] = Array.isArray(status?.fleet?.roles) ? status.fleet.roles : [];
+  const managed = roles.filter(r => r.role === 'worker' || r.role === 'reviewer');
+  return { managed, paused: managed.length > 0 && managed.every(r => r.concurrency === 0) };
+}
+
+/** Pause team sets every worker and reviewer role to zero; Resume team restores each one (the header and Settings › More). */
+export function PauseTeamButton({ status, api, refresh, sessionEpoch, setError }: Pick<Dashboard, 'status' | 'api' | 'refresh' | 'sessionEpoch' | 'setError'>) {
+  const [pausing, setPausing] = useState(false);
+  const { managed: managedRoles, paused: allPaused } = teamPause(status);
+  // Only the owner can change the fleet, and only once it has worker or reviewer roles to pause.
+  const cannotPause = status?.actor?.role !== 'admin' ? 'Only the owner can pause the team'
+    : managedRoles.length === 0 ? 'No workers or reviewers to pause yet' : null;
+  const togglePause = async () => {
+    if (pausing || cannotPause) return;
+    setPausing(true);
+    try {
+      // Resume restores each role's concurrency from before the pause, remembered in this browser.
+      const remembered: Record<string, number> = JSON.parse(localStorage.getItem(pausedConcurrencyKey) ?? '{}');
+      if (!allPaused) localStorage.setItem(pausedConcurrencyKey, JSON.stringify(Object.fromEntries(managedRoles.map(r => [r.role, r.concurrency]))));
+      await api('agent-registry/apply', {
+        roles: managedRoles.map(r => ({ name: r.role, accounts: r.accounts, concurrency: allPaused ? remembered[r.role] || 1 : 0 })),
+        reason: allPaused ? 'Resumed team from top bar' : 'Paused team from top bar',
+      });
+      await refresh(sessionEpoch.current);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPausing(false);
+    }
+  };
+  return <button type="button" className={allPaused ? 'pause-team-btn paused' : 'pause-team-btn'} disabled={pausing || !!cannotPause} title={cannotPause ?? undefined} onClick={() => void togglePause()}>
+    {allPaused ? 'Resume team' : 'Pause team'}
+  </button>;
+}
+
+/** Switch between Night Yard and Daylight (the account menu and Settings › More). */
+export function ThemeButton() {
+  const theme = useTheme();
+  return <button type="button" className="text-button theme-button" aria-label={`Switch theme to ${theme === 'night' ? 'Daylight' : 'Night Yard'}`} title="Night Yard is the default look; Daylight is the light one" onClick={() => setTheme(theme === 'night' ? 'daylight' : 'night')}>{theme === 'night' ? '☀ Daylight' : '☾ Night Yard'}</button>;
+}
+
 /** GY-3598: the Mainworks product mark from the approved prototype, reading the active theme tokens. */
 function MainworksMark() {
   return <svg className="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="30" height="30" fill="none" aria-hidden="true">
@@ -260,22 +303,11 @@ export function MainNav(dashboard: Dashboard) {
  * pill, the Caretaker pill, Pause team, the command palette, Delegate goal and the account menu.
  */
 export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, setSelected, selected, status, work, observedAt, api, refresh, sessionEpoch, setError, onPalette, signOut } = dashboard;
-  const theme = useTheme();
+  const { view, setView, setSelected, selected, status, work, observedAt, onPalette, signOut } = dashboard;
   const actor = status?.actor;
   const live = liveCommit(status);
-  // GY-4762: pages folded under a section's Advanced, one click away in the menu.
-  const more = visibleViews(dashboard).filter(page => page.advanced && !page.inlineOnly);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
-  const [pausing, setPausing] = useState(false);
-
-  const roles: { role: string; accounts: string[]; concurrency: number }[] = Array.isArray(status?.fleet?.roles) ? status.fleet.roles : [];
-  const managedRoles = roles.filter(r => r.role === 'worker' || r.role === 'reviewer');
-  const allPaused = managedRoles.length > 0 && managedRoles.every(r => r.concurrency === 0);
-  // Only the owner can change the fleet, and only once it has worker or reviewer roles to pause.
-  const cannotPause = status?.actor?.role !== 'admin' ? 'Only the owner can pause the team'
-    : managedRoles.length === 0 ? 'No workers or reviewers to pause yet' : null;
 
   const go = (section: Section) => goTo(dashboard, section);
 
@@ -285,25 +317,6 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     setView(target);
     if (typeof history !== 'undefined' && typeof location !== 'undefined') {
       history.replaceState(null, '', `${location.pathname}${location.search}#${target}`);
-    }
-  };
-
-  const togglePause = async () => {
-    if (pausing || cannotPause) return;
-    setPausing(true);
-    try {
-      // Resume restores each role's concurrency from before the pause, remembered in this browser.
-      const remembered: Record<string, number> = JSON.parse(localStorage.getItem(pausedConcurrencyKey) ?? '{}');
-      if (!allPaused) localStorage.setItem(pausedConcurrencyKey, JSON.stringify(Object.fromEntries(managedRoles.map(r => [r.role, r.concurrency]))));
-      await api('agent-registry/apply', {
-        roles: managedRoles.map(r => ({ name: r.role, accounts: r.accounts, concurrency: allPaused ? remembered[r.role] || 1 : 0 })),
-        reason: allPaused ? 'Resumed team from top bar' : 'Paused team from top bar',
-      });
-      await refresh(sessionEpoch.current);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setPausing(false);
     }
   };
 
@@ -328,17 +341,14 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
       {pillText}
     </a>
-    <button type="button" className={allPaused ? 'pause-team-btn paused' : 'pause-team-btn'} disabled={pausing || !!cannotPause} title={cannotPause ?? undefined} onClick={() => void togglePause()}>
-      {allPaused ? 'Resume team' : 'Pause team'}
-    </button>
+    <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
     <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setCreating(true)}>＋ Delegate goal</button>
     <details className="account-menu">
       <summary aria-label="Account menu">☰</summary>
       <div className="account-menu-panel">
         {actor && <span className="signed-in" title="Signed in as">{[actor.displayName, roleName(actor.role)].filter(Boolean).join(' · ')}</span>}
-        <button type="button" className="text-button theme-button" aria-label={`Switch theme to ${theme === 'night' ? 'Daylight' : 'Night Yard'}`} title="Night Yard is the default look; Daylight is the light one" onClick={() => setTheme(theme === 'night' ? 'daylight' : 'night')}>{theme === 'night' ? '☀ Daylight' : '☾ Night Yard'}</button>
-        {more.map(page => <button key={page.id} type="button" className="text-button" data-menu-view={page.id} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); setSelected(null); setView(page.id); }}>{page.label}</button>)}
+        <ThemeButton/>
         <button type="button" className="text-button" onClick={signOut}>{dashboard.token ? 'Sign out' : 'Sign in'}</button>
       </div>
     </details>
@@ -365,7 +375,6 @@ export default function PageHeader(dashboard: Dashboard) {
   const { view, setView, status, selected, work, observedAt } = dashboard;
   const section = viewFor(view).section;
   const pages = section ? visibleViews(dashboard).filter(page => page.section === section && !page.inlineOnly) : [];
-  const tabs = pages.filter(page => !page.advanced), advanced = pages.filter(page => page.advanced);
   const onWork = view === 'work' && !selected;
   const tab = (page: View) => { const term = meaning(page.label); return <button key={page.id} type="button" className={page.id === view ? 'tab active' : 'tab'} aria-current={page.id === view ? 'page' : undefined} onClick={() => setView(page.id)}>{term ? <Term term={term} focusable={false}>{page.label}</Term> : page.label}</button>; };
   return <div className="page-header">
@@ -373,7 +382,7 @@ export default function PageHeader(dashboard: Dashboard) {
     {status && onWork && <ReleaseLine status={status}/>}
     {onWork && <ShippedStrip counts={dashboard.counts} work={work} observedAt={observedAt} live={status?.live}/>}
     {status && onWork && <WeekLine status={status} work={work} open={dashboard.setSelected}/>}
-    {!selected && pages.length >= 2 && <nav className="tabs" aria-label="Pages in this section">{tabs.map(tab)}{advanced.length > 0 && <details className="tabs-advanced" open={advanced.some(page => page.id === view) || undefined}><summary className="tab">Advanced</summary>{advanced.map(tab)}</details>}</nav>}
+    {!selected && pages.length >= 2 && <nav className="tabs" aria-label="Pages in this section">{pages.map(tab)}</nav>}
     {status && <VersionLabel status={status}/>}
   </div>;
 }

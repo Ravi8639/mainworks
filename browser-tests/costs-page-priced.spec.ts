@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { openSignedIn } from './signed-in';
 import { costSummary, type UsageRow } from '../src/model/token-costs';
 import { emptyRegistry, type AgentRegistry } from '../src/model/registry';
+import { openSetting } from './settings-row';
 
 // GY-3315: the Costs page states what was spent in dollars. Three models ran: claude-fable-5-2 and
 // glm-5.3 are on the bundled price sheet (their registry entries carry no price, as an account's
@@ -40,7 +41,7 @@ async function open(page: Page, astraPriced: boolean) {
   });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
   const costsLoaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/costs');
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Costs', exact: true }).click();
+  await openSetting(page, 'costs');
   await costsLoaded;
   await expect(page.getByRole('main').getByRole('heading', { name: 'Costs', level: 1 })).toBeVisible();
   await expect(page.locator('[data-cost-window]')).toHaveCount(4);

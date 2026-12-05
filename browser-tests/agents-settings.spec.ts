@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, proposedRuntimes, type AgentRegistry, type FleetSession } from '../src/model/registry';
 import { openSignedIn } from './signed-in';
+import { openSetting } from './settings-row';
 
 // GY-170 AC-3: Settings › Agents lists, from the agent registry, every runtime; every account with
 // its host, credential home, login, quota state and reset time; the role mapping and each role's
@@ -66,28 +67,40 @@ async function open(page: Page) {
   });
   const settingsLink = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true });
   await settingsLink.waitFor({ state: 'visible' });
-  const registryLoaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry' && response.request().method() === 'GET');
+  // Deterministically exercise an already answered registry load before the helper's wait.
+  if (process.env.AGENTS_SETTINGS_RESPONSE_BEFORE_WAIT === '1') {
+    const response = page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry' && response.request().method() === 'GET');
+    await settingsLink.click();
+    await openSetting(page, 'agents');
+    await (await response).finished();
+    console.log('agents-settings: registry answered before wait');
+  }
   await settingsLink.click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Agents', exact: true }).click();
-  await registryLoaded;
-  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible();
+  await openSetting(page, 'agents');
+  // Settings opens Accounts directly: its GET may already be answered after either click.
+  // Wait for the loaded page, not a future response, with the existing action/test timeout.
+  await page.locator('[data-connect-account]').waitFor({ state: 'visible' });
+  await expect(page.getByRole('heading', { name: 'Accounts', level: 1 })).toBeVisible();
   return { posted };
 }
 
 // What a pasted credential looks like anywhere on the page: provider keys, tokens, a bearer header, a PEM block, a JWT.
+/** Open a Settings row and wait for the registry read its page makes (late under BROWSER_BURST_LATE_LOAD_MS). */
+async function openRead(page: Page, id: string) {
+  const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-registry' && response.request().method() === 'GET');
+  await openSetting(page, id);
+  await read;
+}
+
 const secretShaped = /\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|github_pat_|\bxox[abp]-|Bearer\s+[A-Za-z0-9._-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|browser-fixture/;
 
 test('integration:agents-settings-page — Settings › Agents renders every runtime, account, role mapping and policy from the registry, the account of each running session, and no secret', async ({ page }) => {
+  // Each Settings row reads the registry on open; under BROWSER_BURST_LATE_LOAD_MS four late reads near 30 s.
+  test.setTimeout(60_000);
   const { posted } = await open(page);
   const main = page.getByRole('main');
 
-  // Runtimes, each with its launch contract.
-  await expect(main.locator('[data-runtime]')).toHaveCount(3);
-  for (const runtime of ['claude', 'codex', 'pi']) await expect(main.locator(`[data-runtime="${runtime}"] strong`)).toHaveText(new RegExp(`^${runtime}`));
-  await expect(main.locator('[data-runtime="pi"]')).toContainText('account home in PI_CODING_AGENT_DIR');
-  await expect(main.locator('[data-runtime="pi"]')).toContainText('tools flag --tools');
-
-  // Every account: host, credential home, login, quota state and reset time.
+  // open() leaves Accounts loaded. Every account: host, credential home, login, quota state and reset time.
   const resetShown = await page.evaluate(iso => new Date(iso).toLocaleString(), resetsAt);
   const account = (name: string) => main.locator(`[data-account="${name}"]`);
   await expect(account('claude-a')).toContainText('Credential by reference: /home/agent/.coding_agents/claude-a on agent-host-1');
@@ -98,6 +111,18 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(account('codex')).toContainText('Login: logged out');
   await expect(account('pi-b')).toContainText('/home/agent/.coding_agents/pi-b on agent-host-2');
   await expect(account('pi-b')).toContainText('Login: not observed');
+
+  // No secret-shaped string anywhere on either page, rendered or in its markup.
+  expect(await main.innerText()).not.toMatch(secretShaped);
+  expect(await page.content()).not.toMatch(secretShaped);
+
+  // Runtimes, roles and running sessions under Workers › Fleet and hosts (GY-4959), each row read once.
+  await openRead(page, 'fleet');
+  // Runtimes, each with its launch contract.
+  await expect(main.locator('[data-runtime]')).toHaveCount(3);
+  for (const runtime of ['claude', 'codex', 'pi']) await expect(main.locator(`[data-runtime="${runtime}"] strong`)).toHaveText(new RegExp(`^${runtime}`));
+  await expect(main.locator('[data-runtime="pi"]')).toContainText('account home in PI_CODING_AGENT_DIR');
+  await expect(main.locator('[data-runtime="pi"]')).toContainText('tools flag --tools');
 
   // The role mapping and each role's launch policy.
   const role = (name: string) => main.locator(`[data-role="${name}"]`);
@@ -116,9 +141,9 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(running.locator('tr[data-session="00000000-0000-4000-8000-000000000002"]')).toContainText(/producer\s*GY-169\s*claude-b\s*claude\s*sonnet/);
   await expect(running).not.toContainText('GY-168');
 
-  // No secret-shaped string anywhere on the page, rendered or in its markup.
   expect(await main.innerText()).not.toMatch(secretShaped);
   expect(await page.content()).not.toMatch(secretShaped);
+  await openRead(page, 'agents');
 
   // The default view is the account cards and one connect button; every registry form waits behind a collapsed Advanced.
   await expect(main.locator('[data-connect-account]')).toBeVisible();

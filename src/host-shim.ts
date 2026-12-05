@@ -40,6 +40,8 @@ const warmImagePattern = /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)(?:-
 
 /** GY-3405: no agent session runs longer on a host; Mainworks ends every session well before. */
 const sessionHours = 8;
+/** run-session's exit when every session slot on the host is taken: it answers at once (EX_TEMPFAIL, as a trial start that gave up waiting). */
+export const noSessionSlotExit = 75;
 /** GY-3517: the verbs this shim speaks, each with a revision; bump only when a release changes behaviour a trial relies on. */
 export const hostShimVerbs = ['probe:1', 'probe:2', 'probe:3', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'run-e2e:3', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
 /** The verbs a merge trial uses: a host whose shim lacks any of them (and every older form the coordinator still speaks) takes no shards until prepare runs again there. */
@@ -169,7 +171,7 @@ def _lock_file(path, payload):
     return fd
 def _record_slots(prefix, needs, pid, payload_of):
     return [(p, _lock_file(p, payload_of(k))) for i, k in enumerate(needs) for p in (os.path.join(SHARES_STATE, '%s-%s-%d-%d' % (prefix, k, pid, i)),)]
-def acquire_shares(needs):
+def acquire_shares(needs, wait=True):
     loaded = load_shares()
     if loaded is None: return None
     me, totals, share_of = loaded
@@ -199,6 +201,8 @@ def acquire_shares(needs):
                 if can_admit:
                     held = _record_slots('run', needs, pid, lambda k: {'install': me, 'pid': pid, 'borrowed': admit[k]})
                     return {'held': held, 'borrowed': any(admit.values()), 'totals': totals}
+                # No wait: a full machine answers at once, unless a borrowed slot was just asked to yield to us.
+                if not wait and not signaled: return False
             time.sleep(0.05)
     finally:
         for wpath, wfd in waits: _drop(wpath, wfd)
@@ -480,7 +484,10 @@ elif verb == 'run-session':
         refuse()
     run = os.path.join(runs, args[0])
     if not os.path.isdir(run): sys.exit('graphyard-host-shim: no run ' + args[0])
-    held_share = acquire_shares(('sessions',))
+    held_share = acquire_shares(('sessions',), wait=False)
+    if held_share is False:
+        print('graphyard-host-shim: no session slot is free on this host', file=sys.stderr, flush=True)
+        sys.exit(${noSessionSlotExit})
     name = 'mainworks-session-' + args[0][len('trial-'):]
     create = ['docker', 'create', '-i', '--init', '--name', name, '--user', '1000:0', '--workdir', cwd, '--log-driver', 'none', '--memory', '%dm' % max(1024, mem_total_mb() // 2),
               '--cpu-shares', '${trialCpuShares}', '--pids-limit', '4096', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--security-opt', 'seccomp=unconfined', '--tmpfs', '/tmp:mode=1777']
@@ -662,8 +669,8 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "verbs ${hostShimVerbs.join(' ')}"
     [ -n "$MAINWORKS_SIGNERS" ] || echo "migrated 1"
     echo "user $(id -u) $(id -Gn)"
-    echo "compose $(timeout 4 docker compose version --short 2>/dev/null)"
 ${hostProbeScript.split('\n').map(line => `    ${line}`).join('\n')}
+    echo "compose $(timeout 4 docker compose version --short 2>/dev/null)"
     case "$(id -un)@$(uname -n | cut -d. -f1)" in gy-compute@${Object.keys(shippedShares).join('|gy-compute@')}) run_verbs "$@" ;; esac
     [ ! -f "$HOME/.graphyard/shares.json" ] || run_verbs "$@"
     ;;

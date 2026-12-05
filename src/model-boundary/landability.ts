@@ -1,6 +1,6 @@
 import type { Work } from '../model/work.js';
 import { type LandabilityReason, controlPlaneObserved, type LandabilityVerdict, buildFamily, strayProofFailure, LANDABILITY_VERSION, inputsOf } from '../model/landability.js';
-import { postDeployProof } from '../model/post-merge-proofs.js';
+import { postDeployProof, repairedProof } from '../model/post-merge-proofs.js';
 import { currentEvidence, evidenceIndependenceRefusals } from '../model/evidence.js';
 import { evidenceProves, attestedProof } from '../model/mechanical-proofs.js';
 import { inheritedObligations } from '../model/bootstrap.js';
@@ -16,7 +16,8 @@ import type {  } from './merge-ledger.js';
 function controlPlaneAcceptance(work: Work, all: Work[], now: Date): (LandabilityReason & { proof?: string })[] {
   const refusal = (proof: string): string | null => {
     // A declared post-deploy proof (GY-1660) is observed on the serving release after delivery, never gating the merge.
-    if (postDeployProof(proof) || !proof.startsWith('manual:')) return null;
+    // GY-5006: a repair's batch-gate proof is judged on main's tip after it lands, which reverts a merge that fails it.
+    if (postDeployProof(proof) || proof === repairedProof || !proof.startsWith('manual:')) return null;
     const evidence = currentEvidence(work, proof, now);
     return evidence && evidenceProves(proof, evidence) ? null : `${proof} needs trusted passing evidence, with skipped = 0, for this candidate and policy`;
   };

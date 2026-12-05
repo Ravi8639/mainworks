@@ -612,7 +612,7 @@
     "tests/shipped-means-live.test.ts": 553,
     "tests/silent-reviewer.test.ts": 1932,
     "tests/single-case-criterion.test.ts": 1674,
-    "tests/slow-tick-repeat-receipt.test.ts": 234584,
+    "tests/slow-tick-repeat-receipt.test.ts": 2500,
     "tests/smoke-test-clean-home.test.ts": 278,
     "tests/snapshot-bounded-reads.test.ts": 4068,
     "tests/soak-control-plane-observation.test.ts": 4946,

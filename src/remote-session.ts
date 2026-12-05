@@ -15,6 +15,7 @@ import { trialHotCelsius } from './merge-writer/trial-load.js';
 import { conversationPaths, injectMemoryHomeIntoBwrap, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
+import { noSessionSlotExit } from './host-shim.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
@@ -187,7 +188,8 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
   return [...new Set(paths)];
 }
 
-class SessionPreparationError extends Error {}
+/** `cool: false` when the host is only full: this attempt starts here, and the host stays open to the next placement. */
+class SessionPreparationError extends Error { constructor(message: string, readonly cool = true) { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
 export async function runRemoteSession(input: RemoteSession): Promise<number> {
@@ -197,9 +199,12 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
-    if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
-    (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
+    if (!error.cool) (input.errors ?? process.stderr).write(`${input.target} has no free session slot. Starting this attempt on this machine.\n`);
+    else {
+      if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
+      if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
+      (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
+    }
     input.onLocal?.();
     if (input.noLocal) return remoteFallbackExit;
     const [command, ...args] = input.localArgv ?? [...input.confine ?? [], ...input.argv];
@@ -226,12 +231,17 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   const git = async (...args: string[]) => String(await run('git', ['-C', input.worktree, ...args])).trim();
   const gitPath = (name: string) => git('rev-parse', '--path-format=absolute', '--git-path', name);
   const sha = await git('rev-parse', 'HEAD'), root = dirname(await git('rev-parse', '--path-format=absolute', '--git-common-dir'));
+  // The session takes main's warm image, which the batch gate already sent to build machines and disk cleanup keeps,
+  // not the newest one for its own head: that one is new to the host and can be removed while it is still being sent.
+  const baseTip = await git('rev-parse', '-q', '--verify', 'refs/remotes/origin/main').catch(() => '') || undefined;
   const transport = shardSshSession(run);
-  const shards = remoteShardSession({ root, sha, image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport });
+  const shards = remoteShardSession({ root, sha, ...(baseTip ? { baseTip } : {}), image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport });
   const scratch = await mkdtemp(join(tmpdir(), 'mainworks-session-'));
   let borrowed: Awaited<ReturnType<LoginHomeClient['lend']>> | null = null, borrowedReturned = false;
   let leaseRenewTimer: ReturnType<typeof setInterval> | null = null;
   try {
+    // Sending a new test image takes minutes and prints nothing; this line keeps the Lead's 5-minute silent-launch stop from ending the attempt mid-send.
+    errors.write(`Preparing ${input.target}: sending this commit and any test image it lacks\n`);
     let runName: string;
     try { runName = await shards.ready(input.target); }
     catch (error) { throw new SessionPreparationError(error instanceof Error ? error.message : String(error)); }
@@ -368,7 +378,8 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       onClose: (status, signal) => { startup.clear(); exitStatus = status; exitSignal = signal; },
       beforeClose: () => queue,
     }));
-    startup.clear(); if (startup.timedOut() && !agentStarted && !printed) throw new SessionPreparationError('the remote session wrote no output before startup timeout');
+    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError('no free session slot', false);
+    if (startup.timedOut() && !agentStarted && !printed) throw new SessionPreparationError('the remote session wrote no output before startup timeout');
     const tail = stdoutTail.trim().slice(-300), helperReason = `helper ${exitSignal ? `killed by ${exitSignal}` : `exited ${exitStatus ?? code}`} before the agent started${tail ? ` (stdout: ${tail})` : ''}`;
     if (code !== 0 && (!agentStarted || (!printed && code !== droppedExit))) throw new SessionPreparationError(preparationError.trim() || (agentStarted ? `the agent exited ${code} before writing any output` : helperReason));
     if (code === droppedExit) errors.write(`The session on ${input.target} ended: the host dropped, so the attempt ends and the item returns to the queue\n`);

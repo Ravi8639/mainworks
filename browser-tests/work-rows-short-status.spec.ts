@@ -283,8 +283,9 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
       expect(cell.text, `${row.key} ${cell.col} has no semicolon`).not.toContain(';');
       expect(cell.text.toLowerCase(), `${row.key} ${cell.col} has no master-picks prose`).not.toContain('the master picks the next step');
     }
-    // Single-line row height at 1280x800 (13px font + 16px vertical padding is ~35-38px; two lines is >= 52px).
-    expect(row.rowHeight, `${row.key} row height (${row.rowHeight}px) stays on one line`).toBeLessThanOrEqual(44);
+    // GY-4955 (docs/design/factory-ui): a row is one short card — key and goal, title, Builder and revision — so its status and its age each stay on one line and the card never grows into a paragraph.
+    for (const col of ['state', 'now']) { const cell = row.cells.find(entry => entry.col === col)!; expect(cell.height, `${row.key} ${col} stays on one line`).toBeLessThanOrEqual(22); }
+    expect(row.rowHeight, `${row.key} row height (${row.rowHeight}px) stays one short card`).toBeLessThanOrEqual(80);
   }
 
   // AC-3 spot checks in browser: GY-4652 reads a hold and the rework cap as Blocked; the trial wait is Queued for testing, never Stuck or Blocked.

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { mergeWriterStep } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { mergeCandidateHoldCause,mergeOne,reconcileIntents,type MergeRecordEvent } from '../src/merge-writer/executor.js';
-import { awaitsMerge,mergeQueue,trialRefusalHeld } from '../src/model/merge-queue.js';
+import { awaitsMerge,mergeQueue,conflictRefusalHeld } from '../src/model/merge-queue.js';
 import { trialFailedGround } from '../src/model/rework-ground.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model/work.js';
@@ -30,12 +30,12 @@ test('integration:merge-refusal-typed-cause host-fault refusal starting like a t
   const conflictWork = item('w2', 'GY-2', conflictHead, base, { mergeLedger: conflictLedger });
 
   // Host-fault refusal whose sentence starts with "trial failed" is NOT a trial failure: head stays queued, no rework ground.
-  assert.equal(trialRefusalHeld(hostFaultWork.candidate, hostFaultWork.mergeLedger), null, 'host-fault refusal is not held as a trial failure');
+  assert.equal(conflictRefusalHeld(hostFaultWork.candidate, hostFaultWork.mergeLedger), null, 'host-fault refusal is not held as a trial failure');
   assert.equal(trialFailedGround(hostFaultWork), null, 'host-fault refusal grounds no rework');
   assert.equal(awaitsMerge(hostFaultWork, { 'GY-1': hostFaultLedger }), true, 'host-fault head stays queued');
 
   // Differently-worded conflict refusal IS held for rework and dropped from the queue.
-  assert.ok(trialRefusalHeld(conflictWork.candidate, conflictWork.mergeLedger), 'conflict refusal is held for rework');
+  assert.ok(conflictRefusalHeld(conflictWork.candidate, conflictWork.mergeLedger), 'conflict refusal is held for rework');
   assert.equal(awaitsMerge(conflictWork, { 'GY-2': conflictLedger }), false, 'conflict head leaves the queue for sync');
 
   const queue = mergeQueue([hostFaultWork, conflictWork], { 'GY-1': hostFaultLedger, 'GY-2': conflictLedger }, start);

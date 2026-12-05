@@ -1,6 +1,6 @@
 import type { Work } from './work.js';
 import type { DashboardCounts } from './dashboard-snapshot.js';
-import { trialRefusalHeld } from './merge-queue.js';
+import { conflictRefusalHeld } from './merge-queue.js';
 import { isBaseMovedRework } from './rework-ground.js';
 
 /**
@@ -118,7 +118,7 @@ export function groupRepeatedFailures(entries: readonly FailureEntry[], now: num
   return result.sort((a, b) => b.count - a.count || a.line.localeCompare(b.line));
 }
 
-/** Failed session exits and real merge-trial failures of the current head on the work snapshot; rework reasons are worker instructions, not failures. */
+/** Failed session exits and merge refusals of the current head that ask for rework on the work snapshot; rework reasons are worker instructions, not failures. */
 function recentWorkFailures(work: readonly Work[]): FailureEntry[] {
   const entries: FailureEntry[] = [];
   for (const w of work) {
@@ -127,8 +127,8 @@ function recentWorkFailures(work: readonly Work[]): FailureEntry[] {
       if (session.state === 'finished' && outcome && !benignSessionOutcome.test(outcome))
         entries.push({ item: w.key, reason: outcome, at: session.endedAt ?? session.updatedAt });
     }
-    // Only a real trial failure of the current head, dated by its trial step or intent (never the item's updatedAt).
-    const refusal = trialRefusalHeld(w.candidate, w.mergeLedger);
+    // Only a refusal of the current head, dated by its trial step or intent (never the item's updatedAt).
+    const refusal = conflictRefusalHeld(w.candidate, w.mergeLedger);
     const at = w.mergeLedger?.trialStep?.at ?? w.mergeLedger?.intentAt;
     if (refusal && at && !isBaseMovedRework({ binding: null, reason: refusal.reason }))
       entries.push({ item: w.key, reason: refusal.reason, at });

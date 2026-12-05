@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import * as remoteShards from '../src/merge-writer/remote-shards.js';
-import { HostDroppedError, isLoadTestFile, runShardsOnHosts, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
+import { HostBusyError, HostDroppedError, isLoadTestFile, runShardsOnHosts, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
+import { takeHostSlot, writeMachines } from '../src/master/verification-slots.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
@@ -24,6 +25,44 @@ import { withEnv } from './helpers/env.js';
 
 const proof = 'unit:trial-pinned';
 const reading = (name: string, cores: number, busy = 0): HostReading => ({ name, cores, busy, steal: 0, celsius: 60, limit: 92, away: false });
+
+test(`${proof} — a shared-slot refusal waits for the build machine instead of spilling the trial onto an overloaded lead`, { timeout: 30_000 }, async () => {
+  const directory = await temporaryDirectory('trial-busy-host');
+  writeMachines(directory, [
+    { name: 'lead', local: true, away: false, cores: 24, busy: 78, celsius: 72 },
+    { name: 'box', away: false, cores: 3, busy: 0, celsius: 60 },
+  ]);
+  const occupied = await takeHostSlot(directory, 'box', 'test merge GY-1 shard 1');
+  assert.ok(occupied);
+  let refused = 0;
+  const completed: number[] = [];
+  try {
+    const result = await runShardsOnHosts({
+      count: 12, breadth: 1,
+      hosts: [
+        { name: 'lead', room: 8, reading: reading('lead', 24, 78) },
+        { name: 'box', remote: 'box', room: 1, reading: reading('box', 3) },
+      ],
+      run: async (host, index) => {
+        if (!host.remote) { completed.push(index); return; }
+        const held = await takeHostSlot(directory, host.remote, `test merge GY-2 shard ${index + 1}`);
+        if (!held) {
+          refused++;
+          occupied.release();
+          throw new HostBusyError(host.remote);
+        }
+        try { completed.push(index); } finally { held.release(); }
+      },
+    });
+    assert.equal(refused, 1, 'another trial really occupied the host slot');
+    assert.deepEqual(completed.sort((a, b) => a - b), Array.from({ length: 12 }, (_, index) => index));
+    assert.deepEqual(result.ran, Array(12).fill('box'), 'all queued shards wait for the build machine');
+    assert.deepEqual(result.dropped, [], 'capacity refusal is not a lost host');
+    const reclaimed = await takeHostSlot(directory, 'box', 'test merge GY-3 shard 1');
+    assert.ok(reclaimed, 'the completed workload releases its slots');
+    reclaimed.release();
+  } finally { occupied.release(); }
+});
 
 interface RunRecord {
   machine: string;

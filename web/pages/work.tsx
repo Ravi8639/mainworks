@@ -191,12 +191,11 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
     if (item.hold) return 'Held';
     if (reworkCapHeld(item)) return 'Needs Lead';
     const merging = currentMergeStep(item, now);
+    // Queued for test: the test gate waits only on a merge trial not yet run, and no trial is open, or the open one is a fresh queue wait. A stalled or failed trial is Blocked.
     const failing = item.gates.find(gate => !gate.passed);
-    const queuedForTest = !item.blocker && !trialRefusalHeld(item.candidate, item.mergeLedger) && (
-      !!entry?.queue
-      || (merging?.fresh && merging.step === 'queue wait')
-      || (failing?.name === 'test' && (failing.reasons ?? []).some(reason => mergeWriterTrialPattern.test(reason)) && (!merging?.fresh || merging.step === 'queue wait'))
-    );
+    const waitsForTrial = failing?.name === 'test' && failing.reasons.length > 0 && failing.reasons.every(reason => mergeWriterTrialPattern.test(reason));
+    const queuedForTest = !item.blocker && !trialRefusalHeld(item.candidate, item.mergeLedger)
+      && (merging ? merging.fresh && merging.step === 'queue wait' : waitsForTrial || (!!entry?.queue && failing?.name !== 'test'));
     if (queuedForTest) return 'Queued for test';
     if (group === 'blocked') return 'Blocked';
     if (merging?.fresh && merging.step !== 'queue wait') return merging.step === 'push' ? 'Merging' : 'Testing';

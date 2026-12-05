@@ -153,7 +153,7 @@ export default function HomePage(dashboard: Dashboard) {
             </div>
             <div className="home-bottleneck-items">{group.items.slice(0, 4).map(item => <button key={item.id} type="button" className="text-button bottleneck-item-btn" onClick={() => setSelected(item.id)} title={item.title}>{item.key} · {item.title}</button>)}{group.items.length > 4 && <span className="muted">+{group.items.length - 4} more</span>}</div>
           </li>)}</ul>
-            : <p className="muted">Nothing blocked right now; stuck items group here by cause.</p>}
+            : <p className="muted">Nothing blocked right now.</p>}
         </section>
       </div>
     </HomeBrief>

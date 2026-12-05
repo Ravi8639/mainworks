@@ -182,3 +182,56 @@ test('integration:work-row-status-short — Lead-parked shows Held, attempt-cap 
   assert.match(soloRow, /data-stuck="false"/, 'solo merge-trial queued item is not marked stuck');
   assert.equal(cellText(soloRow, 'now'), '58m', 'solo merge-trial queued item Now is age only');
 });
+
+test('integration:work-row-status-short — a failing test gate is not Queued for test: a stalled merge trial and a failed trial show Blocked', () => {
+  const testGates = (reason: string) => [
+    { name: 'ready', passed: true, reasons: [] },
+    { name: 'build', passed: true, reasons: [] },
+    { name: 'review', passed: true, reasons: [] },
+    { name: 'test', passed: false, reasons: [reason] },
+  ];
+  const stalledTrial = workFixture({
+    id: '00000000-0000-4000-8000-000000000006',
+    key: 'GY-106',
+    title: 'Stalled merge trial',
+    stage: 'test',
+    ready: true,
+    stageEnteredAt: iso(-90 * minute),
+    updatedAt: iso(-60 * minute),
+    createdAt: iso(-120 * minute),
+    candidate: { pr: 106, branch: 'graphyard/gy-106-1', author: 'worker-a', sha: sha(6), baseSha: base, createdAt: iso(-90 * minute) },
+    submission: { epoch: 1, pr: 106, sha: sha(6), at: iso(-90 * minute) },
+    observation: { source: 'control-plane', candidate: { sha: sha(6) } } as Work['observation'],
+    mergeLedger: {
+      key: 'GY-106', state: 'intent', head: sha(6), baseTip: base, mergeSha: 'c'.repeat(40),
+      risk: 'normal', intentAt: iso(-80 * minute), pushedAt: null, observedTip: null, refusal: null,
+      trialStep: { step: 'tests', at: iso(-60 * minute) }, events: 1,
+    },
+    nextAction: null,
+    gates: testGates(trialRefusal(sha(6), base)),
+  } as Partial<Work>);
+  const failedTrial = workFixture({
+    id: '00000000-0000-4000-8000-000000000007',
+    key: 'GY-107',
+    title: 'Failed merge trial',
+    stage: 'test',
+    ready: true,
+    stageEnteredAt: iso(-70 * minute),
+    updatedAt: iso(-40 * minute),
+    createdAt: iso(-120 * minute),
+    candidate: { pr: 107, branch: 'graphyard/gy-107-1', author: 'worker-a', sha: sha(7), baseSha: base, createdAt: iso(-70 * minute) },
+    submission: { epoch: 1, pr: 107, sha: sha(7), at: iso(-70 * minute) },
+    observation: { source: 'control-plane', candidate: { sha: sha(7) } } as Work['observation'],
+    nextAction: null,
+    gates: testGates('the merge trial of 7777777 failed: 2 tests failed'),
+  } as Partial<Work>);
+  const work = [stalledTrial, failedTrial];
+  const markup = renderToStaticMarkup(createElement(WorkPage, baseDashboard({
+    token: 'test', work, board: buildBoard(work, now), status: null, lastUpdated: null, observedAt: now, api: async () => ({}),
+  })));
+  for (const key of ['GY-106', 'GY-107']) {
+    const row = rowHtml(markup, key);
+    assert.equal(cellText(row, 'state'), 'Blocked', `${key}: a failing test gate shows Blocked, never Queued for test`);
+    assert.match(row, /data-stuck="true"/, `${key} is marked blocked`);
+  }
+});

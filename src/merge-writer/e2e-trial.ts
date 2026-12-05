@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadCase, parseCase, type CaseFile } from '../e2e/case.js';
 import { projectCaseSuite } from '../release-project.js';
-import type { CaseOutcome, E2eReport } from '../e2e/runner.js';
+import { defaultStepLanes, relayLane, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
 import { confinedSession } from '../e2e/steps.js';
 import { composeProjectName } from '../compose-preview.js';
 import { checkoutRepositoryPolicy, parseRepositoryPolicyText } from '../model-boundary/repository-policy.js';
@@ -115,6 +115,8 @@ export async function runTrialE2eCases(input: {
   runGroup?: typeof runTrialE2eGroup;
   /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */
   origins?: Record<string, string>;
+  /** GY-4951: build machines whose lanes take independent command steps, relayed through DIRECTORY by the trial outside the container. */
+  relay?: { directory: string; hosts: readonly { name: string; slots: number }[] };
 }): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
   const pending: string[] = [];
@@ -235,6 +237,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         // GY-2997: command and agent steps run under the same confinement as the serve and static build.
         select: () => true, hostEnvironment: input.env, withholdSecrets: true, artifactsDirectory: join(input.scratch, 'e2e-artifacts'), signal: AbortSignal.timeout(Math.max(1_000, input.budgetMs)),
         processRunner: steps.run, versionPath: target.kind === 'command' ? undefined : target.versionPath,
+        ...(input.relay?.hosts.length ? { lanes: [...defaultStepLanes(steps.run, input.env), ...input.relay.hosts.map(host => relayLane(input.relay!.directory, host.name, host.slots, input.log))] } : {}),
         // GY-3246: the budget above bounds the run; a release run's shared wait budget would leave a case late in a
         // whole catalog (the batch gate's diagnostics) seconds to wait for what it waits a minute for alone.
         waitUntil: Infinity,

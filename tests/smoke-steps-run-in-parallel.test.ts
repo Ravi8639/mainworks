@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadCase, parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
-import { defaultStepLanes, keepGoingVariable, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
+import { answerLaneRequest, defaultStepLanes, keepGoingVariable, laneRequest, relayLane, runCases, serialStepsVariable, type LaneAnswer, type StepLane } from '../src/e2e/runner.js';
 import { runProcess, type ProcessRunner } from '../src/e2e/steps.js';
-import { HostDroppedError, type HostReading } from '../src/shard-placement.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { listen } from './helpers/http-server.js';
 
@@ -41,13 +40,23 @@ function fixture(log: string, fail: readonly string[] = []): CaseFile {
   return { file: 'e2e/cases/fixture.json', definition: parseCase('e2e/cases/fixture.json', JSON.stringify({ id: 'fixture', title: 'Fixture', tags: ['api'], target: 'any', steps })) };
 }
 
+/**
+ * The build machine's lane as production wires it: the runner relays each step as a request line, and the
+ * trial's side (here a second process runner standing in for the build machine's `session.step`) answers it.
+ */
+async function buildLane(name: string, step: (command: string, timeoutMs: number) => Promise<LaneAnswer>): Promise<StepLane> {
+  const directory = await temporaryDirectory('smoke-lane');
+  return relayLane(directory, name, 2, line => { const request = laneRequest.exec(line); assert.ok(request && request[1] === name, line); void answerLaneRequest(directory, request[2]!, step); }, 20);
+}
+const onBuildMachine = (run: ProcessRunner) => async (command: string, timeoutMs: number): Promise<LaneAnswer> => run(command, [], { cwd: process.cwd(), env: { PATH: process.env.PATH ?? '' }, timeoutMs, shell: true });
+
 interface Ran { name: string; start: number; end: number; lane: string; command: string }
 async function runFixture(mode: 'serial' | 'parallel', fail: readonly string[] = [], keepGoing = false) {
   const directory = await temporaryDirectory('smoke-parallel'), log = join(directory, 'steps.log'), target = await serve();
   const commands: { command: string; timeoutMs: number }[] = [];
   const recording = (run: ProcessRunner, lane: string): ProcessRunner => (cmd, args, options) => { commands.push({ command: cmd, timeoutMs: options.timeoutMs }); return run(cmd, args, { ...options, env: { ...options.env, STEP_LANE: lane } }); };
   // The build machine's lane: its own runner (the shard helper on a build host), here a second process runner.
-  const lanes: StepLane[] | undefined = mode === 'serial' ? undefined : [{ name: 'here', slots: 2, run: recording(runProcess, 'here') }, { name: 'build', slots: 2, run: recording(runProcess, 'build') }];
+  const lanes: StepLane[] | undefined = mode === 'serial' ? undefined : [{ name: 'here', slots: 2, run: recording(runProcess, 'here') }, await buildLane('build', onBuildMachine(recording(runProcess, 'build')))];
   const hostEnvironment = { PATH: process.env.PATH ?? '', ...(mode === 'serial' ? { [serialStepsVariable]: '1' } : {}), ...(keepGoing ? { [keepGoingVariable]: '1' } : {}) };
   try {
     const report = await runCases([fixture(log, fail)], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), hostEnvironment,
@@ -111,20 +120,15 @@ test('integration:smoke-steps-run-in-parallel — a parallel run fails at the sa
   }
 });
 
-test('integration:smoke-steps-run-in-parallel — a ready build host lane runs independent steps and falls back to here on host drop', async () => {
+test('integration:smoke-steps-run-in-parallel — a build machine that drops a relayed step hands it back to this machine, and every step runs once', async () => {
   const directory = await temporaryDirectory('smoke-remote-lane'), log = join(directory, 'steps.log'), target = await serve();
-  const buildReading: HostReading = { name: 'build-1', cores: 8, busy: 0, steal: 0, celsius: 45, limit: 85, away: false };
-  const hereReading: HostReading = { name: 'here', cores: 4, busy: 0, steal: 0, celsius: 45, limit: 85, away: false };
-  let remoteCalls = 0;
-  const remoteLane: StepLane = {
-    name: buildReading.name, slots: 2, reading: buildReading,
-    run: async (cmd, args, opts) => {
-      remoteCalls++;
-      if (remoteCalls === 1) throw new HostDroppedError(buildReading.name, 'dropped once');
-      return runProcess(cmd, args, { ...opts, env: { ...opts.env, STEP_LANE: buildReading.name } });
-    },
-  };
-  const hereLane: StepLane = { name: 'here', slots: 2, reading: hereReading, run: (cmd, args, opts) => runProcess(cmd, args, { ...opts, env: { ...opts.env, STEP_LANE: 'here' } }) };
+  let relayed = 0;
+  const remote = await buildLane('build-1', async (command, timeoutMs) => {
+    relayed++;
+    if (relayed === 1) return { dropped: 'the SSH connection to build-1 closed mid-step' };
+    return runProcess(command, [], { cwd: directory, env: { PATH: process.env.PATH ?? '', STEP_LANE: 'build-1' }, timeoutMs, shell: true });
+  });
+  const here: StepLane = { name: 'here', slots: 2, run: (cmd, args, opts) => runProcess(cmd, args, { ...opts, env: { ...opts.env, STEP_LANE: 'here' } }) };
   const caseFile: CaseFile = {
     file: 'e2e/cases/remote-fixture.json',
     definition: parseCase('e2e/cases/remote-fixture.json', JSON.stringify({
@@ -133,19 +137,23 @@ test('integration:smoke-steps-run-in-parallel — a ready build host lane runs i
     })),
   };
   try {
-    const report = await runCases([caseFile], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), hostEnvironment: { PATH: process.env.PATH ?? '' }, lanes: [hereLane, remoteLane] });
+    const report = await runCases([caseFile], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), hostEnvironment: { PATH: process.env.PATH ?? '' }, lanes: [here, remote] });
     assert.equal(report.cases[0]!.verdict, 'passed');
     assert.equal(report.cases[0]!.executed, 3);
-    assert.ok(remoteCalls >= 1, 'ready build host was tried');
+    assert.ok(relayed >= 1 && relayed <= 2, 'the build machine takes no step after it drops one (a second may already be in flight)');
     const lines = (await readFile(log, 'utf8')).trim().split('\n').filter(line => line.startsWith('start '));
-    assert.deepEqual(lines.map(line => line.split(' ')[1]).sort(), ['r1', 'r2', 'r3'], 'every step ran once after host drop fallback');
+    assert.deepEqual(lines.map(line => line.split(' ')[1]).sort(), ['r1', 'r2', 'r3'], 'every step ran once, the dropped one on this machine');
+    assert.ok(lines.filter(line => line.split(' ')[3] === 'here').length >= 3 - (relayed - 1), 'the dropped step and those after it ran on this machine');
   } finally { await target.close(); }
 });
 
-test('integration:smoke-steps-run-in-parallel — defaultStepLanes caps per-step worker concurrency to share host cores', async () => {
+test('integration:smoke-steps-run-in-parallel — defaultStepLanes gives a step slot per four free cores and caps per-step worker concurrency', async () => {
   let seenWorkers: string | undefined;
-  const [lane] = defaultStepLanes(async (_cmd, _args, opts) => { seenWorkers = opts.env.VITEST_MAX_WORKERS; return { code: 0, output: '', timedOut: false }; }, {}, 24);
+  const [lane] = defaultStepLanes(async (_cmd, _args, opts) => { seenWorkers = opts.env.VITEST_MAX_WORKERS; return { code: 0, output: '', timedOut: false }; }, {}, 24, 0);
   assert.equal(lane!.slots, 6);
+  // A loaded machine gives a step slot only per four free cores, so concurrent steps never starve each other into time limits.
+  assert.equal(defaultStepLanes(runProcess, {}, 24, 14)[0]!.slots, 2);
+  assert.equal(defaultStepLanes(runProcess, {}, 24, 60)[0]!.slots, 1);
   await lane!.run('true', [], { cwd: root, env: {}, timeoutMs: 5_000, shell: true });
   assert.equal(seenWorkers, '4');
 });

@@ -4,9 +4,10 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSy
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkoutGitDirectory, checkoutGitProblem } from '../master/checkout-git.js';
-import { copyFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import type { ChildRun } from '../child-runner.js';
 import { runTrialE2eCases, serveOutputName, type TrialE2eCase } from './e2e-trial.js';
+import { answerLaneRequest, laneRequest, type LaneAnswer } from '../e2e/runner.js';
 import { addressPoolsSpent, composeBounds, composeProjectName, composeServiceContainer, composeStack, dockerEnvironment } from '../compose-preview.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp } from 'node:fs/promises';
@@ -250,6 +251,8 @@ export async function containerTrialE2e(input: {
   /** GY-4723: abort the local e2e runner when it produces no output for this long. */
   silenceMs?: number;
   signal?: AbortSignal;
+  /** GY-4951: ready build machines whose lanes take the cases' independent command steps: the runner relays each step here, and `step` runs it there. */
+  stepHosts?: readonly { name: string; slots: number; step: (command: string, timeoutMs: number) => Promise<LaneAnswer> }[];
 }): Promise<TrialE2eCase[]> {
   const holds = async (path: string) => {
     try { execFileSync('git', ['-C', input.worktree, 'cat-file', '-e', input.mergeSha + ':' + path], { stdio: 'ignore' }); return true; }
@@ -276,7 +279,9 @@ export async function containerTrialE2e(input: {
       const directory = await mkdtemp(join(input.scratch, 'e2e-'));
       const script = join(directory, 'run.mjs');
       const nonce = generateTrialVerdictNonce();
-      const data = { worktree: input.worktree, mergeSha: input.mergeSha, env: input.env, scratch: directory, budgetMs: left() };
+      const lanes = join(directory, 'lanes'), stepHosts = input.stepHosts ?? [];
+      if (stepHosts.length) await mkdir(lanes, { recursive: true });
+      const data = { worktree: input.worktree, mergeSha: input.mergeSha, env: input.env, scratch: directory, budgetMs: left(), ...(stepHosts.length ? { relay: { directory: lanes, hosts: stepHosts.map(({ name, slots }) => ({ name, slots })) } } : {}) };
       // GY-3914: the nonce travels on stdin only (never in candidate env or files) and the harness reports its verdict on stdout; any result file the candidate writes is ignored.
       await writeFile(script, `
 import { readFileSync } from 'node:fs';
@@ -315,6 +320,8 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
           for (const raw of parts) {
             const entry = raw.trim();
             if (!entry || entry.startsWith(trialVerdictPrefix)) continue;
+            const relayed = laneRequest.exec(entry), host = relayed && stepHosts.find(candidate => candidate.name === relayed[1]);
+            if (host) { void answerLaneRequest(lanes, relayed![2]!, host.step); continue; }
             lastLine = entry;
             const match = stepProgress.exec(entry);
             // GY-4951: steps run side by side, so the quiet allowed lasts until the latest-ending step started so far could end.

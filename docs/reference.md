@@ -132,6 +132,8 @@ The detail the [getting-started guide](setup.md) leaves out.
 - Responsibility, first match wins: `override`, `manifest-description`, `readme` (first paragraph), `barrel-comment` (the directory's index or same-named entry file), `module-comment` (the most-imported module's leading comment), `names`.
 - Ids carry over by manifest name, then path, then Git rename following when half a component's modules moved.
 - A merge keeps the largest contributor's id; the others are listed under `retired` with `merged_into`.
+- The loop posts each revision's document to `POST /api/architecture/graphs` (`document`, or `sameAs` an unchanged earlier revision). Revisions are immutable, so a repeat post stores nothing.
+- `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and the graph. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
 - Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
 
 ```json

@@ -321,7 +321,7 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
             const entry = raw.trim();
             if (!entry || entry.startsWith(trialVerdictPrefix)) continue;
             const relayed = laneRequest.exec(entry), host = relayed && stepHosts.find(candidate => candidate.name === relayed[1]);
-            if (host) { void answerLaneRequest(lanes, relayed![2]!, host.step); continue; }
+            if (host) { answerLaneRequest(lanes, relayed![2]!, host.step).catch(() => {}); continue; }
             lastLine = entry;
             const match = stepProgress.exec(entry);
             // GY-4951: steps run side by side, so the quiet allowed lasts until the latest-ending step started so far could end.

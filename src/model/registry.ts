@@ -93,10 +93,10 @@ export interface LoginHome {
  * login lives and whether it is logged in. The newest report stands per host, so the Agents page
  * offers a second install the accounts the machine holds and its own registry lacks.
  */
-export interface MachineLogin { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: 'available' | 'exhausted' | 'unknown'; reason: string | null }
+export interface MachineLogin { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: 'available' | 'exhausted' | 'unknown'; reason: string | null; provider?: 'zai' }
 export interface MachineLogins { host: string; at: string; logins: MachineLogin[] }
 /** GY-4785: a login logged in on a machine, reported within the last day, that this registry holds no account for. */
-export interface AvailableLogin { host: string; at: string; name: string; runtime: string; home: string; loggedIn: boolean; quota: MachineLogin['quota']; reason: string | null }
+export interface AvailableLogin { host: string; at: string; name: string; runtime: string; home: string; loggedIn: boolean; quota: MachineLogin['quota']; reason: string | null; provider?: 'zai' }
 
 export interface AgentRegistry {
   version: 1; revision: number; updatedAt: string | null;

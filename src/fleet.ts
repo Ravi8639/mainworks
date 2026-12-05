@@ -313,7 +313,8 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   let fleet: FleetRead;
   try { fleet = await readFleet(config, role, probe); } catch (error) { return { available: false, reason: error instanceof Error ? error.message : 'The agent registry is unreachable', accounts: [], running: null, failover: null }; }
   const host = config.hostId ?? null, now = probe.now?.() ?? Date.now(), logins = host ? await readMachineLogins(probe, () => discoverHostLogins()) : null;
-  if (!fleet.managed) { if (logins && host && fleet.client?.observe) await fleet.client.observe({ host, observations: [], logins }); return null; } // GY-4785: a fresh install reports its machine's logins too
+  // GY-4785: a fresh install reports its machine's logins too; the report is best effort, so a refusal never fails account health.
+  if (!fleet.managed) { if (logins && host && fleet.client?.observe) await fleet.client.observe({ host, observations: [], logins }).catch(() => undefined); return null; }
   const definition = fleet.registry.roles.find(entry => entry.name === role)!;
   const observations = await observeLocalAccounts(fleet.registry, host, probe, (account, runtime) =>
     needsSmoke(account, runtime, now) || !!(account.credential.home && hostAccountCheck(account.credential.home)));

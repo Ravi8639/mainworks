@@ -215,7 +215,7 @@ export function endRegistrySession(registry: AgentRegistry, session: FleetSessio
   return true;
 }
 /** GY-4785: the fields of a machine login a report is compared by, in one order whatever the store gave them in. */
-const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason'];
+const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason', 'provider'];
 /**
  * Fold what an executor observed about the accounts on its own host into the registry: each quota,
  * and each smoke test it ran. Returns whether anything an eligibility decision reads has changed.
@@ -452,7 +452,7 @@ export const machineLoginsStaleMs = 24 * 3_600_000;
 export function availableLogins(registry: Pick<AgentRegistry, 'accounts' | 'machineLogins'>, now: number): AvailableLogin[] {
   return (registry.machineLogins ?? []).filter(report => Date.parse(report.at) > now - machineLoginsStaleMs).flatMap(report =>
     report.logins.filter(login => login.loggedIn === true && login.home && !registry.accounts.some(account => account.runtime === login.runtime && account.credential.host === report.host && account.credential.home === login.home))
-      .map(login => ({ host: report.host, at: report.at, name: login.name, runtime: login.runtime, home: login.home!, loggedIn: true, quota: login.quota, reason: login.reason })));
+      .map(login => ({ host: report.host, at: report.at, name: login.name, runtime: login.runtime, home: login.home!, loggedIn: true, quota: login.quota, reason: login.reason, ...(login.provider ? { provider: login.provider } : {}) })));
 }
 
 /**

@@ -8,6 +8,7 @@ import { discoverHostLogins, fleetRoleHealth, proposeFleet } from '../src/fleet.
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { availableLogins, emptyRegistry, foldObservations, type FleetView } from '../src/model/registry.js';
 import { FleetOverview } from '../web/pages/fleet.js';
+import { observationRequestSchema } from '../src/model-boundary/registry.js';
 import { useTestStore } from './helpers/test-store.js';
 import { api } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
@@ -124,4 +125,12 @@ test('e2e:agents-available-on-machine — a second install on a machine with fou
   const quiet = { ...emptyRegistry(), machineLogins: [{ ...stale, at: new Date(now - 13 * hour).toISOString() }] };
   assert.equal(foldObservations(quiet, { host: MACHINE, observations: [], logins: stale.logins }, { actor: 'loop', at: new Date(now).toISOString() }), true);
   assert.equal(quiet.machineLogins?.[0]?.at, new Date(now).toISOString());
+
+  // A login holding a Z.AI key keeps its provider through the report, so Add gives it the strong Z.AI model, not the runtime default.
+  const zai = { ...emptyRegistry() };
+  foldObservations(zai, { host: MACHINE, observations: [], logins: [{ name: 'opencode-z', runtime: 'opencode', home: join(directory, 'opencode-z'), loggedIn: true, quota: 'available', reason: null, provider: 'zai' }] }, { actor: 'loop', at: new Date(now).toISOString() });
+  const [zaiLogin] = availableLogins(zai, now);
+  assert.equal(zaiLogin?.provider, 'zai');
+  assert.equal(proposeFleet([zaiLogin!], MACHINE).accounts[0]?.model, 'opencode-glm-5.4');
+  assert.equal(observationRequestSchema.parse({ host: MACHINE, observations: [], logins: zai.machineLogins![0]!.logins }).logins?.[0]?.provider, 'zai', 'the observe route accepts the provider');
 });

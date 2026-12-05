@@ -155,7 +155,7 @@ let machineLoginsAt: number | null = null;
  * a second install's Agents page to offer. Null when the last read still stands and nothing new is
  * to report: a read is taken at most every `machineLoginsIntervalMs`, and `cacheMs` 0 reads now.
  */
-export async function readMachineLogins<T extends { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: 'available' | 'exhausted' | 'unknown'; reason: string | null }>(
+export async function readMachineLogins<T extends { name: string; runtime: string; home: string | null; loggedIn: boolean | null; quota: 'available' | 'exhausted' | 'unknown'; reason: string | null; provider?: 'zai' }>(
   probe: { now?: () => number; cacheMs?: number; logins?: () => Promise<T[]> },
   discover: () => Promise<T[]>,
 ) {
@@ -163,5 +163,5 @@ export async function readMachineLogins<T extends { name: string; runtime: strin
   if (probe.cacheMs !== 0 && !probe.logins && machineLoginsAt !== null && now >= machineLoginsAt && now - machineLoginsAt < machineLoginsIntervalMs) return null;
   machineLoginsAt = now;
   const found = await (probe.logins ?? discover)();
-  return found.filter(login => login.home).map(({ name, runtime, home, loggedIn, quota, reason }) => ({ name, runtime, home: home!, loggedIn, quota, reason: reason?.trim().slice(0, 500) || null }));
+  return found.filter(login => login.home).map(({ name, runtime, home, loggedIn, quota, reason, provider }) => ({ name, runtime, home: home!, loggedIn, quota, reason: reason?.trim().slice(0, 500) || null, ...(provider ? { provider } : {}) }));
 }

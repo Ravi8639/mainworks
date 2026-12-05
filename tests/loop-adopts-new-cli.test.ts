@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -41,9 +42,7 @@ test('integration:loop-adopts-new-cli — a deploy moves master.json cliPath to 
 
   let clock = start, cycle = 0;
   const restarts: number[] = [], logs: string[] = [], host = new EventEmitter() as unknown as NodeJS.Process;
-  await runDaemon(config, state, effects, { intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, signals: ['SIGUSR2'], process: host,
-    now: () => clock, log: line => logs.push(line), root, deployUnit: () => null, reload: () => live.reload(true),
-    delay: async () => {
+  await runDaemon(config, state, effects, daemonOptionsFixture({ signals: ['SIGUSR2'], process: host, now: () => clock, log: line => logs.push(line), root, deployUnit: () => null, reload: () => live.reload(true), delay: async () => {
       clock += 60_000; cycle += 1;
       // After two cycles on the old release, the deploy serves the new one and moves cliPath to it.
       if (cycle === 2) {
@@ -52,8 +51,7 @@ test('integration:loop-adopts-new-cli — a deploy moves master.json cliPath to 
         file = { ...config, cliPath: served.cliPath };
       }
       if (cycle >= 10) host.emit('SIGUSR2');
-    },
-    restartLoop: async () => { restarts.push(cycle); host.emit('SIGUSR2'); } });
+    }, restartLoop: async () => { restarts.push(cycle); host.emit('SIGUSR2'); } }));
 
   assert.deepEqual(restarts, [2], `the loop restarts in the first cycle that reads the moved cliPath, not after its handover window:\n${logs.join('\n')}`);
   assert.ok(logs.some(line => line.includes('which a running master loop is bound to')), 'the reload itself is still refused: the restart adopts the new cliPath');

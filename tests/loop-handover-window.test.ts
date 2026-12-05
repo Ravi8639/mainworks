@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -38,10 +39,8 @@ async function run(root: string, loaded: string, run: Record<string, unknown>, t
   });
   let clock = start;
   const restarts: number[] = [], logs: string[] = [], host = new EventEmitter() as unknown as NodeJS.Process;
-  await runDaemon(config, state, effects, { intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, signals: ['SIGUSR2'], process: host,
-    now: () => clock, log: line => logs.push(line), root, deployUnit: () => null,
-    delay: async () => { clock += minute; if ((clock - start) / minute >= stopAfter) host.emit('SIGUSR2'); else await tick((clock - start) / minute); },
-    restartLoop: async () => { restarts.push((clock - start) / minute); host.emit('SIGUSR2'); } });
+  await runDaemon(config, state, effects, daemonOptionsFixture({ signals: ['SIGUSR2'], process: host, now: () => clock, log: line => logs.push(line), root, deployUnit: () => null,
+    delay: async () => { clock += minute; if ((clock - start) / minute >= stopAfter) host.emit('SIGUSR2'); else await tick((clock - start) / minute); }, restartLoop: async () => { restarts.push((clock - start) / minute); host.emit('SIGUSR2'); } }));
   return { restarts, logs, config };
 }
 

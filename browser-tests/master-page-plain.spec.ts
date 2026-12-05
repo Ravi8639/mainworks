@@ -55,8 +55,10 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
       await expect(page.locator('.terminal-session')).toHaveAttribute('title', 'master-agent · claude · w1:master');
 
       // GY-4949 AC-2: Not moving lists the blocked item with age on Lead, and keeps the longer blocker explanation on the item's own task page.
-      const owes = page.getByRole('region', { name: 'Not moving' });
-      await expect(owes.getByRole('heading')).toHaveText('Not moving (1)', settled);
+      // GY-4789: the list is one summary line with its count that expands on click.
+      const owes = page.locator('[data-not-moving]');
+      await expect(owes.locator('summary')).toHaveText('Not moving (1)', settled);
+      await owes.locator('summary').click();
       await expect(owes).toContainText('Watch a worker');
       await expect(owes).toContainText(/in \S+, next:/);
       await expect(owes).not.toContainText(blocker);

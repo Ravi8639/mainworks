@@ -71,7 +71,7 @@ export function liveCommit(status?: Dashboard['status']): string | null {
  * one is recorded, the last build failure and a link to the declared URL; a managed install
  * (GY-2964) reads the deploy record naming its repository; elsewhere the production watch's report
  * (src/production-watch.ts), with its open deployment incidents. With no deploy configured, or
- * nothing observing production, there is no line — Settings → Delivery says so.
+ * nothing observing production, there is no line — Settings → Environments says so.
  */
 export function ReleaseLine({ status }: { status?: Dashboard['status'] }) {
   // The declared serve's serving, read from master status's serving block over the API.
@@ -198,7 +198,7 @@ function caretakerSummary(status: Dashboard['status'], work: Work[], now: number
   }
   if (Array.isArray(status?.production?.incidents)) {
     for (const inc of status.production.incidents) {
-      faults.push({ summary: typeof inc === 'string' ? inc : 'Production incident', view: 'delivery' });
+      faults.push({ summary: typeof inc === 'string' ? inc : 'Production incident', view: 'environments' });
     }
   }
   if (Array.isArray(status?.starvedJobs)) {
@@ -229,22 +229,45 @@ function MainworksMark() {
   </svg>;
 }
 
+/** Open a destination: its first page this session may see, with the destination's own address. */
+function goTo(dashboard: Dashboard, section: Section) {
+  dashboard.setSelected(null);
+  dashboard.setView(firstViewOfSection(dashboard, section).id);
+  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${section}`);
+}
+
 /**
- * GY-3598: the one Mainworks top bar rendered on every page — product mark and name, exactly four
- * navigation links (Home, Work, Lead, Settings) with the current one marked, the Caretaker pill,
- * and Pause team. At 390 px, CSS turns `<nav aria-label="Main">` into a fixed bottom tab bar.
+ * GY-4953: the six destinations (Overview, Work, Goals, Delivery, Lead, Settings), the current one
+ * marked. CSS lays it out as a left sidebar on desktop and a fixed bottom bar under 575 px.
+ */
+export function MainNav(dashboard: Dashboard) {
+  const now = Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;
+  const owesCount = masterOwes(dashboard.work, now).length;
+  // An open work item lives under Work, whichever page it was opened from.
+  const current: Section = dashboard.selected ? 'work' : viewFor(dashboard.view).section ?? 'work';
+  return <nav className="main-nav" aria-label="Main">
+    {sections.map(place => {
+      const active = current === place.id;
+      return <a key={place.id} href={`#${place.id}`} data-nav={place.id} className={active ? 'nav-link active' : 'nav-link'} aria-current={active ? 'page' : undefined} onClick={event => { event.preventDefault(); goTo(dashboard, place.id); }}>
+        {place.label}{place.id === 'lead' && owesCount > 0 && <> <span className="nav-badge">{owesCount}</span></>}
+      </a>;
+    })}
+  </nav>;
+}
+
+/**
+ * GY-3598, GY-4953: the one Mainworks header on every page — product mark and name, repository
+ * pill, the Caretaker pill, Pause team, the command palette, Delegate goal and the account menu.
  */
 export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, setSelected, selected, status, work, observedAt, api, refresh, sessionEpoch, setError, onPalette, connected, lastUpdated, signOut } = dashboard;
+  const { view, setView, setSelected, selected, status, work, observedAt, api, refresh, sessionEpoch, setError, onPalette, signOut } = dashboard;
   const theme = useTheme();
   const actor = status?.actor;
   const live = liveCommit(status);
   // GY-4762: pages folded under a section's Advanced, one click away in the menu.
   const more = visibleViews(dashboard).filter(page => page.advanced && !page.inlineOnly);
-  const currentSection: Section = viewFor(view).section ?? 'work';
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
-  const owesCount = masterOwes(work, now).length;
   const [pausing, setPausing] = useState(false);
 
   const roles: { role: string; accounts: string[]; concurrency: number }[] = Array.isArray(status?.fleet?.roles) ? status.fleet.roles : [];
@@ -254,14 +277,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const cannotPause = status?.actor?.role !== 'admin' ? 'Only the owner can pause the team'
     : managedRoles.length === 0 ? 'No workers or reviewers to pause yet' : null;
 
-  const go = (section: Section) => {
-    const target = firstViewOfSection(dashboard, section);
-    setSelected(null);
-    setView(target.id);
-    if (typeof history !== 'undefined' && typeof location !== 'undefined') {
-      history.replaceState(null, '', `${location.pathname}${location.search}#${section}`);
-    }
-  };
+  const go = (section: Section) => goTo(dashboard, section);
 
   const openFaults = () => {
     const target = faults[0]?.view ?? 'lead';
@@ -292,12 +308,14 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   };
 
   const faultHref = `#${faults[0]?.view ?? 'lead'}`;
-  const pillText = faults.length > 0
+  const healthText = faults.length > 0
     ? `Caretaker: ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'} · ${minutesAgo} min ago`
     : `Caretaker ✓ ${minutesAgo} min ago`;
 
+  const pillText = dashboard.connected ? healthText : `Reconnecting…${faults.length ? ` · ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}` : ''}`;
+
   return <header className="main-top-bar top-bar">
-    <a href="#home" className="brand-link" onClick={event => { event.preventDefault(); go('home'); }}>
+    <a href="#overview" className="brand-link" onClick={event => { event.preventDefault(); go('overview'); }}>
       <MainworksMark/><span className="brand brand-name">{COMMAND_NAME}</span>
     </a>
     {status?.repository && <div className="repo-pill" title={live ? `Live: ${live}` : status.repository}>
@@ -305,24 +323,16 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {live && <span className="repo-sha mono" data-live-sha={live}>{live.slice(0, 8)}</span>}
     </div>}
     <OpenApp status={status}/>
-    <nav className="main-nav" aria-label="Main">
-      {sections.map(place => {
-        const active = currentSection === place.id;
-        return <a key={place.id} href={`#${place.id}`} data-nav={place.id} className={active ? 'nav-link active' : 'nav-link'} aria-current={active ? 'page' : undefined} onClick={event => { event.preventDefault(); go(place.id); }}>
-          {place.label}{place.id === 'lead' && owesCount > 0 && <> <span className="nav-badge">{owesCount}</span></>}
-        </a>;
-      })}
-    </nav>
-    <a href={faultHref} className={faults.length > 0 ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={faults[0]?.summary ?? 'Last health pass found no faults'} onClick={event => { event.preventDefault(); openFaults(); }}>
+    <a href={faultHref} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')} onClick={event => { event.preventDefault(); openFaults(); }}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
       {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
       {pillText}
     </a>
-    {!connected && <span className="connection" title={lastUpdated ? `Last update ${lastUpdated}` : undefined}><span className="dot"/>Offline · retrying</span>}
     <button type="button" className={allPaused ? 'pause-team-btn paused' : 'pause-team-btn'} disabled={pausing || !!cannotPause} title={cannotPause ?? undefined} onClick={() => void togglePause()}>
       {allPaused ? 'Resume team' : 'Pause team'}
     </button>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
+    <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setCreating(true)}>＋ Delegate goal</button>
     <details className="account-menu">
       <summary aria-label="Account menu">☰</summary>
       <div className="account-menu-panel">

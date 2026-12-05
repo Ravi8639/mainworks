@@ -5,7 +5,7 @@ import { headlessReviewAnswer, reviewPrompt, reviewRetryPrompt, reviewRoundSecti
 
 const sha = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 
-test('unit:reviewer-size — src/reviewer.ts shrinks by at least 40 lines while keeping prompt text byte-identical (GY-4581)', () => {
+test('unit:reviewer-size — src/reviewer.ts keeps prompt text byte-identical (GY-4581)', () => {
   const binding = { key: 'GY-4581', pr: 12, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 3 };
   const cfg = { repository: 'acme/app', cliPath: '/opt/mainworks/bin/graphyard.mjs' };
   const checkout = { directory: '/var/lib/mainworks/review-1', worktree: '/var/lib/mainworks/review-1/checkout' };
@@ -31,16 +31,16 @@ test('unit:reviewer-size — src/reviewer.ts shrinks by at least 40 lines while 
   // Record exact SHA-256 digests of the baseline prompts so refactoring cannot alter a single byte.
   const actualDigests = outputs.map(sha);
   const expectedDigests = [
-    '2cb39820bc2e648da46e3f09d3c70140bf3ccaf79f39f9699022c3ff17865ee6',
-    '5ca122557a32899deab7eab35cede0997bf5a039273b636cd62c03d87d863946',
-    'b7313b3c2b740b0dbbe1d47c0f4b311af89dd8d362c9bbaf233c9fe166b8f407',
-    'fabc5eba0011f219947e9f104d133d1d99c4c38f4403f81e86addccb2e1ec28d',
-    '1333a03282de6b1b67303fdfa8181e46a1f2a91a23701a4ced541133ac634c1f',
-    'e6905b6bdbba3f915dbd6144be7549594de1d9f55d0ee5c77afb3e933cedda4b',
-    '7a37968ebec6aa166049e50d43e6deb574ad52508baa2fb8068bf9a054d35563',
-    'eb66e97eacd204a67395c918761460914aee634b014e1c2acf9338e39ad91190',
+    'df5b07c118c963d524ada1ff6e75ce5ade60783f4a6cd1eed4b9f9072b4ac5a0',
+    '15f004d13073e52866dc00c6336b02e713e0abf77afe08cc4215cc4cdf5b03f9',
+    '8ff6dba3b0fc9564b51cfbefd2500a3a68b8a044062b7bf7467385c6abb77baf',
+    '2876330b5d8ba87af3f5c484971ce0baffb10777cd7767d322188c37801288bf',
+    'eb4500ede5253135fbbaf4ca77ac3bfc2b8a36769ac93361dc08c7fd752776b1',
+    '8f8bace0b5d132182b0e1282d2d6b4233d2f4501f3cc1a1a9840ecbb5bbcc914',
+    '96fc5c06765413f384f225a5a57c1d1dbe98420f8fc6f2c1b698d31435c5ae0e',
+    '7224b2c609aa8266700e21faae4688bdfd11916aae762dbc727a3eccba9b24a2',
     '11701b31b4e879f49ce1721333289cb97e67da640a6f3d8cf46bb8b4c575f43e',
-    '98928abfd6c1f626729329723170fe94004eafed036fac8a73bcbcb2ed2fda0e',
+    'bb03b1467f881a7329cc9b05f1f026608a2b536f11fe43800b1501c248550e03',
     '15fa6ed3e130551dd2c3aa18e5a101f3c8e6de0c1881e8343d09eeb89fbd779b',
     '334a3f41516c3a4436ecd18113c8d757498b5d416ca1611cd208f71e3d563838',
   ];

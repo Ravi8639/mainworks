@@ -8,7 +8,7 @@ import type { IntegrationJob } from '../src/coordination';
 import type { Dashboard } from './pages/dashboard';
 import { allRouteIds, oldRouteRedirects, redirects, resolveViewId, route, viewFor } from './pages';
 import type { WorkFilter } from './pages/work';
-import PageHeader, { MainTopBar } from './components/top-bar';
+import PageHeader, { MainNav, MainTopBar } from './components/top-bar';
 import { useFeatures } from './features';
 import LoginPage, { HUMAN_SESSION_KEY, RECONNECTING, SESSION_ENDED, SIGN_IN_NEEDED, endedSession, pageTitle, readInstall, storedToken, wantsSignIn } from './pages/login';
 import WorkDetails, { useOpenedWork } from './pages/work-details';
@@ -27,7 +27,7 @@ applyTheme();
 boot();
 
 /**
- * The dashboard shell: session state, polling, the four-place top bar generated from the view
+ * The dashboard shell: session state, polling, the header and six-destination navigation generated from the view
  * registry, and the page it selects — or the open work item's page. Pages live under web/pages/.
  */
 function App() {
@@ -77,7 +77,7 @@ function App() {
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
   const api = useCallback(async (path: string, data?: unknown) => {
     const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data) });
-    const body = await response.json(); if (!response.ok) throw new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')); return body;
+    const body = await response.json(); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
   }, [token]);
   async function signOut() {
     if (token.startsWith('gyh_')) {
@@ -206,11 +206,17 @@ function App() {
   }, [work, linked, !!status, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
   useEffect(() => {
+    if (!connected) return;
     if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead'].includes(view))) { setHistorical([]); return; }
     let active = true; const epoch = sessionEpoch.current;
-    void api(selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => { if (active && epoch === sessionEpoch.current) setError(error.message); });
+    void api(selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => {
+      if (!active || epoch !== sessionEpoch.current) return;
+      // History reads share the polling connection state; a failed read is not a second banner.
+      if (error.status >= 500 || error instanceof TypeError) { setConnected(false); setError(RECONNECTING); }
+      else setError(error.message);
+    });
     return () => { active = false; };
-  }, [view, !!status, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
+  }, [view, !!status, connected, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
   const pageWork = selected && historical.length ? historical : [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }
@@ -219,8 +225,9 @@ function App() {
   if (!status) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onVerified={firstLoad}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
-    <main className="main">{error && <div role="alert" className="notice danger">{error}{error === SIGN_IN_NEEDED && <> <button type="button" onClick={signOut}>Sign in</button></>}</div>}
-      <PageHeader {...dashboard}/>{/* Keyed by item: a task opened from another open task starts on its own first tab, never on the last task's open diffs. */item ? <WorkDetails key={item.id} {...dashboard} item={item}/> : viewFor(view).render(dashboard)}</main>
+    <div className="shell-body"><MainNav {...dashboard}/>
+    <main className="main">{error && error !== RECONNECTING && <div role="alert" className="notice danger">{error}{error === SIGN_IN_NEEDED && <> <button type="button" onClick={signOut}>Sign in</button></>}</div>}
+      <PageHeader {...dashboard}/>{/* Keyed by item: a task opened from another open task starts on its own first tab, never on the last task's open diffs. */item ? <WorkDetails key={item.id} {...dashboard} item={item}/> : viewFor(view).render(dashboard)}</main></div>
     {creating && <CreateWork {...dashboard}/>}
     {shipped && <ShippedToast key={shipped.item.id} item={shipped.item} goal={shipped.goal} onClose={() => setShipped(null)}/>}
     <KeyboardNav dashboard={dashboard} palette={palette} setPalette={setPalette}/>

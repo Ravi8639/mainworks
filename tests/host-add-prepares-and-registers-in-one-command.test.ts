@@ -77,7 +77,7 @@ test(`${proof} — host prepare stays for machines with no SSH login, and attent
 });
 
 test(`${proof} — guide infra says how to add a machine in at most three sentences`, () => {
-  const cell = /^\| Compute machines \| (.*?) Merge trials/m.exec(infra)?.[1] ?? '';
+  const cell = /^\| Compute machines \| (.*?) Batch gate trials/m.exec(infra)?.[1] ?? '';
   const sentences = cell.split(/(?<=\.) /);
   assert.ok(sentences.length <= 3, cell);
   assert.match(sentences[0]!, /mainworks host add YOU@HOST`/);

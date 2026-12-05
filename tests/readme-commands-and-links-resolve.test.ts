@@ -51,11 +51,11 @@ test('unit:readme-commands-and-links-resolve — the README opens with the promi
 
   assert.deepEqual(
     [...readme.matchAll(/^## (.+)$/gm)].map(match => match[1]),
-    ['Why this exists', 'What it looks like', 'How it works', 'Try it', 'How fast is it?', 'What to run it on', 'Run Mainworks on several machines', 'Is it safe to let agents do this?', 'Work with a factory from Slack', 'Learn more'],
+    ['Why this exists', 'What it looks like', 'How it works', 'Release check without smoke', 'Try it', 'How fast is it?', 'What to run it on', 'Run Mainworks on several machines', 'Is it safe to let agents do this?', 'Work with a factory from Slack', 'Learn more'],
   );
 
   const steps = readme.split('\n## How it works\n')[1]!.split('\n## ')[0]!.trim().split('\n').filter(line => /^\d+\. /.test(line)).map(line => line.toLowerCase());
-  ['goal', 'build', 'review', 'merge trial', 'deploy', 'watch'].forEach((step, index) => assert.ok(steps[index]?.includes(step), `step ${index + 1} is ${step}`));
+  ['goal', 'build', 'review', 'merge', 'deploy', 'watch'].forEach((step, index) => assert.ok(steps[index]?.includes(step), `step ${index + 1} is ${step}`));
 
   const early = `${readme.split(/\s+/).slice(0, 200).join(' ')}\n${lines.filter(line => line.startsWith('#')).join('\n')}`.toLowerCase();
   for (const term of searchTerms) assert.ok(early.includes(term.toLowerCase()), `${term} is in a heading or the first 200 words`);

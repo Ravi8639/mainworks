@@ -147,7 +147,9 @@ export async function checkHostAccountReadiness(
     const reported = options.probeLaunchChecks?.[input.account] ?? options.probeLaunchChecks?.[input.kind];
     if (reported) {
       result = reported;
-    } else if (!input.hasLoginHome && input.homes?.length && options.loginFiles?.length) {
+    } else if (!input.hasLoginHome && input.homes && options.loginFiles?.length) {
+      // A Builder whose launch names no login home (an account with no home of its own) hands no
+      // login over, so it would start signed out on the build machine: it stays on the Lead.
       const hasLogin = input.homes.some(home => options.loginFiles!.some(name => existsSync(join(home, name))));
       result = hasLogin ? { ok: true } : { ok: false, reason: `no login file found for ${input.account} handover` };
     } else {

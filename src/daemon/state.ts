@@ -34,7 +34,7 @@ const daemonActionSchema = z.object({
   epoch: z.number().int().min(0).nullable().default(null),
   cycle: z.number().int().min(0),
   at: z.string(),
-  /** Set on a refused merge (GY-831): when the guarded merge first gave the refusal this detail names, unchanged since. */
+  /** When a dispatch began, or a guarded merge first gave the refusal this detail names. */
   since: z.string().optional(),
   /** Set on an owed launch coordinate (GY-1895): the exact write to send again — the item and the launch's own handle — so a restarted loop resends it, never retiring it unsent. */
   owed: z.object({ work: z.object({ id: z.string(), key: z.string() }).strict(), handle: z.record(z.string(), z.unknown()) }).strict().optional(),
@@ -275,9 +275,11 @@ export const daemonStateSchema = z.object({
   /** GY-3438: every live agent session's scope as the last cycle read it from its cgroup — CPU in cores since the cycle before, memory, its fair share of both, and since when it has used far more than its share of a saturated machine. */
   sessions: z.array(z.object({ unit: z.string().max(200), name: z.string().max(200).optional(), at: z.string(), usec: z.number().min(0), cpu: z.number().min(0).nullable(), cpuShare: z.number().min(0),
     memory: z.number().min(0), memoryShare: z.number().min(0), overSince: z.string().nullable() }).strict()).default([]),
+  /** Idle host capacity while trials queue, including the holders observed before reclamation. */
+  idleTrialHosts: z.record(z.string(), z.object({ since: z.number(), holders: z.array(z.object({ label: z.string(), step: z.string() }).strict()) }).strict()).default({}),
   /** GY-3407: every host as the last cycle read it — this machine first, then each added host (src/hosts.ts); an unanswering host reads away. GY-4062: `takesNone` is why one opened to sessions takes none. */
   hosts: z.array(z.object({ host: z.string().max(300), local: z.boolean().optional(), at: z.string().optional(), away: z.boolean(), since: z.string().optional(), update: z.boolean().optional(), updateError: z.string().max(500).optional(), updateFailedAt: z.string().optional(), updateDigest: z.string().max(100).optional(), older: z.boolean().optional(), perInstallPool: z.boolean().optional(), memoryCapped: z.boolean().optional(), migrated: z.boolean().optional(), login: z.string().max(300).optional(), factories: z.array(z.string().max(120)).max(50).optional(), reason: z.string().max(1000).optional(), takesNone: z.string().max(500).optional(), e2eLocal: z.boolean().optional(),
-    cores: z.number().nullable(), celsius: z.number().nullable(), limit: z.number().optional(), sensor: z.string().max(100).optional(), steal: z.number().nullable(), runs: z.number().nullable(), busy: z.number().nullable().optional(), turboOff: z.boolean().optional(),
+    cores: z.number().nullable(), celsius: z.number().nullable(), limit: z.number().optional(), sensor: z.string().max(100).optional(), steal: z.number().nullable(), runs: z.number().nullable(), shim: z.string().max(100).nullable().optional(), containers: z.array(z.object({ name: z.string().max(200), startedAt: z.string().nullable() }).strict()).max(50).optional(), busy: z.number().nullable().optional(), turboOff: z.boolean().optional(),
     stat: z.object({ total: z.number().min(0), steal: z.number().min(0), idle: z.number().min(0).optional() }).strict().nullable().optional() }).strict()).default([]),
   /** GY-3190: the UTC day being tallied, its counts so far, and the latest day's report. */
   leftovers: z.object({ day: z.string().max(10).nullable(), counts: leftoverCountsSchema,

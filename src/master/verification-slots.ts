@@ -220,10 +220,15 @@ const readOwner = (path: string): SlotOwner | null => {
 
 type HeldEntry = { slot: number; owner: SlotOwner | null };
 /** The slots held now, with their owners. */
-export function heldSlots(directory: string): HeldEntry[] {
+export function heldSlots(directory: string, includeReclaimed = false): HeldEntry[] {
   let names: string[] = [];
   try { names = readdirSync(directory); } catch { return []; }
-  return names.flatMap(name => { const match = /^slot-(\d+)$/.exec(name); return match ? [{ slot: Number(match[1]), owner: readOwner(join(directory, name)) }] : []; }).sort((a, b) => a.slot - b.slot);
+  return names.flatMap(name => {
+    const match = /^slot-(\d+)$/.exec(name);
+    if (!match) return [];
+    const path = join(directory, name), owner = readOwner(path);
+    return !includeReclaimed && owner && readHostActivity(path, owner)?.reclaimed ? [] : [{ slot: Number(match[1]), owner }];
+  }).sort((a, b) => a.slot - b.slot);
 }
 const localSlots = (directory: string) => heldSlots(directory).filter(entry => entry.slot < declarationSlot);
 
@@ -252,7 +257,7 @@ export const reclaimStaleSlot = (directory: string, slot: number) => reclaimStal
 
 /** Reclaim dead slots matching `match` and return the current held slots. */
 async function reclaimStaleSlots(directory: string, match: (entry: HeldEntry) => boolean = () => true): Promise<HeldEntry[]> {
-  for (const entry of heldSlots(directory)) if (match(entry)) await reclaimStale(slotPath(directory, entry.slot));
+  for (const entry of heldSlots(directory, true)) if (match(entry)) await reclaimStale(slotPath(directory, entry.slot));
   return heldSlots(directory);
 }
 
@@ -336,16 +341,107 @@ export const trialsOnHost = (directory: string, host: string) => countHostSlots(
 /** The shards every install on this machine has placed on `host` now. */
 export const shardsOnHost = (directory: string, host: string) => countHostSlots(directory, host, hostSlot);
 
+/** A reservation may wait between host steps for five minutes; running steps keep it. */
+const idleHostSlotMs = 5 * 60_000;
+type HostActivity = { ownerAt: string; label: string; active: number; lastHostAt: string; reclaimed?: true };
+const activityFile = (path: string) => join(path, 'activity.json');
+const readHostActivity = (path: string, owner: SlotOwner) => {
+  const activity = readJson<HostActivity>(activityFile(path));
+  return activity && activity.ownerAt === owner.at && activity.label === owner.label ? activity : null;
+};
+// Both reclamation and step admission change the same reservation, including across detached runners.
+async function withHostAccounting<T>(directory: string, body: () => Promise<T>): Promise<T> {
+  mkdirSync(directory, { recursive: true });
+  const fd = openSync(join(directory, 'host-accounting.lock'), 'a+');
+  try {
+    await runChild(...flockCommand(30), { extraFds: [fd] });
+    return await body();
+  } finally { closeSync(fd); }
+}
+export async function reclaimIdleHostSlots(directory: string, now = Date.now()): Promise<void> {
+  if (!heldSlots(directory).some(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot)) return;
+  await withHostAccounting(directory, async () => {
+    for (const entry of heldSlots(directory)) {
+      if (entry.slot < hostTrialSlot || entry.slot >= hostSlot || !entry.owner) continue;
+      const path = slotPath(directory, entry.slot), activity = readHostActivity(path, entry.owner);
+      if (activity?.active || !(now - Date.parse(activity?.lastHostAt ?? entry.owner.at) >= idleHostSlotMs)) continue;
+      // Stop counting the reservation; its live owner still closes its own lock directory.
+      // A concurrent release/replacement cannot reclaim the replacement's capacity.
+      try { writeJsonAtomic(activityFile(path), { ownerAt: entry.owner.at, label: entry.owner.label, active: 0, lastHostAt: activity?.lastHostAt ?? entry.owner.at, reclaimed: true }, false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+  });
+}
+
+/** The real host-step boundary: a reclaimed trial retakes capacity before it sends work. */
+export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal, onStep?: (step: string) => void, retake?: () => Promise<void>) {
+  const retaken: HeldSlot[] = [];
+  let retaking: Promise<void> | null = null;
+  const managed = !!directory && !!host && heldSlots(directory, true).some(entry => entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? ''));
+  const matching = () => directory && host ? heldSlots(directory).find(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? '')) : undefined;
+  const setStep = (step: string) => {
+    if (!directory || !managed) return;
+    const entry = matching();
+    if (entry?.owner) {
+      try { writeJsonAtomic(join(slotPath(directory, entry.slot), 'step.json'), { ownerAt: entry.owner.at, label, step, stepSince: new Date().toISOString() }, false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } // reclaimed between the read and write
+    }
+  };
+  return {
+    setStep,
+    async run<T>(target: string, step: string, body: () => Promise<T>): Promise<T> {
+      if (!directory || !managed || target !== host) return body();
+      let path: string | undefined, ownerAt: string | undefined, waited = false;
+      while (!path) {
+        signal?.throwIfAborted();
+        await reclaimIdleHostSlots(directory);
+        if (!matching() && retake) await (retaking ??= retake().finally(() => { retaking = null; }));
+        path = await withHostAccounting(directory, async () => {
+          let entry = matching();
+          if (!entry) {
+            if (retake) return undefined;
+            const candidate = readyTrialHosts(directory).find(candidate => candidate.name === host && candidate.freeSlots > 0);
+            if (!candidate) return undefined;
+            const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host, project, step }), hostTrialSlot, () => trialsOnHost(directory, host!) <= candidate.slots);
+            if (!held) return undefined;
+            retaken.push(held);
+            entry = { slot: held.slot, owner: readOwner(held.path) };
+          }
+          ownerAt = entry.owner?.at;
+          const path = slotPath(directory, entry.slot), activity = entry.owner ? readHostActivity(path, entry.owner) : null;
+          writeJsonAtomic(activityFile(path), { ownerAt, label, active: (activity?.active ?? 0) + 1, lastHostAt: new Date().toISOString() }, false);
+          setStep(step);
+          return path;
+        });
+        if (!path) { if (!waited) { waited = true; onStep?.(`waiting for a host heavy-job slot on ${machineName(target)}`); } await sleep(envPollMs() ?? 1000); }
+      }
+      if (waited) onStep?.(step);
+      try { return await body(); }
+      finally {
+        await withHostAccounting(directory, async () => {
+          const owner = readOwner(path!);
+          if (!owner || owner.at !== ownerAt || owner.label !== label) return; // cancellation may already have returned this slot
+          const activity = readHostActivity(path!, owner);
+          if (activity) writeJsonAtomic(activityFile(path!), { ownerAt, label, active: activity.active - 1, lastHostAt: new Date().toISOString() }, false);
+        });
+      }
+    },
+    close() { for (const held of retaken) held.release(); },
+  };
+}
+
 /**
  * GY-4176 / GY-4536: ready, cool build machines with free cores and their heavy-job trial slots.
  * Only whole trials spend a host's trial slots; shards yield to whole trials (hostShardRoom).
+ * GY-4947: while this machine's load is at or over its cores, a host also gets a slot per six cores it reads free.
  */
 export function readyTrialHosts(directory: string): { name: string; slots: number; freeSlots: number; freeCores: number }[] {
   const machines = scaledMachines(directory);
   if (!machines) return [];
+  const local = machines[0]!, leadFull = !!local.cores && local.busy !== null && local.busy >= local.cores;
   return readyHosts(machines).flatMap(machine => {
     if (machine.celsius !== null && machine.celsius >= (machine.limit ?? trialHotCelsius)) return [];
-    const slots = machineSlots(machine.cores), freeCores = Math.max(0, machine.cores - (machine.busy ?? 0));
+    const freeCores = Math.max(0, machine.cores - (machine.busy ?? 0)), slots = machineSlots(machine.cores) + (leadFull ? machineSlots(freeCores) : 0);
     if (slots <= 0 || freeCores <= 0) return [];
     return [{ name: machine.name, slots, freeSlots: Math.max(0, slots - trialsOnHost(directory, machine.name)), freeCores }];
   });
@@ -356,6 +452,7 @@ export const remoteTrialSlots = (directory: string) => readyTrialHosts(directory
 export const totalTrialBudget = (directory: string) => heavyJobLimit(directory) + remoteTrialSlots(directory);
 /** GY-4176: take one heavy-job slot on a ready, cool build machine with room (most free slots, then most free cores); returns null when none has room. */
 export async function tryTakeHostTrialSlot(directory: string, label: string, project?: string, step?: string): Promise<(HeldSlot & { host: string }) | null> {
+  await reclaimIdleHostSlots(directory);
   await reclaimStaleSlots(directory, entry => entry.slot >= hostTrialSlot);
   for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
     const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host: candidate.name, project, step }), hostTrialSlot, () => trialsOnHost(directory, candidate.name) <= candidate.slots);
@@ -435,6 +532,10 @@ const isBuilderTrialSlot = (entry: HeldEntry) => entry.owner?.step === 'builder 
 const isMergeTrialSlot = (entry: HeldEntry) => !isGateSlot(entry) && (entry.owner?.step === 'merge trial' || !!entry.owner?.label.startsWith('test merge '));
 const isTrialSlot = (entry: HeldEntry) => (entry.slot < gateSlot || (entry.slot >= hostTrialSlot && entry.slot < hostSlot)) && (isMergeTrialSlot(entry) || isBuilderTrialSlot(entry));
 const gateAllowedNonGateSlots = (slots: number) => Math.floor(slots / 2);
+/** GY-4969: Builder checks take at most half a machine's slots (one on a one-slot machine), so merge trials and the gate keep room. */
+const builderAllowedSlots = (slots: number) => Math.max(1, Math.floor(slots / 2));
+const buildersOnHost = (entries: readonly HeldEntry[], host: string) =>
+  entries.filter(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && isBuilderTrialSlot(entry)).length;
 
 /** GY-4952: active merge trials and builder trial checks holding slots (deduplicated by label so a local fallback of a remote trial counts once). */
 export function activeTrialCount(directory: string, project?: string, entries = heldSlots(directory)): number {
@@ -461,11 +562,20 @@ export function activeBuilderTrialCount(directory: string, project?: string, ent
 
 export interface IdleTrialSlotOptions {
   trialCap?: number | null;
+  /** Take the slot on this build machine only (a running check taking its slot back). */
+  host?: string;
   onReason?: (reason: 'drain' | 'gate' | 'trialCap' | 'busy', detail?: { cap: number; active: number }) => void;
 }
 
 /** GY-4908 / GY-4952: a build machine's trial slot for a Builder's `check trial`, yielding to the batch gate (half of each machine while in flight), waiting jobs, and trialCap; never queues. */
-export async function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
+export function tryTakeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
+  // GY-4969: one Builder take at a time per directory in this process, so two checks never both pass the half-machine bound.
+  const take = (builderTakes.get(directory) ?? Promise.resolve()).then(() => takeIdleHostTrialSlot(directory, label, project, options));
+  builderTakes.set(directory, take.catch(() => {}));
+  return take;
+}
+const builderTakes = new Map<string, Promise<unknown>>();
+async function takeIdleHostTrialSlot(directory: string, label: string, project?: string, options?: IdleTrialSlotOptions) {
   mkdirSync(queueDirectory(directory), { recursive: true });
   if (readHeavyDrain(directory)) { options?.onReason?.('drain'); return null; }
   const waiters = await liveWaiters(directory, false);
@@ -473,6 +583,7 @@ export async function tryTakeIdleHostTrialSlot(directory: string, label: string,
     options?.onReason?.(waiters.some(waiter => waiter.name.startsWith('0-')) ? 'gate' : 'busy');
     return null;
   }
+  await reclaimIdleHostSlots(directory);
   const live = await reclaimStaleSlots(directory);
   const cap = options?.trialCap ?? null;
   if (cap !== null) {
@@ -480,14 +591,14 @@ export async function tryTakeIdleHostTrialSlot(directory: string, label: string,
     if (active >= cap) { options?.onReason?.('trialCap', { cap, active }); return null; }
   }
   const gateInFlight = live.some(isGateSlot);
-  for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
+  for (const candidate of readyTrialHosts(directory).filter(host => host.freeSlots > 0 && (!options?.host || host.name === options.host)).sort((a, b) => b.freeSlots - a.freeSlots || b.freeCores - a.freeCores)) {
     const allowed = gateInFlight ? gateAllowedNonGateSlots(candidate.slots) : candidate.slots;
-    if (trialsOnHost(directory, candidate.name) >= allowed) continue;
+    if (trialsOnHost(directory, candidate.name) >= allowed || buildersOnHost(live, candidate.name) >= builderAllowedSlots(candidate.slots)) continue;
     const held = await tryTake(directory, hostSlot - hostTrialSlot, makeOwner(label, { host: candidate.name, project, step: 'builder trial check' }), hostTrialSlot, async () => {
       if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return false;
       const current = heldSlots(directory);
       const nowAllowed = current.some(isGateSlot) ? gateAllowedNonGateSlots(candidate.slots) : candidate.slots;
-      if (trialsOnHost(directory, candidate.name) > nowAllowed) return false;
+      if (trialsOnHost(directory, candidate.name) > nowAllowed || buildersOnHost(current, candidate.name) > builderAllowedSlots(candidate.slots)) return false;
       if (cap !== null && activeTrialCount(directory, project, current) > cap) return false;
       return true;
     });
@@ -524,13 +635,13 @@ export async function takeIdleSlot(directory: string, label: string, project?: s
           const gateInFlight = live.some(isGateSlot);
           const nonGateRunning = localRunning.filter(entry => !isGateSlot(entry)).length;
           const allowedNonGate = gateInFlight ? gateAllowedNonGateSlots(limit) : limit;
-          if (localRunning.length < limit && nonGateRunning < allowedNonGate) {
+          if (localRunning.length < limit && nonGateRunning < allowedNonGate && localRunning.filter(isBuilderTrialSlot).length < builderAllowedSlots(limit)) {
             const held = await tryTake(directory, limit, makeOwner(label, { project, step: 'builder trial check' }), 0, async () => {
               if (readHeavyDrain(directory) || (await liveWaiters(directory, false)).length) return false;
               const current = heldSlots(directory);
               const currentBound = readStrictCap(directory) ? declarationSlot : gateSlot;
               const currentLocal = current.filter(entry => entry.slot < currentBound);
-              if (currentLocal.length > limit) return false;
+              if (currentLocal.length > limit || currentLocal.filter(isBuilderTrialSlot).length > builderAllowedSlots(limit)) return false;
               if (current.some(isGateSlot) && currentLocal.filter(entry => !isGateSlot(entry)).length > gateAllowedNonGateSlots(limit)) return false;
               const currentCap = typeof options?.trialCap === 'function' ? options.trialCap() : (options?.trialCap ?? null);
               if (currentCap !== null && activeTrialCount(directory, project, current) > currentCap) return false;
@@ -654,7 +765,7 @@ export async function sessionVerificationSlot(label: string, environment: NodeJS
 
 /** What a detached child of a job that holds a slot carries: the lock directory and the mark that it takes no slot of its own. */
 export const heldJobEnvironment = (): Record<string, string> =>
-  setting(slotsDirectoryVariable) ? { [slotsDirectoryVariable]: setting(slotsDirectoryVariable)!, [heldVariable]: '1' } : {};
+  setting(slotsDirectoryVariable) ? { [slotsDirectoryVariable]: setting(slotsDirectoryVariable)!, [heldVariable]: '1', ...(setting(projectVariable) ? { [projectVariable]: setting(projectVariable)! } : {}) } : {};
 
 type HeavyJobOptions = { onWait?: (line: string) => void; signal?: AbortSignal; until?: AbortSignal; reserved?: boolean | 'deploy'; /** GY-3446: a job that takes a slot only under a strict cap. */ strictOnly?: boolean; directory?: string; step?: string };
 const heldTrialHost = new AsyncLocalStorage<string | undefined>();
@@ -717,6 +828,13 @@ export const slotHolders = (directory: string, held = heldSlots(directory)) => h
   .map(entry => entry.owner
     ? { label: entry.owner.label, project: entry.owner.project ?? null, host: entry.owner.host ? machineName(entry.owner.host) : 'this machine', step: entry.owner.step || inferSlotStep(entry.owner.label), stepSince: entry.owner.stepSince ?? entry.owner.at, pid: entry.owner.pid, since: entry.owner.at }
     : { label: `slot-${entry.slot}`, project: null, host: 'this machine', step: `slot-${entry.slot}`, stepSince: null, pid: null, since: null });
+
+/** Current steps for the stall alarm; the ordinary holder list retains its reservation step. */
+export const currentSlotHolders = (directory: string) => slotHolders(directory, heldSlots(directory).map(entry => {
+  const progress = readJson<{ ownerAt: string; label: string; step: string; stepSince: string }>(join(slotPath(directory, entry.slot), 'step.json'));
+  return entry.owner && progress && progress.ownerAt === entry.owner.at && progress.label === entry.owner.label
+    ? { ...entry, owner: { ...entry.owner, step: progress.step, stepSince: progress.stepSince } } : entry;
+}));
 
 /** GY-4176: one line per running merge trial naming where it runs (`test merge GY-N on host` or `on this machine`). */
 export const trialPlacementLines = (directory: string, held = heldSlots(directory)) =>

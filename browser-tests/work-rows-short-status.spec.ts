@@ -13,7 +13,7 @@ import { serveXterm } from './xterm';
 // Home or Lead lists. Full-page screenshots at 1280x800 and 390x844 are attached for product review.
 
 const ALLOWED_STATUSES = new Set([
-  'Building', 'In review', 'Testing', 'Queued for test', 'Held', 'Needs Lead', 'Blocked',
+  'Building', 'In review', 'Testing', 'Queued for testing', 'Waiting for review', 'Waiting', 'Blocked',
   'Needs you', 'Up next', 'Backlog', 'Starting', 'Merging', 'Shipped', 'Merged',
 ]);
 const AGE_ONLY = /^(\d+d( \d+h)?|\d+h( \d+m)?|\d+m|—)$/;
@@ -287,13 +287,13 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
     expect(row.rowHeight, `${row.key} row height (${row.rowHeight}px) stays on one line`).toBeLessThanOrEqual(44);
   }
 
-  // AC-3 spot checks in browser: Held, Needs Lead, Queued for test never show Stuck or Blocked.
-  await expect(page.locator('[data-row="GY-526"] [data-col="state"]')).toHaveText('Held');
-  await expect(page.locator('[data-row="GY-503"] [data-col="state"]')).toHaveText('Needs Lead');
-  await expect(page.locator('[data-row="GY-504"] [data-col="state"]')).toHaveText('Queued for test');
+  // AC-3 spot checks in browser: GY-4652 reads a hold and the rework cap as Blocked; the trial wait is Queued for testing, never Stuck or Blocked.
+  await expect(page.locator('[data-row="GY-526"] [data-col="state"]')).toHaveText('Blocked');
+  await expect(page.locator('[data-row="GY-503"] [data-col="state"]')).toHaveText('Blocked');
+  await expect(page.locator('[data-row="GY-504"] [data-col="state"]')).toHaveText('Queued for testing');
   await expect(page.locator('[data-row="GY-501"] [data-col="state"]')).toHaveText('Blocked');
   await expect(page.locator('[data-row="GY-531"] [data-col="state"]')).toHaveText('Building');
-  await expect(page.locator('[data-row="GY-532"] [data-col="state"]')).toHaveText('In review');
+  await expect(page.locator('[data-row="GY-532"] [data-col="state"]')).toHaveText('Waiting for review');
   await expect(page.locator('[data-row="GY-533"] [data-col="state"]')).toHaveText('Testing');
 
   // AC-2 on Work: longer explanations appear nowhere on Work.
@@ -325,7 +325,7 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
 
   // AC-2 on Home: longer wait explanations appear nowhere on Home.
   await page.goto('/#home');
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   const homeText = await page.locator('main').innerText();
   expect(homeText).not.toContain(BLOCKER_EXPLANATION);
   expect(homeText).not.toContain(HOLD_EXPLANATION);

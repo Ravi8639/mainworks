@@ -77,6 +77,7 @@ import { installDirectory, readInstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
 import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, loopUnitOf, restartEndedBySupervisorStop } from '../install/loop-unit.js';
 import { deployProject } from '../deploy-commands.js';
+import { writeHostDiagnostics } from './host-diagnostics.js';
 
 /**
  * The release this process loaded (GY-4830): the checkout its code comes from, read when first asked and held for
@@ -288,6 +289,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     sessionScopes: () => sessionScopes(),
     sessionName: unit => liveRuns().find(entry => entry.run.directory && `graphyard-run-${basename(entry.run.directory)}.scope` === unit)?.name,
     // GY-3407: the read runs beside the cycle, so a host taking its SSH timeout never slows the loop; the cycle takes the latest finished one.
+    // GY-4833: the snapshot the confined Lead reads with lead diagnose.
+    diagnostics: state => writeHostDiagnostics(root, current(), state),
     hostReadings: async previous => {
       hostsReading ??= (async () => {
         // GY-4244: discover build machines from a trusted sibling Lead machine (login home) and add this machine's key via one signed request.
@@ -411,6 +414,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       return { ...reads,
         ensureTrialImage: () => ensureTrialImage(),
         note,
+        // GY-4732: record completed batch-gate E2E case runs with step evidence and screenshots.
+        recordCaseRun: (id: string, body: unknown, key: string) => mutate(`scenarios/${encodeURIComponent(id)}/runs`, body, key),
         serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
         ...(createWork ? { createWork,
           attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),

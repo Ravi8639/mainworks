@@ -3,37 +3,34 @@ import { isClosed, type Work } from '../../src/model';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
 import { releaseView } from '../../src/model/release';
 import { assignment } from '../../src/model/assignment';
-import { mergeWriterTrialPattern } from '../../src/model/gates';
-import { currentMergeStep } from '../../src/model/merge-ledger';
-import { trialRefusalHeld } from '../../src/model/merge-queue';
-import { reworkCapHeld } from '../../src/model/rework-ground';
 import { formatDuration } from '../../src/model/duration';
 import { CandidatePr } from '../candidate';
 import TaskKey from '../components/task-key';
 import { stepHeld } from '../../src/model/pr-steps';
 import Term from '../components/term';
 import { Agent, BuildLine, failedTrial } from '../fun';
+import { workState } from '../work-state';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
 import { plainDuration } from '../../src/pipeline-speed';
 import { flowStations, percent, reworkCauses } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
 
-/** GY-3600: the Work list's filters, each a query parameter (`?filter=stuck`). */
-export const workFilters = ['in-flight', 'stuck', 'up-next', 'shipped-today'] as const;
+/** GY-3600 / GY-4652: the Work list's filters, each a query parameter (`?filter=blocked`). */
+export const workFilters = ['in-flight', 'blocked', 'up-next', 'shipped-today'] as const;
 export type WorkFilter = typeof workFilters[number];
-const filterLabel: Record<WorkFilter, string> = { 'in-flight': 'In flight', stuck: 'Stuck', 'up-next': 'Up next', 'shipped-today': 'Shipped today' };
-const inFilter: Record<WorkFilter, (group: Group, today: boolean) => boolean> = {
-  'in-flight': group => group === 'needs-you' || group === 'blocked' || group === 'moving',
-  stuck: group => group === 'blocked',
-  'up-next': group => group === 'up-next',
-  'shipped-today': (group, today) => group === 'shipped' && today,
+const filterLabel: Record<WorkFilter, string> = { 'in-flight': 'In flight', blocked: 'Blocked', 'up-next': 'Up next', 'shipped-today': 'Shipped today' };
+const inFilter: Record<WorkFilter, (row: Row) => boolean> = {
+  'in-flight': row => row.group === 'needs-you' || row.group === 'blocked' || row.group === 'moving' || row.blocked,
+  blocked: row => row.blocked,
+  'up-next': row => row.group === 'up-next' && !row.blocked,
+  'shipped-today': row => row.group === 'shipped' && row.today,
 };
-/** Stuck first within a goal, then by how close to live. */
+/** Blocked first within a goal, then by how close to live. */
 const order: Record<Group, number> = { blocked: 0, 'needs-you': 1, moving: 2, 'up-next': 3, backlog: 4, shipped: 5 };
-const stageWord: Partial<Record<Work['stage'], string>> = { ready: 'Starting', build: 'Building', review: 'In review', test: 'Testing', acceptance: 'Testing', merge: 'Merging' };
+const rowOrder = (row: Row) => row.blocked ? 0 : order[row.group === 'blocked' ? 'moving' : row.group];
 
-interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean }
+interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean; state: string; blocked: boolean }
 
 const minutes = (from: number, now: number) => formatDuration((now - from) / 60000);
 
@@ -153,17 +150,24 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const byId = new Map(work.map(item => [item.id, item]));
   const today = new Date(now).setHours(0, 0, 0, 0);
   const delivered = work.filter(item => item.stage === 'done' && !isClosed(item) && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt));
+  // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
+  const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
+  const makeRow = (item: Work, group: Group, today: boolean, entry?: BoardItem): Row => {
+    const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
+    const { blocked, label } = workState(item, group, now, { live, queued: Boolean(entry?.queue) });
+    return { item, group, entry, today, state: label, blocked };
+  };
   const rows: Row[] = [
-    ...(board ? Object.values(board.groups).flat() : []).flatMap(entry => byId.has(entry.id) ? [{ item: byId.get(entry.id)!, group: entry.group as Group, entry, today: false }] : []),
-    ...delivered.sort((a, b) => mergedAt(b) - mergedAt(a)).map(item => ({ item, group: 'shipped' as Group, today: mergedAt(item) >= today })),
+    ...(board ? Object.values(board.groups).flat() : []).flatMap(entry => byId.has(entry.id) ? [makeRow(byId.get(entry.id)!, entry.group as Group, false, entry)] : []),
+    ...delivered.sort((a, b) => mergedAt(b) - mergedAt(a)).map(item => makeRow(item, 'shipped', mergedAt(item) >= today)),
   ];
-  const counts = Object.fromEntries(workFilters.map(name => [name, rows.filter(row => inFilter[name](row.group, row.today)).length])) as Record<WorkFilter, number>;
+  const counts = Object.fromEntries(workFilters.map(name => [name, rows.filter(row => inFilter[name](row)).length])) as Record<WorkFilter, number>;
   if (totals) counts['shipped-today'] = totals.mergedToday;
   const needle = query.trim().toLowerCase().replace(/^#/, '');
   const pr = (item: Work) => item.candidate?.pr ?? item.submission?.pr;
   const shown = needle
     ? rows.filter(({ item }) => `${item.key} ${item.title} ${item.goal ?? ''}`.toLowerCase().includes(needle) || String(pr(item) ?? '') === needle)
-    : rows.filter(row => filter ? inFilter[filter](row.group, row.today) : row.group !== 'shipped' || row.today);
+    : rows.filter(row => filter ? inFilter[filter](row) : row.group !== 'shipped' || row.today);
   const goalsOf = (list: Row[]) => [...new Set(list.flatMap(({ item }) => item.goal ? [item.goal] : []))].sort((a, b) => a.localeCompare(b));
   const goals = goalsOf(shown);
 
@@ -178,45 +182,25 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const needs = board?.groups['needs-you'] ?? [];
   // GY-3593: the caretaker's newest lines that need the owner, in one notice under the Needs you strip.
   const caretaker: string[] = status?.caretaker?.needsOwner ?? [];
-  const ordered = [...shown].sort((a, b) => order[a.group] - order[b.group]);
+  const ordered = [...shown].sort((a, b) => rowOrder(a) - rowOrder(b));
   const progress = (goal: string) => { const all = work.filter(item => item.goal === goal && !isClosed(item)); return totals?.goals[goal] ?? { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
   // GY-4763 AC-2: the merge writer opens no pull request, so an installation whose control plane has observed a
   // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
   const showPr = !work.some(item => item.observation?.source === 'control-plane');
-  // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
-  const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
-  const rowState = ({ item, group, entry }: Row): string => {
-    if (group === 'needs-you') return 'Needs you';
-    if (group === 'shipped') return (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null) ? 'Shipped' : 'Merged';
-    if (item.hold) return 'Held';
-    if (reworkCapHeld(item)) return 'Needs Lead';
-    const merging = currentMergeStep(item, now);
-    // Queued for test: the test gate waits only on a merge trial not yet run, and no trial is open, or the open one is a fresh queue wait. A stalled or failed trial is Blocked.
-    const failing = item.gates.find(gate => !gate.passed);
-    const waitsForTrial = failing?.name === 'test' && failing.reasons.length > 0 && failing.reasons.every(reason => mergeWriterTrialPattern.test(reason));
-    const queuedForTest = !item.blocker && !trialRefusalHeld(item.candidate, item.mergeLedger)
-      && (merging ? merging.fresh && merging.step === 'queue wait' : waitsForTrial || (!!entry?.queue && failing?.name !== 'test'));
-    if (queuedForTest) return 'Queued for test';
-    if (group === 'blocked') return 'Blocked';
-    if (merging?.fresh && merging.step !== 'queue wait') return merging.step === 'push' ? 'Merging' : 'Testing';
-    if (group === 'moving') return stageWord[item.stage] ?? 'Moving';
-    return group === 'up-next' ? 'Up next' : 'Backlog';
-  };
   const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
     <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
     <tbody>{list.map(row => {
-      const { item, group, entry } = row;
-      const state = rowState(row);
+      const { item, group, entry, state, blocked } = row;
       const since = group === 'shipped' ? mergedAt(item)
-        : state === 'Held' && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
+        : item.hold && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
         : Date.parse(entry?.since ?? item.stageEnteredAt);
       // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
-      const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for test' ? { overdue: false } : {}) } : null;
+      const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
       const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
       const inlineCommit = !showPr && group === 'shipped' && item.candidate && item.observation?.source === 'control-plane';
-      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={state === 'Blocked'} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
+      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
-        <td data-col="task"><div className="task-cell"><TaskKey itemKey={item.key}/><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a>{item.goal && <span className="goal-tag" data-goal-tag={item.goal} title={item.goal}>{item.goal}</span>}</div></td>
+        <td data-col="task"><div className="task-cell"><TaskKey itemKey={item.key}/><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a>{item.goal && <span className="goal-tag" data-goal-tag={item.goal} title={item.goal}>{item.goal}</span>}{item.horizon && item.horizon !== 'now' && <span className="goal-tag" data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span>}</div></td>
         <td data-col="now">{age}</td>
         {/* Without a PR column a shipped control-plane row links its merge commit beside the builder; Now stays the age alone (GY-4949). */}
         <td data-col="builder"><Builder item={item} now={now}/>{inlineCommit && <> · <CandidatePr repository={status?.repository} candidate={item.candidate!} workKey={item.key} observation={item.observation as never}/></>}</td>

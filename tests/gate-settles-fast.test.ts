@@ -46,7 +46,8 @@ test('integration:gate-probes-in-one-run — several failing checks that need th
   // a and b fail on every commit (known red); c is broken by GY-3 and passes on the verified commit.
   const { ports, runs, filed, reverted } = gatePorts(batch, (commit, check) =>
     check === 'test:tests/a.test.ts' || check === 'test:tests/b.test.ts' || (check === 'test:tests/c.test.ts' && commit !== verified && commit !== sha(2)), {}, tests);
-  const record = gateRecord(verified);
+  // Affected tests are no longer cut into a batch; one cut with them before that, adopted after a restart, still probes them together.
+  const record = gateRecord(verified, { inFlight: { tip, startedAt: new Date(0).toISOString(), checks: ['build', 'affected'] } });
   const outcome = await runGate(ports, record);
   const probes = runs.filter(entry => entry.commit === verified);
   assert.equal(probes.length, 1, `one run on the verified commit, got ${JSON.stringify(probes)}`);
@@ -94,11 +95,11 @@ test('integration:gate-known-flaky-no-rerun — a failing check with an open fla
   }
   // Beside it, a check without a flaky item fails once: it alone is rerun, passes, and is filed as a flake.
   {
-    const { ports, runs, filed } = gatePorts(batch, (_, check, call) => check === 'e2e:case-2' || (check === 'test:tests/a.test.ts' && call === 0), { 'e2e:case-2': 'GY-50' });
+    const { ports, runs, filed } = gatePorts(batch, (_, check, call) => check === 'e2e:case-2' || (check === 'e2e:case-3' && call === 0), { 'e2e:case-2': 'GY-50' });
     const outcome = await runGate(ports, gateRecord(verified));
     assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
-    assert.deepEqual(runs.slice(1), [{ commit: tip, checks: ['test:tests/a.test.ts'] }], 'only the check without a flaky item is rerun');
-    assert.deepEqual(filed, ['flake:test:tests/a.test.ts']);
+    assert.deepEqual(runs.slice(1), [{ commit: tip, checks: ['e2e:case-3'] }], 'only the check without a flaky item is rerun');
+    assert.deepEqual(filed, ['flake:e2e:case-3']);
   }
 });
 

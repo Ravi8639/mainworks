@@ -28,7 +28,7 @@ function cellText(row: string, col: string): string {
   return match[1]!.replace(/<[^>]+>/g, '').trim();
 }
 
-test('integration:work-row-status-short — Lead-parked shows Held, attempt-cap shows Needs Lead, merge-trial queued shows Queued for test; none shows Stuck or Blocked, and Now is age only', () => {
+test('integration:work-row-status-short — Lead-parked and attempt-cap items show Blocked, merge-trial queued shows Queued for testing; none shows Stuck, and Now is age only', () => {
   const heldItem = workFixture({
     id: '00000000-0000-4000-8000-000000000001',
     key: 'GY-101',
@@ -145,10 +145,11 @@ test('integration:work-row-status-short — Lead-parked shows Held, attempt-cap 
   })));
 
   for (const [key, expectedState] of [
-    ['GY-101', 'Held'],
-    ['GY-102', 'Needs Lead'],
+    // GY-4652: a hold and the rework cap are intervention states, so both read Blocked; the trial wait reads Queued for testing.
+    ['GY-101', 'Blocked'],
+    ['GY-102', 'Blocked'],
     ['GY-103', 'Testing'],
-    ['GY-104', 'Queued for test'],
+    ['GY-104', 'Queued for testing'],
     ['GY-105', 'Blocked'],
   ] as const) {
     const row = rowHtml(markup, key);
@@ -159,7 +160,8 @@ test('integration:work-row-status-short — Lead-parked shows Held, attempt-cap 
     assert.doesNotMatch(row, /the master picks the next step|;/, `${key} row must not contain sentences or semicolons`);
   }
 
-  for (const key of ['GY-101', 'GY-102', 'GY-104']) {
+  for (const key of ['GY-101', 'GY-102']) assert.match(rowHtml(markup, key), /data-stuck="true"/, `${key} is marked blocked`);
+  for (const key of ['GY-104']) {
     const row = rowHtml(markup, key);
     assert.match(row, /data-stuck="false"/, `${key} must not be marked stuck/blocked`);
     assert.notEqual(cellText(row, 'state'), 'Stuck');
@@ -178,12 +180,12 @@ test('integration:work-row-status-short — Lead-parked shows Held, attempt-cap 
     api: async () => ({}),
   })));
   const soloRow = rowHtml(soloMarkup, 'GY-104');
-  assert.equal(cellText(soloRow, 'state'), 'Queued for test', 'solo merge-trial queued item shows Queued for test');
+  assert.equal(cellText(soloRow, 'state'), 'Queued for testing', 'solo merge-trial queued item shows Queued for testing');
   assert.match(soloRow, /data-stuck="false"/, 'solo merge-trial queued item is not marked stuck');
   assert.equal(cellText(soloRow, 'now'), '58m', 'solo merge-trial queued item Now is age only');
 });
 
-test('integration:work-row-status-short — a failing test gate is not Queued for test: a stalled merge trial and a failed trial show Blocked', () => {
+test('integration:work-row-status-short — a failing test gate is not Queued for testing: a failed trial shows Blocked, a stalled one Testing', () => {
   const testGates = (reason: string) => [
     { name: 'ready', passed: true, reasons: [] },
     { name: 'build', passed: true, reasons: [] },
@@ -229,9 +231,11 @@ test('integration:work-row-status-short — a failing test gate is not Queued fo
   const markup = renderToStaticMarkup(createElement(WorkPage, baseDashboard({
     token: 'test', work, board: buildBoard(work, now), status: null, lastUpdated: null, observedAt: now, api: async () => ({}),
   })));
-  for (const key of ['GY-106', 'GY-107']) {
+  // GY-4652: Blocked is reserved for a blocker, a hold or a refused head, so the failed trial (a refused head) is Blocked
+  // and the stalled one reads Testing with its overdue age; neither is Queued for testing.
+  for (const [key, label] of [['GY-106', 'Testing'], ['GY-107', 'Blocked']] as const) {
     const row = rowHtml(markup, key);
-    assert.equal(cellText(row, 'state'), 'Blocked', `${key}: a failing test gate shows Blocked, never Queued for test`);
-    assert.match(row, /data-stuck="true"/, `${key} is marked blocked`);
+    assert.equal(cellText(row, 'state'), label, `${key}: a failing test gate shows ${label}, never Queued for testing`);
+    assert.match(row, new RegExp(`data-stuck="${label === 'Blocked'}"`), `${key} is marked blocked only when Blocked`);
   }
 });

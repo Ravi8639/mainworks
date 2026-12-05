@@ -1,14 +1,16 @@
 import { featureMapCaseId, featureMapCase, readAppOnboarding } from '../app-feature-check.js';
 // Concern: GY-2965 — the merge trial serves the head and runs its bound E2E cases (AC-2).
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { availableParallelism, loadavg } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { declaredEnvironments, localEnvironment, type AppEnvironment } from '../app-environments.js';
 import { join } from 'node:path';
+import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { randomUUID } from 'node:crypto';
 import { loadCase, parseCase, type CaseFile } from '../e2e/case.js';
 import { projectCaseSuite } from '../release-project.js';
-import type { CaseOutcome, E2eReport } from '../e2e/runner.js';
+import { defaultStepLanes, relayLane, summarizeStepEvidence, type CaseOutcome, type E2eReport } from '../e2e/runner.js';
+import type { RunStepEvidence } from '../model/test-cases.js';
 import { confinedSession } from '../e2e/steps.js';
 import { composeProjectName } from '../compose-preview.js';
 import { checkoutRepositoryPolicy, parseRepositoryPolicyText } from '../model-boundary/repository-policy.js';
@@ -37,10 +39,16 @@ export interface TrialE2eCase {
    * absent when the run kept none — an item whose cases drove no browser shows no screenshot.
    */
   screenshot?: string;
+  /** GY-4732: compact per-step evidence summaries captured during the case's last attempt. */
+  steps?: RunStepEvidence[];
+  /** GY-4732: the origin the case ran against and the case's own time across its attempts; the batch gate records both on the run. */
+  target?: string; durationMs?: number;
+  /** GY-4732: the step that failed as the runner named it; `failingStep` is the sentence made of it. */
+  failedStep?: { index: number; name: string; reason: string };
 }
 
-/** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. */
-export const trialScreenshotBytesMax = 512 * 1024, trialScreenshotCasesMax = 10;
+/** GY-3267: the most bytes of one kept screenshot (a small PNG) and the most cases whose screenshots one trial keeps. GY-4732: the most screenshots one recorded test run keeps. */
+export const trialScreenshotBytesMax = 512 * 1024, trialScreenshotCasesMax = 10, runScreenshotsMax = 10;
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** GY-3267: the last screenshot a case's run kept, as base64, when it is a PNG within the byte bound; none otherwise. */
@@ -115,6 +123,8 @@ export async function runTrialE2eCases(input: {
   runGroup?: typeof runTrialE2eGroup;
   /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */
   origins?: Record<string, string>;
+  /** GY-4951: build machines whose lanes take independent command steps, relayed through DIRECTORY by the trial outside the container. */
+  relay?: { directory: string; hosts: readonly { name: string; slots: number }[] };
 }): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
   const pending: string[] = [];
@@ -235,6 +245,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         // GY-2997: command and agent steps run under the same confinement as the serve and static build.
         select: () => true, hostEnvironment: input.env, withholdSecrets: true, artifactsDirectory: join(input.scratch, 'e2e-artifacts'), signal: AbortSignal.timeout(Math.max(1_000, input.budgetMs)),
         processRunner: steps.run, versionPath: target.kind === 'command' ? undefined : target.versionPath,
+        ...(input.relay?.hosts.length ? { lanes: [...defaultStepLanes(steps.run, input.env), ...input.relay.hosts.map(host => relayLane(input.relay!.directory, host.name, host.slots, input.log))] } : {}),
         // GY-3246: the budget above bounds the run; a release run's shared wait budget would leave a case late in a
         // whole catalog (the batch gate's diagnostics) seconds to wait for what it waits a minute for alone.
         waitUntil: Infinity,
@@ -250,12 +261,13 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         const outcome = ran?.cases.find((item: { id: string }) => item.id === entry.proof.slice(4));
         // GY-3267: the case's last screenshot rides the result whatever its verdict, so the item page shows the changed page.
         const screenshot = outcome && outcome.verdict !== 'unrun' ? await keptScreenshot(outcome) : undefined;
+        const stepSummaries = outcome && outcome.verdict !== 'unrun' ? summarizeStepEvidence(outcome.attemptResults.at(-1)?.steps) : [];
         if (outcome?.attemptResults?.at(-1)?.hostFailure)
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: outcome.failingStep?.reason ?? 'the case could not start' });
         else if (!outcome || outcome.verdict === 'unrun')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, failingStep: outcome?.stoppedBy ? `the run stopped at required case ${outcome.stoppedBy}` : 'the case never ran' });
         else if (outcome.verdict === 'passed')
-          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, ...(screenshot ? { screenshot } : {}) });
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, target: served.origin, durationMs: outcome.durationMs, ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         else {
           const step = outcome.failingStep, attempt = outcome.attemptResults.findLast(entry => entry.failingStep);
           const outputOf = (index: number) => attempt?.steps?.find(record => record.index === index)?.output;
@@ -264,8 +276,9 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
           const failingStep = attempt?.failures
             ? attempt.failures.map(failed => [`step ${failed.index + 1} ${failed.name}: ${failed.reason}`, ...(outputOf(failed.index) ?? []).slice(-10)].join('\n')).join('\n')
             : step ? `step ${step.index + 1} ${step.name}: ${step.reason}` : 'a step failed without naming one';
-          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1,
-            failingStep, ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}) });
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 1, target: served.origin, durationMs: outcome.durationMs,
+            failingStep, ...(step ? { failedStep: step } : {}),
+            ...(output?.length ? { output } : {}), ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         }
       }
     }
@@ -284,4 +297,24 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
     input.log(`[cpu] e2e: load ${Math.max(loadBefore, loadavg()[0] ?? 0).toFixed(1)} / ${availableParallelism()} cores (${proofs.map(proof => proof.slice(4)).join(', ')})`);
     await served?.close().catch(error => input.log(`the served head was not stopped cleanly: ${error instanceof Error ? error.message : String(error)}`));
   }
+}
+
+/**
+ * GY-4947: a base reproduction placed on a build machine runs a commit of the base tip carrying the head's
+ * e2e/ and tests/ (when it runs e2e cases) and edited proof files, so it needs no overlay on this machine.
+ */
+export async function reproductionCommit(input: { root: string; mergeSha: string; e2eFrom?: string; e2eProofs?: readonly string[]; candidateProofFiles?: readonly string[]; run?: ChildRun }): Promise<string> {
+  const run = input.run ?? defaultChildRun, base = input.mergeSha, head = input.e2eFrom!;
+  const git = (args: string[], env?: Record<string, string>) => Promise.resolve(run('git', ['-C', input.root, ...args], env ? { env: { ...process.env, ...env } } : undefined)).then(out => String(out).trim());
+  const changed = async (paths: readonly string[], filter?: string) => paths.length ? (await git(['diff', '--name-only', ...(filter ? [`--diff-filter=${filter}`] : []), base, head, '--', ...paths])).split('\n').filter(Boolean) : [];
+  const paths = [...new Set([...await changed(input.e2eProofs?.length ? ['e2e/', 'tests/'] : []), ...await changed(input.candidateProofFiles ?? [], 'M')])];
+  if (!paths.length) return base;
+  const scratch = await mkdtemp(join(tmpdir(), 'gy-reproduce-'));
+  try {
+    const index = { GIT_INDEX_FILE: join(scratch, 'index') };
+    await git(['read-tree', base], index);
+    await git(['reset', '-q', head, '--', ...paths], index);
+    const tree = await git(['write-tree'], index), stamp = { GIT_AUTHOR_NAME: 'Mainworks', GIT_AUTHOR_EMAIL: 'mainworks@localhost', GIT_AUTHOR_DATE: '@0 +0000', GIT_COMMITTER_NAME: 'Mainworks', GIT_COMMITTER_EMAIL: 'mainworks@localhost', GIT_COMMITTER_DATE: '@0 +0000' };
+    return await git(['commit-tree', tree, '-p', base, '-m', `base ${base.slice(0, 12)} with the tests of ${head.slice(0, 12)}`], stamp);
+  } finally { await rm(scratch, { recursive: true, force: true }); }
 }

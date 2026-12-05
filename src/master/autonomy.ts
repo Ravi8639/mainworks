@@ -131,7 +131,7 @@ export async function registeredReview<T>(config: MasterConfig, args: string[], 
     withLaunchedRuntime(handle, launch), launched => launched as { pane?: string | null; agentName?: string | null; transcript?: string | null }, pane => herdrAttach(pane, config.herdrWorkspace));
 }
 
-export const autonomySubcommands = ['autonomy', 'create', 'release', 'hold', 'message', 'unblock', 'defer', 'requirements', 'rework', 'attest', 'restart', 'environments'] as const;
+export const autonomySubcommands = ['autonomy', 'create', 'release', 'hold', 'horizon', 'message', 'unblock', 'defer', 'requirements', 'rework', 'attest', 'restart', 'environments'] as const;
 export interface AutonomyDependencies {
   coordinator: (path: string) => Promise<any>;
   readSecret: () => Promise<string>;
@@ -194,6 +194,11 @@ export async function runAutonomyCommand(root: string, config: MasterConfig, id:
     const kind = flag && flags[flag];
     const until = kind === 'item' ? { kind, key: (await item(value)).key } : kind === 'deployed' ? { kind, sha: value! } : kind === 'time' ? { kind, at: value! } : undefined;
     return call(await operator(), `work/${work.id}/hold`, { expectedRevision: work.revision, reason: reason(flag ? [...rest.slice(0, at), ...rest.slice(at + 2)] : rest), ...(until ? { until } : {}) });
+  }
+  if (id === 'horizon') {
+    if (!/^(now|next|later)$/.test(args[1] ?? '')) throw new Error('Use master horizon GY-N now|next|later REASON');
+    const work = await item(args[0]);
+    return call(await operator(), `work/${work.id}/horizon`, { horizon: args[1], expectedRevision: work.revision, reason: reason(args.slice(2)) });
   }
   if (id === 'message') { const work = await item(args[0]); return call(await operator(), `work/${work.id}/message`, { text: reason(args.slice(1)) }); }
   if (id === 'defer') {

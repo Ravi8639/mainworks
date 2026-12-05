@@ -60,7 +60,7 @@ test('unit:ui-one-classification — every open item has one row under its board
   const today = new Date(NOW).setHours(0, 0, 0, 0);
   const expected: Record<string, string[]> = {
     'in-flight': [...byGroup['needs-you'], ...byGroup.blocked, ...byGroup.moving].map(item => item.key),
-    stuck: byGroup.blocked.map(item => item.key), 'up-next': byGroup['up-next'].map(item => item.key),
+    blocked: byGroup.blocked.map(item => item.key), 'up-next': byGroup['up-next'].map(item => item.key),
     'shipped-today': work.filter(item => item.stage === 'done' && !item.closure && !!item.delivery?.mergedAt && mergedAt(item) >= today).map(item => item.key),
   };
   for (const filter of workFilters) {
@@ -107,11 +107,11 @@ test('unit:ui-one-classification — every open item has one row under its board
   assert.match(rowOf(home(dashboard({ work: pending, status: { ...dashboard().status, live: { commit: 'c'.repeat(40), waiting: [] } } })), 'GY-18'), /data-col="state">Shipped</);
   assert.match(rowOf(home(dashboard({ work: pending, status: { ...dashboard().status, live: { commit: 'c'.repeat(40), waiting: ['GY-18'] } } })), 'GY-18'), /data-col="state">Merged</);
   assert.ok(!rowsOf(home(dashboard({ work: pending })), 'moving').includes('GY-18'), 'the pending merge has no open row; it is Done');
-  // An item nothing is moving is Blocked on the Work page, and its own page carries the same badge.
+  // An item nothing is moving is in the board's blocked group; a recorded blocker carries the Blocked badge on its page.
   const stalled = work.map(item => item.key === 'GY-15' ? { ...item, nextAction: null, lease: null } as Work : item);
   assert.ok(classify(stalled, NOW).byGroup.blocked.some(item => item.key === 'GY-15'));
   assert.equal(groupWithin(find('GY-15', stalled), stalled, NOW), 'blocked');
-  assert.match(firstScreen(itemPage('GY-15', dashboard({ work: stalled }))), /data-status-badge="blocked"/);
+  assert.match(firstScreen(itemPage('GY-17', dashboard({ work: stalled }))), /data-status-badge="blocked"/);
   for (const item of work) assert.equal(groupWithin(item, work, NOW), groups.find(group => byGroup[group].includes(item)) ?? groupOf(item, NOW), `${item.key} item page group`);
 });
 
@@ -172,7 +172,7 @@ test('unit:ui-item-first-screen — an item page says on its first screen what s
   assert.match(firstScreen(itemPage('GY-20')), /Waiting on your decision about spending money or opening third-party accounts/);
   assert.match(firstScreen(itemPage('GY-17')), /A fault blocks it; the master agent clears it/);
   // GY-3987: the state word sits beside the title and Now carries what it waits on, each once.
-  assert.match(firstScreen(itemPage('GY-22')), /<strong>In review<\/strong>[\s\S]*Now:<\/span> <span class="status-sentence[^"]*">1 of 2 checks done\./);
+  assert.match(firstScreen(itemPage('GY-22')), /Waiting for review<\/span>[\s\S]*Now:<\/span> <span class="status-sentence[^"]*">1 of 2 checks done\./);
   // GY-22 waits on CI and on review: both fold into Checking (GY-1979), so what is left lists every
   // Checking requirement at once, the checks first, each with who clears it.
   const left = /aria-label="What is left"[\s\S]*?<\/section>/.exec(itemPage('GY-22'))?.[0] ?? '';

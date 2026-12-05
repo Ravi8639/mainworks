@@ -36,8 +36,9 @@ const heldLocks = new AsyncLocalStorage<ReadonlySet<string>>();
  * GY-3710: runs `work` holding the host-wide lock `name` (under /tmp, whatever an install's TMPDIR), waiting while another process or install holds it.
  * GY-4030: the lock names its `holder`; `onWait` hears the current holder once, when this caller starts waiting.
  * GY-4040: MAINWORKS_LOCK_ROOT moves the lock directory, so a test never waits on or holds the lock real deploys take.
+ * GY-4839: `beside` names a holder this work need not wait for; the work then runs without the lock, as one already holding it.
  */
-export async function withHostLock<T>(name: string, work: () => Promise<T>, options: { holder?: string; onWait?: (holder: string) => unknown } = {}): Promise<T> {
+export async function withHostLock<T>(name: string, work: () => Promise<T>, options: { holder?: string; onWait?: (holder: string) => unknown; beside?: (holder: string) => boolean } = {}): Promise<T> {
   if (heldLocks.getStore()?.has(name) || process.env[heldLocksVariable]?.split(',').includes(name)) return work();
   const lock = join(setting('LOCK_ROOT') ?? '/tmp/mainworks-locks', `${name.replace(/[^\w.-]/g, '_')}.lock`);
   for (let waited = false, waitMs = 50; !await takeLock(lock, options.holder); await delay(waitMs), waitMs = Math.min(waitMs * 2, 1000)) {
@@ -48,6 +49,7 @@ export async function withHostLock<T>(name: string, work: () => Promise<T>, opti
       const [pid, ...label] = readFileSync(`${lock}.holder`, 'utf8').split(' ');
       if (pid === readFileSync(lock, 'utf8')) holder = label.join(' ');
     } catch { /* released meanwhile */ }
+    if (holder && options.beside?.(holder)) return heldLocks.run(new Set([...heldLocks.getStore() ?? [], name]), work);
     await options.onWait?.(holder || 'another install');
   }
   try { return await heldLocks.run(new Set([...heldLocks.getStore() ?? [], name]), work); } finally {
@@ -55,3 +57,9 @@ export async function withHostLock<T>(name: string, work: () => Promise<T>, opti
     await rm(lock, { force: true });
   }
 }
+
+/**
+ * GY-4839: a deploy's image work never waits on a warm image send holding the image lock, so a stuck one cannot keep an old build serving.
+ * Only a release before GY-4770 takes that lock for a send, and a send and a build do not conflict.
+ */
+export const besideWarmImageSend = (holder: string) => /^a warm image send to /.test(holder);

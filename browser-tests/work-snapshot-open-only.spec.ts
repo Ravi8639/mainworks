@@ -50,7 +50,7 @@ for (const width of [390, 1280]) test(`e2e:smoke — compact dashboard and lazy 
   const shippedSince = answered(page, 'work-snapshot', query => query.get('view') === 'closed' && query.get('after') === new Date(now - 60_000).toISOString());
   await page.evaluate(() => { location.hash = '#home'; });
   await shippedSince;
-  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await expect(page.locator('[data-since-counts]')).toContainText('1 went live');
   await expect(page.locator('[data-goal="Snapshot goal"]')).toContainText('1 of 2 tasks shipped');
   open.stage = 'done'; open.delivery = { mergeSha: 'b'.repeat(40), mergedAt: new Date(now + 20_000).toISOString(), authorizationRevision: 1 };

@@ -20,7 +20,7 @@ function HomeIncidents({ incidents, setView, setSelected }: { incidents: Inciden
     {incidents.map((incident, n) => <article key={`${incident.kind}-${n}`} className="panel incident" data-incident={incident.kind}>
       <div className="incident-copy">
         <p className="incident-broke">{incident.broke}</p>
-        <p><span className="muted">Impact</span> {incident.impact} <span className="muted">Team</span> {incident.doing}</p>
+        {(incident.impact || incident.doing) && <p>{incident.impact && <><span className="muted">Impact</span> {incident.impact} </>}{incident.doing && <><span className="muted">Team</span> {incident.doing}</>}</p>}
       </div>
       {incident.action && <button type="button" className="incident-action" onClick={() => open(incident.action!)}>{incident.action.label}</button>}
     </article>)}

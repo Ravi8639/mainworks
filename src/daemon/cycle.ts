@@ -15,7 +15,7 @@ import { workersAllowed } from '../master/worker-pool.js';
 import { assertDispatchable, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
 import { providerLimit, type ExhaustionSignal } from '../model/capacity.js';
 import { checkoutTrustLine } from '../harness.js';
-import { detectRuntimeExhaustion } from '../master/runtime-prompt.js';
+import { detectPaneLoggedOut, detectRuntimeExhaustion } from '../master/runtime-prompt.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
 import { capacityRefusal } from '../fleet.js';
 import type { CoordinationRounds } from '../server/work-view.js';
@@ -45,7 +45,7 @@ import { type DaemonEffects, record } from './effects.js';
 import { mergeWriterStep, quietedBaseFailures, snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
-import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain } from '../master/verification-slots.js';
+import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
 import { batchGateStep } from './cycle-batch-gate.js';
 import { benchStep } from '../bench.js';
 import { lessonsToCode } from './lessons-to-code.js';
@@ -264,6 +264,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
       await leadRepairStep(cycle, { background: true });
       await controlPlaneStep(cycle, stalled);
       await leftoversStep(state, clock, effects.leftoverDisk, log);
+      await effects.diagnostics?.(state).catch(error => log(`[mainworks-master] the host diagnostics snapshot was not written: ${message(error)}`));
       await effects.usage?.(state.master.continuity?.current ?? null).catch(error => log(`[mainworks-master] token usage was not reported and is reported again: ${message(error)}`));
     }
   });
@@ -278,8 +279,8 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
 }
 
 /** Shared step-bookkeeping helpers: record/note actions, run fallible per-stage actions, close panes, and patch session handles. */
-const recordAction = (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, extra: { principal?: string | null; epoch?: number | null; attempts?: number; cycle?: number } = {}) =>
-  record(cycle.state, key, { kind, work, principal: extra.principal ?? null, state: outcome, detail, attempts: extra.attempts ?? (cycle.state.actions[key]?.attempts ?? 0) + 1, ...(extra.epoch !== undefined ? { epoch: extra.epoch } : {}), cycle: extra.cycle ?? cycle.state.cycle }, cycle.now(), cycle.effects.persist);
+const recordAction = (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, extra: { principal?: string | null; epoch?: number | null; attempts?: number; cycle?: number; since?: string } = {}) =>
+  record(cycle.state, key, { kind, work, principal: extra.principal ?? null, state: outcome, detail, attempts: extra.attempts ?? (cycle.state.actions[key]?.attempts ?? 0) + 1, ...(extra.epoch !== undefined ? { epoch: extra.epoch } : {}), ...(extra.since ? { since: extra.since } : {}), cycle: extra.cycle ?? cycle.state.cycle }, cycle.now(), cycle.effects.persist);
 const note = async (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, principal: string | null = null) =>
   cycle.performed.push(await recordAction(cycle, key, kind, work, outcome, detail, { principal }));
 async function tryNote(cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, run: () => Promise<string>, failed: string, principal: string | null = null, skipDone = false): Promise<boolean> {
@@ -332,7 +333,10 @@ async function closeStep(cycle: Cycle) {
     }
     if (!here || session.kind !== 'implementation') return;
     // GY-4719: a launched Builder session that writes no run log line within 5 minutes is ended as a failed launch.
-    const launchStartedAt = session.runtimeStartedAt ?? session.startedAt;
+    // Launch preparation belongs to the silence window; completing it must not restart the clock.
+    const dispatch = state.actions[`dispatch:${item.id}:${epoch - 1}`];
+    const launchStartedAt = dispatch?.state === 'done' && dispatch.principal === session.principal
+      ? dispatch.since ?? dispatch.at : session.runtimeStartedAt ?? session.startedAt;
     const launchAge = clock - Date.parse(launchStartedAt);
     if (effects.sessionHasLog && effects.endSilentLaunch && Number.isFinite(launchAge) && launchAge >= silentLaunchMs) {
       const hasLog = await Promise.resolve(effects.sessionHasLog(session)).catch(() => null);
@@ -759,8 +763,8 @@ async function dispatchStep(cycle: Cycle) {
             else state.canaries[offer.runtime] = { ...claimed, epoch: epoch ?? item.epoch + 1, startedAt: startedAt ?? iso(cycle.now()), inconclusive: null };
           }
         };
-        const attempts = (state.actions[key]?.attempts ?? 0) + 1;
-        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts });
+        const attempts = (state.actions[key]?.attempts ?? 0) + 1, since = iso(cycle.now());
+        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts, since });
         await entry('started', `Dispatching ${item.key} to ${profile.name}`);
         try {
           const onRun = async (run: WorkerRun) => effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, run));
@@ -801,8 +805,11 @@ async function dispatchStep(cycle: Cycle) {
     const freeSlots = allowed - runningWorkers();
     const repeating = repeatingItems(state.failureRuns), unheld = (item: Work) => !repeating.has(item.key) && !reworkCapHeld(item);
     const releasable = releasableBacklog(snapshot.work, identity).filter(item => (item.owner ?? null) === null);
-    const alarm = stallAlarm({ now: clock, open: open.filter(unheld), ready: claimable.filter(unheld), releasable,
-      released: open.filter(item => item.ready && item.stage !== 'done').length, freeSlots, state });
+    const alarm = stallAlarm({ now: clock, work: snapshot.work, open: open.filter(unheld), ready: claimable.filter(unheld), releasable,
+      released: open.filter(item => item.ready && item.stage !== 'done').length, freeSlots, state,
+      hosts: state.hosts, holders: currentSlotHolders(heavyJobsDirectory()),
+      waitingTrials: (state.mergeWriter.inFlights ?? []).filter(trial => trial.step.includes('waiting for a host heavy-job slot')).map(({ key }) => ({ key })) });
+    await reclaimIdleHostSlots(heavyJobsDirectory());
     if (recordStallAlarm(state, alarm, clock)) { cycle.log(`[mainworks-master] cycle ${state.cycle}: ${alarm ?? 'the stall alarm cleared'}`); await effects.persist(state); }
     recordSupplyReading(state, { inFlight: snapshot.work.filter(isReleasedInFlight).length, ready: snapshot.work.filter(item => isReadyOrReleasedUnclaimed(item, clock)).length, freeSlots: Math.max(0, freeSlots) }, clock);
     plannerStep(cycle, { freeSlots, releasableCount: releasable.length });
@@ -836,7 +843,7 @@ export function testQueueStatus(work: readonly Work[], mergeWriter: MergeWriterQ
 /** GY-2991, GY-3694, GY-3102: backlog items eligible for auto-release, ordered by yardRepair, priority, then age. */
 function releasableBacklog(work: readonly Work[], identity?: { id: string; role: 'operator-agent' }): Work[] {
   return work
-    .filter(item => item.criteria.length > 0 && item.stage !== 'done' && !item.ready && !item.hold && !item.blocker && !loopOwnedRefusal(item) && !ownerHoldRefusal(item, identity) && !hostCauseRefusal(item)
+    .filter(item => item.criteria.length > 0 && item.stage !== 'done' && !item.ready && (item.horizon ?? 'now') === 'now' && !item.hold && !item.blocker && !loopOwnedRefusal(item) && !ownerHoldRefusal(item, identity) && !hostCauseRefusal(item)
       && item.dependencies.every(dep => work.find(entry => entry.id === dep)?.stage === 'done'))
     .sort((a, b) => Number(!!b.yardRepair) - Number(!!a.yardRepair) || a.priority - b.priority || Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
@@ -950,11 +957,12 @@ async function masterSession(cycle: Cycle, open: Work[]) {
   if (!recoveryFailed && !cycle.launcher.busy(masterKey(config, masterLaunchKey))) {
     const liveMaster = state.master, exited = endedRuntimeStates.includes(handle.agent_status ?? ''), pane = handle.pane_id ?? liveMaster.pane ?? null;
     const screen = pane ? await Promise.resolve(effects.sessionScreen?.({ pane, agentName: liveMaster.agentName })).catch(() => null) ?? null : null;
-    let notice: ExhaustionSignal | null = screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null;
+    const login = screen !== null ? detectPaneLoggedOut(screen) : null;
+    let notice: ExhaustionSignal | null = login ?? (screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null);
     const bare = handle.agent === null && !exited;
     liveMaster.misses = bare ? liveMaster.misses + 1 : 0;
     if (notice || exited || (bare && liveMaster.misses >= 2)) {
-      let reason = notice ? `its pane showed its provider's limit notice: ${notice.reason}` : bare ? 'its pane held a bare shell with no agent on two consecutive cycles, so the session is gone' : `its pane's runtime reports ${handle.agent_status}, so the session is gone`;
+      let reason = login ? `its sign-in expired: ${login.reason}` : notice ? `its pane showed its provider's limit notice: ${notice.reason}` : bare ? 'its pane held a bare shell with no agent on two consecutive cycles, so the session is gone' : `its pane's runtime reports ${handle.agent_status}, so the session is gone`;
       let falseAlarm = false;
       const key = masterKey(config, masterFailoverKey);
       try {
@@ -963,7 +971,7 @@ async function masterSession(cycle: Cycle, open: Work[]) {
           if (checked?.available || checked?.until && Date.parse(checked.until) <= clock) {
             if (!exited && !(bare && liveMaster.misses >= 2)) falseAlarm = true;
             else { notice = null; reason = 'its session exited; its account passed the live check'; }
-          } else if (checked?.until) {
+          } else if (checked?.until && !login) {
             notice = { ...notice, reason: checked.reason ?? notice.reason, resetsAt: checked.until };
             reason = `its account failed the live request: ${notice.reason}`;
           }
@@ -971,8 +979,8 @@ async function masterSession(cycle: Cycle, open: Work[]) {
         if (!falseAlarm) {
           await closePane(effects, handle.pane_id);
           state.master = { ...liveMaster, agentName: null, pane: null, runtime: null, adopted: false, rotations: liveMaster.rotations + 1, misses: 0,
-            lastEnd: { cause: notice ? 'exhausted' : 'exited', at: iso(clock), detail: reason.slice(0, 500) }, limitedUntil: notice?.resetsAt ?? null };
-          await note(cycle, key, 'failover', null, 'done', `The master session ${liveMaster.agentName} is treated as absent (${reason}); the account it spent is held until its reset, and the master launches on the role's next account`);
+            lastEnd: { cause: notice && !login ? 'exhausted' : 'exited', at: iso(clock), detail: reason.slice(0, 500) }, limitedUntil: notice?.resetsAt ?? null };
+          await note(cycle, key, 'failover', null, 'done', `The master session ${liveMaster.agentName} is treated as absent (${reason}); ${login ? 'the account is signed out until its login works' : 'the account it spent is held until its reset'}, and the master launches on the role's next account`);
           submitMasterLaunch(cycle, open, undefined, pane);
           return;
         }
@@ -999,7 +1007,7 @@ async function masterSession(cycle: Cycle, open: Work[]) {
     if (!movable.length) state.master.heartbeatStreak = 0;
     return;
   }
-  const prompt = changed.length ? masterCausePrompt(changed) : `Mainworks coordinator heartbeat: open in-scope work remains. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval.`;
+  const prompt = changed.length ? masterCausePrompt(changed) : `Mainworks coordinator heartbeat: open in-scope work remains. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval; when a gate stands in the way of a better path, ask the owner in one line for permission to take it.`;
   const key = masterKey(config, 'master:wake');
   cycle.launcher.submit(key, [], async sink => {
     try {
@@ -1022,6 +1030,7 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
     || (standing?.state === 'failed' && standing.attempts >= masterLaunchBackoffAfter && cycle.now() - Date.parse(standing.at) < masterLaunchRetryMs(standing.attempts))) return;
   const failoverKey = masterKey(config, masterFailoverKey);
   launcher.submit(launchKey, [], async sink => {
+    const signedOut = new Set<string>();
     let pendingFailover: { account: string; count: number; error: unknown; detail: string } | null = null, clearedHolds = false;
     const flushFailover = async () => {
       if (!pendingFailover) return;
@@ -1031,7 +1040,7 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
     for (;;) {
       const unusable = activeUnusableAccounts(state.master, cycle.now());
       state.master.unusableAccounts = unusable;
-      const exclude = Object.keys(unusable);
+      const exclude = [...new Set([...Object.keys(unusable), ...signedOut])];
       try {
         // GY-3091: end every live master-role registry session before launching a replacement.
         if (sessions.end) {
@@ -1064,6 +1073,8 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
         sink.push(await recordAction(cycle, launchKey, 'session', null, 'done', `Launched the master session ${launched.agentName} in pane ${launched.pane}`, { attempts: 1 }));
         return;
       } catch (error) {
+        const login = (error as { signedOutAccount?: string })?.signedOutAccount;
+        if (login && !signedOut.has(login)) { signedOut.add(login); continue; }
         const exhausted = exclude.length > 0 && (error as { accountsExhausted?: unknown })?.accountsExhausted === true && !capacityRefusal(error);
         if (exhausted) { state.master.unusableAccounts = {}; if (!pendingFailover && !clearedHolds) { clearedHolds = true; continue; } }
         let reportError = error;

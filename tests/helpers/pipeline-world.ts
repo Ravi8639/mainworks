@@ -45,13 +45,14 @@ export const commandCase = (id: string, run: string) => JSON.stringify({ id, tit
 /**
  * The scratch repository: a static application the trial serves on its own port (so concurrent
  * trials never contend for one), a TAP proof file, the bound `fixture` case and the `smoke` case
- * (gate.core), which fails once a commit holds the file `broken`; `extra` adds files.
+ * (gate.core), which fails once a commit holds the file `broken`; `extra` adds files, and an added case named `*-core` joins gate.core.
  */
 function fixtureFiles(extra: Record<string, string>, port: number): Record<string, string> {
+  const added = Object.keys(extra).filter(file => file.startsWith('e2e/cases/')).map(file => file.slice('e2e/cases/'.length, -5));
   return {
     'package.json': JSON.stringify({ name: 'pipeline-fixture', scripts: { build: 'true', test: 'node --test-reporter=tap proof.cjs' } }),
     'proof.cjs': `const { test } = require('node:test');\ntest('unit:declared', () => {});\n`,
-    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: `node -e "require('http').createServer((q,r)=>r.end(require('fs').readFileSync('site/index.html'))).listen(${port},'127.0.0.1')"`, url: `http://127.0.0.1:${port}/`, readySeconds: 30 } }, featureMap: [{ name: 'Home', url: '/', traps: [] }], gate: { core: ['smoke'] }, delivery: { mode: 'local', cases: Object.fromEntries(['fixture', 'smoke', ...Object.keys(extra).filter(file => file.startsWith('e2e/cases/')).map(file => file.slice('e2e/cases/'.length, -5))].map(id => [id, 'site'])), applications: [{ id: 'site', kind: 'static', directory: 'site', build: null }] } }),
+    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: `node -e "require('http').createServer((q,r)=>r.end(require('fs').readFileSync('site/index.html'))).listen(${port},'127.0.0.1')"`, url: `http://127.0.0.1:${port}/`, readySeconds: 30 } }, featureMap: [{ name: 'Home', url: '/', traps: [] }], gate: { core: ['smoke', ...added.filter(id => id.endsWith('-core'))] }, delivery: { mode: 'local', cases: Object.fromEntries(['fixture', 'smoke', ...added].map(id => [id, 'site'])), applications: [{ id: 'site', kind: 'static', directory: 'site', build: null }] } }),
     'site/index.html': '<!doctype html><title>fixture</title>\n',
     'e2e/cases/fixture.json': commandCase('fixture', 'true'),
     'e2e/cases/smoke.json': commandCase('smoke', 'test ! -e broken'),

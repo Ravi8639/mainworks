@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Term from '../components/term';
-import type { CaseRun, TrackedCase } from '../../src/scenarios';
+import type { CaseRun, CoverageSummary, FeatureCoverage, TrackedCase } from '../../src/scenarios';
+import type { RunScreenshotMeta } from '../../src/model/test-cases';
 import type { JudgedProof } from '../../src/test-runs';
 import { matrixColumns, type MatrixCell, type MatrixColumn } from '../../src/test-matrix';
 import type { EnvironmentRow } from '../../src/app-environments';
@@ -16,13 +17,65 @@ export const Result = ({ result }: { result: string }) => { const r = resultLabe
 const day = (at: string) => new Date(at).toLocaleString();
 const Commit = ({ sha }: { sha: string }) => <Term term="commit"><span className="mono">{sha.slice(0, 8)}</span></Term>;
 const Pr = ({ pr }: { pr: number | null }) => pr ? <> · <Term term="pull request">PR</Term> #{pr}</> : null;
+/** One captured PNG screenshot for a completed test run, fetched with the session token when expanded (GY-4732). */
+function RunScreenshot({ shot, token }: { shot: RunScreenshotMeta; token?: string }) {
+  const [src, setSrc] = useState<string | null>(null), [status, setStatus] = useState(0);
+  useEffect(() => {
+    let url: string | null = null, active = true;
+    void fetch(shot.url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined)
+      .then(response => { if (!response.ok) throw new Error(String(response.status)); return response.blob(); })
+      .then(blob => { if (active) setSrc(url = URL.createObjectURL(blob)); }, (error: Error) => { if (active) setStatus(/^\d+$/.test(error.message) ? Number(error.message) : -1); });
+    return () => { active = false; if (url) URL.revokeObjectURL(url); };
+  }, [shot.url, token]);
+  return <figure className="run-screenshot">
+    {src
+      ? <><a href={src} target="_blank" rel="noopener noreferrer"><img className="artifact-preview run-screenshot-thumb" src={src} alt={`Screenshot ${shot.name}`}/></a>
+        <figcaption className="mono">{shot.name}</figcaption></>
+      : status === 404
+        ? <small className="muted">{shot.name} is no longer kept: a run keeps its screenshots for 30 days. Run the case again to capture it.</small>
+        : status
+          ? <small className="muted">{shot.name} could not be loaded{status > 0 ? ` (HTTP ${status})` : ''}. Close and reopen this section to try again.</small>
+          : <small className="muted">Loading {shot.name}…</small>}
+  </figure>;
+}
+
+/** Expandable per-step output and screenshot thumbnails for a completed test run (GY-4732). */
+function RunEvidence({ run, token }: { run: CaseRun; token?: string }) {
+  const [open, setOpen] = useState(false);
+  const steps = run.steps ?? [], screenshots = run.screenshots ?? [];
+  if (!steps.length && !screenshots.length) return null;
+  const parts = [
+    steps.length ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : '',
+    screenshots.length ? `${screenshots.length} ${screenshots.length === 1 ? 'screenshot' : 'screenshots'}` : steps.length ? 'no screenshots' : '',
+  ].filter(Boolean).join(' · ');
+  return <details className="run-evidence" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Evidence &amp; Screenshots{parts ? ` · ${parts}` : ''}</summary>
+    {open && screenshots.length > 0 && <div className="run-screenshots">
+      {screenshots.map(shot => <RunScreenshot key={shot.url} shot={shot} token={token}/>)}
+    </div>}
+    {steps.length > 0 && <ol className="run-steps">
+      {steps.map(step => <li key={`${step.index}-${step.name}`} className="run-step">
+        <div className="run-step-head">
+          <span className={`case-result result-${step.outcome === 'pass' ? 'pass' : 'fail'}`}>{step.outcome === 'pass' ? '✓' : '×'}</span>
+          {' '}<strong>{step.index + 1}. {step.name}</strong>
+          {' '}<span className="muted mono">({step.kind})</span>
+          {step.verdict ? <span className="muted"> · {step.verdict}</span> : null}
+        </div>
+        {step.output.length > 0 && <pre className="run-step-output">{step.output.join('\n')}</pre>}
+      </li>)}
+    </ol>}
+  </details>;
+}
+
 /** Where a run came from: its commit, pull request, item and its lane's own run identity. */
-const RunLine = ({ run }: { run: CaseRun }) => run.e2e ? <E2eRunLine run={run} e2e={run.e2e}/> : <>
-  <Result result={run.result}/> <Commit sha={run.sha}/><Pr pr={run.pr}/> · {run.workKey}
-  {' · '}{run.run.url
-    ? <a href={run.run.url} target="_blank" rel="noopener noreferrer">{run.run.kind} run {run.run.id.slice(0, 12)}{run.run.attempt ? ` attempt ${String(run.run.attempt).slice(0, 8)}` : ''} ↗</a>
-    : <>{run.run.kind} run {run.run.id.slice(0, 12)}{run.run.attempt ? ` attempt ${String(run.run.attempt).slice(0, 8)}` : ''}</>}
-  {run.scenarioRevision ? ` · v${run.scenarioRevision}` : ''} · {run.executed} executed / {run.skipped} skipped · {run.producer} · {day(run.at)}{run.withdrawn ? <strong className="amber"> · withdrawn</strong> : null}</>;
+const RunLine = ({ run, token }: { run: CaseRun; token?: string }) => <>
+  {run.e2e ? <E2eRunLine run={run} e2e={run.e2e}/> : <>
+    <Result result={run.result}/> <Commit sha={run.sha}/><Pr pr={run.pr}/> · {run.workKey}
+    {' · '}{run.run.url
+      ? <a href={run.run.url} target="_blank" rel="noopener noreferrer">{run.run.kind} run {run.run.id.slice(0, 12)}{run.run.attempt ? ` attempt ${String(run.run.attempt).slice(0, 8)}` : ''} ↗</a>
+      : <>{run.run.kind} run {run.run.id.slice(0, 12)}{run.run.attempt ? ` attempt ${String(run.run.attempt).slice(0, 8)}` : ''}</>}
+    {run.scenarioRevision ? ` · v${run.scenarioRevision}` : ''} · {run.executed} executed / {run.skipped} skipped · {run.producer} · {day(run.at)}{run.withdrawn ? <strong className="amber"> · withdrawn</strong> : null}</>}
+  <RunEvidence run={run} token={token}/></>;
 /** A `mainworks e2e run` of a repository case: the target it ran against, how long it took, and the step that failed. */
 const E2eRunLine = ({ run, e2e }: { run: CaseRun; e2e: NonNullable<CaseRun['e2e']> }) => <>
   <Result result={run.result}/> {run.sha === 'unknown' ? 'unreported commit' : <Commit sha={run.sha}/>} on {run.environment}
@@ -64,7 +117,7 @@ const filters: { id: Filter; label: string; keep: (entry: TrackedCase) => boolea
   { id: 'flaky', label: 'Flaky', keep: entry => entry.flaky, keepProof: () => false },
   { id: 'never', label: 'Never run', keep: entry => !entry.latest, keepProof: proof => !proof.record },
 ];
-type TestsData = { window: number; cases: TrackedCase[]; manual?: JudgedProof[]; environments?: EnvironmentRow[] };
+type TestsData = { window: number; cases: TrackedCase[]; manual?: JudgedProof[]; environments?: EnvironmentRow[]; coverage?: CoverageSummary };
 
 const lastWords: Record<string, string> = { passed: 'passed', failed: 'failed', waiting: 'waiting for capacity', fault: 'environment fault, retried' };
 /**
@@ -87,13 +140,13 @@ function WhereTestsRun({ environments }: { environments: EnvironmentRow[] }) {
 }
 
 /** One case's older runs, paged from the run ledger on request. */
-function OlderRuns({ api, id, after }: { api: (path: string) => Promise<any>; id: string; after: number | null }) {
+function OlderRuns({ api, id, after, token }: { api: (path: string) => Promise<any>; id: string; after: number | null; token?: string }) {
   const [runs, setRuns] = useState<CaseRun[]>([]);
   const [next, setNext] = useState<number | null>(after);
   const [error, setError] = useState('');
   if (after === null) return null;
   const more = async () => { setError(''); try { const page = await api(`tests/${encodeURIComponent(id)}/runs?before=${next}&limit=50`); setRuns(current => [...current, ...page.runs]); setNext(page.next); } catch (e) { setError((e as Error).message); } };
-  return <>{runs.map(run => <li key={run.seq}><RunLine run={run}/></li>)}
+  return <>{runs.map(run => <li key={run.seq}><RunLine run={run} token={token}/></li>)}
     {error && <li role="alert" className="amber">{error}</li>}
     {next !== null && <li><button type="button" className="text-button" onClick={() => void more()}>Show older runs</button></li>}</>;
 }
@@ -104,7 +157,7 @@ function OlderRuns({ api, id, after }: { api: (path: string) => Promise<any>; id
  * proof's item and criterion, failing rows first, the proofs of unbuilt items folded, and every
  * manual and closed-question proof with its state. The page itself writes nothing.
  */
-export default function TestsPage({ api, canEdit, setView, openItem }: { api: (path: string) => Promise<any>; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
+export default function TestsPage({ api, token, canEdit, setView, openItem }: { api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
   const [data, setData] = useState<TestsData | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -112,6 +165,7 @@ export default function TestsPage({ api, canEdit, setView, openItem }: { api: (p
   const [item, setItem] = useState('');
   const [view, setTestsView] = useState<TestsViewMode>('matrix');
   const [matrix, setMatrix] = useState<MatrixFilter>(allPlaces);
+  const [selectedFeature, setSelectedFeature] = useState<string | null>(null);
   const request = useRef(0);
   const load = async () => {
     const version = ++request.current; setLoading(true); setError('');
@@ -120,11 +174,11 @@ export default function TestsPage({ api, canEdit, setView, openItem }: { api: (p
     finally { if (version === request.current) setLoading(false); }
   };
   useEffect(() => { void load(); return () => { request.current++; }; }, []);
-  return <TestsView data={data} error={error} loading={loading} filter={filter} setFilter={setFilter} item={item} setItem={setItem} view={view} setTestsView={setTestsView} matrix={matrix} setMatrix={setMatrix} retry={() => void load()} api={api} canEdit={canEdit} setView={setView} openItem={openItem}/>;
+  return <TestsView data={data} error={error} loading={loading} filter={filter} setFilter={setFilter} item={item} setItem={setItem} view={view} setTestsView={setTestsView} matrix={matrix} setMatrix={setMatrix} selectedFeature={selectedFeature} setSelectedFeature={setSelectedFeature} retry={() => void load()} api={api} token={token} canEdit={canEdit} setView={setView} openItem={openItem}/>;
 }
 
 /** One case's row. */
-function CaseRow({ entry, api, openItem }: { entry: TrackedCase; api: (path: string) => Promise<any>; openItem: OpenItem }) {
+function CaseRow({ entry, api, token, openItem }: { entry: TrackedCase; api: (path: string) => Promise<any>; token?: string; openItem: OpenItem }) {
   const stage = entry.links.every(link => link.stage === 'backlog') ? 'in backlog' : 'in progress';
   return <tr data-case={entry.id}>
     <th scope="row" id={`case-${entry.id}`}><span className="mono"><Term term="end-to-end test">e2e:</Term>{entry.id}</span>{entry.title}
@@ -134,8 +188,8 @@ function CaseRow({ entry, api, openItem }: { entry: TrackedCase; api: (path: str
       {entry.flaky && <strong className="flaky-flag" title={entry.flakyReason ?? ''}> · flaky: {entry.flakyReason}</strong>}
       {entry.runs > 0 && <details><summary><a href={`#case-${entry.id}`}>History</a> · {entry.runs} {entry.runs === 1 ? 'run' : 'runs'}</summary>
         {entry.purpose && <p className="muted">{entry.purpose}</p>}
-        <ul className="run-history">{entry.history.map(run => <li key={run.seq}><RunLine run={run}/></li>)}
-          <OlderRuns api={api} id={entry.id} after={entry.runs > entry.history.length ? entry.history.at(-1)?.seq ?? null : null}/></ul></details>}</th>
+        <ul className="run-history">{entry.history.map(run => <li key={run.seq}><RunLine run={run} token={token}/></li>)}
+          <OlderRuns api={api} id={entry.id} after={entry.runs > entry.history.length ? entry.history.at(-1)?.seq ?? null : null} token={token}/></ul></details>}</th>
     <td><LinkedWork links={entry.links} openItem={openItem}/></td>
     <td>{entry.latest ? <><Result result={entry.latest.result}/><br/><small><Commit sha={entry.latest.sha}/><Pr pr={entry.latest.pr}/>{entry.latest.environment ? <> on {entry.latest.environment}</> : null} · {day(entry.latest.at)}</small>{entry.staleRevision && <><br/><small className="amber">measured v{entry.latest.scenarioRevision}; the case is now v{entry.revision}</small></>}</> : <Result result={entry.onMain === false ? 'not-written' : 'never'}/>}</td>
     <td>{entry.passRate === undefined || entry.passRate === null ? '—' : <>{percent(entry.passRate)} of {entry.history.filter(run => !run.withdrawn && run.result !== 'skipped').length} runs</>}</td>
@@ -143,9 +197,9 @@ function CaseRow({ entry, api, openItem }: { entry: TrackedCase; api: (path: str
     <td>{entry.failures ? <>{entry.failures}<br/><small>last {day(entry.lastFailure!.at)} on <Commit sha={entry.lastFailure!.sha}/></small></> : 'none'}</td>
   </tr>;
 }
-const CaseTable = ({ cases, label, api, openItem }: { cases: TrackedCase[]; label: string; api: (path: string) => Promise<any>; openItem: OpenItem }) =>
+const CaseTable = ({ cases, label, api, token, openItem }: { cases: TrackedCase[]; label: string; api: (path: string) => Promise<any>; token?: string; openItem: OpenItem }) =>
   <table className="sessions-table test-cases" aria-label={label}><thead><tr><th scope="col">Case</th><th scope="col">Item and criterion</th><th scope="col">Latest result</th><th scope="col">Pass rate</th><th scope="col">Last change</th><th scope="col">Failures</th></tr></thead>
-    <tbody>{cases.map(entry => <CaseRow key={entry.id} entry={entry} api={api} openItem={openItem}/>)}</tbody></table>;
+    <tbody>{cases.map(entry => <CaseRow key={entry.id} entry={entry} api={api} token={token} openItem={openItem}/>)}</tbody></table>;
 /** A manual or closed-question proof's state: who recorded it and when, or that it is still waiting. */
 const ProofState = ({ proof }: { proof: JudgedProof }) => proof.record
   ? <><Result result={proof.record.result}/><br/><small>{proof.proof.startsWith('manual:') ? 'attested' : 'answered'} by {proof.record.producer} · {day(proof.record.at)}</small></>
@@ -220,7 +274,7 @@ const Fold = ({ name, label, counts, width, open, toggle }: { name: string; labe
  * every group is one collapsed line with its counts that expands on click, and the search box
  * narrows the list to the cases whose name matches, folded or not.
  */
-export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded, toggle, openItem, showHistory, viewChips }: { cases: TrackedCase[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void;
+export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded, toggle, openItem, showHistory, viewChips, focused = false }: { cases: TrackedCase[]; filter: MatrixFilter; setFilter(filter: MatrixFilter): void; focused?: boolean;
   query: string; setQuery(query: string): void; expanded: ReadonlySet<string>; toggle(name: string): void; openItem: OpenItem; showHistory?(id: string): void; viewChips?: React.ReactNode }) {
   const ran = matrixColumns.filter(column => cases.some(entry => entry.matrix?.[column]));
   const columns = filter.column === 'all' ? ran : [filter.column];
@@ -237,8 +291,8 @@ export function MatrixView({ cases, filter, setFilter, query, setQuery, expanded
   const groups = [...new Set(passing.map(categoryOf))].sort();
   const row = (entry: TrackedCase) => <tr key={entry.id} data-case={entry.id}><th scope="row"><span className="mono">{entry.id}</span>{entry.title ? <small>{entry.title}</small> : null}</th>
     {columns.map(column => <Cell key={column} id={entry.id} column={column} cell={entry.matrix?.[column]} openItem={openItem} showHistory={showHistory}/>)}</tr>;
-  // A search, or a category picked from the coverage grid, is a request for those cases: they show open. Everything else is one line until clicked.
-  const open = (name: string) => !!search || filter.category !== 'all' || expanded.has(name);
+  // A search, a category picked from the coverage grid, or a feature tile (GY-4771) is a request for those cases: they show open. Everything else is one line until clicked.
+  const open = (name: string) => focused || !!search || filter.category !== 'all' || expanded.has(name);
   return <>
     <p className="matrix-summary" data-summary="">{inCategory.length} {inCategory.length === 1 ? 'case' : 'cases'} · {inCategory.filter(entry => entry.e2e?.required).length} required · {states.filter(state => state === 'pass').length} passing · {states.filter(state => state === 'fail').length} failing · {states.filter(state => state === 'none').length} not run{filter.column === 'all' ? '' : ` in ${places[filter.column].label}`}</p>
     <div className="case-filters" role="group" aria-label="Filter the matrix">{viewChips}
@@ -263,36 +317,104 @@ function Matrix(props: Omit<Parameters<typeof MatrixView>[0], 'expanded' | 'togg
   const [query, setQuery] = useState('');
   return <MatrixView {...props} query={query} setQuery={setQuery} expanded={expanded} toggle={name => setExpanded(current => { const next = new Set(current); if (!next.delete(name)) next.add(name); return next; })}/>;
 }
+
+const featureTone = (feature: FeatureCoverage) =>
+  feature.uncovered || feature.failing > 0 ? 'fail' : feature.stale > 0 || (feature.unrun > 0 && feature.passing === 0) ? 'stale' : 'pass';
+
+const featureSummaryText = (feature: FeatureCoverage) => {
+  if (feature.uncovered) return 'Uncovered';
+  const parts: string[] = [];
+  if (feature.passing > 0) parts.push(`${feature.passing} passing`);
+  if (feature.failing > 0) parts.push(`${feature.failing} failing`);
+  if (feature.stale > 0) parts.push(`${feature.stale} stale`);
+  if (feature.unrun > 0) parts.push(`${feature.unrun} unrun`);
+  return `${feature.caseCount} ${feature.caseCount === 1 ? 'case' : 'cases'} · ${parts.join(' · ')}`;
+};
+
+/**
+ * GY-4771: Product E2E coverage map above the case list — Contract Outcomes strip, Freshness bar,
+ * and clickable Feature Coverage tiles that filter the cases below.
+ */
+function CoverageOverview({ coverage, selectedFeature, onSelectFeature }: { coverage: CoverageSummary; selectedFeature: string | null; onSelectFeature(name: string | null): void }) {
+  const { features, outcomes, freshness, blindSpots } = coverage;
+  if (!features.length && !outcomes.length) return null;
+  const totalFreshness = freshness.fresh + freshness.recent + freshness.stale + freshness.failingOrNever;
+  const passingOutcomes = outcomes.filter(outcome => outcome.status === 'pass').length;
+  const coveredFeatures = features.filter(feature => !feature.uncovered).length;
+  return <section className="coverage-overview panel" aria-label="Coverage overview">
+    {outcomes.length > 0 && <div className="outcomes-strip" role="region" aria-label="Contract outcomes">
+      <div className="coverage-heading"><strong>Contract outcomes</strong> <span className="muted">{passingOutcomes}/{outcomes.length} passing</span></div>
+      <div className="outcomes-list">{outcomes.map(outcome => {
+        const mark = outcome.status === 'pass' ? '✓' : outcome.status === 'fail' ? '×' : '○';
+        const tone = outcome.status === 'pass' ? 'pass' : outcome.status === 'fail' ? 'fail' : 'none';
+        return <span key={outcome.id} data-outcome={outcome.id} className={`outcome-pill result-${tone}`} title={`${outcome.passing} passing, ${outcome.failing} failing, ${outcome.unrun} unrun`}>
+          <span aria-hidden="true">{mark}</span> {outcome.title}
+        </span>;
+      })}</div>
+    </div>}
+    {totalFreshness > 0 && <div className="freshness-bar" role="region" aria-label="Coverage freshness">
+      <div className="coverage-heading"><strong>Freshness</strong> <span className="muted">{freshness.fresh} &lt;24h · {freshness.recent} 1–7d · {freshness.stale} stale &gt;7d · {freshness.failingOrNever} failing or never</span></div>
+      <div className="freshness-track" aria-hidden="true">
+        {freshness.fresh > 0 && <span className="freshness-seg seg-fresh" data-freshness="fresh" style={{ flexGrow: freshness.fresh }}/>}
+        {freshness.recent > 0 && <span className="freshness-seg seg-recent" data-freshness="recent" style={{ flexGrow: freshness.recent }}/>}
+        {freshness.stale > 0 && <span className="freshness-seg seg-stale" data-freshness="stale" style={{ flexGrow: freshness.stale }}/>}
+        {freshness.failingOrNever > 0 && <span className="freshness-seg seg-fail" data-freshness="failingOrNever" style={{ flexGrow: freshness.failingOrNever }}/>}
+      </div>
+    </div>}
+    {features.length > 0 && <div className="feature-coverage" role="region" aria-label="Feature coverage">
+      <div className="coverage-heading"><strong>Feature coverage</strong> <span className="muted">{coveredFeatures}/{features.length} covered{blindSpots.length > 0 ? ` · ${blindSpots.length} blind ${blindSpots.length === 1 ? 'spot' : 'spots'}` : ''}</span></div>
+      <div className="feature-tiles">{features.map(feature => {
+        const active = selectedFeature === feature.name;
+        const tone = featureTone(feature);
+        return <button key={feature.name} type="button" data-feature={feature.name} aria-pressed={active}
+          className={`feature-tile tone-${tone}${active ? ' active' : ''}`}
+          onClick={() => onSelectFeature(active ? null : feature.name)}>
+          <span className="feature-tile-top"><span className="feature-name">{feature.name}</span><span className="feature-depth">{feature.proofDepth}</span></span>
+          <span className={`feature-status${feature.uncovered ? ' result-fail' : ''}`}>{featureSummaryText(feature)}</span>
+        </button>;
+      })}</div>
+    </div>}
+  </section>;
+}
+
 /** The page as rendered from one read, so it can be drawn and tested without the network. */
-export function TestsView({ data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, retry, api, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
-  view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; retry(): void; api: (path: string) => Promise<any>; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
+export function TestsView({ data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, selectedFeature = null, setSelectedFeature = () => {}, retry, api, token, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
+  view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; selectedFeature?: string | null; setSelectedFeature?(feature: string | null): void; retry(): void; api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
   const cases = data?.cases ?? [], manual = data?.manual ?? [];
+  const activeFeature = selectedFeature ? data?.coverage?.features.find(f => f.name === selectedFeature) ?? null : null;
+  const featureCaseIds = activeFeature ? new Set(activeFeature.cases) : null;
+  const inFeature = (entry: TrackedCase) => !featureCaseIds || featureCaseIds.has(entry.id);
   const query = item.trim().toLowerCase();
   const forItem = (links: ProofLink[]) => !query || links.some(link => link.key.toLowerCase().includes(query) || link.title.toLowerCase().includes(query));
   const active = filters.find(f => f.id === filter)!;
-  const shown = cases.filter(entry => active.keep(entry) && forItem(entry.links)).sort((a, b) => caseRank(a) - caseRank(b));
+  const shown = cases.filter(entry => inFeature(entry) && active.keep(entry) && forItem(entry.links)).sort((a, b) => caseRank(a) - caseRank(b));
   const proofs = manual.filter(proof => active.keepProof(proof) && forItem([proof.link])).sort((a, b) => proofRank(a) - proofRank(b));
   const [visible, unbuilt] = [shown.filter(entry => !notBuilt(entry)), shown.filter(notBuilt)];
   const [visibleProofs, unbuiltProofs] = [proofs.filter(proof => proof.record || !inBacklog([proof.link])), proofs.filter(proof => !proof.record && inBacklog([proof.link]))];
-  const count = (id: Filter) => { const f = filters.find(entry => entry.id === id)!; return cases.filter(f.keep).length + manual.filter(f.keepProof).length; };
+  const count = (id: Filter) => { const f = filters.find(entry => entry.id === id)!; return cases.filter(entry => inFeature(entry) && f.keep(entry)).length + manual.filter(f.keepProof).length; };
   // GY-3559: the headline counts failing cases exactly as the matrix summary does, over the same cases.
-  const matrixCases = cases.filter(entry => !notBuilt(entry));
-  const total = cases.length + manual.length, failing = matrixCases.filter(entry => caseState(entry, matrixColumns) === 'fail').length, flaky = count('flaky');
-  const viewChips = ([['matrix', 'Where each case runs'], ['cases', 'By item and criterion']] as const).map(([id, label]) =>
-    <button key={id} type="button" className={view === id ? 'chip active' : 'chip'} aria-pressed={view === id} onClick={() => setTestsView(id)}>{label}</button>);
+  const allMatrixCases = cases.filter(entry => !notBuilt(entry));
+  const matrixCases = allMatrixCases.filter(inFeature);
+  const total = cases.length + manual.length, failing = allMatrixCases.filter(entry => caseState(entry, matrixColumns) === 'fail').length, flaky = count('flaky');
+  const viewChips = <>
+    {([['matrix', 'Where each case runs'], ['cases', 'By item and criterion']] as const).map(([id, label]) =>
+      <button key={id} type="button" className={view === id ? 'chip active' : 'chip'} aria-pressed={view === id} onClick={() => setTestsView(id)}>{label}</button>)}
+    {activeFeature && <button type="button" className="chip active" aria-pressed={true} onClick={() => setSelectedFeature(null)}>Feature: {activeFeature.name} ×</button>}
+  </>;
   return <section className="tests-page" aria-label="Tests">
     <PageHeader title="Tests" fact={data ? total ? `${failing ? `${failing} failing` : 'Nothing failing'}${flaky ? ` · ${flaky} flaky` : ''} · ${total} ${total === 1 ? 'proof' : 'proofs'} tracked.` : 'Nothing is tested yet.' : error ? 'Tests could not be read.' : 'Reading tests…'}
       actions={canEdit && setView && <button type="button" onClick={() => setView('scenarios')}>Define test cases</button>}/>
     {error && <div role="alert" className="notice danger">{error} <button type="button" disabled={loading} onClick={retry}>Retry loading tests</button>{data ? <p>Previously loaded results are shown; they may be stale.</p> : null}</div>}
     {loading && !data && <p role="status">Loading tests…</p>}
+    {data?.coverage && <CoverageOverview coverage={data.coverage} selectedFeature={selectedFeature} onSelectFeature={setSelectedFeature}/>}
     {data && !cases.length && !manual.length && <EmptyState title="No test cases yet.">{canEdit && setView ? 'Add the first one with Define test cases; its runs show here.' : 'Cases show here once the owner adds the first one.'}<MoreDetails summary="From the repository">Add a case as <code>e2e/cases/ID.json</code>, register it with <code>mainworks e2e sync</code>, and <code>mainworks e2e run</code> records its runs here.</MoreDetails></EmptyState>}
-    {view === 'matrix' && (cases.length > 0 || manual.length > 0) && <Matrix cases={matrixCases} filter={matrix} setFilter={setMatrix} openItem={openItem} showHistory={() => setTestsView('cases')} viewChips={viewChips}/>}
+    {view === 'matrix' && (cases.length > 0 || manual.length > 0) && <Matrix cases={matrixCases} focused={!!activeFeature} filter={matrix} setFilter={setMatrix} openItem={openItem} showHistory={() => setTestsView('cases')} viewChips={viewChips}/>}
     {view === 'cases' && (cases.length > 0 || manual.length > 0) && <>
       <div className="case-filters" role="group" aria-label="Filter test cases">{viewChips}{filters.map(f => <button key={f.id} type="button" className={filter === f.id ? 'chip active' : 'chip'} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} <span className="count">{count(f.id)}</span></button>)}
         <input type="search" aria-label="Filter by item" placeholder="Filter by item" value={item} onChange={event => setItem(event.target.value)}/></div>
       <p className="muted">Failing first. Flaky: passed and failed on the same commit, or changed result twice or more in its last {data!.window} runs. Pass rate is over those runs. Skipped runs count as neither. E2E cases live in <code>e2e/cases/</code>; <code>mainworks e2e run</code> records their runs.</p>
-      {visible.length > 0 && <CaseTable cases={visible} label="Test cases" api={api} openItem={openItem}/>}
-      {unbuilt.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuilt.length)}</summary><CaseTable cases={unbuilt} label="Test cases of items not built yet" api={api} openItem={openItem}/></details>}
+      {visible.length > 0 && <CaseTable cases={visible} label="Test cases" api={api} token={token} openItem={openItem}/>}
+      {unbuilt.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuilt.length)}</summary><CaseTable cases={unbuilt} label="Test cases of items not built yet" api={api} token={token} openItem={openItem}/></details>}
       {!shown.length && <p className="muted">No test case matches this filter.</p>}
       {manual.length > 0 && <section className="panel" aria-label="Manual and judged proofs"><h2>Manual and judged proofs</h2>
         {visibleProofs.length > 0 && <ProofTable proofs={visibleProofs} label="Manual and judged proofs" openItem={openItem}/>}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadCases } from '../src/e2e/case.js';
 import { runCases } from '../src/e2e/runner.js';
@@ -25,6 +25,8 @@ test('integration:smoke-steps-from-directory — parallel branches adding smoke.
     name: `record ${label}`,
     run: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').appendFileSync(${JSON.stringify(orderFile)}, ${JSON.stringify(`${label}\n`)})`)}`,
     timeoutSeconds: 30,
+    // GY-4951: command steps otherwise run side by side; these record the order they run in, so each runs alone.
+    serial: true,
   });
 
   await gitRepo({ root: repo });
@@ -109,6 +111,9 @@ test('integration:smoke-steps-from-directory — existing smoke.json steps keep 
   for (const entry of cases) {
     for (const step of entry.definition.steps) {
       if (step.kind !== 'command') continue;
+      for (const [, file] of step.run.matchAll(/(?:^|\s)(tests\/\S+\.test\.ts)(?=\s|$)/g)) {
+        assert.ok(existsSync(join(process.cwd(), file!)), `${entry.definition.id}: command test file does not exist: ${file}`);
+      }
       assert.doesNotMatch(step.run, /--file-timeout(?:=|\s+)2500\b/, 'the 2.5 s trial-file target is measured by trial records, never a smoke deadline (GY-4508)');
     }
   }

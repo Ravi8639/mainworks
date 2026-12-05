@@ -620,7 +620,7 @@ export interface MergePorts {
   merge(head: string, baseTip: string, item?: { key: string; title?: string | null }): Promise<MergeOutcomeOfTrial>;
   /** The build and tests on `mergeSha` (`runMergeTrial`), `files` being what the merge changes against `baseTip`: the batch gate's and the reverts' trials, never a head's own before it lands. `share` is how
    * many trials run at once: each takes that share of the host's cores. Aborting `signal` stops the trial's children (GY-3099). `timeoutMs` bounds the whole trial; absent, `trialTimeoutMinutes`. */
-  trial(mergeSha: string, files: readonly string[], item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */ environments?: Record<string, string> }, baseTip?: string, onStep?: (step: string, report?: TrialStepReport) => void, onTiming?: (step: string, durationMs: number) => void, heads?: { key: string; head: string }[], share?: number, signal?: AbortSignal, timeoutMs?: number): Promise<MergeTrialRun>;
+  trial(mergeSha: string, files: readonly string[], item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */ environments?: Record<string, string>; /** GY-4880: keep a shardedCatalog local lane on this machine instead of sending it back to a build machine. */ localOnly?: boolean }, baseTip?: string, onStep?: (step: string, report?: TrialStepReport) => void, onTiming?: (step: string, durationMs: number) => void, heads?: { key: string; head: string }[], share?: number, signal?: AbortSignal, timeoutMs?: number): Promise<MergeTrialRun>;
   /** The leased push of `mergeSha` onto `baseTip`; `rejected` when the remote reported a stale lease (`staleLeaseRejection`), any other failure thrown. */
   push(mergeSha: string, baseTip: string): Promise<'pushed' | 'rejected'>;
   /** Whether the base branch's first-parent history holds `sha`, as last fetched. */
@@ -699,20 +699,13 @@ export async function reconcileIntents(ports: MergePorts, work: readonly Work[],
     const mergeSha = state.mergeSha!;
     const head = state.head!.toLowerCase();
     const current = item.candidate?.sha.toLowerCase() ?? null;
-    if (current === head && await ports.holds(mergeSha)) {
-      try { await recordLanded(ports, item, mergeSha, state.state !== 'pushed', observedTip); }
-      catch (error) {
-        if (state.state !== 'refused' || mergeRecordStatus(error) !== 409) throw error;
-        outcomes.push({ key: state.key, mergeSha, outcome: 'held', reason: error instanceof Error ? error.message : String(error) });
-        continue;
-      }
-      outcomes.push({ key: state.key, mergeSha, outcome: 'reconciled' });
-    } else if (state.state !== 'refused') {
-      // A resubmitted item's old head is superseded (GY-3039); the current head's intent was never pushed.
-      await ports.record(item, current !== head ? { kind: 'refused', head, reason: supersededIntentReason(state.key, head, current), cause: 'stale' }
-        : { kind: 'refused', head: state.head!, reason: unpushedIntentReason(mergeSha, ports.baseBranch), cause: 'stale' });
-      outcomes.push({ key: state.key, mergeSha, outcome: 'requeued' });
-    }
+    // A 409 is merge admission refusing this item (GY-4688): it is held and the other items go on.
+    const settle = (write: Promise<unknown>, outcome: 'reconciled' | 'requeued') => write.then(() => ({ key: state.key, mergeSha, outcome }) as ReconcileOutcome,
+      (error: unknown) => { if (mergeRecordStatus(error) !== 409) throw error; return { key: state.key, mergeSha, outcome: 'held', reason: error instanceof Error ? error.message : String(error) } as ReconcileOutcome; });
+    if (current === head && await ports.holds(mergeSha)) outcomes.push(await settle(recordLanded(ports, item, mergeSha, state.state !== 'pushed', observedTip), 'reconciled'));
+    // A resubmitted item's old head is superseded (GY-3039); the current head's intent was never pushed.
+    else if (state.state !== 'refused') outcomes.push(await settle(ports.record(item, current !== head ? { kind: 'refused', head, reason: supersededIntentReason(state.key, head, current), cause: 'stale' }
+      : { kind: 'refused', head: state.head!, reason: unpushedIntentReason(mergeSha, ports.baseBranch), cause: 'stale' }), 'requeued'));
   }
   return outcomes;
 }

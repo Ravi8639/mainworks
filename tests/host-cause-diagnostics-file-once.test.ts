@@ -79,7 +79,8 @@ test('integration:host-cause-diagnostics-file-once — six diagnostic cases fail
 test('integration:host-cause-diagnostics-file-once — batch-gate failures sharing one permission-denied host cause file once with next: operator', async () => {
   const now = Date.parse('2026-11-28T11:35:00.000Z');
   // Batch-gate known-red failures sharing one permission-denied cause collapse into one host-cause item.
-  const record = bootstrapGate('cryptob1/huck', 'b'.repeat(40));
+  // A batch cut with its affected tests before they left the verdict, adopted after a restart.
+  const record = { ...bootstrapGate('cryptob1/huck', 'b'.repeat(40)), inFlight: { tip: 'c'.repeat(40), startedAt: new Date(now).toISOString(), checks: ['build', 'affected'] } };
   const gateCreated: { key: string; title: string; description: string }[] = [];
   const seen = { assertions: { 'tests/x.test.ts': "EACCES: permission denied, open '/srv/mainworks/token'", 'tests/y.test.ts': "EACCES: permission denied, open '/srv/mainworks/token'" }, flaked: new Set<string>() };
   await runGate(gatePortsFixture({

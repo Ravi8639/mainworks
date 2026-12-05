@@ -47,15 +47,15 @@ test(`${proof} — one trial's shards spread across hosts and none waits while a
   const shards = held();
   const placed = runShardsOnHosts({ count: 12, hosts, breadth: 1, run: shards.run });
   await new Promise(resolve => setImmediate(resolve));
-  // 4 + 4 + 2 places: all ten start at once, spread across the three cool hosts; the hot one takes none.
+  // 4 + 2 places: six start at once, spread across the two cool remote hosts; the hot one takes none.
   const per = (name: string) => shards.started.filter(entry => entry.host === name).length;
-  assert.equal(shards.started.length, 10, JSON.stringify(shards.started));
-  assert.deepEqual([per('vishrog'), per('box-a'), per('box-b'), per('hot-box')], [4, 4, 2, 0]);
-  // GY-3609: the other hosts fill first; this machine takes only what they have no room for.
-  assert.ok(shards.started.slice(0, 6).every(entry => entry.host !== 'vishrog'), JSON.stringify(shards.started));
+  assert.equal(shards.started.length, 6, JSON.stringify(shards.started));
+  // GY-4964: while a remote host is ready this machine takes none, even with room.
+  assert.deepEqual([per('vishrog'), per('box-a'), per('box-b'), per('hot-box')], [0, 4, 2, 0]);
   shards.release();
   const result = await placed;
   assert.equal(result.ran.length, 12);
+  assert.ok(result.ran.every(host => host !== 'vishrog'), JSON.stringify(result.ran));
   assert.equal(result.queuedWhileIdle, 0, 'no shard waited while a host idled');
   assert.deepEqual(result.dropped, []);
 });

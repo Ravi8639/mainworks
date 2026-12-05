@@ -235,17 +235,18 @@ async function gateSmokeSettingScenario(seam: ScenarioSeam = {}) {
 test(`${proof} — gateSmoke=off through lead config leaves smoke out of the batch gate; unset or on runs smoke; daily diagnostics and smoke-step trials still run it`, { timeout: 280_000 }, () => gateSmokeSettingScenario());
 
 test('unit:e2e-gate-smoke-setting-pinned — the full setting scenario drains a pending diagnostics sweep before closing its plane', { timeout: 280_000 }, async () => {
-  const held = Promise.withResolvers<void>();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
   let started = 0, finished = 0;
   await gateSmokeSettingScenario({
     finalDiagnostics: async run => {
       started++;
-      await held.promise;
+      await held;
       try { return await run(); } finally { finished++; }
     },
     beforeClose: async loop => {
       await cycles(loop, 'the final diagnostics sweep starts', () => started > 0);
-      held.resolve();
+      release();
     },
     close: async (loop, close) => {
       const flights = batchGateFlights.get(loop.state);

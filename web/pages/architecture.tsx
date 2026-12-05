@@ -18,7 +18,7 @@ export default function ArchitecturePage({ api, observedAt }: { api: (path: stri
   const [zoom, setZoom] = useState<'campus' | 'close'>('campus');
   useEffect(() => {
     let live = true;
-    api('architecture/overlays').then(next => { if (!live) return; if (next?.error) setError(next.error); else { setMap(next); setError(''); } }, e => { if (live) setError((e as Error).message); });
+    api('architecture/overlays').then(next => { if (!live) return; if (!Array.isArray(next?.buildings)) setError(next?.error ?? 'The control plane answered without a map.'); else { setMap(next); setError(''); } }, e => { if (live) setError((e as Error).message); });
     return () => { live = false; };
   }, [observedAt]);
 

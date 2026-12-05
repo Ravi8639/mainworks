@@ -174,8 +174,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     const line = page.locator('.page-header .release-line');
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
     await expect(line).toBeVisible();
-    await expect(tabs).toBeVisible();
-    expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
+    // GY-4953: Work's tabs moved to Delivery; Settings' tabs share the header instead, so read both on one page each.
+    await expect(tabs).toHaveCount(0);
     const boxes = await page.evaluate(() => {
       const bounds = (element: Element | null) => { if (!element) return null; const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right }; };
       return { top: bounds(document.querySelector('header.main-top-bar')), bar: bounds(document.querySelector('.page-header')), line: bounds(document.querySelector('.release-line')), tabs: bounds(document.querySelector('nav.tabs')), heading: bounds(document.querySelector('.main h1')) };
@@ -185,9 +185,16 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // The page header sits below the top bar, contains both rows, they do not cover each other, and the page heading starts below it.
     expect(boxes.bar!.top).toBeGreaterThanOrEqual(boxes.top!.bottom - 1);
     expect(boxes.bar!.top).toBeLessThanOrEqual(boxes.line!.top + 1);
-    expect(boxes.bar!.bottom).toBeGreaterThanOrEqual(boxes.tabs!.bottom - 1);
-    expect(overlap(boxes.line!, boxes.tabs!)).toBe(false);
+    expect(boxes.bar!.bottom).toBeGreaterThanOrEqual(boxes.line!.bottom - 1);
     expect(boxes.heading!.top).toBeGreaterThanOrEqual(boxes.bar!.bottom - 1);
+    void overlap;
+    // A destination with pages: its tab row sits in the same header, below the bar and above the heading.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(tabs).toBeVisible();
+    expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
+    const settings = await page.evaluate(() => ({ top: document.querySelector('header.main-top-bar')!.getBoundingClientRect().bottom, tabs: document.querySelector('nav.tabs')!.getBoundingClientRect(), heading: document.querySelector('.main h1')!.getBoundingClientRect().top }));
+    expect(settings.tabs.top).toBeGreaterThanOrEqual(settings.top - 1);
+    expect(settings.heading).toBeGreaterThanOrEqual(settings.tabs.bottom - 1);
   });
 }
 

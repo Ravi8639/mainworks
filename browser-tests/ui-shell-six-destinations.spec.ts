@@ -195,6 +195,13 @@ for (const width of [1280, 390]) {
       // The API refuses the viewer's operator actions as before.
       expect((await call('test-viewer', 'work', { title: 'Viewer goal', why: 'x', simplest: 'y', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } })).status).toBe(403);
       expect((await call('test-viewer', 'agent-registry/apply', { roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 0 }], reason: 'viewer pause' })).status).toBe(403);
+      // The viewer keeps theme and sign-out.
+      const viewerTheme = await page.evaluate(() => document.documentElement.dataset.theme ?? '');
+      await page.getByLabel('Account menu').click();
+      await page.getByRole('button', { name: /Switch theme/ }).click();
+      expect(await page.evaluate(() => document.documentElement.dataset.theme ?? '')).not.toBe(viewerTheme);
+      await page.getByRole('button', { name: 'Sign out' }).click();
+      await expect(page.locator('header.main-top-bar')).toHaveCount(0, { timeout: 15_000 });
     } finally {
       await page.close();
       await close();

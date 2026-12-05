@@ -40,9 +40,8 @@ async function go(page: Page, tab: 'Workers' | 'Costs' | 'Tests' | 'Test cases')
   const place = tab === 'Workers' || tab === 'Costs' ? 'Settings' : 'Delivery';
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  const button = tabs.getByRole('button', { name: tab, exact: true });
-  if (!(await button.isVisible())) await tabs.locator('details.tabs-advanced summary').click();
-  await button.click();
+  // Tests opens with its destination; a lone page draws no tab row.
+  if (tab !== 'Tests') await tabs.getByRole('button', { name: tab, exact: true }).click();
 }
 
 /** The text a person sees in the main pane: rendered, and outside the body of a closed fold. Titles are attributes, never text. */

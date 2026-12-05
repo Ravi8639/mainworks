@@ -47,7 +47,7 @@ async function check(page: Page, where: string) {
       for (let parent = node.parentElement; parent; parent = parent.parentElement) if (getComputedStyle(parent).overflowX !== 'visible') left = Math.max(left, parent.getBoundingClientRect().left);
       return { left: box.left, text: left > box.left + 1 ? '(cut)' : node.textContent!.trim() };
     };
-    const first = seen(document.querySelector('.main-nav [data-nav="home"]')), lead = seen(document.querySelector('.main-nav [data-nav="lead"]'));
+    const first = seen(document.querySelector('.main-nav [data-nav="overview"]')), lead = seen(document.querySelector('.main-nav [data-nav="lead"]'));
     const label = document.querySelector('.version-label');
     return {
       scroll: { scrollWidth: doc.scrollWidth, clientWidth: doc.clientWidth }, offsetLeft: window.visualViewport!.offsetLeft, scrollX: window.scrollX,

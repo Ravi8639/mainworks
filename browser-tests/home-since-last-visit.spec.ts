@@ -51,7 +51,7 @@ async function visit(page: Page, first = false) {
     await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Overview(\s+\d+)?$/ }).click();
   } else await page.reload();
-  await expect(page).toHaveURL(/#home$/);
+  await expect(page).toHaveURL(/#overview$/);
   await expect(page.getByRole('region', { name: 'Since you last looked' })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
 }
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);

@@ -31,10 +31,10 @@ test('e2e:one-mode-no-fun-toggle — no Fun control on any page, a stored Fun pr
   await expect(menu).toHaveText(['Overview', 'Work', 'Goals', 'Delivery', /^Lead/, 'Settings']);
 
   // GY-3598: the master lives under Lead, and Workers is a tab under Settings.
-  await menu.nth(2).click();
+  await menu.nth(4).click();
   await expect(page.getByRole('region', { name: 'Conversation with the Lead' })).toBeVisible();
   await noFun();
-  await menu.nth(3).click();
+  await menu.nth(5).click();
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button');
   await tabs.filter({ hasText: /^Workers$/ }).click();
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible();

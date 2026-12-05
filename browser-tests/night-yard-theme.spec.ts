@@ -88,7 +88,7 @@ test('e2e:night-yard-theme — Night Yard serves by default with rain over grain
   expect(await rain(page)).toBe('gy-rain');
   expect(await grain(page)).toContain('svg');
   // The strip carries what is happening now; a builder's row gets its friendly name, and the Lead page's title reads Lead (GY-3307, GY-3602).
-  await expect(page.locator('.activity-strip')).toContainText('agents working');
+  await expect(page.locator('.activity-strip')).toContainText(/\d+ agents?/);
   await expect(page.locator('[data-row="GY-14"] [data-col="builder"] [data-agent]')).toHaveText('Alex');
   await page.keyboard.press('Control+k');
   await page.getByLabel('Search commands').fill('Lead');
@@ -112,7 +112,7 @@ test('e2e:night-yard-theme — Night Yard serves by default with rain over grain
   await expectAA(page, 'the shortcut sheet at night');
   await page.keyboard.press('Escape');
   // Daylight: the same dashboard on paper-white, no rain and no grain.
-  await page.getByRole('button', { name: 'Switch theme to Daylight' }).click();
+  await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Switch theme to Daylight' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
   expect(await background(page)).toEqual([243, 244, 239]);
   expect(await rain(page)).toBe('none');
@@ -132,7 +132,7 @@ test('e2e:night-yard-theme — Night Yard serves by default with rain over grain
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible(live);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
   expect(await background(page)).toEqual([243, 244, 239]);
-  await page.getByRole('button', { name: 'Switch theme to Night Yard' }).click();
+  await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Switch theme to Night Yard' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'night');
   expect(await background(page)).toEqual([7, 11, 20]);
 });

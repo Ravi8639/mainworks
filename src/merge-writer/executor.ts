@@ -10,6 +10,8 @@ import { proofPassesOnBasePrefix } from '../model/rework-ground.js';
 import { parseFailedTests } from '../model/base-failure.js';
 import { maskSecrets } from '../redaction.js';
 import { leadingProof } from '../model/flake-ledger.js';
+import { proofFromHead, smokeProof, smokeStepFile } from '../model/proof.js';
+import { gateTrialKey } from './trial-load.js';
 import type { TrialFlaked } from '../model/merge-ledger.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { runTrial, recordedTests, trialAttempts, trialErrorDiagnostics, TrialCleanupError, ansiEscape, type RunTrialInput, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialRun, type TrialStepReport } from './trial.js';
@@ -189,6 +191,8 @@ export function requiredProofFailure(work: Pick<Work, 'criteria'>, run: Pick<Mer
   for (const criterion of work.criteria.filter(entry => !entry.bootstrap)) for (const proof of criterion.proofs) {
     if (!/^(unit|integration|e2e|check):/.test(proof)) continue;
     const counts = run.proofs[proof];
+    // GY-4900: smoke a trial left to the batch gate (it counted none) is judged there, on the merged batch.
+    if (proof === smokeProof && !counts) continue;
     if (proofPassed(counts)) continue;
     const seen = counts ? `the trial ran ${counts.executed} and ${counts.failed} failed${counts.reason ? `: ${counts.reason}` : ''}` : 'the trial counted none of its cases';
     return `trial failed: ${criterion.id}: ${proof} needs executed > 0 and failed = 0; ${seen}`;
@@ -407,6 +411,9 @@ const proofsOf = (work: Pick<Work, 'criteria'>, pattern: RegExp) =>
 export const criterionProofs = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^(unit|integration):/);
 export const e2eProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^e2e:/);
 export const checkProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^check:/);
+/** GY-4900: the e2e cases a merge trial runs on the merge's `files`: every case the item binds but the shared smoke, which the batch gate runs once on the merged batch — unless the merge changes a smoke step or a criterion asks for smoke from the head (a re-land); the gate's own trials run them all. */
+export const trialE2eProofsOf = (item: Pick<Work, 'key' | 'criteria'>, files: readonly string[]) => item.key === gateTrialKey || files.some(smokeStepFile) || item.criteria.some(criterion => proofFromHead(criterion, smokeProof))
+  ? e2eProofsOf(item) : e2eProofsOf(item).filter(proof => proof !== smokeProof);
 const allProofsOf = (work: Pick<Work, 'criteria'>) => proofsOf(work, /^(unit|integration|e2e|check):/);
 const resolveBaseTip = async (input: Pick<MergeTrialInput, 'baseTip' | 'root' | 'mergeSha'>, git: ChildRun) =>
   input.baseTip ?? String(await git('git', ['-C', input.root, 'rev-parse', `${input.mergeSha}^1`])).trim().toLowerCase();

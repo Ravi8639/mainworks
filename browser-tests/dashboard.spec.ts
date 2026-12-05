@@ -122,12 +122,12 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await expect(page.locator('.task-row.group-moving')).toHaveCount(5);
     await expect(page.locator('.node')).toHaveCount(0);
     // The adaptive units on the rows themselves, where the duration is read rather than hovered:
-    // every one of these fixtures has held its status for a while, so each says so.
-    const age = (key: string) => row(page, key).locator('.status-age');
-    await expect(age('GY-2')).toContainText('45m overdue');
-    await expect(age('GY-3')).toContainText('14h 54m overdue');
-    await expect(age('GY-5')).toContainText('2d 3h overdue');
-    await expect(age('GY-6')).toContainText('2d 2h overdue');
+    // every one of these fixtures has held its status for a while, so each is marked overdue; Now holds the age alone (GY-4949).
+    const age = (key: string) => row(page, key).locator('.status-age.overdue');
+    await expect(age('GY-2')).toHaveText('45m');
+    await expect(age('GY-3')).toHaveText('14h 54m');
+    await expect(age('GY-5')).toHaveText('2d 3h');
+    await expect(age('GY-6')).toHaveText('2d 2h');
     await expect(age('GY-2')).toHaveAttribute('title', 'In this status for 45m — longer than the 30m an item may hold one status before it counts as stopped');
     const clipped = await page.locator('.status-age').evaluateAll(nodes => nodes.map(element => element.scrollWidth > element.clientWidth + 1));
     expect(clipped).not.toContain(true);
@@ -143,7 +143,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
       ...(lease ? { lease: { owner: 'worker-1', epoch: 1, expiresAt: at(-30) } } : {}) });
     const items = [state('GY-2', 'ready', false, 45), state('GY-3', 'build', false, 30, true), state('GY-4', 'review', true, 890)];
     const status = { actor: { id: 'fixture', role: 'admin', sessionKind: 'human' }, github: true, reviewProviders: ['github'], repository: 'fixture/repository', jobs: [],
-      production: { observedAt: at(1), serving: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345a6b', error: null, pending: ['GY-9'], incidents: [] } };
+      production: { observedAt: at(1), serving: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345a6b', error: null, pending: ['GY-9'], incidents: [] },
+      live: { commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345a6b', waiting: ['GY-9'], weeklyWaiting: 1 } };
     await page.setViewportSize(viewport);
     await installApiFixture(page, { work: items, now: () => new Date().toISOString(), status, routes: { board: () => boardFromStatus(items as any, Date.now(), status) } });
     await page.goto('/?sign-in#work'); await login(page);
@@ -163,26 +164,26 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   });
 }
 
-// GY-1979: on a sectioned page (Settings, Shipped) the top bar holds the release line and the
-// section's tabs together — the bar grows with its content instead of holding a fixed height, so
-// neither spills onto the page heading, at desktop or phone width.
+// GY-1979, GY-4762: the release line and the section's tabs share Work's own page header, below the
+// one top bar — the header grows with its content, so neither spills onto the page heading or the
+// bar, at desktop or phone width.
 for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
-  test(`the release line and the section tabs share the top bar on ${viewport.name}`, async ({ page }) => {
+  test(`the release line and the section tabs share the page header on ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await fixture(page, 'admin', { production: { observedAt: '2026-01-01T00:00:00Z', serving: 'a'.repeat(40), error: null, pending: ['GY-9'], incidents: [] } }); await login(page);
-    await openPage(page, 'Tests', 'Test cases');
-    const line = page.locator('.release-line');
+    await fixture(page, 'admin', { production: { observedAt: '2026-01-01T00:00:00Z', serving: 'a'.repeat(40), error: null, pending: ['GY-9'], incidents: [] }, live: { commit: 'a'.repeat(40), waiting: ['GY-9'], weeklyWaiting: 1 } }); await login(page);
+    const line = page.locator('.page-header .release-line');
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
     await expect(line).toBeVisible();
     await expect(tabs).toBeVisible();
     expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
     const boxes = await page.evaluate(() => {
       const bounds = (element: Element | null) => { if (!element) return null; const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right }; };
-      return { bar: bounds(document.querySelector('.top-bar')), line: bounds(document.querySelector('.release-line')), tabs: bounds(document.querySelector('nav.tabs')), heading: bounds(document.querySelector('.main h1')) };
+      return { top: bounds(document.querySelector('header.main-top-bar')), bar: bounds(document.querySelector('.page-header')), line: bounds(document.querySelector('.release-line')), tabs: bounds(document.querySelector('nav.tabs')), heading: bounds(document.querySelector('.main h1')) };
     });
     const overlap = (a: { top: number; bottom: number; left: number; right: number }, b: { top: number; bottom: number; left: number; right: number }) =>
       Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
-    // The bar contains both rows, they do not cover each other, and the page heading starts below the bar.
+    // The page header sits below the top bar, contains both rows, they do not cover each other, and the page heading starts below it.
+    expect(boxes.bar!.top).toBeGreaterThanOrEqual(boxes.top!.bottom - 1);
     expect(boxes.bar!.top).toBeLessThanOrEqual(boxes.line!.top + 1);
     expect(boxes.bar!.bottom).toBeGreaterThanOrEqual(boxes.tabs!.bottom - 1);
     expect(overlap(boxes.line!, boxes.tabs!)).toBe(false);
@@ -206,12 +207,13 @@ test('every moving row carries how long it has held its status, in red past thir
   // No control is pressed: the durations are on the untouched page, measured from when each item
   // entered its status rather than from the month-old creation date they share.
   await expect(age('GY-20')).toHaveText('29m');
-  await expect(age('GY-21')).toContainText('31m overdue');
+  await expect(age('GY-21')).toHaveText('31m');
   expect(red(await colour('GY-21'))).toBe(true);
   expect(red(await colour('GY-20'))).toBe(false);
-  // Red is never the only cue: the word survives greyscale and a screen reader, the triangle
-  // beside it is decoration and is hidden from assistive technology, and the row is marked.
-  await expect(age('GY-21').locator('.overdue-mark')).toHaveAttribute('aria-hidden', 'true');
+  // Red is never the only cue: on Work, Now is the age alone (GY-4949), so the row carries a
+  // triangle that survives greyscale and a title naming the overdue; the item page says the word.
+  expect(await age('GY-21').evaluate(element => getComputedStyle(element, '::before').content)).toContain('▲');
+  await expect(age('GY-21')).toHaveAttribute('title', /longer than the 30m/);
   await expect(page.locator('[data-row]:has(.status-age.overdue)')).toHaveCount(1);
   await expect(page.locator('[data-row]:has(.status-age.overdue)')).toContainText('Stopped moving');
   // And so does the item page, from the same threshold. (The board view was removed by GY-161.)
@@ -254,7 +256,7 @@ test('invalid login remains on login; whitespace is trimmed and loading never cl
   await expect(page.getByRole('status')).toContainText('Verifying');
   // Each paused request takes 500 ms, so a loaded run needs longer than the default wait.
   await expect(workHeading(page)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('main').locator('.top-bar .project-name').getByText('fixture/repository', { exact: true })).toBeVisible();
+  await expect(page.locator('.top-bar .project-name').getByText('fixture/repository', { exact: true })).toBeVisible();
 });
 
 // GY-3468: each change of connection is seen on the dashboard's next 5 s poll. Waiting those polls out
@@ -284,6 +286,7 @@ test('connection loss labels stale data, recovers, and revoked sessions clear th
 test('mobile sign out is reachable and removes the session', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); await fixture(page); await login(page);
   const signOut = page.getByRole('button', { name: 'Sign out' });
+  await page.locator('details.account-menu > summary').click();
   await expect(signOut).toBeVisible(); await signOut.click();
   await expect(page.getByLabel('Access token')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('graphyard-token'))).toBeNull();
@@ -388,7 +391,7 @@ test('a delayed post-create refresh cannot restore the signed-out session or lea
   await page.getByLabel('Required proof').fill('manual:session');
   await page.getByRole('button', { name: 'Create work item', exact: true }).click();
   await pending;
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out' }).click();
   const oldResponse = page.waitForResponse(response => response.url().endsWith('/api/work-snapshot') && response.status() === 200);
   resume(); await oldResponse;
   // Let the old response's React updates settle before attempting another login.
@@ -708,7 +711,7 @@ test('legacy abbreviated SHAs and invalid candidate references never become link
     await expect(dialog.getByRole('link', { name: /open commit/ })).toHaveCount(expectedCommit ? 1 : 0);
     if (expectedCommit) await expect(dialog.getByRole('link', { name: /open commit/ })).toHaveAttribute('href', expectedCommit);
     await page.getByRole('button', { name: '← Back' }).click();
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out' }).click();
   }
   await page.route('**/api/work-snapshot', route => route.fulfill({ json: { work: [{ ...work, candidate: null }], now: '2026-01-01T00:00:00Z' } }));
   await login(page);
@@ -735,7 +738,7 @@ test('the Tests panel lists each criterion proof with its result from the merge 
   await expect(panel.locator('[data-case="b"]')).toContainText('× failed integration:b · AC-1');
   await expect(panel.locator('[data-case="b"]')).toContainText('1 executed in the merge trial · 1 failed');
   // Without a trial of the head nothing has judged the proofs yet.
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Sign out' }).click();
   await page.route('**/api/work-snapshot', route => route.fulfill({ json: { work: [item(null)], now: '2026-01-01T00:00:00Z' } }));
   await login(page);
   await cardSelect(page).click();

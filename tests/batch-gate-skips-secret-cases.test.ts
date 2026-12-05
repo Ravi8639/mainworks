@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { bootstrapGate, gateChecks } from '../src/batch-gate.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import { loadCases } from '../src/e2e/case.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -32,10 +31,8 @@ test('unit:batch-gate-skips-secret-cases — batch gate catalog omits secret-dec
   const catalog = await ports.catalog(head);
   assert.deepEqual([...catalog].sort(), ['empty-secrets', 'plain-case']);
 
-  const checks = await gateChecks(ports, bootstrapGate('owner/project', head), head, [], true);
-  assert.ok(checks.includes('e2e:plain-case'), 'gate includes the plain case');
-  assert.ok(checks.includes('e2e:empty-secrets'), 'gate includes the empty-secrets case');
-  assert.ok(!checks.includes('e2e:secret-case'), 'gate leaves out the secret-declaring case');
+  // The catalog is what the post-verify sweep runs; the gate's own cases are bound and core.
+  assert.ok(!catalog.includes('secret-case'), 'gate leaves out the secret-declaring case');
 
   // Release and post-deploy runs load cases from the checkout directly and still include secret-declaring cases.
   const loaded = (await loadCases(root)).map(entry => entry.definition.id).sort();

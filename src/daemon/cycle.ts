@@ -84,6 +84,8 @@ export const standingStepFailures = (state: Pick<DaemonState, 'actions'>) =>
     .sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at)).map(([, action]) => action.detail);
 /** GY-3605: how long the dispatch step waits the dispatcher's tick out; a slower tick runs on beside the cycle. */
 export const tickWaitMs = 10_000;
+/** GY-4992: how long the dispatch step waits its control-plane writes out; slower ones finish beside the cycle. */
+export const writeWaitMs = 10_000;
 /** The one timeout every step runs under. */
 export const stepTimeoutMs = (config: Pick<MasterConfig, 'run'>) => Math.max(60_000, config.run.intervalSeconds * 2_000);
 /** The key the master session's launch is handed to the launcher under. */
@@ -608,57 +610,20 @@ async function dispatchStep(cycle: Cycle) {
     const available = config.workers.filter(profile => profile.mode === 'launch').length;
     await note(cycle, workerGrowthKey, 'attention', null, 'failed', `Could not add worker profiles for the ${allowed} workers the registry worker role allows: ${available} of ${allowed} worker profiles exist, ${runningWorkers()} running. ${message(error)}`);
   }
-  // GY-4917: release each typed hold whose condition now holds.
-  if (effects.release) for (const { item, reason } of await clearedHolds(snapshot.work, clock, effects.deployed)) {
-    await tryNote(cycle, `hold-release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
-      const released = await effects.release!(item, reason) as Work | undefined;
-      const index = snapshot.work.findIndex(entry => entry.id === item.id);
-      if (index >= 0 && released && typeof released === 'object' && 'ready' in released) snapshot.work[index] = released;
-      return `Released ${item.key}: ${reason}`;
-    }, `Could not release ${item.key} from its hold`, config.operatorAgent?.id ?? null);
-  }
-  if (effects.release) {
-    let pipelineRoom = allowed - snapshot.work.filter(item => inPipeline(item, snapshot.work, clock)).length;
-    const queue = testQueueStatus(snapshot.work, state.mergeWriter, state.hosts, clock);
-    let queued = queue.count, queueRoom = queue.limit - queued;
-    let landsAloneInFlight = snapshot.work.some(item => item.landsAlone && inPipeline(item, snapshot.work, clock));
-    for (const item of releasableBacklog(snapshot.work, identity)) {
-      const ledger = item.landsAlone ? snapshotLedger(snapshot.work) : null;
-      const busyInTestOrMerge = !!ledger && (snapshot.work.some(other => other.id !== item.id && other.stage !== 'done'
-        && (other.stage === 'test' || other.stage === 'acceptance' || other.stage === 'merge' || awaitsMerge(other, ledger)))
-        || activeMergeEntries(snapshot.work, state.mergeWriter, item.id).length > 0);
-      if (!item.yardRepair && (landsAloneInFlight || pipelineRoom <= 0 || queueRoom <= 0 || busyInTestOrMerge)) continue;
-      if (resourceConflicts(item, snapshot.work, clock).length || snapshot.work.some(other => other.id !== item.id && other.stage !== 'done' && other.ready && sharedResources(item, other).length)) continue;
-      const filled = snapshot.work.filter(entry => inPipeline(entry, snapshot.work, clock)).length;
-      await tryNote(cycle, `release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
-        const overCap = !!item.yardRepair && (pipelineRoom <= 0 || queueRoom <= 0 || landsAloneInFlight);
-        const governing = queueRoom <= pipelineRoom ? `test-queue limit (${queued} of ${queue.limit} queued)` : `worker-concurrency limit (${filled} of ${allowed} in flight)`;
-        const reason = overCap
-          ? `${item.key} is a yard repair, so the loop releases it past the pipeline cap: ${filled} item(s) in flight of concurrency ${allowed}, ${queued} head(s) in the test queue of limit ${queue.limit}, and every dependency of ${item.key} is done`
-          : `The loop keeps the pipeline full under the ${governing}: ${filled} item(s) in flight of concurrency ${allowed}, ${queued} head(s) in the test queue of limit ${queue.limit}${item.landsAlone ? ', lands alone with nothing else in test or merge' : ''}, and every dependency of ${item.key} is done`;
-        const released = await effects.release!(item, reason) as Work | undefined;
-        const index = snapshot.work.findIndex(entry => entry.id === item.id);
-        if (index >= 0 && released && typeof released === 'object' && 'ready' in released) snapshot.work[index] = released;
-        if (!item.yardRepair) { pipelineRoom -= 1; queueRoom -= 1; queued += 1; if (item.landsAlone) landsAloneInFlight = true; }
-        return overCap
-          ? `Released yard repair ${item.key} past the pipeline cap: ${filled}/${allowed} in flight, ${queued}/${queue.limit} test queue, and every dependency is done`
-          : `Released ${item.key} to keep the pipeline full under the ${governing}: ${filled}/${allowed} in flight, ${queue.limit - queueRoom}/${queue.limit} test queue, and every dependency is done`;
-      }, `Could not release ${item.key} from backlog`, config.operatorAgent?.id ?? null);
-    }
-  }
   advanceFailureRuns(state, snapshot.work, accountNames(config.workers));
-  const open = snapshot.work.filter(item => item.stage !== 'done' && (item.owner ?? null) === (config.forPerson ?? null));
-  // GY-3965: apply reworks before choosing launches so a returned item takes a free builder this cycle.
-  if (effects.rework) for (const item of open) {
-    const rework = neededRework(item);
-    if (!rework) continue;
-    await tryNote(cycle, reworkKey(item, rework.binding), 'judgement', item.key, async () => {
-      const lastRework = { reason: rework.reason, binding: rework.binding ?? null, at: iso(clock) };
-      await effects.rework!(item, rework.reason, rework.binding);
-      Object.assign(item, { reworkRequested: true, lease: null, lastRework, reworkHistory: [...item.reworkHistory ?? [], { attempt: item.submission?.epoch ?? item.epoch, ...lastRework }] });
-      return `Returned ${item.key} to a worker: ${rework.reason}`;
-    }, `Could not return ${item.key} to a worker`, null, true);
+  // GY-4992: the control-plane writes, each under the 30 s request bound, get writeWaitMs; slower ones finish beside the cycle, one batch at a time.
+  const writing = dispatchWriting.get(state.actions) ?? new Set<string>(), scope = config.forPerson ?? '';
+  dispatchWriting.set(state.actions, writing);
+  if (!writing.has(scope)) {
+    writing.add(scope);
+    let timer: NodeJS.Timeout | undefined;
+    const writes = dispatchWrites(cycle, allowed, identity)
+      .catch(error => cycle.log(`[mainworks-master] cycle ${state.cycle}: the dispatch step's control-plane writes failed and run again next cycle: ${message(error)}`))
+      .finally(() => writing.delete(scope));
+    try { await Promise.race([writes, new Promise(resolve => { timer = setTimeout(resolve, writeWaitMs); })]); }
+    finally { clearTimeout(timer); }
   }
+  const open = snapshot.work.filter(item => item.stage !== 'done' && (item.owner ?? null) === (config.forPerson ?? null));
   const health = profileHealth(config.workers, credentials, herdr.agents, state, clock, snapshot.work);
   const taken = cycle.reservedProfiles, hot = new Set(hotspots(open, clock).map(entry => entry.file));
   // GY-3539: log new exclusive-resource refusals once.
@@ -822,6 +787,61 @@ async function dispatchStep(cycle: Cycle) {
   finally { clearTimeout(timer); await masterSession(cycle, open); }
 }
 const ticking = new WeakSet<DaemonState>();
+const dispatchWriting = new WeakMap<DaemonState['actions'], Set<string>>();
+
+/** The dispatch step's control-plane writes: release cleared holds (GY-4917), fill the pipeline from backlog (GY-2991), apply reworks. */
+async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: string; role: 'operator-agent' } | undefined) {
+  const { config, state, effects, snapshot, clock } = cycle;
+  // GY-4917: release each typed hold whose condition now holds.
+  if (effects.release) for (const { item, reason } of await clearedHolds(snapshot.work, clock, effects.deployed)) {
+    await tryNote(cycle, `hold-release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
+      const released = await effects.release!(item, reason) as Work | undefined;
+      const index = snapshot.work.findIndex(entry => entry.id === item.id);
+      if (index >= 0 && released && typeof released === 'object' && 'ready' in released) snapshot.work[index] = released;
+      return `Released ${item.key}: ${reason}`;
+    }, `Could not release ${item.key} from its hold`, config.operatorAgent?.id ?? null);
+  }
+  if (effects.release) {
+    let pipelineRoom = allowed - snapshot.work.filter(item => inPipeline(item, snapshot.work, clock)).length;
+    const queue = testQueueStatus(snapshot.work, state.mergeWriter, state.hosts, clock);
+    let queued = queue.count, queueRoom = queue.limit - queued;
+    let landsAloneInFlight = snapshot.work.some(item => item.landsAlone && inPipeline(item, snapshot.work, clock));
+    for (const item of releasableBacklog(snapshot.work, identity)) {
+      const ledger = item.landsAlone ? snapshotLedger(snapshot.work) : null;
+      const busyInTestOrMerge = !!ledger && (snapshot.work.some(other => other.id !== item.id && other.stage !== 'done'
+        && (other.stage === 'test' || other.stage === 'acceptance' || other.stage === 'merge' || awaitsMerge(other, ledger)))
+        || activeMergeEntries(snapshot.work, state.mergeWriter, item.id).length > 0);
+      if (!item.yardRepair && (landsAloneInFlight || pipelineRoom <= 0 || queueRoom <= 0 || busyInTestOrMerge)) continue;
+      if (resourceConflicts(item, snapshot.work, clock).length || snapshot.work.some(other => other.id !== item.id && other.stage !== 'done' && other.ready && sharedResources(item, other).length)) continue;
+      const filled = snapshot.work.filter(entry => inPipeline(entry, snapshot.work, clock)).length;
+      await tryNote(cycle, `release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
+        const overCap = !!item.yardRepair && (pipelineRoom <= 0 || queueRoom <= 0 || landsAloneInFlight);
+        const governing = queueRoom <= pipelineRoom ? `test-queue limit (${queued} of ${queue.limit} queued)` : `worker-concurrency limit (${filled} of ${allowed} in flight)`;
+        const reason = overCap
+          ? `${item.key} is a yard repair, so the loop releases it past the pipeline cap: ${filled} item(s) in flight of concurrency ${allowed}, ${queued} head(s) in the test queue of limit ${queue.limit}, and every dependency of ${item.key} is done`
+          : `The loop keeps the pipeline full under the ${governing}: ${filled} item(s) in flight of concurrency ${allowed}, ${queued} head(s) in the test queue of limit ${queue.limit}${item.landsAlone ? ', lands alone with nothing else in test or merge' : ''}, and every dependency of ${item.key} is done`;
+        const released = await effects.release!(item, reason) as Work | undefined;
+        const index = snapshot.work.findIndex(entry => entry.id === item.id);
+        if (index >= 0 && released && typeof released === 'object' && 'ready' in released) snapshot.work[index] = released;
+        if (!item.yardRepair) { pipelineRoom -= 1; queueRoom -= 1; queued += 1; if (item.landsAlone) landsAloneInFlight = true; }
+        return overCap
+          ? `Released yard repair ${item.key} past the pipeline cap: ${filled}/${allowed} in flight, ${queued}/${queue.limit} test queue, and every dependency is done`
+          : `Released ${item.key} to keep the pipeline full under the ${governing}: ${filled}/${allowed} in flight, ${queue.limit - queueRoom}/${queue.limit} test queue, and every dependency is done`;
+      }, `Could not release ${item.key} from backlog`, config.operatorAgent?.id ?? null);
+    }
+  }
+  // GY-3965: apply reworks before choosing launches so a returned item takes a free builder this cycle.
+  if (effects.rework) for (const item of snapshot.work.filter(item => item.stage !== 'done' && (item.owner ?? null) === (config.forPerson ?? null))) {
+    const rework = neededRework(item);
+    if (!rework) continue;
+    await tryNote(cycle, reworkKey(item, rework.binding), 'judgement', item.key, async () => {
+      const lastRework = { reason: rework.reason, binding: rework.binding ?? null, at: iso(clock) };
+      await effects.rework!(item, rework.reason, rework.binding);
+      Object.assign(item, { reworkRequested: true, lease: null, lastRework, reworkHistory: [...item.reworkHistory ?? [], { attempt: item.submission?.epoch ?? item.epoch, ...lastRework }] });
+      return `Returned ${item.key} to a worker: ${rework.reason}`;
+    }, `Could not return ${item.key} to a worker`, null, true);
+  }
+}
 
 type MergeWriterQueue = Pick<MergeWriterState, 'queue' | 'inFlight' | 'inFlights'> | null | undefined;
 function activeMergeEntries(work: readonly Work[], mergeWriter: MergeWriterQueue, excludeId?: string) {

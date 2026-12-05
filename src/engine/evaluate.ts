@@ -5,7 +5,7 @@ import { reconcileAutoDispatch } from '../model-boundary/dispatch.js';
 import { reconcileReviewConflict } from '../model/review-conflict.js';
 import type { ReviewConflictTransition } from '../model/review-conflict.js';
 import { actionAccount } from '../model-boundary/next-action.js';
-import { sameAction } from '../model/next-action.js';
+import { namedWait, sameAction } from '../model/next-action.js';
 import { reconcileActions } from '../model-boundary/actions.js';
 import { livenessFallback } from '../model-boundary/liveness.js';
 import { evaluate as evaluateGates } from '../model-boundary/gates.js';
@@ -47,8 +47,9 @@ export function evaluateWork(work: Work, all: Work[], now: Date): number | null 
   reconcileActions(work, all, now, { next: computed ?? livenessFallback(work, all, now, account) });
   // Only a different decision is written: an identical action rebuilt in source order would
   // differ from the stored one by key order alone, and the reconciliation tick would rewrite
-  // every item on every pass.
-  if (work.nextAction === undefined || !sameAction(work.nextAction, computed)) work.nextAction = computed;
+  // every item on every pass. A build item with no action carries its named wait instead (GY-4692).
+  const next = computed ?? namedWait(work, account, now);
+  if (work.nextAction === undefined || !sameAction(work.nextAction, next)) work.nextAction = next;
   // After the queue reconciled: the rows it leaves are the ones whose dues are read (GY-1873).
   return reconcileDueAt(work, all, now, account);
 }

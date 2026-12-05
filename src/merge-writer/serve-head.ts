@@ -10,6 +10,7 @@ import { buildStaticSite, groupBuildShell, type StaticBuildShell } from '../rele
 import { composeBounds, composeProjectName, composeStack, dockerEnvironment, type ComposeBounds, type Docker } from '../compose-preview.js';
 import type { PreviewableApplication } from '../project-applications.js';
 import { freePort, installCommand } from '../serve-app.js';
+import { resolveServePort } from '../e2e/serve-port.js';
 import { trialContainerWaiting } from './trial-load.js';
 import type { E2eServe } from '../model/repository-policy.js';
 
@@ -158,6 +159,7 @@ export function serveHead(checkout: string, application: ServedApplication, opti
  * ends — and a command that never serves fails with its last lines.
  */
 async function serveByCommand(serve: CommandApplication, worktree: string, env: Record<string, string>, budgetMs: number, log: (line: string) => void, wrapper: readonly string[] = [], outputFile?: string): Promise<{ origin: string; close(): Promise<void>; ended(): string | null }> {
+  ({ serve, env } = await resolveServePort(serve, env));
   const startedAt = Date.now(), budgetEnd = startedAt + budgetMs, readyMs = serve.readySeconds * 1000;
   let deadline = Math.min(startedAt + readyMs, budgetEnd);
   // An endpoint that answers before the command starts is another application's: its answers would not be the head's.

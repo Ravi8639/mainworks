@@ -60,22 +60,23 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
       await sleep(input.pollMs ?? 15_000);
       taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host });
     }
+    const resumed = host !== undefined || waited.size > 0;
     waited.clear();
-    input.onWait?.(`running on ${taken.host}`);
+    if (resumed) input.onWait?.(`running on ${taken.host}`);
     return taken;
   };
   let held: Awaited<ReturnType<typeof take>> | null = await take();
   const host = held.host;
   const yieldHost = {
     release: (line: string) => { held?.release(); held = null; input.onWait?.(line); },
-    retake: async () => { held = await take(host); },
+    retake: async () => { held?.release(); held = null; held = await take(host); },
   };
   try {
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
       root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.timeout(timeoutMs), key: work.key, retries: 0, secretScan: false,
-      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, keepGoing: true, yieldHost, attribute: false,
+      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, yieldHost, attribute: false,
       proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });

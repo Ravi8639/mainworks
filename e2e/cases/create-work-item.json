@@ -6,6 +6,7 @@
   "target": "uat",
   "required": true,
   "steps": [
+    {"kind": "command", "name": "idle host slots return after five minutes and the stall alarm names waiting trials and holders (GY-4983)", "run": "test ! -e tests/idle-host-slots-reclaimed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/idle-host-slots-reclaimed.test.ts", "timeoutSeconds": 300},
     {"kind": "command", "name": "a stopped trial's checkout and unowned trial checkouts older than an hour are taken back (GY-4971)", "run": "test ! -e tests/trial-checkout-removed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/trial-checkout-removed.test.ts", "timeoutSeconds": 300},
     {"kind": "command", "name": "Builder checks hold at most half a build machine and no slot while waiting (GY-4969)", "run": "test ! -e tests/builder-check-slots-yield.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-check-slots-yield.test.ts", "timeoutSeconds": 180},
     {"kind": "command", "name": "the master role runs on agy and fails over on its limit notice (GY-4966)", "run": "test ! -e tests/master-role-runs-on-agy.test.ts || node --import tsx tests/helpers/run-tests.ts tests/master-role-runs-on-agy.test.ts", "timeoutSeconds": 300},

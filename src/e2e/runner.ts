@@ -368,7 +368,8 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
         continue;
       }
       await runShardsOnHosts({
-        count: batch.length, hosts: placed, breadth: 1, stopped: () => stopped() || Boolean(options.signal?.aborted),
+        // Smoke steps use every machine at once, this one included (GY-4951).
+        count: batch.length, hosts: placed, breadth: 1, shareLead: true, stopped: () => stopped() || Boolean(options.signal?.aborted),
         load: batch.map(item => commandStepFiles(item.step).some(isLoadTestFile)),
         browser: batch.map(item => commandStepFiles(item.step).some(file => isBrowserTestFile(file, '')) || /\bplaywright\b|\bchromium\b/.test(item.step.run)),
         run: async (host, pos) => {

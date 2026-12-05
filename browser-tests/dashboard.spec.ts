@@ -81,12 +81,12 @@ const workHeading = (page: Page) => page.getByRole('heading', { name: 'Work', ex
 async function sidebarEntry(page: Page, entry: string) {
   const mainNav = page.getByRole('navigation', { name: 'Main' });
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  if (['Home', 'Work', 'Lead', 'Settings'].includes(entry)) {
+  if (['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
     await mainNav.getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
   } else if (entry === 'Master') {
     await mainNav.getByRole('link', { name: /^Lead/ }).click();
   } else if (entry === 'Tests') {
-    await mainNav.getByRole('link', { name: 'Work', exact: true }).click();
+    await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
   } else if (entry === 'Workers') {
     await mainNav.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -94,7 +94,7 @@ async function sidebarEntry(page: Page, entry: string) {
   }
 }
 async function openPage(page: Page, section: 'Work' | 'Tests' | 'Settings', tab: string) {
-  await sidebarEntry(page, section === 'Settings' ? 'Settings' : 'Work');
+  await sidebarEntry(page, section === 'Settings' ? 'Settings' : section === 'Tests' || ['Tests', 'Releases', 'Test cases'].includes(tab) ? 'Delivery' : 'Work');
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
   await expect(tabs).toBeVisible();
   const advanced = tabs.locator('details.tabs-advanced');
@@ -156,7 +156,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // Each moving row names its state (GY-3600: the Work list's State column); the todo item waits in Up next.
     await expect(page.locator('.task-row.group-moving')).toHaveCount(2);
     await expect(row(page, 'GY-3').locator('[data-col="state"]')).toHaveText('Building');
-    await expect(row(page, 'GY-4').locator('[data-col="state"]')).toHaveText('In review');
+    await expect(row(page, 'GY-4').locator('[data-col="state"]')).toHaveText('Waiting for review');
     await expect(row(page, 'GY-2')).toHaveClass(/group-up-next/);
     // Nothing clips at this width: the line wraps within the page.
     const clipped = await page.locator('.release-line').evaluateAll(nodes => nodes.map(element => element.scrollWidth > element.clientWidth + 1));
@@ -174,8 +174,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     const line = page.locator('.page-header .release-line');
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
     await expect(line).toBeVisible();
-    await expect(tabs).toBeVisible();
-    expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
+    // GY-4953: Work's tabs moved to Delivery; Settings' tabs share the header instead, so read both on one page each.
+    await expect(tabs).toHaveCount(0);
     const boxes = await page.evaluate(() => {
       const bounds = (element: Element | null) => { if (!element) return null; const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right }; };
       return { top: bounds(document.querySelector('header.main-top-bar')), bar: bounds(document.querySelector('.page-header')), line: bounds(document.querySelector('.release-line')), tabs: bounds(document.querySelector('nav.tabs')), heading: bounds(document.querySelector('.main h1')) };
@@ -185,9 +185,16 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // The page header sits below the top bar, contains both rows, they do not cover each other, and the page heading starts below it.
     expect(boxes.bar!.top).toBeGreaterThanOrEqual(boxes.top!.bottom - 1);
     expect(boxes.bar!.top).toBeLessThanOrEqual(boxes.line!.top + 1);
-    expect(boxes.bar!.bottom).toBeGreaterThanOrEqual(boxes.tabs!.bottom - 1);
-    expect(overlap(boxes.line!, boxes.tabs!)).toBe(false);
+    expect(boxes.bar!.bottom).toBeGreaterThanOrEqual(boxes.line!.bottom - 1);
     expect(boxes.heading!.top).toBeGreaterThanOrEqual(boxes.bar!.bottom - 1);
+    void overlap;
+    // A destination with pages: its tab row sits in the same header, below the bar and above the heading.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(tabs).toBeVisible();
+    expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
+    const settings = await page.evaluate(() => ({ top: document.querySelector('header.main-top-bar')!.getBoundingClientRect().bottom, tabs: document.querySelector('nav.tabs')!.getBoundingClientRect(), heading: document.querySelector('.main h1')!.getBoundingClientRect().top }));
+    expect(settings.tabs.top).toBeGreaterThanOrEqual(settings.top - 1);
+    expect(settings.heading).toBeGreaterThanOrEqual(settings.tabs.bottom - 1);
   });
 }
 
@@ -232,16 +239,17 @@ test('the work page shows one count row, the filters, each filtering to exactly 
   await expect(page.locator('.stage-strip')).toHaveCount(0);
   // GY-3600: one row of filters, each with its count; pressing one shows exactly its rows, pressing it again shows every task.
   const filters = page.getByRole('group', { name: 'Filter work' }).getByRole('button');
-  await expect(filters).toHaveText(['In flight 1', 'Stuck 0', 'Up next 0', 'Shipped today 0']);
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
   await expect(page.locator('[data-row]')).toHaveCount(1);
   await filters.nth(0).click();
   await expect(filters.nth(0)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-row]')).toHaveCount(1);
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toBeVisible();
-  await filters.nth(1).click();
+  const blockedFilter = page.getByRole('button', { name: 'Blocked 0', exact: true });
+  await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(0);
-  await expect(filters).toHaveText(['In flight 1', 'Stuck 0', 'Up next 0', 'Shipped today 0']);
-  await filters.nth(1).click();
+  await expect(filters).toHaveText(['In flight 1', 'Blocked 0', 'Up next 0', 'Shipped today 0']);
+  await blockedFilter.click();
   await expect(page.locator('[data-row]')).toHaveCount(1);
 });
 
@@ -326,7 +334,7 @@ test('reader has no creation controls; graph filters and search still work', asy
   await page.getByLabel('Search work').fill('GY-1');
   await expect(page.getByRole('link', { name: /Browser fixture/ })).toBeVisible();
   // GY-3485: an empty test-case library is no tab for a reader, so there is nothing to create from.
-  await sidebarEntry(page, 'Work');
+  await sidebarEntry(page, 'Delivery');
   await expect(page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Test cases', exact: true, includeHidden: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '＋ New test case' })).toHaveCount(0);
 });

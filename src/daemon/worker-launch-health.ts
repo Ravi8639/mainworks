@@ -10,6 +10,7 @@ import { record } from './effects.js';
 import { clearLaunchFailures, recordLaunchFailure, recordSignedOut } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
+import { detectLoggedOut } from '../master/runtime-prompt.js';
 export { earlyExitKey };
 /** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
 export const silentLaunchMs = 5 * 60_000;
@@ -29,6 +30,8 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const runtime = session.runtime ?? null;
   const recovered = () => { if (state.failureRuns[item.id]?.kind === 'lease') delete state.failureRuns[item.id]; delete state.actions[key]; if (runtime) clearLaunchFailures(state, runtime, item); return null; };
   if (item.submission?.epoch === epoch) return epoch === item.epoch ? recovered() : null;
+  // Dispatch already held this account and requeued the work. Its login refusal is not a strike.
+  if (item.capacity?.exhaustions.some(entry => entry.role === 'worker' && entry.epoch === epoch && detectLoggedOut(entry.reason))) return recovered();
   const previous = state.actions[key];
   if (previous?.epoch != null && previous.epoch >= epoch) return previous.epoch === epoch ? previous.detail : null;
   const leaseMissing = !item.lease || item.lease.epoch !== epoch || Date.parse(item.lease.expiresAt) <= clock;

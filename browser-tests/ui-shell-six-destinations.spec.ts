@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { openLivePlane, openSignedIn, signIn } from './signed-in';
+import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { boardFromStatus } from '../src/model/board';
 import { serveXterm } from './xterm';
 import { proposedRuntimes } from '../src/model/registry';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
@@ -120,7 +121,7 @@ for (const width of [1280, 390]) {
         await expect(page.locator('main.main'), `${hash} renders a page`).not.toBeEmpty();
       }
       // A work item's own address opens it under Work.
-      const created = await (await call('test-human-operator', 'work', { title: 'Shell route item', why: 'Owner opens it', simplest: 'One item', criteria: [], dependencies: [], policy: { review: true, checks: [] } })).json() as { id: string; key: string };
+      const created = await (await call('test-human-operator', 'work', { title: 'Shell route item', why: 'Owner opens it', simplest: 'One item', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } })).json() as { id: string; key: string };
       await page.evaluate(key => { location.hash = `#${key}`; }, created.key);
       await expect(page.locator('main.main')).toContainText('Shell route item', { timeout: 15_000 });
       await assertShell(page, 'Work', width);
@@ -192,7 +193,7 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('option', { name: /File a goal/ })).toHaveCount(0);
       await page.keyboard.press('Escape');
       // The API refuses the viewer's operator actions as before.
-      expect((await call('test-viewer', 'work', { title: 'Viewer goal', why: 'x', simplest: 'y', criteria: [], dependencies: [], policy: { review: true, checks: [] } })).status).toBe(403);
+      expect((await call('test-viewer', 'work', { title: 'Viewer goal', why: 'x', simplest: 'y', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } })).status).toBe(403);
       expect((await call('test-viewer', 'agent-registry/apply', { roles: [{ name: 'worker', accounts: ['claude-a'], concurrency: 0 }], reason: 'viewer pause' })).status).toBe(403);
     } finally {
       await page.close();
@@ -231,37 +232,36 @@ function crowdedProject() {
 }
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-  test(`e2e:ui-shell-six-destinations — AC-4/5: crowded project with failed and stale states at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+  test(`e2e:ui-shell-six-destinations — AC-4/5: crowded project with failed and stale states at ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
     test.setTimeout(180_000);
     const { open, delivered } = crowdedProject();
     const every = [...open, ...delivered];
     const counts = dashboardCounts(every as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
     expect(counts.delivered).toBeGreaterThanOrEqual(4000);
     await page.setViewportSize(viewport);
-    await page.clock.setFixedTime(NOW);
-    await serveXterm(page);
+    // A real control plane answers every read; the crowded workload, its not-moving list and a
+    // stale production watch are laid over the work and status reads.
+    const { url, close } = await openLivePlane(context, `ui_shell_crowd_${viewport.width}_${Date.now()}`, { principals: principals as never });
+    await serveXterm(context);
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     const notMoving = open.slice(0, 25).map(row => ({ key: row.key, title: row.title, stage: row.stage, ageMs: NOW - Date.parse(row.stageEnteredAt as string), owner: 'nobody', blocker: row.blocker }));
     const held = open.slice(25, 30).map(row => ({ key: row.key, title: row.title, stage: 'ready', ageMs: 3 * hour, reason: 'Waiting for goal order' }));
-    await openSignedIn(page, {
-      work: open, now: at(0), hash: '#overview',
-      status: {
-        actor: { id: 'operator', role: 'admin', sessionKind: 'human' }, repository: 'fixture/repository', now: at(0),
-        live: { commit: sha('c'), waiting: ['GY-1000'] },
-        production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] },
-        fleet: { roles: [{ role: 'worker', accounts: ['claude-a'], concurrency: 3 }], accounts: [], attention: [] },
-      },
-      onRoute: (route, path, url, fallback) => {
-        if (path === 'work-snapshot') {
-          const closed = url.searchParams.get('view') === 'closed';
-          return route.fulfill({ json: { work: closed ? delivered.slice(0, 200) : open, counts, now: at(0), jobs: [] } });
-        }
-        if (path === 'not-moving') return route.fulfill({ json: { notMoving, held } });
-        if (path === 'flow') return route.fulfill({ json: { ageSeconds: 6 * 3600, '24h': { attemptsPerHour: 3, firstPassYield: 0.18, trials: 40, flakyRate: 0.1, revertRate: 0.05, stations: {}, rework: { review: 1, test: 9, acceptance: 1, merge: 0 } } } });
-        if (path.startsWith('events') || path.startsWith('agent-registry/history')) return route.fulfill({ json: [] });
-        return fallback();
-      },
+    await page.route('**/api/**', async route => {
+      const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
+      if (path === 'work-snapshot') {
+        const closed = request.searchParams.get('view') === 'closed';
+        return route.fulfill({ json: { work: closed ? delivered.slice(0, 200) : open, counts, now: at(0), jobs: [] } });
+      }
+      if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
+      if (path === 'not-moving') return route.fulfill({ json: { notMoving, held } });
+      if (path === 'status' && route.request().method() === 'GET') {
+        const real = await (await fetch(`${url}/api/status`, { headers: { Authorization: route.request().headers().authorization ?? '' } })).json();
+        return route.fulfill({ json: { ...real, now: at(0), live: { commit: sha('c'), waiting: ['GY-1000'] }, production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
+      }
+      return route.fallback();
     });
+    try {
+    await signInWithLink(page, url, 'overview');
     await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     mkdirSync(shots, { recursive: true });
     for (const name of destinations) {
@@ -276,6 +276,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       expect(await page.locator('[role="alert"]:visible').count(), `${name} shows at most one alert`).toBeLessThanOrEqual(1);
       await noSideScroll(page, `${name} at ${viewport.width}px`);
       await page.screenshot({ path: `${shots}/${name.toLowerCase()}-${viewport.width}.png`, fullPage: true });
+    }
+    } finally {
+      await page.close();
+      await close();
     }
   });
 }

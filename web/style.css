@@ -656,8 +656,6 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
   .brand-name{font-size:18px}
   .caretaker-pill{margin-left:0;font-size:12px;padding:0 10px;min-height:32px}
   .pause-team-btn{margin-left:auto;min-height:36px;padding:0 12px;font-size:13px}
-  .main-nav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-top:1px solid var(--border);background:var(--bg)}
-  .main-nav .nav-link{min-height:56px;padding:0 4px;justify-content:center;border-radius:0;font-size:13px}
   .main{padding:var(--space-4) 14px 80px}
   .home-summary-grid{grid-template-columns:1fr}
   .version-label{z-index:25;bottom:57px}
@@ -771,8 +769,6 @@ header.main-top-bar .brand-name{font-size:18px}
 .repo-pill .project-emblem{width:16px;height:16px;margin-right:6px;vertical-align:-3px}
 .repo-sha{color:var(--text-2);flex-shrink:0}
 header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
-header.main-top-bar .main-nav{flex-wrap:nowrap;flex-shrink:0}
-header.main-top-bar .nav-link{padding:6px 10px}
 /* The status pill is the one item that gives way: it trims to an ellipsis so the bar keeps one row. */
 header.main-top-bar .caretaker-pill{display:block;flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px;overflow:hidden;text-overflow:ellipsis}
 header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
@@ -788,11 +784,27 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .account-menu-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:40;display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:180px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised)}
 .account-menu-panel .signed-in{font-size:var(--type-small);color:var(--text-2)}
 .page-header .tabs{margin:0}
-@media(max-width:1180px){header.main-top-bar .brand-name{display:none}header.main-top-bar{gap:8px;padding:0 16px}header.main-top-bar .nav-link{padding:6px 8px}}
+@media(max-width:1180px){header.main-top-bar .brand-name{display:none}header.main-top-bar{gap:8px;padding:0 16px}}
 @media(max-width:650px){
   header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
   header.main-top-bar .caretaker-pill{margin-left:0;white-space:normal;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 10px}
-  header.main-top-bar .palette-button{display:none}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
+}
+/* GY-4953: six destinations — a left sidebar on desktop, a fixed bottom bar under 575 px (docs/design/factory-ui). */
+.shell-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:168px minmax(0,1fr)}
+.shell-body>.main-nav{position:sticky;top:0;align-self:start;height:calc(100vh - 48px);display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:2px;padding:12px 8px;border-right:1px solid var(--border)}
+.shell-body .nav-link{padding:9px 12px}
+.shell:has(.master-tabs)>.shell-body>.main{overflow:hidden}
+.delegate-goal{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0;white-space:nowrap}
+.goal-rows ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.goal-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);width:100%;text-align:left;font-weight:500;background:var(--raised);color:var(--text);border:1px solid var(--border)}
+.goal-name{min-width:0;overflow-wrap:anywhere}.goal-row .muted{white-space:nowrap}
+.goal-row .track{display:block;height:4px;margin-top:6px;border-radius:4px;background:var(--border);overflow:hidden}.goal-row .track b{display:block;height:100%;background:var(--accent)}
+@media(max-width:575px){
+  .shell-body{display:block}
+  .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
+  .shell-body .nav-link{min-height:52px;padding:0 2px;justify-content:center;border-radius:0;font-size:11px}
+  .shell-body .nav-badge{padding:0 4px;font-size:10px}
+  .main{padding-bottom:76px}
 }

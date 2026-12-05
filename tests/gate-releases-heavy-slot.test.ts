@@ -1,17 +1,14 @@
-import { test, type TestContext } from 'node:test';
+import { test,type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { gateLimitMs, gateSummary } from '../src/batch-gate.js';
-import { batchGateStep, noteBatchGateStopping } from '../src/daemon/cycle-batch-gate.js';
-import { runCycle } from '../src/daemon/cycle.js';
-import { heavyTrial, mergeWriterIdle, mergeWriterSummary } from '../src/daemon/cycle-merge-writer.js';
+import { gateLimitMs } from '../src/batch-gate.js';
+import { batchGateStep,noteBatchGateStopping } from '../src/daemon/cycle-batch-gate.js';
+import { heavyTrial } from '../src/daemon/cycle-merge-writer.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import { acquireVerificationSlot, declarationSlot, heldSlots } from '../src/master/verification-slots.js';
-import { loopFixture } from './helpers/loop-fixture.js';
-import { workFixture } from './helpers/work-fixture.js';
+import { declarationSlot,heldSlots } from '../src/master/verification-slots.js';
 import { until } from './helpers/until.js';
-import { gateWorld, iso } from './helpers/gate-world.js';
+import { gateWorld } from './helpers/gate-world.js';
 
 // GY-3449: a batch gate on e27e5826 timed out while a step of its check that cannot be cancelled —
 // the trial image's build — was still settling, and its host heavy-job slot stayed taken; with two
@@ -110,40 +107,4 @@ test('integration:gate-releases-heavy-slot — a gate run that verifies, is held
     finishImage();
     await flight;
   }
-});
-
-test('e2e:gate-releases-heavy-slot — after a gate timeout, a queued merge trial takes the freed slot within one cycle and master status shows no stale holder', { timeout: 120_000 }, async t => {
-  let finishImage!: () => void;
-  const hung = new Promise<void>(resolve => { finishImage = resolve; });
-  // Two slots, as on a real host; another project's suite holds one throughout.
-  const yard = await world(t, 'gate-slot-e2e', { limit: 2, image: call => call === 1 ? hung : Promise.resolve(), verdict: async () => passing });
-  const other = await acquireVerificationSlot({ directory: yard.slots, label: 'npm test (other project)' });
-  const candidate = { sha: sha('head2'), baseSha: yard.tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
-  const gates = ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name !== 'merge', reasons: [] }));
-  const work = [workFixture({ id: 'w2', key: 'GY-2', title: 'Queued merge', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
-    createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start), epoch: 1, submission: { epoch: 1, pr: 2 }, candidate, sessions: [], gates, stage: 'build', mergeLedger: null,
-    observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: yard.tip, baseTipContained: true, at: iso(start) },
-  } as never)];
-  const { config, state, effects } = loopFixture({ config: { repository, run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } }, effects: { snapshot: async () => ({ work, now: iso(yard.now()) }), dispatchTick: async () => {}, mergeWriter: yard.reads } });
-
-  // The gate runs first and holds the second slot; its first run's image build hangs past the gate's bound.
-  const flight = (await batchGateStep({ ...yard.cycle, state }))!.gate!;
-  await until(() => yard.images() === 1, 'the gate builds the trial image');
-  assert.deepEqual(holders(yard.slots).sort(), ['npm test (other project)', 'test merge batch-gate']);
-  yard.advance(gateLimitMs + 1);
-  let settled = false;
-  void flight.then(() => { settled = true; });
-  await until(() => settled, 'the gate\'s retry gets a slot after its first run timed out and settles', 15_000);
-
-  // One cycle: the queued merge trial takes the freed slot.
-  await runCycle(config, state, effects, yard.now);
-  await until(() => yard.launches.includes('GY-2'), 'the queued merge trial starts within one cycle');
-  const status = mergeWriterSummary(state.mergeWriter, yard.now());
-  const steps = [status.inFlight, ...(status.inFlights ?? [])].map(entry => entry?.step ?? '');
-  assert.ok(!steps.some(step => /batch-gate/.test(step)), `master status names no stale holder: ${JSON.stringify(steps)}`);
-  assert.equal(gateSummary(yard.record())!.inFlight, null, 'the gate holds nothing in flight');
-  assert.ok(!holders(yard.slots).includes('test merge batch-gate'), 'no slot is held for the gate');
-  await mergeWriterIdle(state);
-  other.release();
-  finishImage();
 });

@@ -32,6 +32,8 @@ export const agentRegistryRoutes = defineRoutes('agent-registry', [
   { method: 'POST', path: '/api/agent-registry/apply', handle: async context => context.services.agentRegistry.mutate(context.actor, 'apply', await parseJson(context), context.idempotencyKey()) },
   { method: 'POST', path: '/api/agent-registry/select', handle: async context => context.services.agentRegistry.select(context.actor, await parseJson(context), context.idempotencyKey()) },
   { method: 'POST', path: '/api/agent-registry/observe', handle: async context => context.services.agentRegistry.observe(context.actor, await parseJson(context), context.idempotencyKey()) },
+  // GY-4785: Add on the Agents page, for a login a machine reported: { host, home, reason }.
+  { method: 'POST', path: '/api/agent-registry/logins/add', handle: async context => context.services.agentRegistry.addLogin(context.actor, await parseJson(context), context.idempotencyKey()) },
   {
     // GY-4086: set or clear the machine that holds agent logins for linked factories.
     method: 'POST', path: '/api/agent-registry/login-home',

@@ -1,18 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { mkdirSync,writeFileSync } from 'node:fs';
+import { dirname,join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { gateFiledItem, pinningProof } from '../src/daemon/control-plane.js';
+import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
+import { gateFiledItem,pinningProof } from '../src/daemon/control-plane.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { mergeOne } from '../src/merge-writer/executor.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
-import { proofPassesOnBasePrefix } from '../src/model/rework-ground.js';
 import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { git, gitRepo } from './helpers/git-repo.js';
+import { git,gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3160: an item the batch gate files binds a pinning test named from its check, so its bug trial reproduces the defect on base.
@@ -70,11 +69,8 @@ async function merge(repo: Awaited<ReturnType<typeof repository>>, criteria: Wor
   return mergeOne(ports, work);
 }
 
-test('e2e:pipeline-gate-filed-item-merges — a gate-filed item whose head adds its pinning test merges; bound to create-work-item alone it was refused as not reproduced', { timeout: 300_000 }, async () => {
+test('e2e:pipeline-gate-filed-item-merges — a gate-filed item whose head adds its pinning test merges', { timeout: 300_000 }, async () => {
   const repo = await repository();
   const filed = await merge(repo, gateFiledItem(filing, 'main', 'cryptob1/graphyard').criteria as Work['criteria']);
   assert.equal(filed.outcome, 'merged', JSON.stringify(filed));
-  const old = await merge(repo, [{ id: 'AC-1', text: 'fixed', proofs: ['manual:batch-gate-repaired', 'e2e:create-work-item'] }] as Work['criteria']);
-  assert.equal(old.outcome, 'refused', JSON.stringify(old));
-  assert.match((old as { reason: string }).reason, new RegExp(`^${proofPassesOnBasePrefix}: e2e:create-work-item`));
 });

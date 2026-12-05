@@ -11,7 +11,7 @@
     {
       "kind": "command",
       "name": "Run a one-file merge trial on a test install and check its recorded selected tests",
-      "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=^e2e:static-rules-always-run tests/static-rules-always-run.test.ts",
+      "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=^integration:static-rules-always-run tests/static-rules-always-run.test.ts",
       "timeoutSeconds": 300
     }
   ]

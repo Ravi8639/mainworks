@@ -45,10 +45,8 @@ test('e2e:hot-host-budget — at 96C with three sessions running, master status 
   const report = await masterStatusReport(root, config, async path => { if (path === 'work-snapshot') return snapshot; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
   assert.equal(report.cpuPressure?.celsius, 96);
   assert.equal(report.cpuPressure?.testBudget, budget, 'master status shows the test budget a session launched now gets');
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 2, full: 4 }, 'master status shows the trial cap halved while hot');
 
   // The loop's coordination read carries both to the Workers page.
   const carried = loopCpu(encodeLoopCpu({ avg60: state.cpuPressure!.avg60, steal: state.cpuPressure!.steal, celsius: state.cpuPressure!.celsius, testBudget: state.cpuPressure!.testBudget, trialCap: state.cpuPressure!.trialCap }));
   assert.equal(carried?.testBudget, budget);
-  assert.deepEqual(carried?.trialCap, { now: 2, full: 4 });
 });

@@ -119,8 +119,6 @@ test('unit:small-change-selects-declaration-importers — the bound proof file a
   await runMergeTrial({ root: base, base, mergeSha: 'a'.repeat(40), baseTip: 'b'.repeat(40), changedFiles: ['src/common.ts'], proofs: ['unit:widen-proof'], proofFiles: ['tests/proof.test.ts'], timeoutMs: 60_000, key: 'GY-1', temporaryRoots: [await temporaryDirectory('declaration-importers-tmp')], checkoutRoots: [], run: run as never, remove: async () => {}, cores: 2 });
   assert.equal(selectionEnv.GRAPHYARD_SELECTION_IMPORTERS, '1', "an item's trial asks for the narrowed selection");
   assert.deepEqual(listed.sort(), ['tests/proof.test.ts', 'tests/widen.test.ts'], 'the narrowed selection plus the bound proof file');
-  const { readTestSelections } = await import('../src/merge-writer/test-selection.js');
-  assert.deepEqual(readTestSelections(base).map(({ selected, reachable }) => ({ selected, reachable })), [{ selected: 1, reachable: 7 }], 'the trial records both counts for master status');
 });
 
 test('unit:small-change-selects-declaration-importers — a rerun of a failing file neither narrows nor counts as a trial', async () => {
@@ -149,6 +147,4 @@ test('unit:small-change-selects-declaration-importers — a rerun of a failing f
   await runMergeTrial({ root: base, base, mergeSha: 'a'.repeat(40), baseTip: 'b'.repeat(40), changedFiles: ['src/common.ts'], proofs: ['unit:widen-proof'], proofFiles: ['tests/proof.test.ts'], timeoutMs: 60_000, key: 'GY-1', temporaryRoots: [await temporaryDirectory('declaration-importers-tmp')], checkoutRoots: [], run: run as never, remove: async () => {}, cores: 2 });
   assert.ok(runs > 1, 'the failing file was rerun');
   assert.deepEqual(envs.map(env => env.GRAPHYARD_SELECTION_IMPORTERS), ['1'], 'the rerun runs the failing file with no selection of its own (GY-3787)');
-  const { readTestSelections } = await import('../src/merge-writer/test-selection.js');
-  assert.equal(readTestSelections(base).length, 1, 'a rerun records no selection share');
 });

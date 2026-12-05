@@ -59,7 +59,7 @@ const mergesFirst = (item: Pick<Work, 'title' | 'yardRepair' | 'criteria'>) => i
  * The queue and the writer's rework debt read the same record, so a head the queue drops is always a
  * head whose rework is asked for (GY-2166).
  */
-export function trialRefusalHeld(candidate: Work['candidate'], state: MergeLedgerState | null | undefined): { reason: string; cause: MergeRefusalCause } | null {
+export function conflictRefusalHeld(candidate: Work['candidate'], state: MergeLedgerState | null | undefined): { reason: string; cause: MergeRefusalCause } | null {
   const head = candidate?.sha.toLowerCase();
   return state && head && state.state === 'refused' && state.head === head
     && state.refusal?.kind === 'merge' && isReworkCause(state.refusal.cause)
@@ -83,7 +83,7 @@ export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLed
   if (item.stage === 'done' || !item.submission || !candidate || item.observation?.source !== 'control-plane' || item.reworkRequested || item.hold || parkedOnHuman(item) || item.observation?.merged) return false;
   if (!gate(item, 'build') || !gate(item, 'review') || item.gates.find(entry => entry.name === 'acceptance')?.passed === false) return false;
   const state = ledger[item.key];
-  if (trialRefusalHeld(candidate, state)) return false;
+  if (conflictRefusalHeld(candidate, state)) return false;
   return !(state && state.head === candidate.sha.toLowerCase() && state.state === 'reconciled');
 }
 

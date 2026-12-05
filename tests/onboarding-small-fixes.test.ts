@@ -135,7 +135,7 @@ test('integration:onboarding-small-fixes — account set @FILE, unique open back
   assert.match(masterGuide, /product review is not waived/i, 'master guide says product review is not waived');
 
   // 5. Planner guide says a deploy item's criteria prove the served SHA from the project's health or version route, not a merged config.
-  const prompt = plannerPrompt({ brief: 'Ship OHuck.', flow6h: null, slowestTrialFiles: [], openTitles: [] });
+  const prompt = plannerPrompt({ brief: 'Ship OHuck.', flow6h: null, openTitles: [] });
   assert.match(prompt, /deploy.*served SHA.*health or version route.*not a merged config/i, 'planner prompt requires deploy items to prove served SHA from health or version route');
   assert.match(masterGuide, /deploy.*served SHA.*health or version route.*not a merged config/i, 'master guide requires deploy items to prove served SHA from health or version route');
 });

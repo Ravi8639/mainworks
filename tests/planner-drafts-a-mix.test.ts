@@ -54,7 +54,6 @@ test(`${proof} — renders brief bets and open questions, top 5 growing source f
   const input = {
     brief: fixtureBrief,
     flow6h: null,
-    slowestTrialFiles: [{ file: 'tests/slow.test.ts', seconds: 42 }],
     growingSourceFiles: growth,
     openTitles: [],
     now,
@@ -103,7 +102,7 @@ test(`${proof} — renders brief bets and open questions, top 5 growing source f
   // Thrown diagnostics run without per-check diagnosticFailures is still surfaced.
   const thrownMain = bootstrapGate('owner/repo', 'b'.repeat(40));
   thrownMain.diagnosticsRun = { at: diagAt, outcome: 'threw', reason: 'docker daemon unreachable' };
-  const thrownPrompt = plannerPrompt({ brief: fixtureBrief, flow6h: null, slowestTrialFiles: [], openTitles: [], now, main: thrownMain });
+  const thrownPrompt = plannerPrompt({ brief: fixtureBrief, flow6h: null, openTitles: [], now, main: thrownMain });
   assert.match(thrownPrompt, /Latest daily-diagnostics failures:/i);
   assert.ok(thrownPrompt.includes('docker daemon unreachable'));
 

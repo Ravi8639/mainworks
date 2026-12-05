@@ -1,0 +1,1 @@
+{ "kind": "command", "name": "a trial whose compute host never answers its clean reaches its verdict (GY-4835)", "run": "node --import tsx tests/helpers/run-tests.ts tests/daily-diagnostics-finish.test.ts", "timeoutSeconds": 120 }

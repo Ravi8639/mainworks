@@ -92,9 +92,9 @@ for (const file of list) appendFileSync(at('--durations'), JSON.stringify({ file
     }
   }
 
-  // Both machines should be used across the three load-marked files.
+  // GY-4964: with the build machine ready, every load-marked file runs there, one at a time.
   const loadMachines = new Set(loadRuns.map(entry => entry.machine));
-  assert.equal(loadMachines.size, 2, `expected load-marked files to use both machines, saw: ${[...loadMachines].join(', ')}`);
+  assert.deepEqual([...loadMachines], ['gy-compute@box-a'], `expected load-marked files on the build machine only, saw: ${[...loadMachines].join(', ')}`);
 
   // Other (non-load-marked) files still share a machine concurrently as today.
   const regularRuns = records.filter(record => record.files.some(file => !loadSet.has(file)));

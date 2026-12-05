@@ -41,6 +41,12 @@
     },
     {
       "kind": "command",
+      "name": "Run a 20-shard gate with one build machine ready: none on the Lead machine, longest first",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/gate-shards-stay-off-lead-machine.test.ts",
+      "timeoutSeconds": 600
+    },
+    {
+      "kind": "command",
       "name": "Run a Claude, Codex, OpenCode and Cursor builder on a fake host with its login in memory only, skip a host on an older helper while it stays ready, and run one here only when no host has room",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/every-worker-runtime-runs-on-a-host.test.ts tests/host-without-run-session-is-skipped-not-dropped.test.ts",
       "timeoutSeconds": 600

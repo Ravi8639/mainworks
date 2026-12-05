@@ -172,8 +172,6 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     selectTab(next);
     tabRefs.current[next]?.focus();
   };
-  // GY-3432: the loop's stall alarm, first, until work moves again.
-  const stall = typeof status?.setup?.stallAlarm === 'string' ? status.setup.stallAlarm : null;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const owes = masterOwes(work, now);
   // GY-4000 AC-5: Not moving replaces Blocked; merge standing blockers once, carrying each blocker reason.
@@ -272,30 +270,27 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     void load();
   };
   const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : leadStatus(pane, now);
-  /** Not moving and Held: in the conversation's status rail, and above the other tabs as before. */
+  /** Workload summaries stay in the status rail, or below the other tabs. */
   const statusBoxes = (className: string) => <>
-    {stalled.length > 0 && <section className={className} data-not-moving aria-label="Not moving">
-      <h2>Not moving ({stalled.length})</h2>
+    {stalled.length > 0 && <details className={`lead-summary ${className}`} data-not-moving aria-label="Not moving">
+      <summary>Not moving ({stalled.length})</summary>
       <ul className="master-owes">
-        {stalled.slice(0, 5).map(entry => <li key={entry.key}>
+        {stalled.map(entry => <li key={entry.key}>
           {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
         </li>)}
-        {stalled.length > 5 && <li key="more"><span className="muted">+{stalled.length - 5} more not moving</span></li>}
       </ul>
-    </section>}
-    {held.length > 0 && <section className={className} data-held aria-label="Held">
-      <h2>Held ({held.length})</h2>
+    </details>}
+    {held.length > 0 && <details className={`lead-summary ${className}`} data-held aria-label="Held">
+      <summary>Held ({held.length})</summary>
       <ul className="master-owes">
         {held.map(entry => <li key={entry.key}>
           {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
         </li>)}
       </ul>
-    </section>}
+    </details>}
   </>;
   return <>
     <PageHeader title="Lead" fact="Steer the Lead and act on its cards."/>
-    {stall && <p className="stall-alarm" role="alert">{stall}</p>}
-    {activeTab !== 'conversation' && statusBoxes('panel')}
     <div className="tabs master-tabs" role="tablist" aria-label="Lead views">
       {tabs.map((entry, index) => <button
         key={entry.id}
@@ -403,6 +398,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
               <h3>Who can steer</h3>
               <p>{operator ? 'You' : 'The operator'}</p>
             </div>
+            {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
           </aside>}
         </div>
       </section>}
@@ -419,6 +415,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         </article>)}
       </section>}
     </div>
+    {activeTab !== 'conversation' && statusBoxes('panel')}
   </>;
 }
 

@@ -83,6 +83,16 @@ test(`${proof} — skips a stub host where an account fails its launch check, pl
   assert.equal(recovered, unready, 'once launch readiness passes, claude-a is eligible for unready-host again');
 });
 
+test(`${proof} — a Builder whose launch names no login home to hand over stays on the Lead; with a signed-in home it goes to the build machine`, async () => {
+  const { root, file } = await registerStubHosts([ready]);
+  const run: ChildRun = async () => probeLines();
+  assert.equal(await remoteSessionHost('cursor', () => [], run, file, { account: 'cursor', homes: [], readinessTtlMs: 0 }), null, 'no home means no login handed over: the session would start signed out');
+  const home = join(root, 'cursor-home');
+  await mkdir(join(home, 'cursor'), { recursive: true });
+  await writeFile(join(home, 'cursor', 'auth.json'), '{}');
+  assert.equal(await remoteSessionHost('cursor', () => [], run, file, { account: 'cursor', homes: [home], readinessTtlMs: 0 }), ready);
+});
+
 test(`${proof} — dispatchWork places a Builder for an unready account on another ready host instead of the failing stub host`, async () => {
   const { root, file } = await registerStubHosts([unready, ready]);
   const repo = await gitRepo({ root: join(root, 'repo'), files: { 'README.md': '# repo\n' } });

@@ -95,18 +95,12 @@ async function openRead(page: Page, id: string) {
 const secretShaped = /\bsk-[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|github_pat_|\bxox[abp]-|Bearer\s+[A-Za-z0-9._-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|browser-fixture/;
 
 test('integration:agents-settings-page — Settings › Agents renders every runtime, account, role mapping and policy from the registry, the account of each running session, and no secret', async ({ page }) => {
+  // Each Settings row reads the registry on open; under BROWSER_BURST_LATE_LOAD_MS four late reads near 30 s.
+  test.setTimeout(60_000);
   const { posted } = await open(page);
   const main = page.getByRole('main');
 
-  // Runtimes, each with its launch contract, under Workers › Fleet and hosts (GY-4959).
-  await openRead(page, 'fleet');
-  await expect(main.locator('[data-runtime]')).toHaveCount(3);
-  for (const runtime of ['claude', 'codex', 'pi']) await expect(main.locator(`[data-runtime="${runtime}"] strong`)).toHaveText(new RegExp(`^${runtime}`));
-  await expect(main.locator('[data-runtime="pi"]')).toContainText('account home in PI_CODING_AGENT_DIR');
-  await expect(main.locator('[data-runtime="pi"]')).toContainText('tools flag --tools');
-
-  // Every account: host, credential home, login, quota state and reset time, under Accounts.
-  await openRead(page, 'agents');
+  // open() leaves Accounts loaded. Every account: host, credential home, login, quota state and reset time.
   const resetShown = await page.evaluate(iso => new Date(iso).toLocaleString(), resetsAt);
   const account = (name: string) => main.locator(`[data-account="${name}"]`);
   await expect(account('claude-a')).toContainText('Credential by reference: /home/agent/.coding_agents/claude-a on agent-host-1');
@@ -118,8 +112,19 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(account('pi-b')).toContainText('/home/agent/.coding_agents/pi-b on agent-host-2');
   await expect(account('pi-b')).toContainText('Login: not observed');
 
-  // The role mapping and each role's launch policy.
+  // No secret-shaped string anywhere on either page, rendered or in its markup.
+  expect(await main.innerText()).not.toMatch(secretShaped);
+  expect(await page.content()).not.toMatch(secretShaped);
+
+  // Runtimes, roles and running sessions under Workers › Fleet and hosts (GY-4959), each row read once.
   await openRead(page, 'fleet');
+  // Runtimes, each with its launch contract.
+  await expect(main.locator('[data-runtime]')).toHaveCount(3);
+  for (const runtime of ['claude', 'codex', 'pi']) await expect(main.locator(`[data-runtime="${runtime}"] strong`)).toHaveText(new RegExp(`^${runtime}`));
+  await expect(main.locator('[data-runtime="pi"]')).toContainText('account home in PI_CODING_AGENT_DIR');
+  await expect(main.locator('[data-runtime="pi"]')).toContainText('tools flag --tools');
+
+  // The role mapping and each role's launch policy.
   const role = (name: string) => main.locator(`[data-role="${name}"]`);
   await expect(role('worker')).toContainText('Preference order: claude-a → claude-b → codex');
   await expect(role('worker')).toContainText('Launch policy: flags --permission-mode bypassPermissions · every tool the runtime allows · each account\'s own model');
@@ -136,12 +141,9 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(running.locator('tr[data-session="00000000-0000-4000-8000-000000000002"]')).toContainText(/producer\s*GY-169\s*claude-b\s*claude\s*sonnet/);
   await expect(running).not.toContainText('GY-168');
 
-  // No secret-shaped string anywhere on either page, rendered or in its markup.
   expect(await main.innerText()).not.toMatch(secretShaped);
   expect(await page.content()).not.toMatch(secretShaped);
   await openRead(page, 'agents');
-  expect(await main.innerText()).not.toMatch(secretShaped);
-  expect(await page.content()).not.toMatch(secretShaped);
 
   // The default view is the account cards and one connect button; every registry form waits behind a collapsed Advanced.
   await expect(main.locator('[data-connect-account]')).toBeVisible();

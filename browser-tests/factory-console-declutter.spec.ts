@@ -310,7 +310,8 @@ test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You str
   expect((await bottlenecks.boundingBox())!.y, 'Bottlenecks list starts above the fold').toBeLessThan(820);
   const groups = bottlenecks.locator('[data-bottleneck-group]');
   // GY-4949: groups are named by the short Work status; each blocker sentence lives on its own task page.
-  await expect(groups).toHaveCount(1);
+  // GY-4652: held items are Blocked too, so they group under their short cause, Held, after the four blockers.
+  await expect(groups).toHaveCount(2);
   await expect(groups.first().locator('.bottleneck-count')).toHaveText('4');
   await expect(groups.first().locator('.home-bottleneck-reason')).toHaveText('Blocked');
   await expect(groups.first().locator('.home-bottleneck-items')).toContainText('GY-501');
@@ -403,9 +404,10 @@ test('e2e:factory-console-declutter — AC-2 inverse: Work keeps its PR column f
   // Up next rows have opened no pull request yet: the column stays, a dash in each, rather than vanishing with the filter.
   await page.locator('[data-filter="up-next"]').click();
   const waiting = page.locator('.work-table [data-row]');
-  await expect(waiting).toHaveCount(5);
-  expect(await waiting.evaluateAll(rows => rows.map(row => row.getAttribute('data-row')))).toEqual(['GY-510', 'GY-511', 'GY-512', 'GY-508', 'GY-509']);
-  await expect(waiting.locator('[data-col="pr"]')).toHaveText(['—', '—', '—', '—', '—']);
+  // GY-4652: held items read Blocked and sit under the Blocked filter, not Up next.
+  await expect(waiting).toHaveCount(2);
+  expect(await waiting.evaluateAll(rows => rows.map(row => row.getAttribute('data-row')))).toEqual(['GY-508', 'GY-509']);
+  await expect(waiting.locator('[data-col="pr"]')).toHaveText(['—', '—']);
   await expect(prHeading).toHaveCount(1);
 });
 

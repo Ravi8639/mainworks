@@ -191,7 +191,7 @@ test('integration:dashboard-word-budget — the home page answers what needs you
   const page = home();
   const count = words(page).length;
   // Keep the existing budget: the Lead entry replaces the duplicate sidebar repository name.
-  // GY-3558: a blocked row names its state and age ('Blocked 26h:'), two words its criterion requires.
+  // The blocked state, cause and age remain visible in their own columns, without repetition.
   assert.ok(count <= 167, `home renders ${count} words excluding item titles: ${text(page)}`);
   for (const gone of ['Delivery slices', 'NO LEAD ASSIGNED', 'ENGINEERING, IN VIEW', 'Every change has an owner', 'Explicit reasons, actionable next steps', 'No delivery requires', 'sessions retain goals', 'leads coordinate only', 'Ownership is explicit', 'Agent fleet'])
     assert.ok(!text(page).includes(gone), `no ${gone}`);
@@ -213,7 +213,8 @@ test('integration:item-view-structure — state, who acts next and why on the pl
   // GY-3392: the plate answers who acts next and why, with no pull request wording anywhere; the
   // gate detail folds under Technical details, so its lines read on the opened fold.
   const opened = (html: string) => text(html.replaceAll(' hidden=""', '').replace('<details class="more-details"', '<details open class="more-details"'));
-  const order = [at('Moving'), at('Why: 2 of 3 proofs passed'), at('Next: Prover agent runs the proofs')];
+  // GY-4652: the Task page badge shows the item's Work-row state label ('Proving' for acceptance), keeping state, why, who acts next in order.
+  const order = [at('Proving'), at('Why: 2 of 3 proofs passed'), at('Next: Prover agent runs the proofs')];
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'state, why, who acts next');
   assert.ok(opened(view).indexOf('What is left') < opened(view).indexOf('The proof integration:login-latency has not passed yet'), 'the folded gate detail keeps its plain lines');
   // Only the current step's reasons are listed as what is left, inside the collapsed Technical
@@ -317,17 +318,17 @@ test('unit:dashboard-simplification — the home page renders its numbers withou
   const { byGroup } = classify(work, NOW);
   const counts = Object.fromEntries(filterCounts(page));
   assert.equal(counts['in-flight'], byGroup['needs-you'].length + byGroup.blocked.length + byGroup.moving.length);
-  assert.equal(counts.stuck, byGroup.blocked.length);
+  assert.equal(counts.blocked, byGroup.blocked.length);
   assert.equal(counts['up-next'], byGroup['up-next'].length);
 });
 
 test('unit:work-page-single-count-row — the page shows one row of counts, the filters; no count appears twice and no two labels differ only by grammatical form', () => {
   const page = home();
-  assert.deepEqual(filterCounts(page).map(([filter]) => filter), ['in-flight', 'stuck', 'up-next', 'shipped-today'], 'one count per filter, in order');
+  assert.deepEqual(filterCounts(page).map(([filter]) => filter), ['in-flight', 'blocked', 'up-next', 'shipped-today'], 'one count per filter, in order');
   assert.equal((page.match(/role="group" aria-label="Filter work"/g) ?? []).length, 1, 'one count row');
   assert.ok(!page.includes('data-tile='), 'the old tiles are gone');
   assert.ok(!/<nav [\s\S]*?<small>\d+<\/small>[\s\S]*?<\/nav>/.test(page), 'no sidebar entry carries a count');
-  const labels = ['In flight', 'Stuck', 'Up next', 'Shipped today'];
+  const labels = ['In flight', 'Blocked', 'Up next', 'Shipped today'];
   const stem = (label: string) => label.toLowerCase().split(/\s+/).map(word => word.replace(/ies$/, 'y').replace(/s$/, '')).join(' ');
   assert.equal(new Set(labels.map(stem)).size, labels.length, `no grammatical-twin labels: ${labels.join(' | ')}`);
 });

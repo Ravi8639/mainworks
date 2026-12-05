@@ -1,6 +1,6 @@
 import { defaultChildRun } from '../child-runner.js';
 import { runWorkerVerification, runningVerificationChildren } from '../merge-writer/worker-verification.js';
-import { runWorkerCheck } from '../merge-writer/worker-check.js';
+import { runBuilderTrial, runWorkerCheck } from '../merge-writer/worker-check.js';
 import { heavyJobsDirectory, readHeavyDrain, releaseSettledVerificationSlots } from '../master/verification-slots.js';
 import type { WorkerVerificationJob } from '../server/worker-verification-queue.js';
 import type { Work } from '../model.js';
@@ -27,7 +27,7 @@ const keepVerificationSlot = (inFlight: ReadonlyMap<string, number>, work: reado
 
 /** Poll alongside the host loop; trials never hold up supervision or renewal. */
 export function workerVerificationPump(root: string, host: () => string,
-  mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification) {
+  mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial) {
   let started: Promise<unknown> | undefined;
   const inFlight = new Map<string, number>();
   return async (work?: readonly Pick<Work, 'key' | 'lease'>[]) => {
@@ -47,10 +47,12 @@ export function workerVerificationPump(root: string, host: () => string,
         let reply;
         try {
           await moveBranchToHead(root, job.branch, job.input.head);
+          const progress = (line: string) => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); };
           const result = job.input.mode === 'check'
             ? await check({ root, base: base(), baseBranch: job.baseBranch, key: job.work.key, head: job.input.head, check: job.input.check! })
-            : await verify(root, job.work, job.input, job.baseBranch, undefined,
-              line => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); });
+            : job.input.mode === 'trial'
+              ? await trial({ root, base: base(), baseBranch: job.baseBranch, head: job.input.head, work: job.work, onWait: progress })
+              : await verify(root, job.work, job.input, job.baseBranch, undefined, progress);
           reply = { id: job.id, result };
         } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
         await mutate('worker-verifications/finish', reply);

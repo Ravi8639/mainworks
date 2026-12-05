@@ -21,6 +21,8 @@ const checkHelp = [
   '                                host, with its Compose services, as the merge trial runs it;',
   '                                prints its output and exits 1 when it fails. GY-N defaults to',
   '                                the item of the assigned graphyard/<key>-<epoch> branch',
+  '  check trial [GY-N]            Run committed HEAD as its merge trial would on a free build',
+  '                                machine and list every failing test and e2e step; no proof',
 ];
 
 const completeHelp = [

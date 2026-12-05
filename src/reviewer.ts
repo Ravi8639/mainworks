@@ -485,7 +485,7 @@ export async function reviewDiff(root: string, base: string, head: string, run: 
   try { diff = String(await run('git', ['-C', root, 'diff', '--no-color', '--no-ext-diff', base, head])); } catch { return ''; }
   const bytes = Buffer.from(diff, 'utf8');
   const shown = bytes.length > reviewDiffBytes ? `${bytes.subarray(0, reviewDiffBytes).toString('utf8')}\n… truncated: read the rest with git diff ${base} ${head}` : diff;
-  return ` The change, git diff ${base} ${head}:\n${shown}`;
+  return ` To check surrounding code and call sites, use git show ${head}:<repo-relative-path> and git grep -n -e <symbol> ${head} from the session directory. Cite candidate contents when reporting a missing call site. The change, git diff ${base} ${head}:\n${shown}`;
 }
 export function reviewRetryPrompt(repository: string, record: Pick<ReviewRecord, 'key' | 'pr' | 'sha'> & Partial<Pick<ReviewRecord, 'baseSha' | 'policyRevision' | 'checkout' | 'reviewRound' | 'mode' | 'postMerge' | 'reviewInputs'>>, criteria?: ReviewCriterion[], cliPath = launcherPath, scenarioRequirements: Work['scenarioRequirements'] = []) {
   criteria = record.reviewInputs?.criteria ?? criteria;

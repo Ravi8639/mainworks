@@ -187,7 +187,7 @@ export async function runPlanner(
 
     const rawOutput = captured || ended.output;
     const reply = runtimeReport(rawOutput).reply ?? rawOutput;
-    const drafts = parsePlannerDrafts(reply, { freeSlots: input.freeSlots });
+    const drafts = parsePlannerDrafts(reply, { freeSlots: input.freeSlots, brief });
     const earlierSweeps = input.openTitles.flatMap(entry => {
       const match = /^(GY-\d+):\s*(.+)$/.exec(entry.trim());
       return match ? [{ key: match[1]!, text: match[2]! }] : [];

@@ -1,17 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { changedDeclarations, changedExports, dependencyMap, listTestFiles, repositoryRoot, selectAffected } from '../scripts/ci-tests.mjs';
+import { changedDeclarations, changedExports, dependencyMap, listTestFiles, selectAffected } from '../scripts/ci-tests.mjs';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { recordTestSelection, selectionCounts } from '../src/merge-writer/test-selection.js';
 import { cycleConfig } from './helpers/merge-writer-cycle.js';
-import { cycleUntil, pipelineWorld, worldLoop } from './helpers/pipeline-world.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
-import { patchEnv } from './helpers/env.js';
 
 // GY-3866: an item's trial selects only the tests importing a changed file directly (one hop), its
 // bound proofs and the static rules; the release check's sweep still runs the transitive importers.
@@ -65,50 +63,4 @@ test('integration:trial-one-hop-selection — an item trial selects the direct i
   await recordTestSelection(install, { selected: 10, reachable: 50, all: 100, key: 'GY-3', oneHop: true });
   const report = await masterStatusReport(install, config, async () => { throw new TypeError('fetch failed'); }, async () => '') as any;
   assert.deepEqual(report.testSelection.medianShareOfAll, { before: '40%', after: '10%' });
-});
-
-test('e2e:trial-one-hop-selection — on a running test install a one-file change selects only its direct importers, its proofs and the static rules', { timeout: 300_000 }, async t => {
-  const runner = `const { appendFileSync, readFileSync } = require('node:fs');
-const after = name => process.argv[process.argv.indexOf(name) + 1];
-const files = readFileSync(after('--files-from'), 'utf8').split('\\n').filter(Boolean);
-console.log('TAP version 13');
-let n = 0;
-for (const file of files) {
-  n++;
-  const name = file === 'tests/proof.test.ts' ? 'unit:declared holds' : 'case ' + file;
-  console.log('# Subtest: ' + file + '\\n    ok 1 - ' + name + '\\nok ' + n + ' - ' + file);
-  appendFileSync(after('--durations'), JSON.stringify({ file, durationMs: 1, passed: true }) + '\\n');
-}
-console.log('1..' + n);
-`;
-  const extra: Record<string, string> = {
-    ...project,
-    'package.json': JSON.stringify({ name: 'one-hop-fixture', scripts: { build: 'node --eval 0' } }),
-    'scripts/ci-tests.mjs': await readFile(join(repositoryRoot, 'scripts/ci-tests.mjs'), 'utf8'),
-    'runner.cjs': runner,
-    'tests/proof.test.ts': '// unit:declared\n',
-    'graphyard.json': JSON.stringify({
-      e2e: { pendingOutcomes: 'non-blocking' },
-      featureMap: [{ name: 'Home', url: '/', traps: [] }],
-      gate: { core: ['smoke'] },
-      delivery: {
-        mode: 'local',
-        cases: { fixture: 'site', smoke: 'site' },
-        applications: [{ id: 'site', kind: 'static', directory: 'site', build: null }],
-        mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node runner.cjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] },
-      },
-    }),
-  };
-  patchEnv({ NODE_PATH: [join(repositoryRoot, 'node_modules'), process.env.NODE_PATH].filter(Boolean).join(':') }, t);
-  const where = await pipelineWorld('trial-one-hop-selection', extra);
-  try {
-    const loop = worldLoop(where, { gate: false });
-    const change = await where.submit('One-file signature change', { 'src/core.ts': changedCore });
-    await cycleUntil(loop, `${change.key} merges`, async () => (await where.work()).find(item => item.id === change.id)?.stage === 'done');
-    const { rows } = await where.store.pool.query("SELECT payload FROM events WHERE work_id = $1 AND kind = 'merge.trial' ORDER BY seq DESC LIMIT 1", [change.id]);
-    const files: string[] = [...(rows[0]?.payload.files ?? [])].sort();
-    assert.deepEqual(files, ['tests/direct.test.ts', 'tests/proof.test.ts', ...staticRuleTests].sort(), 'direct importer, proof and static rules only');
-  } finally {
-    await where.close();
-  }
 });

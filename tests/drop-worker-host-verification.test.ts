@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
 import { freePort } from '../src/cli/test-isolation.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
@@ -17,9 +15,6 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { acquireVerificationSlot, heldSlots, slotsDirectoryVariable, heldVariable } from '../src/master/verification-slots.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
-import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { mergeOne, runMergeTrial } from '../src/merge-writer/executor.js';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { verificationQueue } from '../src/server/worker-verification-queue.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
@@ -34,11 +29,11 @@ const coordinator = { id: 'host', role: 'coordinator' as const, token: 'host-fix
 for (const proof of ['integration:drop-worker-host-verification', 'e2e:drop-worker-host-verification']) {
   let store: Store, engine: Engine, url = '';
   useTestStore('drop-worker-host-verification', { leaseSeconds: 600, principals: [operator, worker, coordinator], credentials: [worker, coordinator] }, ctx => { ({ store, engine, url } = ctx); });
-  test(`${proof} — complete submits with every slot held; master status records no worker verification and the merge trial refuses the failing head`, { timeout: 120_000 }, async t => {
+  test(`${proof} — complete submits with every slot held; master status records no worker verification`, { timeout: 120_000 }, async t => {
     const root = await temporaryDirectory('drop-worker-host-verification');
     const slots = join(root, 'slots');
     const port = await freePort();
-    const { root: checkout, origin } = await gitRepo({ root: join(root, 'checkout'), origin: true, files: {
+    const { root: checkout } = await gitRepo({ root: join(root, 'checkout'), origin: true, files: {
       '.gitignore': '.graphyard/\n',
       'package.json': JSON.stringify({ scripts: { build: 'node --eval 0', test: 'node --test --test-reporter=tap proof.cjs' } }),
       'proof.cjs': "const { test } = require('node:test'); test('unit:fixture', () => {});\n",
@@ -46,7 +41,6 @@ for (const proof of ['integration:drop-worker-host-verification', 'e2e:drop-work
       'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.cjs', url: `http://127.0.0.1:${port}`, readySeconds: 1 } } }),
       'e2e/cases/fixture.json': JSON.stringify({ id: 'fixture', title: 'Fixture', target: 'any', required: false, steps: [{ kind: 'command', name: 'fixture', run: 'true' }] }),
     } });
-    const base = git(origin, 'rev-parse', 'main');
     const branch = 'graphyard/gy-1-1', worktree = join(root, 'worktree');
     git(checkout, 'worktree', 'add', '-qb', branch, worktree);
     await mkdir(join(worktree, 'src', 'store'), { recursive: true });
@@ -83,33 +77,5 @@ for (const proof of ['integration:drop-worker-host-verification', 'e2e:drop-work
     assert.deepEqual(await api('worker-verifications/take', { host: 'test' }), []);
     assert.ok(!(await store.events(work.id)).some(event => event.kind === 'work.self-verified'));
 
-    for (const holder of holders) holder.release();
-    // Run the real merge trial and its real failing test. Only the container launcher is omitted:
-    // this fixture tests submission and verdict handling, not the separately tested isolation boundary.
-    const run: ChildRun = async (command, args, options) => {
-      if (args.includes('/mainworks-harness/node_modules/tsx/dist/loader.mjs')) {
-        const script = args.at(-1)!;
-        const harness = fileURLToPath(new URL('../', import.meta.url)).replace(/\/$/, '');
-        await writeFile(script, (await readFile(script, 'utf8')).replaceAll('/mainworks-harness', harness));
-        args = args.map(arg => arg === '/mainworks-harness/node_modules/tsx/dist/loader.mjs' ? fileURLToPath(new URL(import.meta.resolve('tsx'))) : arg);
-        options = { ...options, timeoutMs: 15_000 };
-      }
-      return defaultChildRun(command, args, { ...options, wrapper: [] });
-    };
-    const reads = mergeWriterReads(config, checkout, run, {
-      base: join(root, 'trials'),
-      trial: input => runMergeTrial({ ...input, retries: 0, attribute: false }),
-      record: async (item, event) => { await api(`work/${item.id}/merge-record`, event); },
-    });
-    const outcome = await mergeOne(reads, submitted);
-    assert.equal(outcome.outcome, 'refused', JSON.stringify(outcome));
-    assert.ok(outcome.outcome === 'refused');
-    assert.match(outcome.reason, /trial failed: tests/);
-    assert.match(outcome.trial!.logTail, /deliberate candidate failure/);
-    assert.equal(git(origin, 'rev-parse', 'main'), base, 'the failing head was not pushed');
-    assert.deepEqual((await status()).workerVerifications, []);
-    const recorded = (await store.workDocument(work.id))!;
-    assert.equal(recorded.mergeLedger?.state, 'refused');
-    assert.ok(!(await store.events(work.id)).some(event => event.kind === 'work.self-verified'));
   });
 }

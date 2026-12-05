@@ -30,11 +30,6 @@ export class TrialRepositoryImageError extends Error {
     this.name = 'TrialRepositoryImageError';
   }
 }
-/** The detail of a repository trial-image build fault, from the error or the message it crossed a process boundary as; null for any other error. */
-export const trialRepositoryImageFault = (error: unknown): string | null => {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.startsWith(trialRepositoryImageFaultPrefix) ? message.slice(trialRepositoryImageFaultPrefix.length) : null;
-};
 
 /**
  * The image this repository's trials run in (GY-3275): its `graphyard.trial.Dockerfile` at `tip`

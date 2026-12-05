@@ -14,6 +14,9 @@ import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { workerPrompt } from '../src/master/dispatch.js';
 import type { Principal, Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { patchEnv } from './helpers/env.js';
+// The loop's real cycle records this fixture's repository on the host registry (hosts.json); keep it off the operator's.
+patchEnv({ MAINWORKS_CLUSTER_HOME: await temporaryDirectory('expired-worker-real-snapshot-handoff-cluster') });
 import { gitRepo } from './helpers/git-repo.js';
 
 // Every fixture item carries an E2E proof and declares the serve its trial needs.

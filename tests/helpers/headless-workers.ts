@@ -290,6 +290,17 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
     stop: async () => { bridged.abort(); await close?.(); await store.close(); } };
 }
 
+/**
+ * GY-4825: a startup observation no clock ends. A run that exits ends it through dispatch's outcome race, however slow the host; a live run ends it once
+ * `startedFile(account)` exists. A fixed window let a slow trial host close it before a limit run exited, so dispatch listed that run as live and never handed off.
+ */
+export const startupOn = (startedFile: (account: string | null) => string | null = () => null) => ({ account }: { account: string | null }) => new Promise<void>(resolve => {
+  const file = startedFile(account);
+  if (!file) return;
+  const poll = () => existsSync(file) ? resolve() : setTimeout(poll, 10).unref();
+  poll();
+});
+
 /** The kinds with a built-in startup contract (tests/headless-workers.test.ts); `devin` is the first registry-contract kind. */
 export const contractKinds = runtimeKinds.slice(0, runtimeKinds.indexOf('devin'));
 /** The kinds launched only through an agent-registry contract (tests/headless-workers-registry-kinds.test.ts). */

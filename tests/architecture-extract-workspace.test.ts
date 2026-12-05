@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { extractArchitecture, type ArchitectureDocument } from '../src/architecture/extract.js';
 import { gitRepo } from './helpers/git-repo.js';
 
-// GY-4973: a pnpm workspace modelled on huck-graphyard: apps/* and packages/* with @scope names and
+// GY-4973: a pnpm workspace modelled on the Huck workspace: apps/* and packages/* with @scope names and
 // workspace: dependencies, an API app that serves routes and a web app that calls them.
 const manifest = (value: object) => `${JSON.stringify(value, null, 2)}\n`;
 const files = {

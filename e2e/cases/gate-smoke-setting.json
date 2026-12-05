@@ -8,7 +8,7 @@
   "steps": [
     {
       "kind": "command",
-      "name": "gateSmoke=off leaves smoke out of the release check and its outcome says so; unset or on runs smoke; the daily run and a smoke-step merge trial still run it",
+      "name": "gateSmoke=off leaves smoke out of the release check and its outcome says so; unset or on runs smoke; the daily run and a smoke-step merge trial still run it; the reference names the setting",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/gate-smoke-setting.test.ts",
       "timeoutSeconds": 600
     }

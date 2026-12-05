@@ -34,7 +34,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 // GY-3501: a hot CPU sensor never holds new workers. Holding every launch for heat the workers do
 // cause left ready work idle for hours on every install while the hot work ran on. Now the launch
 // hold reads PSI pressure alone; the heat rule keeps governing only the work that makes the heat —
-// the trial cap halves, the trial container guard waits at its own limit, and heavy checks wait as
+// the trial container guard waits at its own limit, and heavy checks wait as
 // before. The master guide names pressure, never heat, as a launch hold.
 
 const proof = 'integration:heat-never-holds-workers';
@@ -66,9 +66,9 @@ const profile: WorkerProfile = { name: 'w1', principal: workerA.id, agentName: '
 
 /** The loop's effects over this control plane, with the host reading injected and every launch counted. */
 function effects(herdr: { agents: HerdrAgent[] }, reading: () => Promise<{ pressure: string | null; stat: string | null; celsius: number | null } | null>) {
-  const seen = { dispatched: [] as string[], trials: 0, closed: [] as string[], ticks: [] as (string | undefined)[] };
+  const seen = { dispatched: [] as string[], merges: 0, closed: [] as string[], ticks: [] as (string | undefined)[] };
   const mergeWriter = mergeWriterReadsFixture({ fetch: async () => tip, parallel: 4, cores: 24,
-    trial: async () => { seen.trials += 1; return { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: ['tests/item.test.ts'], proofs: { [proof]: { executed: 1, failed: 0 }, 'e2e:cpu-heat-never-holds-workers': { executed: 1, failed: 0 } } }; } });
+    push: async () => { seen.merges += 1; return 'pushed'; } });
   const daemon = loopEffects({
     snapshot: coordinationSnapshot,
     agents: () => herdr.agents, herdr: () => ({ agents: herdr.agents, available: true }),
@@ -97,7 +97,7 @@ const hwmon = (celsius: number | null) => hwmonFixture('heat-never-holds-hwmon',
   { name: 'nvme', temps: [110] },
 ]);
 
-test(`${proof} — a sensor at 95C with avg60 20 launches the ready item's worker in the first cycle, holds no launch line, and starts the merge trial with its cap halved`, async () => {
+test(`${proof} — a sensor at 95C with avg60 20 launches the ready item's worker in the first cycle, holds no launch line, and lands the submitted head`, async () => {
   await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
   const { config } = await loopConfigWithToken('heat-never-holds-credentials', { url, repository, hostId: 'heat-host', masterAgentName: 'graphyard-master-heat', workers: [profile] });
   const state = loopState(config);
@@ -119,14 +119,12 @@ test(`${proof} — a sensor at 95C with avg60 20 launches the ready item's worke
   assert.deepEqual(seen.dispatched, [readyItem.key], 'a CPU at 95C launches the ready item\'s worker');
   assert.deepEqual(seen.ticks, [undefined], 'no launch waits on the temperature');
   assert.equal(state.cpuPressure?.celsius, 95, 'the hottest CPU sensor is still read');
-  assert.deepEqual(state.cpuPressure?.trialCap, { now: 2, full: 4 }, 'the merge writer\'s trial cap is halved at 95C');
-  assert.ok(seen.trials >= 1, 'the submitted head is trialled while the sensor reads 95C');
+  assert.ok(seen.merges >= 1, 'the submitted head lands while the sensor reads 95C');
   const report = await status(config, state);
   assert.equal(report.cpuPressure?.waiting, null, 'master status shows no launches-waiting line');
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 2, full: 4 }, 'master status shows the halved trial cap');
 });
 
-test(`${proof} — avg60 above the ceiling still holds every launch: at 90 percent no worker and no trial starts, and one line names the pressure`, async () => {
+test(`${proof} — avg60 above the ceiling still holds every launch: at 90 percent no worker starts, and one line names the pressure`, async () => {
   await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
   const { config } = await loopConfigWithToken('heat-never-holds-pressure', { url, repository, hostId: 'heat-host', masterAgentName: 'graphyard-master-heat', workers: [profile] });
   const state = loopState(config);
@@ -144,7 +142,6 @@ test(`${proof} — avg60 above the ceiling still holds every launch: at 90 perce
   await runCycle(config, state, daemon);
   await mergeWriterIdle(state);
   assert.deepEqual(seen.dispatched, [], 'a saturated CPU launches no worker');
-  assert.equal(seen.trials, 0, 'a saturated CPU starts no trial');
   assert.deepEqual(seen.ticks, ['launches waiting: CPU pressure 90 percent'], 'one waiting line names the pressure');
   const report = await status(config, state);
   assert.match(report.cpuPressure?.waiting ?? '', /^launches waiting: CPU pressure 90 percent$/, 'master status carries the pressure line');

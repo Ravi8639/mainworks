@@ -4,30 +4,24 @@ import { createHash } from 'node:crypto';
 import { daemonStateSchema } from '../src/daemon/state.js';
 import { daemonSummary } from '../src/daemon/run.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { mergeWriterIdle, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { mergeWriterKeptQueue, mergeWriterKeptRefusals, mergeWriterKeptReworks } from '../src/daemon/merge-writer-state.js';
+import { mergeWriterIdle,type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
+import { mergeWriterKeptQueue,mergeWriterKeptRefusals,mergeWriterKeptReworks } from '../src/daemon/merge-writer-state.js';
 import { type MergeRecordEvent } from '../src/merge-writer/executor.js';
-import { TrialTimeoutError } from '../src/merge-writer/trial.js';
 import type { MergeLedgerState } from '../src/model/merge-ledger.js';
 import type { Work } from '../src/model.js';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { acquireVerificationSlot, heldVariable, slotsDirectoryVariable } from '../src/master/verification-slots.js';
-import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
+import { heldVariable } from '../src/master/verification-slots.js';
+import { loopConfig,loopEffects,loopState } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
-import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
-import { patchEnv } from './helpers/env.js';
 
 /**
  * GY-1524: the control-plane merge executor over a simulated day of the real loop's cycles, in the
  * real step order. Items are submitted every few minutes; the base tip moves under some pushes
- * (the passing head is re-merged onto the moved tip and lands without another trial, GY-3120); some trials fail
+ * (the head is re-merged onto the moved tip and lands); some heads conflict
  * (refused, reworked, resubmitted on a new head); the coordinator's merge-record route is down for
  * stretches (a step fails before or after the push, and the next cycle reconciles or retries);
- * the executor is killed between a push and its record (reconciled, no second push); some trials
- * time out (the head keeps its queue place, and a second timeout while another head passed or waited refuses
- * it to rework, GY-2079); and the rework decision route refuses a few requests before taking them.
+ * the executor is killed between a push and its record (reconciled, no second push); and the rework
+ * decision route refuses a few requests before taking them.
  * The writer must deliver every
  * item exactly once, push every merge commit exactly once, run one merge at a time, request each
  * owed rework exactly once, and keep its state bounded.
@@ -55,12 +49,10 @@ const githubDouble = new Proxy({}, { get: (_, name) => { throw new Error(`the me
 const items = 150, submitEveryMs = 9 * minute, cycleMs = 2 * minute, cycles = (24 * 60) / 2;
 const sensitive = (n: number) => n % 10 === 0;
 const failsTrial = (n: number) => n % 17 === 0;
-const timesOut = (n: number) => n % 29 === 0 && !failsTrial(n);
 const refusedDecisions = (n: number) => n % 34 === 0 ? 2 : 0;
 const tipMovesOnce = (n: number) => n % 11 === 0 && !failsTrial(n);
 const tipMovesAlways = (n: number) => n === 53;
 const killedAfterPush = (n: number) => n === 23 || n === 77;
-const lostTrialRecord = (n: number) => n === 41;
 const routeDown = (cycle: number) => cycle % 97 < 2;
 
 interface Submission { n: number; head: string; submittedAt: number }
@@ -77,7 +69,7 @@ class World {
   submissions = new Map<number, Submission>();
   /** GY-2088: the heads each merge commit of a batch's chain holds, past main's tip. */
   contents = new Map<string, number[]>(); parents = new Map<string, string>();
-  trials = 0; running = 0; widest = 0; killed = new Set<number>(); movedAlways = 0; cycle = 0; recordFailures = 0;
+  merges = 0; running = 0; widest = 0; killed = new Set<number>(); movedAlways = 0; cycle = 0; recordFailures = 0;
   constructor(readonly now: () => number) {}
   tip() { return this.main[0]!; }
   ordinal(head: string) { return [...this.submissions.values()].find(entry => entry.head === head)?.n ?? null; }
@@ -107,28 +99,18 @@ class World {
   }
   ports(parallel?: number): MergeWriterReads {
     const world = this;
-    return mergeWriterReadsFixture({ now: this.now, cores: 8, memory: async () => null, ...(parallel ? { parallel } : {}),
+    return mergeWriterReadsFixture({ now: this.now, cores: 8, ...(parallel ? { parallel } : {}),
       fetch: async () => world.tip(),
       merge: async (head, baseTip) => {
+        const n = world.ordinal(head)!, first = world.submissions.get(n)!.head === sha(`head${n}-1`);
+        if (failsTrial(n) && first) return { conflict: ['src/app.ts'] };
+        world.merges += 1;
+        // A foreign commit lands on main after the merge: the leased push below is rejected.
+        if (first && ((tipMovesOnce(n) && world.merges % 2 === 1) || (tipMovesAlways(n) && world.movedAlways < 4))) { world.main.unshift(sha(`foreign:${world.merges}`)); if (tipMovesAlways(n)) world.movedAlways += 1; }
         const mergeSha = sha(`merge:${head}:${baseTip}`);
         world.parents.set(mergeSha, baseTip);
         world.contents.set(mergeSha, [...(world.main.includes(baseTip) ? [] : world.contents.get(baseTip) ?? []), world.ordinal(head)!]);
         return { mergeSha, files: ['src/app.ts'] };
-      },
-      trial: async (mergeSha, _files) => {
-        world.trials += 1; world.running += 1; world.widest = Math.max(world.widest, world.running);
-        await new Promise(resolve => setImmediate(resolve));
-        world.running -= 1;
-        // Every head the tested merge commit holds: one, or a batch's chain (GY-2088).
-        const heads = world.contents.get(mergeSha)!, first = (n: number) => world.submissions.get(n)!.head === sha(`head${n}-1`);
-        // A foreign commit lands on main during the trial: the leased push below is rejected.
-        if (heads.some(n => (tipMovesOnce(n) && world.trials % 2 === 1 && first(n)) || (tipMovesAlways(n) && world.movedAlways < 4 && first(n)))) { world.main.unshift(sha(`foreign:${world.trials}`)); if (heads.some(tipMovesAlways)) world.movedAlways += 1; }
-        const failed = heads.some(n => failsTrial(n) && first(n));
-        // GY-2079: a head whose trial keeps outrunning the time budget stays queued in its place and, on a
-        // second timeout where other heads passed, is refused to rework; its resubmitted head passes.
-        // A batch holding it times out too, and its heads are trialled one at a time (GY-2088).
-        if (heads.some(n => timesOut(n) && first(n))) throw new TrialTimeoutError('tests', 1_200_000, '$ node --import tsx tests/helpers/run-tests.ts --files-from tests-1.txt\nok 1 - tests/fast.test.ts\nnot ok 2 - tests/slow.test.ts');
-        return { build: 'pass', tests: { passed: failed ? 0 : 1, failed: failed ? ['tests/item.test.ts'] : [], files: 1 }, durationMs: 1000, logTail: mergeSha, files: ['tests/item.test.ts'], proofs: { 'unit:item-works': { executed: 1, failed: failed ? 1 : 0 } } };
       },
       push: async (mergeSha, baseTip) => {
         world.running += 1; world.widest = Math.max(world.widest, world.running); world.running -= 1;
@@ -145,8 +127,6 @@ class World {
         const n = Number(item.key.slice(3));
         if (routeDown(world.cycle)) { world.recordFailures += 1; throw new Error('merge-record: route down (HTTP 503)'); }
         if (event.kind === 'pushed' && killedAfterPush(n) && !world.killed.has(n)) { world.killed.add(n); throw new Error('killed between the push and its record'); }
-        // The intent landed, then the route dropped the trial record: the intent is left open with nothing pushed.
-        if (event.kind === 'trial' && lostTrialRecord(n) && !world.killed.has(n)) { world.killed.add(n); throw new Error('killed between the trial and its record'); }
         world.recorded.set(n, [...(world.recorded.get(n) ?? []), event]);
         const prev = world.ledgers.get(n) ?? null;
         if (event.kind === 'intent') world.ledgers.set(n, { key: `GY-${n}`, state: 'intent', head: event.head, baseTip: event.baseTip, mergeSha: event.mergeSha, risk: event.risk, intentAt: event.at, pushedAt: null, observedTip: null, refusal: null, events: (prev?.events ?? 0) + 1 });
@@ -165,7 +145,7 @@ class World {
   };
 }
 
-test('unit:soak-merge-writer — a simulated day on the real loop: every submitted head is delivered exactly once with exactly one push of its merge commit, one merge in flight at a time, moved tips re-merged without another trial, failed trials reworked exactly once through refused rework requests, crashes between push and record reconciled without a second push, record outages retried, and state bounded', { timeout: 300_000 }, async () => {
+test('unit:soak-merge-writer — a simulated day on the real loop: every submitted head is delivered exactly once with exactly one push of its merge commit, one merge in flight at a time, moved tips re-merged, conflicting heads reworked exactly once through refused rework requests, crashes between push and record reconciled without a second push, record outages retried, and state bounded', { timeout: 300_000 }, async () => {
   let now = start;
   const world = new World(() => now);
   for (let n = 1; n <= items; n++) world.submit(n, 1, start + n * submitEveryMs);
@@ -198,22 +178,14 @@ test('unit:soak-merge-writer — a simulated day on the real loop: every submitt
   assert.equal(new Set(world.pushes).size, world.pushes.length, 'no merge commit was pushed twice');
   assert.deepEqual([...delivered].sort(), [...world.pushes].sort(), 'what was pushed is exactly what was delivered: no delivery without a push, no push without a delivery');
   for (const mergeSha of delivered) assert.ok(world.main.includes(mergeSha), `${mergeSha.slice(0, 12)} is on main's first-parent chain`);
-  assert.ok(world.trials > items, `re-trials happened: ${world.trials} trials for ${items} items`);
   // The scripted faults each left their trace and were recovered from.
   const reasons = (n: number) => (world.recorded.get(n) ?? []).filter(event => event.kind === 'refused').map(event => (event as { reason: string }).reason);
-  const intents53 = (world.recorded.get(53) ?? []).filter(event => event.kind === 'intent'), trials53 = (world.recorded.get(53) ?? []).filter(event => event.kind === 'trial');
-  assert.ok(intents53.length >= 2 && trials53.length === 1, `GY-53's head was re-merged onto the moved tip without another trial: ${intents53.length} intents, ${trials53.length} trials`);
+  const intents53 = (world.recorded.get(53) ?? []).filter(event => event.kind === 'intent');
+  assert.ok(intents53.length >= 2, `GY-53's head was re-merged onto the moved tip: ${intents53.length} intents`);
   assert.equal(final.find(item => item.key === 'GY-53')!.stage, 'done', 'and was merged on the moved tip');
   const failing = Array.from({ length: items }, (_, index) => index + 1).filter(failsTrial);
-  const timingOut = Array.from({ length: items }, (_, index) => index + 1).filter(timesOut);
-  assert.ok(timingOut.length > 0, 'the day scripts trial timeouts');
-  assert.deepEqual(world.decided.map(entry => entry.n).sort((a, b) => a - b), [...failing, ...timingOut].sort((a, b) => a - b), 'each failed or repeatedly timed-out trial got exactly one rework request, the refused ones included');
-  for (const n of failing) { assert.ok(reasons(n).some(reason => reason.startsWith('trial failed')), `GY-${n} was refused for its trial`); assert.equal(world.refusedRequests.get(n) ?? 0, refusedDecisions(n), `GY-${n}'s request was refused ${refusedDecisions(n)} times first`); assert.equal(world.submissions.get(n)!.head, sha(`head${n}-2`), `GY-${n} came back on a new head`); }
-  for (const n of timingOut) {
-    const grounds = [...new Set(reasons(n).filter(reason => reason.startsWith('trial failed: the trial timed out')))];
-    assert.deepEqual(grounds, ['trial failed: the trial timed out 2 times while other heads passed or waited: tests/fast.test.ts, tests/slow.test.ts'], `GY-${n} was refused once at the bound, naming the slow files, not retried without bound: ${reasons(n).join(' | ')}`);
-    assert.equal(world.submissions.get(n)!.head, sha(`head${n}-2`), `GY-${n} came back on a new head`);
-  }
+  assert.deepEqual(world.decided.map(entry => entry.n).sort((a, b) => a - b), failing, 'each conflicting head got exactly one rework request, the refused ones included');
+  for (const n of failing) { assert.ok(reasons(n).some(reason => reason.includes('the merge conflicts in src/app.ts')), `GY-${n} was refused for its conflict`); assert.equal(world.refusedRequests.get(n) ?? 0, refusedDecisions(n), `GY-${n}'s request was refused ${refusedDecisions(n)} times first`); assert.equal(world.submissions.get(n)!.head, sha(`head${n}-2`), `GY-${n} came back on a new head`); }
   assert.ok(failing.some(n => refusedDecisions(n) > 0), 'some requests were refused before they were taken');
   assert.deepEqual(state.mergeWriter.reworks, [], 'no rework is still owed');
   for (const n of [23, 77]) {
@@ -222,8 +194,6 @@ test('unit:soak-merge-writer — a simulated day on the real loop: every submitt
     assert.equal(world.pushes.filter(mergeSha => mergeSha === final.find(item => item.key === `GY-${n}`)!.delivery!.mergeSha).length, 1, `GY-${n} was pushed once`);
   }
   assert.ok(world.recordFailures > 0, 'the record route was down for stretches');
-  assert.ok(reasons(41).some(reason => /was never pushed/.test(reason)), `GY-41: the intent whose trial record was lost was reconciled as never pushed and queued again: ${reasons(41).join(' | ')}`);
-  assert.equal(world.pushes.filter(mergeSha => mergeSha === final.find(item => item.key === 'GY-41')!.delivery!.mergeSha).length, 1);
   // Delivery kept pace: no head waited longer than two hours past its submission.
   for (const item of final) {
     const submittedAt = Date.parse(item.stageEnteredAt), mergedAt = Date.parse(item.delivery!.mergedAt);
@@ -235,53 +205,4 @@ test('unit:soak-merge-writer — a simulated day on the real loop: every submitt
   assert.deepEqual([summary.queue, summary.inFlight, summary.reworks], [[], null, []]);
   assert.ok(sawStandingRefusal, 'the summary showed standing refusals while the failed heads awaited recovery');
   assert.deepEqual(summary.refusals, [], 'once every item lands, no standing refusal remains; historical refusals stay on the ledger');
-});
-
-test('unit:soak-merge-writer-concurrent — GY-3120: the simulated day with three heads trialled at once, each alone on the current tip: every head is still delivered exactly once at its own merge commit on main, no commit is pushed twice, and each failed or repeatedly timed-out head is reworked exactly once', { timeout: 300_000 }, async () => {
-  let now = start;
-  const world = new World(() => now);
-  for (let n = 1; n <= items; n++) world.submit(n, 1, start + n * submitEveryMs);
-  const effects = loopEffects({ snapshot: async () => ({ work: world.snapshot(), now: iso(now) }), decisions: async () => ({ decisions: [] }), github: githubDouble, merge: githubDouble, mergeWriter: world.ports(3), rework: world.rework } as never);
-  const state = loopState(config);
-  for (let cycle = 0; cycle < cycles; cycle++) {
-    now = start + cycle * cycleMs; world.cycle = cycle;
-    for (const [n, { confirmedAt }] of world.reworked) if (world.submissions.get(n)!.head === sha(`head${n}-1`) && now >= confirmedAt + 30 * minute) world.submit(n, 2, now);
-    await runCycle(config, state, effects, () => now);
-    await mergeWriterIdle(state);
-    assert.ok(world.widest <= 3, `cycle ${cycle}: at most three trials at once`);
-  }
-  assert.ok(world.widest > 1, 'heads were trialled at once');
-  const final = world.snapshot();
-  assert.deepEqual(final.filter(item => item.stage !== 'done').map(item => item.key), [], 'every head is delivered');
-  const delivered = final.map(item => item.delivery!.mergeSha);
-  assert.equal(new Set(delivered).size, items, 'each item has its own merge commit');
-  for (const mergeSha of delivered) assert.ok(world.main.includes(mergeSha), `${mergeSha.slice(0, 12)} is on main's first-parent chain`);
-  assert.equal(new Set(world.pushes).size, world.pushes.length, 'no merge commit was pushed twice');
-  const failing = Array.from({ length: items }, (_, index) => index + 1).filter(n => failsTrial(n) || timesOut(n));
-  assert.deepEqual(world.decided.map(entry => entry.n).sort((a, b) => a - b), failing, 'only a failing head is reworked, never one trialled beside it');
-  assert.deepEqual(state.mergeWriter.reworks, [], 'no rework is still owed');
-});
-
-test('unit:soak-merge-writer-pinned — GY-3617: with every heavy-job slot on the host held by another run, the simulated day still trials heads at once and delivers them; its in-process trials never wait on the host', { timeout: 60_000 }, async t => {
-  const slots = join(await temporaryDirectory('soak-merge-writer-slots'), 'heavy-jobs');
-  await mkdir(slots, { recursive: true }); await writeFile(join(slots, 'limit'), '1\n');
-  patchEnv({ [slotsDirectoryVariable]: slots }, t);
-  const other = await acquireVerificationSlot({ directory: slots, label: 'another run on this host' });
-  try {
-    let now = start;
-    const world = new World(() => now);
-    for (let n = 1; n <= items; n++) world.submit(n, 1, start + n * submitEveryMs);
-    const effects = loopEffects({ snapshot: async () => ({ work: world.snapshot(), now: iso(now) }), decisions: async () => ({ decisions: [] }), github: githubDouble, merge: githubDouble, mergeWriter: world.ports(3), rework: world.rework } as never);
-    const state = loopState(config);
-    // The day runs until two heads are trialled at once; the record outages leave several due together.
-    for (let cycle = 0; cycle < cycles && world.widest < 2; cycle++) {
-      now = start + cycle * cycleMs; world.cycle = cycle;
-      await runCycle(config, state, effects, () => now);
-      await mergeWriterIdle(state);
-    }
-    assert.ok(world.widest > 1, 'heads were trialled at once');
-    assert.ok(world.snapshot().filter(item => item.stage === 'done').length > 10, 'and delivered');
-  } finally {
-    other.release();
-  }
 });

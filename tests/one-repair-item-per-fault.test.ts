@@ -7,10 +7,6 @@ import {
   controlPlaneStep,
   controlPlaneUpgradeItem,
   stepStallItem,
-  trialHostFaultItem,
-  trialImageFaultItem,
-  trialNetworkFaultItem,
-  trialSandboxFaultItem,
 } from '../src/daemon/control-plane.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
@@ -74,10 +70,6 @@ test('unit:one-repair-item-per-fault — every loop-filed and release-check item
   const items: Record<string, { faultKey?: string }> = {
     'control-plane-upgrade:restart': controlPlaneUpgradeItem(record as Parameters<typeof controlPlaneUpgradeItem>[0]) as { faultKey?: string },
     'loop-step-stall:dispatch': stepStallItem('dispatch', 'owner/game') as { faultKey?: string },
-    'trial-host-fault:registry.npmjs.org': trialHostFaultItem('registry.npmjs.org', 'owner/game') as { faultKey?: string },
-    'trial-image-fault:owner/game': trialImageFaultItem('owner/game') as { faultKey?: string },
-    'trial-sandbox-fault:owner/game': trialSandboxFaultItem('owner/game') as { faultKey?: string },
-    'trial-network-fault:owner/game': trialNetworkFaultItem('owner/game', '31') as { faultKey?: string },
     'flake:test:tests/a.test.ts': gateFiledItem({ key: 'flake:test:tests/a.test.ts', title: 'Flaky check on main: test:tests/a.test.ts', description: 'Flaked.' }, 'main', mainworksRepository) as { faultKey?: string },
     'known-red:test:tests/b.test.ts': gateFiledItem({ key: 'known-red:test:tests/b.test.ts', title: 'Known red on main: test:tests/b.test.ts', description: 'Red.' }, 'main', mainworksRepository) as { faultKey?: string },
     'diagnostic:e2e:board': gateFiledItem({ key: 'diagnostic:e2e:board', title: 'Diagnostic failure on main: e2e:board', description: 'Failed.' }, 'main', mainworksRepository) as { faultKey?: string },

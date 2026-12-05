@@ -18,7 +18,7 @@ import { until } from './helpers/until.js';
 test('integration:idle-host-slots-reclaimed — local-only holders yield both host slots after five minutes, waiting trials run, holders retake, and lead alarm clears', { timeout: 180_000 }, async t => {
   const image = 'mainworks-trial:idle-slots', host = 'gy-compute@host-a';
   const hosts = await shardHosts('idle-slots', ['host-a'], { [image]: `sha256:${'abcd'.repeat(16)}` });
-  const slots = join(hosts.root, 'slots'), events = join(hosts.root, 'events'), localGo = join(hosts.root, 'local-go'), remoteGo = join(hosts.root, 'remote-go');
+  const slots = join(hosts.root, 'slots'), events = join(hosts.root, 'events'), localGo = join(hosts.root, 'local-go'), remoteGo = join(hosts.root, 'remote-go'), originalsGo = join(hosts.root, 'originals-go');
   await mkdir(slots);
   const machines = [
     { name: 'lead', local: true, away: false, cores: 12, busy: 0, celsius: 40 },
@@ -46,7 +46,7 @@ test('integration:idle-host-slots-reclaimed — local-only holders yield both ho
       'scripts/select.mjs': 'printf "tests/local-docker.test.ts\\n"\n',
       'tests/local-docker.test.ts': '// docker: local-only workload\n',
       'scripts/tests.mjs': `while [ $# -gt 0 ]; do case "$1" in --durations) records="$2"; shift 2;; *) shift;; esac; done\nprintf '${key} local\\n' >> '${events}'\nwhile [ ! -e '${localGo}' ]; do sleep 0.02; done\nprintf '{"file":"tests/local-docker.test.ts","passed":true,"durationMs":1}\\n' > "$records"\n`,
-      'scripts/after.mjs': `test -f built.marker || exit 9\nprintf '${key} remote\\n' >> '${events}'\nwhile [ ! -e '${remoteGo}' ]; do sleep 0.02; done\nprintf done > '${join(hosts.root, `${key}-done`)}'\n`,
+      'scripts/after.mjs': `test -f built.marker || exit 9\nprintf '${key} remote\\n' >> '${events}'\nwhile [ ! -e '${index < 2 ? originalsGo : remoteGo}' ]; do sleep 0.02; done\nprintf done > '${join(hosts.root, `${key}-done`)}'\n`,
     });
   }));
   const base = await temporaryDirectory('idle-slots-base');
@@ -80,19 +80,25 @@ test('integration:idle-host-slots-reclaimed — local-only holders yield both ho
     assert.match(report.stallAlarm ?? '', /host-a/, 'idle host is a stall alarm');
     for (const key of ['GY-1', 'GY-2', 'GY-3', 'GY-4']) assert.ok(report.stallAlarm?.includes(key), `alarm names ${key}`);
     assert.match(report.stallAlarm!, /local-only/);
+    t.mock.timers.reset();
     await until(async () => { const written = await lines(); return ['GY-3 remote', 'GY-4 remote'].every(line => written.includes(line)); }, 'waiting trials start within the cycle', 10_000, 20);
     f.state.hosts[1]!.runs = 1;
     await f.cycle();
     assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null, 'first cycle with a host shard clears the alarm');
     await writeFile(localGo, '');
+    await new Promise(done => setTimeout(done, 100));
+    assert.ok(!(await lines()).some(line => /^GY-[12] remote$/.test(line)), 'original holders cannot run on a full host');
     await writeFile(remoteGo, '');
+    await until(async () => { const written = await lines(); return ['GY-1 remote', 'GY-2 remote'].every(line => written.includes(line)); }, 'original holders resume on the host', 30_000, 20);
+    assert.deepEqual(slotHolders(slots).filter(holder => holder.host === 'host-a').map(holder => holder.label).sort(), ['test merge GY-1', 'test merge GY-2'], 'both original holders retook host slots before their host writes');
+    await writeFile(originalsGo, '');
     const results = await Promise.all(jobs);
     for (const result of results) { assert.equal(result.build, 'pass', result.logTail); assert.deepEqual(result.tests.failed, [], result.logTail); }
     for (const key of ['GY-1', 'GY-2', 'GY-3', 'GY-4']) assert.ok(existsSync(join(hosts.root, `${key}-done`)), `${key} completed its host step`);
     assert.deepEqual(slotHolders(slots), []);
   } finally {
     t.mock.timers.reset();
-    await writeFile(localGo, ''); await writeFile(remoteGo, '');
+    await writeFile(localGo, ''); await writeFile(remoteGo, ''); await writeFile(originalsGo, '');
     await Promise.allSettled(jobs); restore();
   }
 });

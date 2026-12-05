@@ -214,7 +214,8 @@ const detachSlot = (path: string, tag: string) => { const tomb = `${path}.${tag}
 const readOwner = (path: string): SlotOwner | null => {
   const owner = readJson<SlotOwner>(join(path, 'owner.json'));
   if (!owner) return null;
-  Object.assign(owner, readJson<Pick<SlotOwner, 'step' | 'stepSince'>>(join(path, 'step.json')) ?? {});
+  const progress = readJson<{ ownerAt: string; label: string; step: string; stepSince: string }>(join(path, 'step.json'));
+  if (progress?.ownerAt === owner.at && progress.label === owner.label) Object.assign(owner, { step: progress.step, stepSince: progress.stepSince });
   const files = readJson<unknown>(join(path, 'files.json'));
   return Number.isInteger(files) && (files as number) >= 1 ? { ...owner, files: files as number } : owner;
 };
@@ -368,13 +369,16 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
   const setStep = (step: string) => {
     if (!directory) return;
     const entry = matching();
-    if (entry) writeJsonAtomic(join(slotPath(directory, entry.slot), 'step.json'), { step, stepSince: new Date().toISOString() }, false);
+    if (entry?.owner) {
+      try { writeJsonAtomic(join(slotPath(directory, entry.slot), 'step.json'), { ownerAt: entry.owner.at, label, step, stepSince: new Date().toISOString() }, false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } // reclaimed between the read and write
+    }
   };
   return {
     setStep,
     async run<T>(target: string, step: string, body: () => Promise<T>): Promise<T> {
       if (!directory || target !== host) return body();
-      let path: string | undefined;
+      let path: string | undefined, ownerAt: string | undefined;
       while (!path) {
         signal?.throwIfAborted();
         await reclaimIdleHostSlots(directory);
@@ -388,6 +392,7 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
             retaken.push(held);
             entry = { slot: held.slot, owner: readOwner(held.path) };
           }
+          ownerAt = entry.owner?.at;
           const path = slotPath(directory, entry.slot), activity = readJson<HostActivity>(activityFile(path));
           writeJsonAtomic(activityFile(path), { active: (activity?.active ?? 0) + 1, lastHostAt: new Date().toISOString() }, false);
           setStep(step);
@@ -398,6 +403,8 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
       try { return await body(); }
       finally {
         await withHostAccounting(directory, async () => {
+          const owner = readOwner(path!);
+          if (owner?.at !== ownerAt || owner?.label !== label) return; // cancellation may already have returned this slot
           const activity = readJson<HostActivity>(activityFile(path!));
           if (activity) writeJsonAtomic(activityFile(path!), { active: activity.active - 1, lastHostAt: new Date().toISOString() }, false);
         });

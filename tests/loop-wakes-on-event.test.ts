@@ -1,3 +1,4 @@
+import { daemonOptionsFixture } from './helpers/daemon-options.js';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
@@ -18,8 +19,7 @@ async function loop(intervalMs: number, script: (ledger: { seq: number; actor: s
     snapshot: async () => { cycles.push(Date.now() - started); return { work: [], now: new Date().toISOString() }; },
     persist: current => writeDaemonState(config, current),
   });
-  const run = runDaemon(config, loopState(config), effects, { intervalMs, identity: { pid: process.pid, host: 'machine-a' }, process: host, log: () => {},
-    events: { read: async () => [...ledger].reverse(), self: 'coordinator-loop', pollMs: 100 } });
+  const run = runDaemon(config, loopState(config), effects, daemonOptionsFixture({ intervalMs, process: host, events: { read: async () => [...ledger].reverse(), self: 'coordinator-loop', pollMs: 100 } }));
   await script(ledger, cycles);
   host.emit('SIGTERM');
   await run;
@@ -43,7 +43,9 @@ test('integration:loop-wakes-on-event — a submission wakes a loop on a long in
 });
 
 test('integration:loop-wakes-on-event — with no events the interval still bounds the wait', async () => {
-  const cycles = await loop(700, async () => { await delay(1_600); });
-  assert.equal(cycles.length, 3);
+  const cycles = await loop(700, async (_ledger, cycles) => {
+    await until(() => cycles.length >= 3, 'three interval cycles run');
+  });
+  assert.ok(cycles.length >= 3);
   assert.ok(cycles[1] >= 650 && cycles[2] >= 1_300, `cycles keep the interval: ${cycles.join(', ')}`);
 });

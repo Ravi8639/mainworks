@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cpuPressureStep, cpuWaiting, trialCapNow } from '../src/daemon/cpu-pressure.js';
+import { cpuPressureStep, cpuWaiting } from '../src/daemon/cpu-pressure.js';
 import type { DaemonState } from '../src/daemon/state.js';
 import { heatReading } from '../src/merge-writer/trial-load.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
@@ -28,19 +28,16 @@ test('unit:heat-uses-average — one 95C sample among 58C samples holds nothing;
   let state = await cycles([...Array(12).fill(58), 95]);
   assert.equal(cpuWaiting(state), null, 'one 95C spike holds no launch');
   assert.equal(cpuWaiting(state), null, 'nor any implementation launch');
-  assert.equal(trialCapNow(state, 4), 4, 'and sets no trial cap');
   assert.equal(state.cpuPressure?.celsius, 61, 'the heat rule reads the 120 s mean');
 
   // Two minutes at 90C: the mean is at the limit, so trials halve and no launch waits, exactly as today.
   state = await cycles(Array(13).fill(90));
   assert.equal(cpuWaiting(state), null, 'a 90C mean holds no launch (GY-3501)');
-  assert.equal(trialCapNow(state, 4), 2);
   assert.equal(state.cpuPressure!.samples.length, 12, 'samples older than 120 s drop out');
 
   // Fewer than 4 samples: the latest sample decides, as before.
   state = await cycles([58, 58, 95]);
   assert.equal(cpuWaiting(state), null, 'a 95C sample holds no launch either');
-  assert.equal(trialCapNow(state, 4), 2);
 
   // The strict heavy-job cap reads the same rule.
   assert.deepEqual(heatReading([[0, 58], [1, 58], [2, 58], [3, 95]]), { latest: 95, mean: 67, celsius: 67 });

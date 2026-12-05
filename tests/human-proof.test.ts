@@ -3,17 +3,16 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { useTestStore } from './helpers/test-store.js';
 import { Store } from '../src/store.js';
-import type { Principal, Work } from '../src/model.js';
+import type { Principal,Work } from '../src/model.js';
 import { proofPreview } from '../src/coordination.js';
 import { neededRework } from '../src/daemon/rework.js';
 import { mergeQueue } from '../src/merge-writer/executor.js';
-import { trialAheadOfReviewReason } from '../src/model/merge-queue.js';
 import { evaluate } from '../src/model-boundary/gates.js';
-import { dueHumanProofs, humanProofRows, physicalCheckRefusal } from '../src/model/human-proof.js';
+import { dueHumanProofs,humanProofRows,physicalCheckRefusal } from '../src/model/human-proof.js';
 import type { HumanRequestRow } from '../src/model/human-request.js';
-import { actionAccount, nextAction } from '../src/model-boundary/next-action.js';
+import { actionAccount,nextAction } from '../src/model-boundary/next-action.js';
 import { lockedWork } from '../src/store/locked-read.js';
-import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import { repositoryPolicy,setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { observationFixture } from './helpers/observation-fixture.js';
 import { api } from './helpers/api.js';
@@ -73,13 +72,7 @@ test('unit:human-proof-request-and-answer — the head waits at its gate with on
   const work = await submitted('GY-9101');
   assert.deepEqual(reasons(work), [`${proof} waits for a person's pass on Needs you for commit ${H.slice(0, 12)}`]);
   assert.equal(actionAccount(work, [work], new Date()).wait?.kind, 'human', 'the wait is a person\'s, not a review to request');
-  // GY-3164: the head trials beside the person's check — the pass still gates the landing, so a
-  // trial that already passed (kept on the ledger with the settle's marker) is owed nothing while
-  // the review gate holds for the person.
-  assert.deepEqual(mergeQueue([work], {}, Date.now()).due.map(item => item.key), ['GY-9101'], 'the head is owed its trial beside the person\'s check');
-  const kept = { key: 'GY-9101', state: 'refused' as const, head: H, baseTip: B, mergeSha: H, risk: 'normal', intentAt: new Date(0).toISOString(), pushedAt: null, observedTip: null,
-    refusal: { kind: 'merge' as const, reason: trialAheadOfReviewReason('GY-9101'), cause: 'ahead-of-review' as const }, trial: { head: H, mergeSha: H, proofs: {} }, events: 3 };
-  assert.deepEqual(mergeQueue([work], { 'GY-9101': kept }, Date.now()).due, [], 'the person\'s pass still gates the landing');
+  assert.deepEqual(mergeQueue([work], {}, Date.now()).due, [], 'the person\'s pass gates the landing');
   assert.deepEqual(dueHumanProofs(work), [proof], 'the loop owes the request');
 
   const body = { proof, sha: H, baseSha: B, url: 'https://preview.example/GY-9101/' };

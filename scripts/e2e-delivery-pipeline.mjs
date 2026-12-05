@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { defaultChildRun } from '../src/child-runner.ts';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.ts';
 import { mergeOne, nextToMerge } from '../src/merge-writer/executor.ts';
-import { scratchTrial } from './e2e-delivery-fixture.mjs';
 
 const token = process.argv[2], url = process.env.TARGET_URL;
 assert.ok(token && url, 'Run this case through the E2E runner against scripts/e2e-serve.mjs');
@@ -40,9 +39,8 @@ const trials = join(root, '..', 'trials');
 await mkdir(trials, { recursive: true });
 const events = [];
 const ports = mergeWriterReads({ baseBranch: 'main', repository: 'scratch/delivery', run: { mergeWriter: { deployKeyFile: join(trials, 'unused-key') } } }, root, defaultChildRun, {
+  // The real merge writer's children, with all scratch files under the serve directory.
   base: trials, merger: async () => 'control-plane',
-  // These are the real trial and real children, with all scratch files under the serve directory.
-  trial: scratchTrial(trials),
   record: async (_item, event) => { await call(`${work}/merge-record`, coordinatorToken, event); events.push(event); },
 });
 
@@ -59,8 +57,8 @@ const head = await workerGit('rev-parse', 'HEAD');
 item = await call(`${work}/submit`, workerToken, { epoch, head });
 assert.equal(item.candidate.sha, head);
 assert.equal(item.lease, null, 'submission ends the worker lease');
-// GY-3164: a build-passed head is queued for its trial beside review; the landing still waits for the approval.
-assert.equal(nextToMerge([item], {}, Date.now())?.id, item.id, `a submitted head trials beside review: ${JSON.stringify(item.gates)}`);
+// GY-3164: a build-passed head is queued beside review; the landing still waits for the approval.
+assert.equal(nextToMerge([item], {}, Date.now())?.id, item.id, `a submitted head is queued beside review: ${JSON.stringify(item.gates)}`);
 
 const reviewToken = randomBytes(32).toString('hex');
 await call(`${work}/review-launch`, coordinatorToken, {
@@ -89,11 +87,8 @@ try {
   if (unwritable) await writable(origin, false);
   const merged = await mergeOne(ports, item);
   assert.equal(merged.outcome, 'merged', JSON.stringify(merged));
-  assert.deepEqual(events.map(event => event.kind), ['intent', 'trial', 'pushed', 'reconciled']);
-  const trial = events.find(event => event.kind === 'trial');
-  assert.equal(trial.build, 'pass');
-  assert.deepEqual(trial.proofs['unit:scratch-delivery'], { executed: 1, failed: 0 });
-  assert.deepEqual(trial.proofs['e2e:scratch-delivery'], { executed: 1, failed: 0 });
+  // An approved head lands with no trial: the batch gate runs its proofs on main afterwards.
+  assert.deepEqual(events.map(event => event.kind), ['intent', 'pushed', 'reconciled']);
   const tip = (await defaultChildRun('git', ['--git-dir', origin, 'rev-parse', 'refs/heads/main'])).trim();
   assert.equal(tip, merged.mergeSha, 'the bare origin holds the merge commit');
   assert.equal(await git('show', `${tip}:src/store/change.mjs`), change.trim());
@@ -101,7 +96,7 @@ try {
   assert.equal(delivered.stage, 'done');
   assert.equal(delivered.delivery.mergeSha, tip);
   assert.equal(delivered.mergeLedger.state, 'reconciled');
-  console.log(`PASS ${item.key}: claimed epoch ${epoch}, reviewed ${head}, trial passed, origin/main and delivery hold ${tip}`);
+  console.log(`PASS ${item.key}: claimed epoch ${epoch}, reviewed ${head}, origin/main and delivery hold ${tip}`);
 } catch (error) {
   console.error(`Delivery pipeline failed: ${error.message.replace(/\n/g, ' ')}`);
   process.exitCode = 1;

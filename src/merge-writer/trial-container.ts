@@ -292,12 +292,12 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       const silenceAbort = new AbortController();
       const onParentAbort = () => silenceAbort.abort(input.signal?.reason);
       if (input.signal?.aborted) onParentAbort(); else input.signal?.addEventListener('abort', onParentAbort, { once: true });
-      let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '', stepBoundMs = 0;
+      let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '', stepUntil = 0;
       const stepProgress = /^\[e2e\] .+? step \d+\/\d+ \((\d+)s\):/, caseDone = /^\[e2e\] .+ done$/;
       const armSilence = () => {
         if (silenceTimer) clearTimeout(silenceTimer);
         if (!(silenceMs > 0 && Number.isFinite(silenceMs)) || silenceAbort.signal.aborted || trialContainerWaiting(lastLine)) return;
-        const boundMs = Math.max(silenceMs, stepBoundMs);
+        const boundMs = Math.max(silenceMs, stepUntil - Date.now());
         silenceTimer = setTimeout(() => {
           silentCause = `the E2E runner produced no output for ${formatE2eSilence(boundMs)}${lastLine ? ` (last: ${lastLine.slice(0, 200)})` : ''}`;
           input.log(`[e2e] ${silentCause}`);
@@ -317,8 +317,9 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
             if (!entry || entry.startsWith(trialVerdictPrefix)) continue;
             lastLine = entry;
             const match = stepProgress.exec(entry);
-            if (match) stepBoundMs = Number(match[1]) * 1000 + Math.min(silenceMs, 30_000);
-            else if (caseDone.test(entry)) stepBoundMs = 0;
+            // GY-4951: steps run side by side, so the quiet allowed lasts until the latest-ending step started so far could end.
+            if (match) stepUntil = Math.max(stepUntil, Date.now() + Number(match[1]) * 1000 + Math.min(silenceMs, 30_000));
+            else if (caseDone.test(entry)) stepUntil = 0;
           }
           armSilence();
         };

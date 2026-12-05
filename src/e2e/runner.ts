@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describeStep, registeredRevision, scenarioDefinition, type Api, type CaseFile, type E2eStep, type ReleaseContract } from './case.js';
 import { checkoutRepositoryPolicy, repositoryPolicy } from '../model-boundary/repository-policy.js';
@@ -63,6 +63,12 @@ export interface E2eReport {
 }
 
 interface CreatedWork { id: string; key: string | null; case: string }
+/** GY-4951: where a case's concurrent command steps run: a machine's process runner and how many steps it takes at once. */
+export interface StepLane { name: string; slots: number; run: ProcessRunner }
+/** One lane on this machine, a step slot for every four cores (each step's test runner spreads over cores itself); GRAPHYARD_E2E_SERIAL=1 runs every step alone, as before GY-4951. */
+export const defaultStepLanes = (run: ProcessRunner, environment: NodeJS.ProcessEnv = process.env, cores = availableParallelism()): StepLane[] =>
+  [{ name: 'here', slots: environment[serialStepsVariable] === '1' ? 1 : Math.max(1, Math.floor(cores / 4)), run }];
+export const serialStepsVariable = 'GRAPHYARD_E2E_SERIAL';
 export interface RunOptions {
   url: string; token: string; environment?: string; runId?: string;
   stepTimeoutMs?: number; retries?: number;
@@ -80,6 +86,8 @@ export interface RunOptions {
   baselineUrl?: string;
   judge?: CompareJudge;
   hostEnvironment?: NodeJS.ProcessEnv; processRunner?: ProcessRunner;
+  /** GY-4951: the lanes command steps run on; one on this machine by default. */
+  lanes?: readonly StepLane[];
   signal?: AbortSignal;
   versionPath?: string;
   onProgress?: (line: string) => void;
@@ -237,7 +245,7 @@ async function runStep(step: E2eStep, index: number, context: CaseContext): Prom
 }
 
 /** Run one case once: declared secrets first, then steps in order, stopping at the first failure unless the environment keeps going. */
-async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, 'url' | 'token' | 'stepTimeoutMs' | 'root' | 'artifactsDirectory' | 'hostEnvironment' | 'processRunner'>> & { runId: string; attempt: number; fetcher: typeof fetch; launcher: () => Promise<E2eLauncher>; secretsDirectory: () => string; signal?: AbortSignal; withholdSecrets?: boolean; waitPollMs?: number; maxWaitSeconds?: number; waitUntil?: number; waitBudgetMs?: number; now: () => number; sleep: (ms: number) => Promise<void>; created: (item: { id: string; key: string | null }) => void; baselineUrl?: string; judge?: CompareJudge; onProgress?: (line: string) => void }) {
+async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, 'url' | 'token' | 'stepTimeoutMs' | 'root' | 'artifactsDirectory' | 'hostEnvironment' | 'processRunner'>> & { runId: string; attempt: number; fetcher: typeof fetch; launcher: () => Promise<E2eLauncher>; secretsDirectory: () => string; signal?: AbortSignal; withholdSecrets?: boolean; waitPollMs?: number; maxWaitSeconds?: number; waitUntil?: number; waitBudgetMs?: number; now: () => number; sleep: (ms: number) => Promise<void>; created: (item: { id: string; key: string | null }) => void; baselineUrl?: string; judge?: CompareJudge; onProgress?: (line: string) => void; lanes?: readonly StepLane[] }) {
   const { definition } = entry;
   const steps: StepRecord[] = [];
   let secrets: Record<string, string>;
@@ -270,23 +278,45 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
   const name = (step: E2eStep) => { let ran = step; try { ran = substitute(step, vars); } catch { /* the failure names the missing value */ } return describeStep(redactValues(ran, secrets)); };
   const closeOnCancel = () => { if (browser) (browser as E2eBrowser).close().catch(() => {}); };
   options.signal?.addEventListener('abort', closeOnCancel, { once: true });
+  // GY-4951: a command step runs beside the command steps around it, each on a free lane slot; any other step, and one marked
+  // serial, waits for every earlier step and holds the next until it ends. A failure starts no further step unless the run keeps going.
+  const lanes = (options.lanes ?? defaultStepLanes(options.processRunner, options.hostEnvironment)).map(lane => ({ ...lane, busy: 0 }));
+  const inFlight = new Set<Promise<void>>();
+  let freed: () => void = () => {};
+  const settled = () => new Promise<void>(resolve => { freed = resolve; });
+  const runOne = async (index: number, step: E2eStep, run: ProcessRunner) => {
+    const stepBudgetMs = timeoutOf(step, context);
+    const stepContext = run === context.general.run ? context : { ...context, general: { ...context.general, run } };
+    try {
+      const record = await withTimeout(runStep(step, index, stepContext), stepBudgetMs + 1_000, `step ${index + 1}`);
+      if (record) steps.push({ index, name: name(step), ...record });
+    } catch (error) {
+      const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
+      if (record) steps.push({ index, name: name(step), ...record });
+      const failed = { index, name: name(step), reason: record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets) };
+      failures.push(failed); hostFailure ||= error instanceof E2eHostError;
+    }
+  };
+  const stopped = () => hostFailure || (!keepGoing && failures.length > 0);
   try {
     for (const [index, step] of definition.steps.entries()) {
-      if (options.signal?.aborted) { failingStep = { index, name: name(step), reason: 'the run was cancelled' }; break; }
+      const alone = step.kind !== 'command' || step.serial === true;
+      while (inFlight.size && (alone || !lanes.some(lane => lane.busy < lane.slots)) && !stopped()) await settled();
+      if (alone) await Promise.all(inFlight);
+      if (stopped()) break;
+      if (options.signal?.aborted) { failures.push({ index, name: name(step), reason: 'the run was cancelled' }); break; }
       executed++;
-      const stepBudgetMs = timeoutOf(step, context);
-      options.onProgress?.(`[e2e] ${definition.id} step ${index + 1}/${definition.steps.length} (${Math.ceil(stepBudgetMs / 1000)}s): ${name(step)}`);
-      try {
-        const record = await withTimeout(runStep(step, index, context), stepBudgetMs + 1_000, `step ${index + 1}`);
-        if (record) steps.push({ index, name: name(step), ...record });
-      } catch (error) {
-        const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
-        if (record) steps.push({ index, name: name(step), ...record });
-        const failed = { index, name: name(step), reason: record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets) };
-        failingStep ??= failed; failures.push(failed); hostFailure ||= error instanceof E2eHostError;
-        if (!keepGoing || hostFailure) break;
-      }
+      options.onProgress?.(`[e2e] ${definition.id} step ${index + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(step, context) / 1000)}s): ${name(step)}`);
+      if (alone) { await runOne(index, step, context.general.run); continue; }
+      const lane = lanes.reduce((best, entry) => entry.slots - entry.busy > best.slots - best.busy ? entry : best);
+      lane.busy++;
+      const running: Promise<void> = runOne(index, step, lane.run).finally(() => { lane.busy--; inFlight.delete(running); freed(); });
+      inFlight.add(running);
     }
+    await Promise.all(inFlight);
+    failures.sort((a, b) => a.index - b.index);
+    steps.sort((a, b) => a.index - b.index);
+    failingStep = failures[0] ?? null;
   } finally {
     options.onProgress?.(`[e2e] ${definition.id} done`);
     options.signal?.removeEventListener('abort', closeOnCancel);
@@ -321,7 +351,7 @@ export async function runCases(cases: readonly CaseFile[], options: RunOptions):
     const attemptResults: AttemptResult[] = [];
     do {
       const began = now(), attemptBudgetMs = Math.max(0, started + waitBudgetMs - began) / (retries + 1 - attemptResults.length);
-      const result = await attemptCase(entry, { url: options.url, token: options.token, stepTimeoutMs, runId, attempt: attemptResults.length + 1, fetcher, launcher: launch, signal, withholdSecrets: options.withholdSecrets, waitPollMs: options.waitPollMs, created: item => created.push({ ...item, case: id }), baselineUrl: options.baselineUrl, judge: options.judge, onProgress: options.onProgress,
+      const result = await attemptCase(entry, { url: options.url, token: options.token, stepTimeoutMs, runId, attempt: attemptResults.length + 1, fetcher, launcher: launch, signal, withholdSecrets: options.withholdSecrets, waitPollMs: options.waitPollMs, created: item => created.push({ ...item, case: id }), baselineUrl: options.baselineUrl, judge: options.judge, onProgress: options.onProgress, lanes: options.lanes,
         maxWaitSeconds: pendingCases.includes(id) ? 0 : options.maxWaitSeconds, waitUntil: began + attemptBudgetMs, waitBudgetMs: attemptBudgetMs, now, sleep, ...general });
       attemptResults.push({ attempt: attemptResults.length + 1, outcome: result.failingStep ? 'fail' : 'pass', durationMs: Math.max(0, now() - began), ...result });
     } while (attemptResults.at(-1)!.outcome === 'fail' && attemptResults.length <= retries && !signal?.aborted);

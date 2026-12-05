@@ -144,9 +144,9 @@ test('unit:test-case-repository-ui — the Tests page lists every case with its 
   assert.match(view({ error: 'unavailable' }), /unavailable Retry loading tests/);
 });
 
-test('unit:test-case-repository-ui — Tests sits under Work, shown before any run, and not offered to operator agents', () => {
+test('unit:test-case-repository-ui — Tests sits under Delivery, shown before any run, and not offered to operator agents', () => {
   const as = (role: string) => dashboard([], role);
-  assert.equal(viewFor('tests').section, 'work');
+  assert.equal(viewFor('tests').section, 'delivery');
   assert.ok(visibleViews(as('admin')).some(view => view.id === 'tests'));
   assert.ok(visibleViews(as('reader')).some(view => view.id === 'tests'));
   assert.ok(!visibleViews(as('operator-agent')).some(view => view.id === 'tests'), 'the scoped operator-agent API refuses the read');

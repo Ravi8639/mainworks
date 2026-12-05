@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { encodeLoopHosts, loopHostsHeader, loopPresenceHeader, loopSupervisionHeader, type LoopHost } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:scale-limits-with-hosts — GY-3528: the loop names each machine it reads with its cores busy,
 // temperature and heavy-job slots; the Workers page shows the budget the ready machines share and
@@ -20,7 +21,7 @@ async function openWorkers(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 

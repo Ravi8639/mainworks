@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { proposedRuntimes } from '../src/model/registry';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { openSetting } from './settings-row';
 
 // e2e:account-check-environment-fault — GY-3788: on the served dashboard, the Workers account list
 // shows a logged-in Pi account whose live check hit a read-only home as usable, with one plain line
@@ -47,7 +48,7 @@ async function openWorkers(page: Page, url: string) {
   await signInWithLink(page, url);
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 }
 

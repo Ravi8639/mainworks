@@ -365,7 +365,7 @@ const diagnosticFields = (latest: GateRecord | null, current: GateRecord) => {
   const merged = mergeFilings(latest, current, 'gate');
   const published = current.published ?? (latest?.verified === current.verified ? latest?.published : undefined);
   if (published && published === current.verified) clearGateNote(merged, 'verified-ref');
-  return { releaseTagged: latest?.releaseTagged ?? current.releaseTagged, catalogMs: latest?.catalogMs ?? current.catalogMs, diagnosticsAt: latest?.diagnosticsAt ?? current.diagnosticsAt, swept: latest?.swept ?? current.swept, diagnosticsRun: latest?.diagnosticsRun ?? current.diagnosticsRun, diagnosticsTrials: latest?.diagnosticsTrials, diagnosticFailures: latest?.diagnosticFailures ?? current.diagnosticFailures, previewCases: latest?.previewCases ?? current.previewCases, onboarding: latest?.onboarding ?? current.onboarding, deploy: latest?.deploy ?? current.deploy, ...(published !== undefined ? { published } : {}), ...merged };
+  return { releaseTagged: latest?.releaseTagged ?? current.releaseTagged, catalogMs: latest?.catalogMs ?? current.catalogMs, diagnosticsAt: latest?.diagnosticsAt ?? current.diagnosticsAt, swept: latest?.swept ?? current.swept, diagnosticsRun: latest?.diagnosticsRun ?? current.diagnosticsRun, diagnosticsTrials: latest?.diagnosticsTrials, diagnosticFailures: latest?.diagnosticFailures ?? current.diagnosticFailures, journeysRed: latest?.journeysRed ?? current.journeysRed, previewCases: latest?.previewCases ?? current.previewCases, onboarding: latest?.onboarding ?? current.onboarding, deploy: latest?.deploy ?? current.deploy, ...(published !== undefined ? { published } : {}), ...merged };
 };
 
 /** The commit served at rollout, which becomes the first verified commit: the deploy record's when it names this repository, else main's tip. */
@@ -577,7 +577,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       const failed = await runDiagnostics(ports, fresh);
       if (failed) {
         // Keep the gate's concurrent changes and merge both writers' filings (GY-3147).
-        await updateRecord(fresh, latest => ({ catalogMs: fresh.catalogMs, diagnosticsAt: fresh.diagnosticsAt, swept: fresh.swept, diagnosticsRun: fresh.diagnosticsRun, diagnosticsTrials: undefined, diagnosticFailures: fresh.diagnosticFailures, previewCases: fresh.previewCases, onboarding: fresh.onboarding, ...mergeFilings(latest, fresh, 'diagnostics') }));
+        await updateRecord(fresh, latest => ({ catalogMs: fresh.catalogMs, diagnosticsAt: fresh.diagnosticsAt, swept: fresh.swept, diagnosticsRun: fresh.diagnosticsRun, diagnosticsTrials: undefined, diagnosticFailures: fresh.diagnosticFailures, journeysRed: fresh.journeysRed, previewCases: fresh.previewCases, onboarding: fresh.onboarding, ...mergeFilings(latest, fresh, 'diagnostics') }));
         note('batch-gate:diagnostics', 'done', `Diagnostics on ${fresh.verified?.slice(0, 12)}: ${failed.length} failure(s) filed`);
       }
     }, async error => {

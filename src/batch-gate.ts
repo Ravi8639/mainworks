@@ -104,6 +104,8 @@ export interface GateRecord {
   diagnosticsRun?: DiagnosticsRun;
   diagnosticsTrials?: { commit: string; input: string; directory: string }[];
   diagnosticFailures?: Record<string, DiagnosticFailure>;
+  /** E2E cases (main journeys) the last diagnostics run found failing on the verified commit, again on their rerun: each wakes the Lead to decide on a rollback. */
+  journeysRed?: { check: string; commit: string }[];
   previewCases?: Record<string, PreviewCaseRun>;
   onboarding?: OnboardingRun;
   filed?: Record<string, { item: string | null; at: string }>;
@@ -553,7 +555,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
 export type DiagnosePort = (commit: string, since?: string) => Promise<{ failed: string[]; catalogMs: number; shards?: CatalogShard[]; previewCases?: PreviewCaseRun[]; onboarding?: OnboardingRun; details?: Record<string, string>; outputs?: Record<string, string[]> }>;
 
 /** Runs the daily full run, else the post-verify sweep of a newly verified commit, and files failures without blocking the gate. */
-export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & { diagnose: DiagnosePort }, record: GateRecord): Promise<string[] | null> {
+export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run'>> & { diagnose: DiagnosePort }, record: GateRecord): Promise<string[] | null> {
   const verified = record.verified;
   if (!verified) return null;
   const daily = !record.diagnosticsAt || ports.now() - Date.parse(record.diagnosticsAt) >= diagnosticsIntervalMs;
@@ -567,6 +569,10 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   // A sweep adds its failures to the daily run's; the daily run replaces them all.
   record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: details[check]?.slice(0, trialAssertionBound) ?? null, at }])) };
   record.swept = verified;
+  // A failing E2E case is one of the main journeys: rerun once, one that fails again wakes the Lead.
+  const journeys = checks.filter(check => check.startsWith('e2e:'));
+  record.journeysRed = (journeys.length && ports.run ? await ports.run(verified, journeys, [], gateLimitMs).catch(() => journeys) : [])
+    .filter(check => journeys.includes(check)).map(check => ({ check, commit: verified }));
   if (!since && record.notes?.length) record.notes = record.notes.filter(note => !isDiagnosticNote(note));
   const formatOutput = (check: string) => outputs[check]?.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${outputs[check]!.join('\n').slice(-12_000)}\n\`\`\`` : '';
   const detailOf = (check: string) => record.diagnosticFailures![check]!.detail;
@@ -627,6 +633,7 @@ export function gateCauses(record: GateRecord | null): { key: string; detail: st
   return [
     ...(record.held ? [{ key: 'batch-gate', detail: `Batch gate held: ${record.held.reason}` }] : []),
     ...(rate.rate > revertRateLimit ? [{ key: 'revert-rate', detail: `Revert rate ${rate.reverted}/${rate.merges} over the last ${revertRateWindow} merges is above 1 in 5` }] : []),
+    ...(record.journeysRed ?? []).filter(red => red.commit === record.verified).map(red => ({ key: `journey:${red.check}`, detail: `Main journey ${red.check} fails on the verified commit ${short(red.commit)}, again on its rerun: decide whether to roll back` })),
   ];
 }
 

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { bootstrapGate, gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
+import { bootstrapGate, gateCauses, gateRecordPath, readGateRecord, runDiagnostics, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
@@ -50,4 +50,22 @@ test('unit:gate-sweep-files-not-reverts — a batch whose build and smoke pass i
   assert.equal(record.swept, head);
   assert.equal(record.diagnosticFailures?.['test:tests/app.test.ts']?.commit, head);
   assert.ok(!record.merges.some(merge => merge.reverted), 'nothing is reverted');
+});
+
+test('unit:gate-sweep-wakes-lead-on-journey — a diagnostics E2E case that fails again on its rerun wakes the Lead naming the case and the verified commit; a unit test failure and a case that passes its rerun only file', async () => {
+  const verified = 'c'.repeat(40), filed: string[] = [], reruns: string[][] = [];
+  const record = bootstrapGate(repository, verified);
+  const ports = (again: string[]) => ({ now: () => Date.now(), file: async (input: { key: string }) => { filed.push(input.key); return { item: null }; },
+    diagnose: async () => ({ failed: ['e2e:board', 'e2e:login', 'test:tests/unit.test.ts'], catalogMs: 1 }),
+    run: async (_commit: string, checks: readonly string[]) => { reruns.push([...checks]); return again; } });
+  await runDiagnostics(ports(['e2e:board']), record);
+  assert.deepEqual(reruns, [['e2e:board', 'e2e:login']], 'only the E2E cases rerun');
+  assert.deepEqual(filed.sort(), ['diagnostic:e2e:board', 'diagnostic:e2e:login', 'diagnostic:test:tests/unit.test.ts'], 'every failure is filed');
+  const wakes = gateCauses(record);
+  assert.deepEqual(wakes.map(cause => cause.key), ['journey:e2e:board'], 'only the case that failed again wakes the Lead');
+  assert.match(wakes[0]!.detail, /e2e:board.*cccccccccccc/, 'naming the case and the verified commit');
+  // The next run, where every case passes its rerun, wakes nobody.
+  record.diagnosticsAt = null;
+  await runDiagnostics(ports([]), record);
+  assert.deepEqual(gateCauses(record), []);
 });

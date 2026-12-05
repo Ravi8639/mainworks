@@ -27,7 +27,9 @@ async function shell(page: Page, card: string) {
     const title = document.querySelector('main h1');
     const heading = document.querySelector('main .page-heading');
     const action = [...document.querySelectorAll('main .page-heading .page-actions button, main .page-heading .page-actions a')].at(-1) ?? null;
-    const available = innerWidth;
+    // GY-4953: the width right of the left sidebar (the whole window where the nav is a bottom bar).
+    const sidebar = document.querySelector('nav.main-nav')?.getBoundingClientRect();
+    const available = innerWidth - (sidebar && sidebar.height > sidebar.width ? sidebar.right : 0);
     const cardNode = document.querySelector(card);
     const fact = heading?.querySelector('.page-fact') ?? document.querySelector('.where-now .page-fact');
     return {

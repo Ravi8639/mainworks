@@ -28,6 +28,8 @@ export const masterCommands = defineCommands([
       '                                Plan, or set, each deployment variable derived from credentials',
       '                                saved on this host that the deployment lacks; secrets piped, audited by fingerprint',
       '  lead harness [KIND] [--apply]  Generate the lead\'s own harness permissions',
+      '  lead diagnose                 What the loop last saw of this host: load, e2e port listeners,',
+      '                                trial and test processes, trial hosts, revisions and faults',
       '  lead status                   One page: the serving commit against main, open items, the',
       '                                merge writer, live sessions and free worker profiles',
       '  lead drain REASON             Let running heavy jobs finish and start no new merge trial, batch',
@@ -50,6 +52,8 @@ export const masterCommands = defineCommands([
       '  lead config FIELD=VALUE…      Tune owned run settings and profile accounts',
       '                                (accounts:PROFILE=a,b); credential paths stay operator-only.',
       '                                planner=off|on turns the planner off or back on;',
+      '                                gateSmoke=off|on leaves the shared smoke case out of the release check,',
+      '                                or runs it again; the daily run covers smoke either way;',
       '                                leadSandbox=off|on runs the Lead unconfined from its next launch (host shell only);',
       '                                trialCap=N launchHotCelsius=C hostHeavyJobs=N until=TIME (hostHeavyJobs=auto removes the limit file):',
       '                                temporary limits that revert on their own at TIME',
@@ -104,6 +108,12 @@ export const masterCommands = defineCommands([
         return console.log(`${masterInstructions}\n${masterGuide}`);
       }
       if (id === 'init') return masterInit(context, root);
+      // GY-4833: the loop's host diagnostics snapshot, read without the control plane.
+      if (id === 'diagnose') {
+        const [{ diagnosticsLines, diagnosticsPath }, { loadStoredMasterConfig }, { readFile }] = await Promise.all([import('../daemon/host-diagnostics.js'), import('../master/config.js'), import('node:fs/promises')]);
+        const file = diagnosticsPath((await loadStoredMasterConfig(root)).credentialFile);
+        return console.log(diagnosticsLines(await readFile(file, 'utf8').then(JSON.parse, () => null)).join('\n'));
+      }
       if (id === 'slack') {
         const [{ slackCommand }, { loadStoredMasterConfig }, { installDirectory }, { installIdFor }] = await Promise.all([import('./master/slack.js'), import('../master/config.js'), import('../install/secrets.js'), import('../install/types.js')]);
         return slackCommand(context.args, installDirectory(installIdFor((await loadStoredMasterConfig(root)).repository)));

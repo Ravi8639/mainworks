@@ -7,6 +7,7 @@ import { parkedOnHuman } from '../model/human-request.js';
 import { isBaseRepair, isGateRepair, isHotfix, submittedAtOf } from '../model/merge-queue.js';
 import { reworkCapHeld } from '../model/rework-ground.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
+import { machineName } from '../model/machine-load.js';
 import { parseBaseFailureReason } from '../merge-writer/executor.js';
 import type { FlowEvent } from '../flow-numbers.js';
 import { actionDetailMax, storeAction, type DaemonState } from './state.js';
@@ -41,7 +42,10 @@ export interface StallReadings {
   /** Full snapshot work (including done/merged and held items); defaults to `open` when omitted. */
   work?: readonly Work[];
   open: readonly Work[]; ready: readonly Work[]; releasable?: readonly Work[];
-  released?: number; freeSlots: number; state: Pick<DaemonState, 'actions' | 'lock'> & Partial<Pick<DaemonState, 'mergeWriter'>>;
+  released?: number; freeSlots: number; state: Pick<DaemonState, 'actions' | 'lock'> & Partial<Pick<DaemonState, 'mergeWriter' | 'idleTrialHosts'>>;
+  hosts?: readonly { host: string; local?: boolean; away: boolean; cores: number | null; busy?: number | null; runs: number | null }[];
+  waitingTrials?: readonly { key: string; host?: string }[];
+  holders?: readonly { label: string; host: string; step: string }[];
 }
 
 const iso = (at: number) => new Date(at).toISOString();
@@ -279,8 +283,26 @@ const staleHoldMs = 24 * 3_600_000;
 export const staleHolds = (open: readonly Work[], now: number) =>
   open.filter(item => item.hold && !item.holdUntil && item.stage !== 'done' && now - Date.parse(item.heldAt ?? item.stageEnteredAt) > staleHoldMs);
 
+function idleHostAlarm(readings: StallReadings): string | null {
+  const idle = readings.state.idleTrialHosts ??= {}, alarms: string[] = [], seen = new Set<string>();
+  for (const host of readings.hosts ?? []) {
+    const name = machineName(host.host);
+    const waiting = (readings.waitingTrials ?? []).filter(trial => !trial.host || machineName(trial.host) === name);
+    if (host.local || host.away || !host.cores || host.busy == null || host.busy >= host.cores / 4 || host.runs !== 0 || waiting.length < 2) continue;
+    seen.add(name);
+    const holders = (readings.holders ?? []).filter(holder => machineName(holder.host) === name).map(({ label, step }) => ({ label, step }));
+    const entry = idle[name] ??= { since: readings.now, holders };
+    if (holders.length) entry.holders = holders;
+    if (readings.now - entry.since >= 5 * 60_000) alarms.push(`${name}: 0 shards, ${Math.round(host.busy)} of ${host.cores} cores busy; waiting: ${waiting.map(trial => trial.key).join(', ')}; holders: ${entry.holders.map(holder => `${holder.label} (${holder.step})`).join('; ') || 'none'}`);
+  }
+  for (const name of Object.keys(idle)) if (!seen.has(name)) delete idle[name];
+  return alarms.length ? `Stall: ${alarms.join(' | ')}. Idle host slots are reclaimed after 5 minutes; holders retake a slot for their next host step.` : null;
+}
+
 /** GY-3778, GY-4783, GY-4917: raises a structured stallAlarm on zero-merge throughput stalls, looping P0 repairs (attempt >= 3), an empty board, or stale manual holds. */
 export function stallAlarm(readings: StallReadings): string | null {
+  const hostAlarm = idleHostAlarm(readings);
+  if (hostAlarm) return hostAlarm;
   const { now, open, ready, freeSlots, state } = readings;
   const allWork = readings.work ?? open;
 

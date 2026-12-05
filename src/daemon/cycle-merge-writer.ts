@@ -862,6 +862,8 @@ export async function mergeWriterStep(cycle: Cycle) {
     const reconciled = await reconcileIntents({ ...reads, record }, free, ledger).catch(persistUnconfirmed);
     for (const entry of reconciled) {
       if (entry.outcome === 'reconciled') writer.lastMergeAt = at();
+      const heldItem = entry.outcome === 'held' ? free.find(item => item.key === entry.key) : undefined;
+      if (entry.outcome === 'held' && heldItem?.candidate) keepRefusal(writer, { key: heldItem.key, id: heldItem.id, head: heldItem.candidate.sha.toLowerCase(), reason: entry.reason, cause: 'stale' }, at(), false);
       recordAction(cycle, `merge-writer-reconcile:${entry.key}:${entry.mergeSha}`, entry.key, entry.outcome === 'held' ? 'failed' : 'done', entry.outcome === 'held'
         ? `Recovery of ${entry.key} for ${entry.mergeSha} remains held: ${entry.reason}; original intent retained, head excluded from fresh merges`
         : entry.outcome === 'reconciled' ? `Reconciled an open intent of ${entry.key}: ${reads.baseBranch} holds ${entry.mergeSha}, so it is recorded pushed and reconciled and the item delivered without a second push`
@@ -882,9 +884,13 @@ export async function mergeWriterStep(cycle: Cycle) {
         try { outcome = await mergeOne({ ...reads, record: attemptRecorder(writer, reads.record, randomUUID(), at) }, item); }
         catch (error) {
           if (writer.unconfirmed?.length) await effects.persist(state);
-          recordAction(cycle, mergeWriterActionKey(item.key, item.candidate!.sha.toLowerCase()), item.key, 'failed', keyReusedRefusal(error)
-            ? `Merge of ${item.key} head ${item.candidate!.sha.toLowerCase()} was refused a record key reused with different input; that key is never sent again: the item's merge ledger is adopted and the head is tried again under a new attempt id`
-            : `Merge of ${item.key} head ${item.candidate!.sha.toLowerCase()} failed before it was recorded, so the head stays queued and is tried again: ${errorText(error)}`);
+          const head = item.candidate!.sha.toLowerCase(), refused = mergeRecordStatus(error) === 409 && !keyReusedRefusal(error);
+          // GY-4688: merge admission refused this item; the refusal is kept on it and the other due items still land.
+          if (refused) { keepRefusal(writer, { key: item.key, id: item.id, head, reason: errorText(error), cause: 'stale' }, at(), false); writer.queue = writer.queue.filter(entry => entry.key !== item.key); }
+          recordAction(cycle, mergeWriterActionKey(item.key, head), item.key, 'failed', keyReusedRefusal(error)
+            ? `Merge of ${item.key} head ${head} was refused a record key reused with different input; that key is never sent again: the item's merge ledger is adopted and the head is tried again under a new attempt id`
+            : refused ? `Merge of ${item.key} head ${head} was refused admission: ${errorText(error)}; dropped from this cycle so other items proceed`
+            : `Merge of ${item.key} head ${head} failed before it was recorded, so the head stays queued and is tried again: ${errorText(error)}`);
           changed = true;
           continue;
         }

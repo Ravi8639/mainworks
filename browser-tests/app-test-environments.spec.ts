@@ -61,7 +61,8 @@ test('e2e:app-test-environments — the Tests view\'s Where tests run block show
     const mainNav = page.getByRole('navigation', { name: 'Main' });
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
     const testsLoadedDesktop = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests');
-    await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
+    await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
+    await expect(tabs.getByRole('button', { name: 'Tests', exact: true })).toHaveAttribute('aria-current', 'page');
     await testsLoadedDesktop;
 
     // GY-3485: the block sits in the Tests page's Details fold.
@@ -89,13 +90,12 @@ test('e2e:app-test-environments — the Tests view\'s Where tests run block show
     // It fits the width and adds no Settings page.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await mainNav.getByRole('link', { name: 'Settings', exact: true }).click();
-    await expect(tabs.getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help']);
+    await expect(tabs.getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help']);
 
     // The same block answers at phone width: every row still readable, nothing overflows, and it still adds no Settings page.
     await page.setViewportSize({ width: 390, height: 844 });
-    await mainNav.getByRole('link', { name: 'Work', exact: true }).click();
     const testsLoadedPhone = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests');
-    await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
+    await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
     await testsLoadedPhone;
     await page.getByRole('main').getByText('Details', { exact: true }).click();
     await expect(block).toBeVisible({ timeout: 15_000 });
@@ -103,7 +103,7 @@ test('e2e:app-test-environments — the Tests view\'s Where tests run block show
     await expect(staging).toContainText('environment fault, retried 5 min ago in 42 s');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await mainNav.getByRole('link', { name: 'Settings', exact: true }).click();
-    await expect(tabs.getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Delivery', 'Help']);
+    await expect(tabs.getByRole('button')).toHaveText(['Agents', 'Workers', 'Costs', 'Slack', 'Release', 'Setup', 'Environments', 'Help']);
   } finally {
     restoreRoot();
     http.closeAllConnections();

@@ -89,7 +89,7 @@
       "kind": "browser",
       "name": "the dashboard again, now serving the broken record",
       "action": "open",
-      "path": "/"
+      "path": "/#work"
     },
     {
       "kind": "browser",

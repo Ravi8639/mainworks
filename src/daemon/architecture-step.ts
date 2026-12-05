@@ -44,8 +44,9 @@ async function writeSaved(dir: string, file: string, saved: Saved) {
 
 /** The base tip's graph: posted once per revision, as same_as when the merge touched nothing the document reads, else re-extracted on cached blob facts within the pass bound. */
 async function graphPass(effects: ArchitectureEffects, saved: Saved, git: Git): Promise<Saved> {
-  const tip = (await git(['rev-parse', '--verify', `${effects.ref}^{commit}`])).trim();
-  if (tip === saved.posted) return saved;
+  // A checkout that has not fetched its base yet has nothing to map.
+  const tip = (await git(['rev-parse', '--verify', '-q', `${effects.ref}^{commit}`]).catch(() => '')).trim();
+  if (!tip || tip === saved.posted) return saved;
   const base = { repository: effects.repository, revision: tip };
   if (saved.document) {
     const changed = (await git(['diff', '--name-only', '-z', saved.document.revision, tip])).split('\0').filter(Boolean);
@@ -95,7 +96,8 @@ async function overlayPass(cycle: Cycle, effects: ArchitectureEffects, document:
   }
   const body: OverlayPost = { repository: effects.repository, host, overlays };
   const text = JSON.stringify(body);
-  if (lastOverlays.get(effects) === text) return;
+  // Nothing in flight here and nothing posted before: there is nothing to replace.
+  if ((lastOverlays.get(effects) ?? JSON.stringify({ ...body, overlays: [] })) === text) return;
   await effects.postOverlays(body);
   lastOverlays.set(effects, text);
 }

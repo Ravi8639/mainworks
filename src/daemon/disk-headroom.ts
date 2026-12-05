@@ -7,7 +7,7 @@ import type { MasterConfig } from '../master/profiles.js';
 import { freeBytes } from '../master/worktrees.js';
 import { trialContainerImage, trialImage } from '../merge-writer/trial-container.js';
 import { diskFloorBytes } from '../merge-writer/trial-load.js';
-import { reclaimTrialCheckouts, trialCheckoutPrefix, trialCheckoutRoots, trialTemporaryPrefix, trialTemporaryRoots } from '../merge-writer/trial.js';
+import { reclaimTrialCheckouts, trialCheckoutRoots, trialTemporaryPrefix, trialTemporaryRoots } from '../merge-writer/trial.js';
 import { dockerBytes, pathsBytes, tallyLeftovers } from './leftovers.js';
 import type { DaemonEffects } from './effects.js';
 import { record, type DaemonAction, type DaemonState, type DiskKind, type DiskSample, type DiskUse } from './state.js';
@@ -304,9 +304,9 @@ async function pruneTrialBuildCache(run: ChildRun, budget?: number): Promise<str
 
 async function leftoversBesideImages(run: ChildRun, roots: ReclaimRoots): Promise<string[]> {
   const removed: string[] = [];
-  for (const root of roots.temporary ?? trialTemporaryRoots()) removed.push(...await reclaimTrialCheckouts(root, [trialTemporaryPrefix, 'gy-h']));
-  for (const root of roots.checkouts ?? trialCheckoutRoots()) removed.push(...await reclaimTrialCheckouts(root, [trialCheckoutPrefix]));
-  for (const root of roots.verification ?? [workerVerificationRoot()]) removed.push(...await reclaimTrialCheckouts(root, [workerVerificationPrefix]));
+  for (const root of roots.temporary ?? trialTemporaryRoots()) removed.push(...await reclaimTrialCheckouts(root, [trialTemporaryPrefix, 'gy-h'], null));
+  for (const root of roots.checkouts ?? trialCheckoutRoots()) removed.push(...await reclaimTrialCheckouts(root));
+  for (const root of roots.verification ?? [workerVerificationRoot()]) removed.push(...await reclaimTrialCheckouts(root, [workerVerificationPrefix], null));
   const docker = async (args: string[]) => String(await run('docker', args, { timeoutMs: 60_000 })).split('\n').map(line => line.trim()).filter(Boolean);
   try {
     const containers = await docker(['ps', '--all', '--filter', 'name=^mainworks-trial-', '--filter', 'status=exited', '--filter', 'status=dead', '--format', '{{.Names}}']);

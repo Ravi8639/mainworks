@@ -1,6 +1,6 @@
 // `mainworks upgrade` (GY-1962): one command moves the CLI checkout, the server, the loop and
 // executors, and the managed repository's generated files to one dated release, in order.
-import { imageLock, withHostLock } from '../host-lock.js';
+import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';
 import { createRequire } from 'node:module';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
@@ -410,7 +410,7 @@ export function pruneImages(run: ChildRun, keep: string[], log: (line: string) =
       const sha = /^(?:previous-)?([0-9a-f]{12})$/.exec(tag)?.[1];
       if (sha && !kept.has(sha)) await Promise.resolve(run('docker', ['image', 'rm', `mainworks-local:${tag}`])).catch(failed(`could not remove mainworks-local:${tag}`));
     }
-  }, { onWait: holder => log(`[mainworks-deploy] waiting for image lock${holder ? ` (${holder})` : ''}`) });
+  }, { onWait: holder => log(`[mainworks-deploy] waiting for image lock${holder ? ` (${holder})` : ''}`), beside: besideWarmImageSend });
 }
 
 /** The compose stack's stopped-plane recovery ports: /healthz probe, `docker compose up -d`, and down+up recreate. */

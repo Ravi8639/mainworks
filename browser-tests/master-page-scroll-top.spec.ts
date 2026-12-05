@@ -70,6 +70,8 @@ async function fixture(browser: Browser, width: 1280 | 390) {
   await page.goto(`${url}/#sign-in=${code}&master`);
   await expect(page.getByRole('heading', { name: 'Lead', exact: true })).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => { location.hash = '#master/live'; });
+  // Text may render before the history write callback resets the viewport to the bottom.
+  await expect(page.locator('.live-terminal')).toHaveAttribute('data-history-ready', 'true', settled);
   await expect(page.locator('.xterm-rows')).toContainText('master TUI on w1:master', settled);
   return { page, stop: async () => {
     await context.close(); stopping.abort();

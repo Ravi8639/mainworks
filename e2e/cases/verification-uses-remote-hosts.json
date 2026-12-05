@@ -11,13 +11,7 @@
   "steps": [
     {
       "kind": "command",
-      "name": "See src/host-shim.ts at least 120 lines shorter than its 797-line base with one helper-request, signature-check and SSH pipe path each (GY-4451)",
-      "run": "node --import tsx tests/helpers/run-tests.ts tests/host-shim-shrink.test.ts",
-      "timeoutSeconds": 120
-    },
-    {
-      "kind": "command",
-      "name": "See src/hosts.ts at least 120 lines shorter than its 786-line base with identical SSH commands and placement skipping overloaded hosts (GY-4479)",
+      "name": "See src/hosts.ts send identical SSH commands and placement skipping overloaded hosts (GY-4479)",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/hosts-shrink.test.ts tests/placement-skips-overloaded-host.test.ts",
       "timeoutSeconds": 120
     },

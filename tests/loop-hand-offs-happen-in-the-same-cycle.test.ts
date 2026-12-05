@@ -3,22 +3,17 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MasterConfig, WorkerProfile } from '../src/master/profiles.js';
-import type { DaemonState } from '../src/daemon/state.js';
-import { Launcher, runCycle, tickWaitMs, type Cycle } from '../src/daemon/cycle.js';
-import { mergeWriterIdle, mergeWriterStep, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import type { TrialRunHandle } from '../src/merge-writer/trial-run.js';
-import type { MergeTrialRun } from '../src/merge-writer/executor.js';
+import { Launcher, runCycle, tickWaitMs } from '../src/daemon/cycle.js';
 import type { Work } from '../src/model.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { until } from './helpers/until.js';
 import { workFixture } from './helpers/work-fixture.js';
-import { CycleWorld, TrialRun, base, iso, mergeWriterReadsFixture, sha } from './helpers/merge-writer-cycle.js';
+import { base, iso, mergeWriterReadsFixture, sha } from './helpers/merge-writer-cycle.js';
 
 // GY-3965: a change moves to its next station in the same loop cycle. Each case records the
 // loop's effects in order, with a marker where each cycle begins.
 const proof = 'unit:loop-hand-offs-happen-in-the-same-cycle';
 const clock = Date.parse('2030-09-01T00:00:00Z');
-const pass: MergeTrialRun = { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1000, logTail: '', files: ['tests/item.test.ts'], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } };
 
 async function masterConfig(workers: number): Promise<MasterConfig> {
   const { directory, config } = await loopConfigWithToken('loop-hand-offs');
@@ -30,59 +25,14 @@ async function masterConfig(workers: number): Promise<MasterConfig> {
 /** A ready item waiting for a builder. */
 const ready = (key: string, priority: number): Work => workFixture({ key, title: `Item ${key}`, priority, createdAt: iso(clock - 3_600_000), updatedAt: iso(clock), stageEnteredAt: iso(clock - 3_600_000) });
 
-/** Main's chain, the merge ledger and the detached trial runs; heads 1..`submitted` are handed in. */
-class World extends CycleWorld {
-  runs = new Map<string, TrialRun>();
-  merges = new Map<string, string>();
-  /** Heads whose run a restarted loop cannot see yet. */
-  hidden = new Set<string>();
-  constructor(submitted: number, readonly order: string[]) { super(submitted, clock); }
-  reads(options: { parallel: number; adopt?: boolean; memory?: () => Promise<null> }): MergeWriterReads {
-    const world = this;
-    const handle = (run: TrialRun): TrialRunHandle => ({ directory: run.directory, mergeSha: run.spec.mergeSha, trial: () => run.watch(), detach: () => {}, cancel: () => { world.runs.delete(run.spec.key); } });
-    return mergeWriterReadsFixture({
-      ...this.ports(),
-      merge: async (head, tip) => { const mergeSha = sha(`merge:${head}:${tip}`); world.merges.set(mergeSha, head); return { mergeSha, files: ['src/item.ts'] }; },
-      push: async mergeSha => {
-        world.main.unshift(mergeSha);
-        const head = world.merges.get(mergeSha), n = Array.from({ length: world.submitted }, (_, index) => index + 1).find(index => sha(`head${index}`) === head);
-        world.order.push(`push:GY-${n}`);
-        return 'pushed';
-      },
-      parallel: options.parallel, cores: 8, memory: options.memory ?? (async () => null),
-      launchTrialRun: spec => {
-        const run = new TrialRun(spec, `/runs/${spec.key}`);
-        world.runs.set(spec.key, run); world.order.push(`launch:${spec.key}`);
-        return handle(run);
-      },
-      ...(options.adopt ? { adoptTrialRun: async (ref: { key: string; mergeSha: string; directory: string }) => {
-        const run = world.runs.get(ref.key);
-        if (!run || world.hidden.has(ref.key) || run.spec.mergeSha !== ref.mergeSha) return null;
-        world.order.push(`adopt:${ref.key}`);
-        return handle(run);
-      } } : {}),
-      stopTrialRun: ref => { for (const run of world.runs.values()) if (run.directory === ref.directory) world.runs.delete(run.spec.key); },
-    });
-  }
-}
-
-/** One loop process's merge step over the world; each call is one cycle, marked in the order. */
-function mergeLoop(world: World, state: DaemonState, reads: MergeWriterReads) {
-  let cycle = 0, at = clock;
-  const effects = { mergeWriter: reads, persist: async () => {}, rework: async () => {} };
-  return async () => {
-    cycle += 1; at += 60_000; world.order.push(`cycle ${cycle}`);
-    await mergeWriterStep({ state, effects, now: () => at, snapshot: { work: world.snapshot(), now: iso(at) }, performed: [] } as unknown as Cycle);
-  };
-}
-
 test(`${proof} — the merge step starts without waiting for a dispatch tick already running, and no second tick starts while it runs`, async t => {
   const config = await masterConfig(1), state = loopState(config), order: string[] = [];
   let ticks = 0, finishTick!: () => void;
   const effects = loopEffects({
     snapshot: async () => { order.push('snapshot'); return { work: [], now: iso(clock) }; },
     dispatchTick: () => { ticks++; order.push('tick'); return new Promise<void>(resolve => { finishTick = resolve; }); },
-    mergeWriter: mergeWriterReadsFixture({ memory: async () => { order.push('merge step'); return null; } }),
+    // The step's GitHub rate-limit read marks it; the read is asked again each cycle.
+    mergeWriter: mergeWriterReadsFixture({ githubRateLimit: async () => { order.push('merge step'); state.github.limitAskedAt = null; return null; } }),
   });
   // Cycle 1 starts the tick, which outlasts the cycle's wait for it.
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -134,7 +84,7 @@ test(`${proof} — a rework decided this cycle is applied before launches are ch
   assert.match(brief ?? '', /requested changes .*the assertion was weakened/, 'the launch carries the rework reason');
 });
 
-test(`${proof} — a worker launch does not wait for the reviews-and-trials step, and launches keep priority order`, async () => {
+test(`${proof} — a worker launch does not wait for the merge step, and launches keep priority order`, async () => {
   const config = await masterConfig(2), state = loopState(config), order: string[] = [];
   const items = [ready('GY-11', 1), ready('GY-10', 0)];
   let dispatched = 0;
@@ -147,53 +97,10 @@ test(`${proof} — a worker launch does not wait for the reviews-and-trials step
       dispatched++;
     },
     // The merge step holds until both workers are launched (or a second has passed).
-    mergeWriter: mergeWriterReadsFixture({ memory: async () => { order.push('merge step'); await until(() => dispatched === 2, 'both workers are dispatched', 1_000, 5); order.push('merge step ends'); return null; } }),
+    mergeWriter: mergeWriterReadsFixture({ githubRateLimit: async () => { order.push('merge step'); await until(() => dispatched === 2, 'both workers are dispatched', 1_000, 5); order.push('merge step ends'); return null; } }),
   });
   const launcher = new Launcher();
   await runCycle(config, state, effects, () => clock, launcher, () => {});
   await launcher.idle();
   assert.deepEqual(order.filter(entry => entry !== 'merge step'), ['worker:GY-10', 'worker:GY-11', 'merge step ends'], 'both workers launch before the merge step ends, the priority-0 item first');
-});
-
-test(`${proof} — a cycle in which a merge landed starts the waiting trial when its slot is free`, { timeout: 30_000 }, async () => {
-  const order: string[] = [], world = new World(1, order), state = loopState(await masterConfig(0));
-  const cycle = mergeLoop(world, state, world.reads({ parallel: 1 }));
-  await cycle();
-  await until(() => world.runs.has('GY-1'), 'GY-1 trial starts', 5_000, 5);
-  // GY-2 is handed in while GY-1's trial holds the one slot.
-  world.submitted = 2;
-  await cycle();
-  world.runs.get('GY-1')!.finish(pass);
-  await mergeWriterIdle(state);
-  await cycle();
-  await until(() => world.runs.has('GY-2'), 'GY-2 trial starts in the freed slot', 5_000, 5);
-  assert.deepEqual(order, ['cycle 1', 'launch:GY-1', 'cycle 2', 'push:GY-1', 'cycle 3', 'launch:GY-2'], 'the cycle that records GY-1 landed starts GY-2\'s trial');
-  assert.ok(state.actions[`merge-writer:GY-1:${sha('head1')}`]?.detail.startsWith('Merged GY-1'), JSON.stringify(state.actions));
-});
-
-test(`${proof} — a cycle in which a merge landed adopts a restarted trial, which runs once`, { timeout: 30_000 }, async () => {
-  const order: string[] = [], world = new World(1, order), config = await masterConfig(0);
-  // The first loop starts GY-1's trial, then GY-2's beside it.
-  const before = loopState(config), first = mergeLoop(world, before, world.reads({ parallel: 2 }));
-  await first();
-  await until(() => world.runs.has('GY-1'), 'GY-1 trial starts in the first loop', 5_000, 5);
-  world.submitted = 2;
-  await first();
-  await until(() => world.runs.has('GY-2'), 'GY-2 trial starts beside GY-1', 5_000, 5);
-  // The loop restarts onto a new release; its first cycle can watch GY-1's run only.
-  for (const run of world.runs.values()) run.die();
-  const state = JSON.parse(JSON.stringify(before)) as DaemonState;
-  world.hidden.add('GY-2');
-  order.length = 0;
-  const cycle = mergeLoop(world, state, world.reads({ parallel: 1, adopt: true }));
-  await cycle();
-  world.runs.get('GY-1')!.finish(pass);
-  await mergeWriterIdle(state);
-  world.hidden.delete('GY-2');
-  await cycle();
-  assert.deepEqual(order, ['cycle 1', 'adopt:GY-1', 'push:GY-1', 'cycle 2', 'adopt:GY-2'], 'the cycle that records GY-1 landed adopts GY-2\'s trial');
-  world.runs.get('GY-2')!.finish(pass);
-  await mergeWriterIdle(state);
-  assert.ok(!order.includes('launch:GY-2'), 'the adopted trial is never launched again');
-  assert.equal(world.main.length, 3, 'both heads landed');
 });

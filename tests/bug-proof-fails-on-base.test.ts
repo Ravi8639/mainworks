@@ -1,21 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { mkdirSync,readFileSync,writeFileSync } from 'node:fs';
+import { dirname,join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { trialHarness } from '../src/merge-writer/trial-container.js';
 import { tmpdir } from 'node:os';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { mergeOne, type MergeRecordEvent } from '../src/merge-writer/executor.js';
+import { mergeOne,type MergeRecordEvent } from '../src/merge-writer/executor.js';
 import { masterGuide } from '../src/master/guide.js';
 import { loopConfig } from './helpers/loop-fixture.js';
-import { mergePortsFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';
-import { proofPassesOnBasePrefix } from '../src/model/rework-ground.js';
+import { mergePortsFixture,trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import type { Work } from '../src/model.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { git, gitRepo } from './helpers/git-repo.js';
+import { git,gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-2984, GY-3167: a feature or bug item's proofs run on the base tip in the merge writer's trial; one whose
@@ -81,27 +80,6 @@ async function merge(repo: Awaited<ReturnType<typeof repository>>, type: Work['t
   return { outcome: await mergeOne(ports, work), events };
 }
 
-test(`${own} — a bug or feature item whose proof passes on the base tip is refused as not reproduced naming the proof and the tip; a chore merges; one whose proof fails on the base and passes on the head merges`, { timeout: 300_000 }, async () => {
-  const fixed = await repository(true);
-  for (const type of ['bug', 'feature'] as const) {
-    const refused = await merge(fixed, type);
-    assert.equal(refused.outcome.outcome, 'refused', `${type}: ${JSON.stringify(refused.outcome)}`);
-    assert.equal((refused.outcome as { reason: string }).reason, `${proofPassesOnBasePrefix}: ${proof} already passes on the base tip ${fixed.base} without this change, so it shows nothing the change does. Change tests/fix.test.ts so a case fails on the base tip and passes with the change.`);
-    assert.ok(refused.events.some(event => event.kind === 'refused'), 'the refusal is recorded, grounding the rework');
-  }
-
-  const chore = await merge(fixed, 'chore');
-  assert.equal(chore.outcome.outcome, 'merged', JSON.stringify(chore.outcome));
-
-  const broken = await repository(false);
-  for (const type of ['bug', 'feature'] as const) {
-    const fix = await merge(broken, type);
-    assert.equal(fix.outcome.outcome, 'merged', `${type}: ${JSON.stringify(fix.outcome)}`);
-    const trial = fix.events.find(event => event.kind === 'trial');
-    assert.deepEqual(trial && 'proofs' in trial ? trial.proofs[proof] : null, { executed: 1, failed: 0 }, 'the head\'s own run counts the proof passing');
-  }
-});
-
 test(`${own} — a feature whose proof file is new on the head merges even though the behaviour it checks already holds on the base`, { timeout: 300_000 }, async () => {
   const repo = await repository(true, false, true);
   const feature = await merge(repo, 'feature');
@@ -110,14 +88,7 @@ test(`${own} — a feature whose proof file is new on the head merges even thoug
 
 test(`${own} — the master guide's e2e rule says a feature's or bug's proofs must include one failing on the base tip, else the trial refuses it as not reproduced, and chores are exempt`, () => {
   const paragraph = masterGuide.split('\n').find(line => line.startsWith('Every item needs an `e2e:NAME` criterion')) ?? '';
-  assert.match(paragraph, /A feature's or bug's proofs must include one that fails on the base tip, or the merge trial refuses it because the proof already passes before the change; chores are exempt\./);
-});
-
-test(`${own} — a bug item whose unit proof and E2E proof both pass on the base tip is refused as not reproduced naming both: the bound case is served from the base too`, { timeout: 300_000 }, async () => {
-  const fixed = await repository(true, true);
-  const bug = await merge(fixed, 'bug', [proof, e2eProof]);
-  assert.equal(bug.outcome.outcome, 'refused', JSON.stringify(bug.outcome));
-  assert.equal((bug.outcome as { reason: string }).reason, `${proofPassesOnBasePrefix}: ${proof}, ${e2eProof} already pass on the base tip ${fixed.base} without this change, so they show nothing the change does. Change tests/fix.test.ts, e2e/cases/home-shows-fix.json so a case fails on the base tip and passes with the change.`);
+  assert.match(paragraph, /A feature's or bug's proofs must include one that fails on the base tip, or verify reports it unexercised because the proof already passes before the change; chores are exempt\./);
 });
 
 // An existing weak case is strengthened on the candidate, just as a UI regression repair is.
@@ -154,15 +125,5 @@ test('integration:candidate-e2e-on-base — edited cases and new or edited asser
     assert.deepEqual(base.tests.failed, [], 'later checks see restored case and scripts');
     assert.equal(base.tests.passed, 1);
 
-    const fixed = await merge(repo, 'bug', [e2eProof]);
-    assert.equal(fixed.outcome.outcome, 'merged', JSON.stringify(fixed.outcome));
-    const trial = fixed.events.find(event => event.kind === 'trial');
-    assert.deepEqual(trial && 'proofs' in trial ? trial.proofs[e2eProof] : null, { executed: 1, failed: 0 });
-
-    // The very same strengthened case must still be refused once the UI already exists on base.
-    repo.base = repo.head;
-    const refused = await merge(repo, 'bug', [e2eProof]);
-    assert.equal(refused.outcome.outcome, 'refused', JSON.stringify(refused.outcome));
-    assert.match((refused.outcome as { reason: string }).reason, /already passes on the base tip/);
   }
 });

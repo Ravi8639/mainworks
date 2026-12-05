@@ -45,5 +45,4 @@ test('e2e:heat-guard-ignores-spikes — with a fixture hwmon whose core spikes b
   const report = await masterStatusReport(root, config, async path => { if (path === 'work-snapshot') return snapshot; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
   assert.equal(report.cpuPressure?.celsius, 61, 'master status shows the package sensor averaged over 60 s, not the core\'s 99C spike');
   assert.equal(report.cpuPressure?.waiting, null, 'no launches wait');
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 4, full: 4 }, 'the trial cap stays full');
 });

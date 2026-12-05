@@ -5,7 +5,7 @@ export default `${PRODUCT_NAME} runs on a Linux host. Check each prerequisite; \
 - Linux 7.0+ with Landlock ABI 9+ enabled: \`uname -r\` (doctor checks the ABI).
 - Node.js 24+ and npm: \`node --version && npm --version\`.
 - Git, and a durable checkout with an SSH origin: \`git --version && git rev-parse --show-toplevel && git remote -v\`.
-- Docker Engine usable by your user: \`docker version\` — merge trials need it even with \`--local\`.
+- Docker Engine usable by your user: \`docker version\` — batch gate trials need it even with \`--local\`.
 - Docker Compose plugin: \`docker compose version\`.
 - GitHub CLI signed in with repo scope and admin access: \`gh auth status && gh repo view OWNER/NAME --json viewerPermission\`.
 - Bubblewrap (worker confinement): \`bwrap --version\`; install it with \`sudo apt install bubblewrap\` or \`sudo pacman -S bubblewrap\`.
@@ -23,7 +23,7 @@ Set \`app.url\` in \`graphyard.json\` to show an Open app link in the header.
 
 Sign in with \`gh auth login --scopes repo\`. No GitHub App is needed: \`up\` registers the merge writer's deploy key with the gh login, and it alone pushes. Where the organization disallows deploy keys, pipe a fine-grained token (Contents read/write on the one repository) to \`--merge-token-stdin\` instead — or install with \`--push-auth gh\`, which pushes with the gh login itself (\`gh auth token\` answers git at the moment of each push, so no key or token is stored). A SAML organization that refuses the SSH fetch is named by preflight with its exact fix: an https fetch URL with the SSH push URL kept (\`install --apply\` sets both), or \`--push-auth gh\`. To share an install with people, see Team access in \`${COMMAND_NAME} guide infra\`. Preview \`up\`'s checks with \`${COMMAND_NAME} install --repo OWNER/NAME --plan\` (or \`npx @cryptob1/graphyard install --repo OWNER/NAME --plan\`; \`--provider local\` for local mode).
 
-A managed repository can extend the trial image with its own toolchain: commit a \`graphyard.trial.Dockerfile\` whose \`FROM\` names the build arg \`GRAPHYARD_TRIAL_IMAGE\` (the image merge trials run in). The merge writer builds it from the base branch, caches it by digest and base image, and runs trials in it. A head that edits the file has its copy built in its own trial — one that does not build is refused — while its checks still run in the base branch's image, unless that copy no longer builds. Without it, trials use the standard image. A Go service whose merge gate is \`make verify\` extends the image like this:
+A managed repository can extend the trial image with its own toolchain: commit a \`graphyard.trial.Dockerfile\` whose \`FROM\` names the build arg \`GRAPHYARD_TRIAL_IMAGE\` (the image trials run in). The merge writer builds it from the base branch, caches it by digest and base image, and runs trials in it. A head that edits the file has its copy built in its own trial — one that does not build is refused — while its checks still run in the base branch's image, unless that copy no longer builds. Without it, trials use the standard image. A Go service whose merge gate is \`make verify\` extends the image like this:
 
 \`\`\`dockerfile
 ARG GRAPHYARD_TRIAL_IMAGE

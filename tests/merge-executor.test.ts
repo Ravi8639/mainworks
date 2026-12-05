@@ -1,37 +1,37 @@
-import { after, before, describe, test } from 'node:test';
+import { after,before,describe,test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir,readFile,realpath,writeFile } from 'node:fs/promises';
+import { dirname,join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listen } from './helpers/http-server.js';
 import { server } from '../src/server.js';
-import { daemonStateSchema, emptyDaemonState } from '../src/daemon/state.js';
+import { daemonStateSchema,emptyDaemonState } from '../src/daemon/state.js';
 import { daemonSummary } from '../src/daemon/run.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { type DaemonEffects, daemonEffects } from '../src/daemon/effects.js';
-import { mergeRecordKey, mergeWriterIdle, mergeWriterReads, mergeWriterReworkKey, mergeWriterSummary, replayUnconfirmed, snapshotLedger, trialFailureRework } from '../src/daemon/cycle-merge-writer.js';
-import { emptyMergeWriterState, mergeWriterStateSchema } from '../src/daemon/merge-writer-state.js';
-import { attributeFailures, baseFailureReason, countProofCases, criterionProofs, deployKeySshCommand, firstFailingAssertion, crashedProcessLine, firstParentHolds, mergeOne, mergeQueue, nextToMerge, parseBaseFailureReason, proofTestFiles, pushArgs, pushEnvironment, pushInheritedVariables, reconcileIntents, runMergeTrial, staleLeaseRejection, supersededIntentReason, trialFailureReason, unmovedTipReason, unpushedIntentReason, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
-import { defaultDeployKeyFile, defaultMergeWriterParallel, mergeWriterSettings, mergeWriterSettingsSchema } from '../src/master/merge-writer-settings.js';
-import { deliveredReason, otherHeadRefusal, unheldShaRefusal, unintendedShaRefusal } from '../src/server/merge-record.js';
+import { type DaemonEffects,daemonEffects } from '../src/daemon/effects.js';
+import { mergeRecordKey,mergeWriterIdle,mergeWriterReads,mergeWriterReworkKey,mergeWriterSummary,replayUnconfirmed,snapshotLedger,trialFailureRework } from '../src/daemon/cycle-merge-writer.js';
+import { emptyMergeWriterState,mergeWriterStateSchema } from '../src/daemon/merge-writer-state.js';
+import { attributeFailures,baseFailureReason,countProofCases,criterionProofs,deployKeySshCommand,firstFailingAssertion,crashedProcessLine,firstParentHolds,mergeOne,mergeQueue,nextToMerge,parseBaseFailureReason,proofTestFiles,pushArgs,pushEnvironment,pushInheritedVariables,reconcileIntents,runMergeTrial,staleLeaseRejection,supersededIntentReason,trialFailureReason,unmovedTipReason,unpushedIntentReason,type MergePorts,type MergeRecordEvent,type MergeTrialRun } from '../src/merge-writer/executor.js';
+import { defaultDeployKeyFile,defaultMergeWriterParallel,mergeWriterSettings,mergeWriterSettingsSchema } from '../src/master/merge-writer-settings.js';
+import { deliveredReason,otherHeadRefusal,unheldShaRefusal,unintendedShaRefusal } from '../src/server/merge-record.js';
 import { trialFailedGround } from '../src/model/rework-ground.js';
 import type { MergeLedgerState } from '../src/model/merge-ledger.js';
-import { loopConfig, loopConfigWithToken } from './helpers/loop-fixture.js';
+import { loopConfig,loopConfigWithToken } from './helpers/loop-fixture.js';
 import { mergePortsFixture } from './helpers/merge-writer-cycle.js';
-import { mergeLedgerRefusals, pushRefusal, trialRefusal, type Principal, type Work } from '../src/model.js';
+import { mergeLedgerRefusals,pushRefusal,trialRefusal,type Principal,type Work } from '../src/model.js';
 import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';
-import { gitRunnerFor, type GitRunner } from '../src/merge-writer/local-observation.js';
+import { gitRunnerFor,type GitRunner } from '../src/merge-writer/local-observation.js';
 import { completionBody } from '../src/cli/complete.js';
-import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { defaultChildRun,type ChildRun } from '../src/child-runner.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
-import { admin, cloneDatabase, cloneFixtureRepo, closeTemplate, config, coordinator, credentials, effectsFor, ensureTemplate, fastImport, gitAsync, inFlightKey, iso, isolatedFixture, repository, sha, start, token, worker } from './helpers/merge-executor-fixture.js';
+import { admin,cloneDatabase,cloneFixtureRepo,closeTemplate,config,coordinator,credentials,effectsFor,ensureTemplate,fastImport,gitAsync,iso,isolatedFixture,repository,sha,start,token,worker } from './helpers/merge-executor-fixture.js';
 
 // GY-3037: the fixtures here file items, and every item owes an e2e proof; they declare the serve one needs.
-import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import { repositoryPolicy,setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { api } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
@@ -78,16 +78,6 @@ test('unit:executor-serial-oldest-first — nextToMerge takes the oldest-submitt
   assert.equal(nextToMerge([], {}, start), null);
 });
 
-test('unit:executor-trials-beside-review — the queue takes a head whose build gate passed whether its review gate has (GY-3164): the sensitive delta trials while still unapproved, and only a build-failed head is held out', () => {
-  const sensitive = submitted(1, 60, ['src/store/schema.ts'], { gates: gates({ ready: true, build: true, test: true }) });
-  // The served review gate passes a normal head reviewed after merge (GY-1525); the writer follows that gate (GY-1843).
-  const normal = submitted(2, 10, ['src/app.ts'], { gates: gates({ ready: true, build: true, review: true, test: true }) });
-  // GY-3164: the queue required build and review; now the build gate alone admits a head, so its trial runs beside its review.
-  assert.equal(nextToMerge([sensitive, normal], {}, start)?.key, 'GY-1', 'the older sensitive head, its review gate unpassed, is still owed its trial');
-  assert.equal(nextToMerge([{ ...normal, gates: gates({ ready: true, build: true, test: true }) } as Work], {}, start)?.key, 'GY-2', 'a head whose served review gate failed trials too; the landing, not the trial, holds for review');
-  assert.equal(nextToMerge([{ ...normal, gates: gates({ ready: true, review: true, test: true }) } as Work], {}, start), null, 'a head whose build gate failed — worker verification not recorded — is not queued at all');
-});
-
 /** Ports that answer from memory and record every call in order. */
 function fakePorts(options: { pushes?: ('pushed' | 'rejected')[]; holds?: (sha: string) => boolean; failTrial?: boolean | ((mergeSha: string) => boolean); conflict?: string[]; recordFails?: (event: MergeRecordEvent) => boolean; tips?: string[] } = {}) {
   const calls: string[] = [], events: MergeRecordEvent[] = [], recorded: { key: string; event: MergeRecordEvent }[] = [];
@@ -118,37 +108,28 @@ function fakePorts(options: { pushes?: ('pushed' | 'rejected')[]; holds?: (sha: 
   return { ports, calls, events, recorded, world, counts: () => ({ trials, pushes: pushed }) };
 }
 
-test('unit:executor-intent-recorded-before-push — mergeOne records intent, trial, pushed and reconciled in that order around the one push, the intent naming head, base tip, merge commit and risk; a conflict or a failed trial records a refusal naming the paths, build step or tests and pushes nothing; a head already pushed is only reconciled', async () => {
+test('unit:executor-intent-recorded-before-push — mergeOne records intent, pushed and reconciled in that order around the one push, with no trial, the intent naming head, base tip, merge commit and risk; a conflict records a refusal naming the paths and pushes nothing; a head already pushed is only reconciled', async () => {
   const clean = fakePorts();
   const work = submitted(1, 10);
   const outcome = await mergeOne(clean.ports, work);
   const mergeSha = sha(`merge:${sha('head1')}:${tip}`);
   assert.deepEqual(outcome, { outcome: 'merged', mergeSha, baseTip: tip, observedTip: tip, pushes: 1 });
-  assert.deepEqual(clean.calls, ['fetch', `merge:${sha('head1').slice(0, 6)}:${tip.slice(0, 6)}`, 'record:intent', `trial:${mergeSha.slice(0, 6)}`, 'record:trial', `push:${mergeSha.slice(0, 6)}:${tip.slice(0, 6)}`, 'record:pushed', 'fetch', 'record:reconciled']);
-  assert.ok(clean.calls.indexOf('record:intent') < clean.calls.indexOf('trial:' + mergeSha.slice(0, 6)) && clean.calls.indexOf('record:intent') < clean.calls.findIndex(call => call.startsWith('push:')), 'the intent is on the ledger before the trial runs and before anything is pushed');
-  assert.deepEqual(clean.events.map(event => event.kind), ['intent', 'trial', 'pushed', 'reconciled']);
+  assert.deepEqual(clean.calls, ['fetch', `merge:${sha('head1').slice(0, 6)}:${tip.slice(0, 6)}`, 'record:intent', `push:${mergeSha.slice(0, 6)}:${tip.slice(0, 6)}`, 'record:pushed', 'fetch', 'record:reconciled']);
+  assert.equal(clean.counts().trials, 0, 'no trial runs before the push');
+  assert.deepEqual(clean.events.map(event => event.kind), ['intent', 'pushed', 'reconciled']);
   assert.deepEqual(clean.events[0], { kind: 'intent', head: sha('head1'), baseTip: tip, mergeSha, risk: 'normal', at: iso(start) });
-  const trial = clean.events[1]!;
-  assert.ok(trial.kind === 'trial' && trial.outcome === 'verdict' && trial.proofs['unit:item-works']?.executed === 1 && trial.files.length === 2, 'the trial record carries the per-proof counts and the files it ran');
-  assert.deepEqual(clean.events[2], { kind: 'pushed', mergeSha, pushedAt: iso(start) });
-  assert.deepEqual(clean.events[3], { kind: 'reconciled', mergeSha, observedTip: tip });
+  assert.deepEqual(clean.events[1], { kind: 'pushed', mergeSha, pushedAt: iso(start) });
+  assert.deepEqual(clean.events[2], { kind: 'reconciled', mergeSha, observedTip: tip });
   // A sensitive delta is intended as such.
   const sensitive = fakePorts();
   await mergeOne(sensitive.ports, submitted(2, 10, ['src/store/schema.ts']));
   assert.equal((sensitive.events[0] as { risk: string }).risk, 'sensitive');
-  // A failed trial: the refusal names the failing tests, nothing is pushed, and the trial record stands beside it.
-  const failed = fakePorts({ failTrial: true });
-  const refused = await mergeOne(failed.ports, work);
-  assert.equal(refused.outcome, 'refused');
-  assert.deepEqual(failed.events.map(event => event.kind), ['intent', 'trial', 'refused']);
-  assert.deepEqual(failed.events[2], { kind: 'refused', head: sha('head1'), reason: 'trial failed: tests tests/item.test.ts', cause: 'trial-failed' });
-  assert.ok(!failed.calls.some(call => call.startsWith('push:')), 'a failed trial pushes nothing');
   assert.equal(trialFailureReason({ run: { build: 'fail', tests: { passed: 0, failed: [], files: 0 } } }), 'trial failed: build step npm run build');
   assert.equal(trialFailureReason({ run: { build: 'pass', tests: { passed: 2, failed: [], files: 2 } } }), null);
   // A conflicting merge has no commit to intend: the refusal alone, naming the paths.
   const conflicted = fakePorts({ conflict: ['src/app.ts', 'docs/x.md'] });
   const conflict = await mergeOne(conflicted.ports, work);
-  assert.deepEqual(conflict, { outcome: 'refused', reason: 'trial failed: the merge conflicts in src/app.ts, docs/x.md', cause: 'conflict', trial: null, conflict: ['src/app.ts', 'docs/x.md'] });
+  assert.deepEqual(conflict, { outcome: 'refused', reason: 'trial failed: the merge conflicts in src/app.ts, docs/x.md', cause: 'conflict', conflict: ['src/app.ts', 'docs/x.md'] });
   assert.deepEqual(conflicted.events.map(event => event.kind), ['refused']);
   // Idempotent against the ledger: a head recorded pushed is fetched and reconciled, never pushed again; an open intent the base holds is recorded pushed then reconciled.
   const pushedBefore = fakePorts({ holds: () => true });
@@ -160,32 +141,32 @@ test('unit:executor-intent-recorded-before-push — mergeOne records intent, tri
   assert.deepEqual(intended.events.map(event => event.kind), ['pushed', 'reconciled']);
   const unheld = fakePorts({ holds: () => false });
   await mergeOne(unheld.ports, { ...work, mergeLedger: ledgerState('GY-1', 1, 'intent') } as Work);
-  assert.deepEqual(unheld.events.map(event => event.kind), ['intent', 'trial', 'pushed', 'reconciled'], 'an open intent the base does not hold starts the merge over, with a new intent first');
+  assert.deepEqual(unheld.events.map(event => event.kind), ['intent', 'pushed', 'reconciled'], 'an open intent the base does not hold starts the merge over, with a new intent first');
   await assert.rejects(mergeOne(fakePorts({ holds: () => false }).ports, { ...work, mergeLedger: ledgerState('GY-1', 1, 'pushed', { pushedAt: iso(start) }) } as Work), /recorded pushed but main does not hold it/);
   await assert.rejects(mergeOne(clean.ports, item({ id: 'w9', key: 'GY-9' })), /no submitted candidate/);
 });
 
-test('unit:executor-moved-tip-lands-without-retrial — a push the tip moved under re-reads the tip and re-merges the same head onto it without another trial, recording the new intent before the leased push; a conflict on the moved tip is refused for rework; a rejection the re-read tip did not move under is refused naming the unmoved tip and stays queued', async () => {
+test('unit:executor-moved-tip-lands-without-retrial — a push the tip moved under re-reads the tip and re-merges the same head onto it, with no trial, recording the new intent before the leased push; a conflict on the moved tip is refused for rework; a rejection the re-read tip did not move under is refused naming the unmoved tip and stays queued', async () => {
   const work = submitted(1, 10);
   const moved = fakePorts({ pushes: ['rejected', 'rejected', 'pushed'], tips: [tip, newerTip, sha('tip3'), sha('tip3')] });
   const outcome = await mergeOne(moved.ports, work);
   const landed = sha(`merge:${sha('head1')}:${sha('tip3')}`);
-  assert.deepEqual(outcome, { outcome: 'merged', mergeSha: landed, baseTip: sha('tip3'), observedTip: sha('tip3'), pushes: 3, untrialled: true });
-  assert.deepEqual(moved.counts(), { trials: 1, pushes: 3 }, 'one trial, however often main moves');
+  assert.deepEqual(outcome, { outcome: 'merged', mergeSha: landed, baseTip: sha('tip3'), observedTip: sha('tip3'), pushes: 3 });
+  assert.deepEqual(moved.counts(), { trials: 0, pushes: 3 }, 'no trial, however often main moves');
   assert.deepEqual(moved.calls.filter(call => call.startsWith('merge:')).map(call => call.split(':')[2]), [tip, newerTip, sha('tip3')].map(entry => entry.slice(0, 6)), 'the same head is re-merged onto each tip it read');
-  assert.deepEqual(moved.events.map(event => event.kind), ['intent', 'trial', 'intent', 'intent', 'pushed', 'reconciled'], 'each re-merge records its intent before its push');
+  assert.deepEqual(moved.events.map(event => event.kind), ['intent', 'intent', 'intent', 'pushed', 'reconciled'], 'each re-merge records its intent before its push');
   assert.ok(moved.calls.includes(`push:${landed.slice(0, 6)}:${sha('tip3').slice(0, 6)}`), 'the last push is leased on the tip it was merged onto');
   // A conflict on the moved tip returns the head for rework.
   let merges = 0;
   const conflicting = fakePorts({ pushes: ['rejected'], tips: [tip, newerTip] });
   const merge = conflicting.ports.merge;
   conflicting.ports.merge = async (head, baseTip, item) => merges++ ? { conflict: ['src/app.ts'] } : merge(head, baseTip, item);
-  assert.deepEqual(await mergeOne(conflicting.ports, work), { outcome: 'refused', reason: 'trial failed: the merge conflicts in src/app.ts', cause: 'conflict', trial: null, conflict: ['src/app.ts'] });
-  assert.deepEqual(conflicting.counts(), { trials: 1, pushes: 1 });
+  assert.deepEqual(await mergeOne(conflicting.ports, work), { outcome: 'refused', reason: 'trial failed: the merge conflicts in src/app.ts', cause: 'conflict', conflict: ['src/app.ts'] });
+  assert.deepEqual(conflicting.counts(), { trials: 0, pushes: 1 });
   // A rejection while the tip stood still (a branch rule, a hook) is not a moved tip: the head queued for a later cycle.
   const unmoved = fakePorts({ pushes: ['rejected'] });
   assert.deepEqual(await mergeOne(unmoved.ports, work), { outcome: 'requeued', reason: unmovedTipReason('main', tip), cause: 'stale', pushes: 1 });
-  assert.deepEqual(unmoved.counts(), { trials: 1, pushes: 1 }, 'the unmoved tip is re-read, never re-trialled');
+  assert.deepEqual(unmoved.counts(), { trials: 0, pushes: 1 }, 'the unmoved tip is re-read');
   assert.equal(unmoved.calls.filter(call => call === 'fetch').length, 2, 'the tip is read once before the merge and once after the rejection');
   assert.match(unmovedTipReason('main', tip), /^push rejected though main still stood at /);
   const unmovedState = ledgerState('GY-1', 1, 'refused', { refusal: { kind: 'merge', reason: unmovedTipReason('main', tip) } });
@@ -346,63 +327,46 @@ test('unit:base-failure-reason-carries-crash-detail — a trial whose base run e
 
 // ——— The step in a cycle, over injected reads ———
 
-test('unit:merge-executor — the step runs right after the merge step and does nothing without its reads; under control-plane it reconciles open intents, reports the queue and merges one head beside the cycle, then requests the rework a failed trial grounds', async () => {
+test('unit:merge-executor — the step runs right after the merge step and does nothing without its reads; under control-plane it reconciles open intents, then lands every queued head oldest first in one cycle, with no trial', async () => {
   const work = [submitted(2, 5), submitted(1, 30)], now = () => start;
   const bare = emptyDaemonState(config);
   await runCycle(config, bare, effectsFor({ work: () => work, now, mergeWriter: null }), now);
   assert.deepEqual(bare.mergeWriter, emptyMergeWriterState());
-  // Under control-plane: the queue is reported oldest first, the oldest head is merged beside the cycle, and the next cycle records it.
+  // Under control-plane: both heads land, oldest first, in the cycle that finds them.
   const on = fakePorts();
   const live = emptyDaemonState(config);
   const effects = effectsFor({ work: () => on.world(work), now, mergeWriter: on.ports });
-  await runCycle(config, live, effects, now);
-  assert.deepEqual(live.mergeWriter.queue.map(entry => entry.key), ['GY-1', 'GY-2']);
-  assert.equal(inFlightKey(live), 'GY-1');
-  await mergeWriterIdle(live);
-  const recorded = await runCycle(config, live, effects, now);
+  await runCycle(config, live, effects, now); await mergeWriterIdle(live);
   assert.equal(live.mergeWriter.lastMergeAt, iso(start));
-  assert.ok(recorded.actions.some(action => action.state === 'done' && /^Merged GY-1 head/.test(action.detail)), JSON.stringify(recorded.actions.map(action => action.detail)));
-  assert.deepEqual(on.events.slice(0, 4).map(event => event.kind), ['intent', 'trial', 'pushed', 'reconciled']);
-  // GY-3965: the cycle that lands a merge starts the next head's trial.
-  assert.deepEqual([live.mergeWriter.queue.map(entry => entry.key), inFlightKey(live)], [['GY-2'], 'GY-2'], 'the delivered head leaves the queue and the next one is merged, one at a time');
-  await mergeWriterIdle(live);
-  await runCycle(config, live, effects, now);
-  await runCycle(config, live, effects, now);
-  assert.deepEqual([live.mergeWriter.queue, live.mergeWriter.inFlight, on.recorded.filter(row => row.event.kind === 'reconciled').map(row => row.key)], [[], null, ['GY-1', 'GY-2']]);
+  assert.ok(Object.values(live.actions).some(action => action.state === 'done' && /^Merged GY-1 head/.test(action.detail)), JSON.stringify(Object.values(live.actions).map(action => action.detail)));
+  assert.deepEqual(on.recorded.filter(row => row.event.kind === 'reconciled').map(row => row.key), ['GY-1', 'GY-2']);
+  assert.deepEqual(on.events.slice(0, 3).map(event => event.kind), ['intent', 'pushed', 'reconciled']);
+  assert.equal(on.counts().trials, 0, 'no trial runs');
+  assert.deepEqual([live.mergeWriter.queue, live.mergeWriter.inFlight], [[], null]);
   assert.deepEqual(daemonStateSchema.parse(JSON.parse(JSON.stringify(live))).mergeWriter, live.mergeWriter, 'the state round-trips through the daemon state schema');
-  // An open intent on the snapshot is reconciled before any new merge: nothing starts that cycle.
+  // An open intent on the snapshot is reconciled before any new merge.
   const crashed = fakePorts({ holds: () => true });
   const reconcile = emptyDaemonState(config);
   const withIntent = [{ ...work[1]!, mergeLedger: ledgerState('GY-1', 1, 'intent') } as Work, work[0]!];
-  const settled = await runCycle(config, reconcile, effectsFor({ work: () => withIntent, now, mergeWriter: crashed.ports }), now);
-  assert.deepEqual(crashed.events.map(event => event.kind), ['pushed', 'reconciled'], 'the held intent is recorded pushed and reconciled, without a push');
-  assert.equal(reconcile.mergeWriter.inFlight, null, 'no new merge starts in the cycle that reconciled');
-  assert.ok(settled.actions.some(action => /^Reconciled an open intent of GY-1/.test(action.detail)));
+  await runCycle(config, reconcile, effectsFor({ work: () => withIntent, now, mergeWriter: crashed.ports }), now); await mergeWriterIdle(reconcile);
+  assert.deepEqual(crashed.events.slice(0, 2).map(event => event.kind), ['pushed', 'reconciled'], 'the held intent is recorded pushed and reconciled, without a push');
+  assert.ok(Object.values(reconcile.actions).some(action => /^Reconciled an open intent of GY-1/.test(action.detail)));
   assert.equal(reconcile.mergeWriter.lastMergeAt, iso(start));
-  // A trial that fails: the refusal is kept, and the rework it grounds is applied.
-  const failing = fakePorts({ failTrial: true });
-  const decided: { key: string; reason: string }[] = [];
-  const reworked = emptyDaemonState(config);
-  const failingEffects = effectsFor({ work: () => work, now, mergeWriter: failing.ports, rework: async (target, reason) => { decided.push({ key: target.key, reason }); } });
-  await runCycle(config, reworked, failingEffects, now); await mergeWriterIdle(reworked);
-  const refusedCycle = await runCycle(config, reworked, failingEffects, now);
-  assert.deepEqual(reworked.mergeWriter.refusals.map(entry => [entry.key, entry.reason]), [['GY-1', 'trial failed: tests tests/item.test.ts']]);
-  assert.deepEqual(decided, [{ key: 'GY-1', reason: trialFailureRework(work[1]!, sha('head1'), 'trial failed: tests tests/item.test.ts').reason }]);
-  assert.ok(refusedCycle.actions.some(action => action.state === 'failed' && /refused: trial failed: tests tests\/item\.test\.ts/.test(action.detail)));
-  assert.deepEqual(reworked.mergeWriter.reworks, [], 'a confirmed request owes nothing');
-  assert.ok(refusedCycle.actions.some(action => action.state === 'done' && /^Returned GY-1 to a worker on the merge writer's refusal of head/.test(action.detail)));
   // A push rejected on a tip that did not move leaves the head queued and asks for no rework.
+  const decided: { key: string; reason: string }[] = [];
   const moved = fakePorts({ pushes: ['rejected'] });
-  const requeued = emptyDaemonState(config); decided.length = 0;
+  const requeued = emptyDaemonState(config);
   const movedEffects = effectsFor({ work: () => work, now, mergeWriter: moved.ports, rework: async (target, reason) => { decided.push({ key: target.key, reason }); } });
-  await runCycle(config, requeued, movedEffects, now); await mergeWriterIdle(requeued); await runCycle(config, requeued, movedEffects, now);
+  await runCycle(config, requeued, movedEffects, now); await mergeWriterIdle(requeued); await runCycle(config, requeued, movedEffects, now); await mergeWriterIdle(requeued);
   assert.deepEqual([decided, requeued.mergeWriter.refusals[0]?.reason], [[], unmovedTipReason('main', tip)]);
 });
 
-test('integration:executor-trial-failure-rework-no-approver — a rework the plane fails is kept on state.mergeWriter.reworks and applied again every cycle until it lands, exactly once; one the snapshot shows applied (the item reworked, on a new head or done) is settled without a request; without the master identity it waits, naming the command', async () => {
+test('integration:executor-conflict-rework-no-approver — a rework the plane fails is kept on state.mergeWriter.reworks and applied again every cycle until it lands, exactly once; one the snapshot shows applied (the item reworked, on a new head or done) is settled without a request; without the master identity it waits, naming the command', async () => {
   const work = [submitted(1, 30), submitted(2, 5)], now = () => start;
-  const failing = fakePorts({ failTrial: mergeSha => mergeSha === sha(`merge:${sha('head1')}:${tip}`) });
-  let refuse = 2;
+  const failing = fakePorts();
+  const mergeClean = failing.ports.merge;
+  failing.ports.merge = async (head, baseTip, target) => head === sha('head1') ? { conflict: ['src/app.ts'] } : mergeClean(head, baseTip, target);
+  let refuse = 3; // the conflict cycle's own rework request fails first
   const decided: { key: string }[] = [];
   const rework: DaemonEffects['rework'] = async target => { if (refuse-- > 0) throw new Error('route down (HTTP 503)'); decided.push({ key: target.key });
     // The applied rework shows on the snapshot the next cycle reads: the item is returned to a worker.
@@ -417,10 +381,8 @@ test('integration:executor-trial-failure-rework-no-approver — a rework the pla
   assert.ok(first.actions.some(action => action.state === 'failed' && /was not applied \(attempt 1\); it is applied again next cycle: route down/.test(action.detail)), JSON.stringify(first.actions.map(action => action.detail)));
   assert.equal(daemonStateSchema.parse(JSON.parse(JSON.stringify(state))).mergeWriter.reworks.length, 1, 'the pending rework survives a restart through the persisted state');
   // The refused head is out of the queue; the second item is merged meanwhile, and the pending request is retried each cycle.
-  assert.equal(inFlightKey(state), 'GY-2');
-  await mergeWriterIdle(state);
+  assert.ok(Object.values(state.actions).some(action => action.state === 'done' && /^Merged GY-2 head/.test(action.detail)), 'the clean head behind it was merged meanwhile');
   const second = await runCycle(config, state, effects, now);
-  assert.ok(second.actions.some(action => action.state === 'done' && /^Merged GY-2 head/.test(action.detail)), 'the clean head behind it was merged meanwhile');
   assert.equal(state.mergeWriter.reworks[0]?.attempts, 2);
   assert.ok(second.actions.some(action => action.state === 'failed' && /\(attempt 2\)/.test(action.detail)));
   const third = await runCycle(config, state, effects, now);
@@ -522,17 +484,17 @@ function fixtureReads(options: { record?: MergePorts['record']; trial?: (input: 
 }
 const firstParents = async () => (await gitAsync(origin, 'rev-list', '--first-parent', 'main')).split('\n');
 
-test('unit:hotfix-merges-first — a head titled "Hotfix: …" is merged before older queued heads; among hotfixes and among the rest the oldest submission goes first', () => {
+test('unit:hotfix-does-not-jump-queue — a head titled "Hotfix: …" competes by effective priority and wait time rather than jumping ahead of older heads (GY-4985)', () => {
   const old = submitted(1, 50), fix = submitted(2, 1, ['src/app.ts'], { title: 'Hotfix: unblock the queue' }), olderFix = submitted(3, 5, ['src/app.ts'], { title: 'hotfix: earlier one' }), plain = submitted(4, 20);
-  assert.deepEqual(mergeQueue([old, fix, olderFix, plain], {}, start).queue.map(entry => entry.key), ['GY-3', 'GY-2', 'GY-1', 'GY-4']);
-  assert.equal(nextToMerge([old, fix], {}, start)?.key, 'GY-2');
+  assert.deepEqual(mergeQueue([old, fix, olderFix, plain], {}, start).queue.map(entry => entry.key), ['GY-1', 'GY-4', 'GY-3', 'GY-2']);
+  assert.equal(nextToMerge([old, fix], {}, start)?.key, 'GY-1');
 });
 
-test('unit:oldest-item-first — among non-hotfix heads at the same effective priority, the head waiting longest since submission merges first, breaking equal waits by item creation time (GY-4186)', () => {
+test('unit:oldest-item-first — among heads at the same effective priority, the head waiting longest since submission merges first, breaking equal waits by item creation time (GY-4186)', () => {
   const fresh = submitted(1, 50, ['src/app.ts'], { createdAt: iso(start - 60 * minute) }), redone = submitted(2, 1, ['src/app.ts'], { createdAt: iso(start - 300 * minute) });
   assert.deepEqual(mergeQueue([fresh, redone], {}, start).queue.map(entry => entry.key), ['GY-1', 'GY-2']);
-  const fix = submitted(3, 1, ['src/app.ts'], { title: 'Hotfix: x', createdAt: iso(start - minute) });
-  assert.equal(nextToMerge([fresh, redone, fix], {}, start)?.key, 'GY-3', 'a hotfix still goes first');
+  const repair = submitted(3, 1, ['src/app.ts'], { title: 'Base branch main fails test test: tests/x.test.ts', createdAt: iso(start - minute) });
+  assert.equal(nextToMerge([fresh, redone, repair], {}, start)?.key, 'GY-3', 'a base repair still goes first');
 });
 
 test('unit:merge-queue-priority-order — the writer trials heads in priority order (0 first), the oldest submission first among equal priorities, and a running trial is never interrupted', () => {
@@ -603,7 +565,7 @@ test('integration:executor-reconcile-after-crash — killed between the push and
   assert.equal(open.mergeLedger?.state, 'intent');
   const mergeSha = open.mergeLedger!.mergeSha!;
   assert.equal((await firstParents())[0], mergeSha, 'main holds the merge commit the ledger only intends');
-  assert.deepEqual(await ledgerKinds(w.id), ['merge.intent', 'merge-writer.intent', 'merge.trial', 'merge-writer.trial']);
+  assert.deepEqual(await ledgerKinds(w.id), ['merge.intent', 'merge-writer.intent']);
   const other = await submittedItem(3);
   const blocked = mergeQueue([open, other], snapshotLedger([open, other]), start);
   assert.deepEqual([blocked.next?.key ?? null, blocked.blockedBy], [null, open.key], 'the open intent blocks the queue');
@@ -616,14 +578,12 @@ test('integration:executor-reconcile-after-crash — killed between the push and
   assert.equal(state.mergeWriter.inFlight, null, 'nothing new starts in the reconciling cycle');
   const done = await document(w.id);
   assert.equal(done.stage, 'done'); assert.equal(done.delivery?.mergeSha, mergeSha);
-  assert.deepEqual(await ledgerKinds(w.id), ['merge.intent', 'merge-writer.intent', 'merge.trial', 'merge-writer.trial', 'merge.pushed', 'merge-writer.pushed', 'merge.reconciled', 'merge-writer.delivered']);
+  assert.deepEqual(await ledgerKinds(w.id), ['merge.intent', 'merge-writer.intent', 'merge.pushed', 'merge-writer.pushed', 'merge.reconciled', 'merge-writer.delivered']);
   assert.equal(healthy.pushes.length, 0, 'no second push');
   assert.equal(crashing.pushes.length, 1);
   // The cycle after merges the next head onto the reconciled main.
-  await runCycle(config, state, effects, now);
-  assert.equal(inFlightKey(state), other.key);
   await mergeWriterIdle(state);
-  await runCycle(config, state, effects, now);
+  await runCycle(config, state, effects, now); await mergeWriterIdle(state);
   const third = await document(other.id);
   assert.equal(third.stage, 'done');
   assert.deepEqual((await firstParents()).slice(0, 2), [third.delivery!.mergeSha, mergeSha]);
@@ -678,7 +638,7 @@ test('integration:executor-reconcile-after-crash — holds reads the whole first
 });
 });
 
-test('integration:control-plane-merge-end-to-end — a worker commit under a lease, complete --head, the executor merges in a cycle: main\'s first parent is the exact tested commit (the head itself, fast-forwarded), the item is done with that mergeSha, the ledger holds intent, pushed and reconciled in order, and the trial ran the file carrying the item\'s proof', async () => {
+test('integration:control-plane-merge-end-to-end — a worker commit under a lease, complete --head, the executor merges in a cycle: main\'s first parent is the exact tested commit (the head itself, fast-forwarded), the item is done with that mergeSha, the ledger holds intent, pushed and reconciled in order, and no trial runs', async () => {
   const fx = await isolatedFixture('control-plane-merge');
   try {
     const head1 = await fx.commitOn('refs/heads/graphyard/gy-1-1', fx.baseTip, { 'src/app.ts': 'export const value = 1;\n' }, 'change 1');
@@ -689,20 +649,17 @@ test('integration:control-plane-merge-end-to-end — a worker commit under a lea
     const { reads, pushes, trials } = fx.fixtureReads();
     const state = emptyDaemonState(config), now = () => start;
     const effects = effectsFor({ work: async () => [await fx.document(w.id)], now, mergeWriter: reads });
-    await runCycle(config, state, effects, now);
-    assert.equal(inFlightKey(state), w.key, 'the submitted head is the queue\'s one entry and is merged beside the cycle');
-    await mergeWriterIdle(state);
-    const recorded = await runCycle(config, state, effects, now);
+    await runCycle(config, state, effects, now); await mergeWriterIdle(state);
     assert.equal(state.mergeWriter.inFlight, null);
-    const merged = recorded.actions.find(action => action.work === w.key && action.state === 'done');
-    assert.ok(merged && /^Merged GY-\d+ head/.test(merged.detail), JSON.stringify(recorded.actions.map(action => action.detail)));
+    const merged = Object.values(state.actions).find(action => action.work === w.key && action.state === 'done');
+    assert.ok(merged && /^Merged GY-\d+ head/.test(merged.detail), JSON.stringify(Object.values(state.actions).map(action => action.detail)));
     const done = await fx.document(w.id);
     assert.equal(done.stage, 'done');
     const mergeSha = done.delivery!.mergeSha;
-    assert.equal((await fx.firstParents())[0], mergeSha, 'main\'s first parent is the exact commit the trial tested');
+    assert.equal((await fx.firstParents())[0], mergeSha, 'main\'s first parent is the exact merge commit');
     assert.equal(mergeSha, head1, 'the head\'s first-parent chain held the base tip, so main fast-forwarded to the head itself');
     assert.equal(await gitAsync(fx.origin, 'rev-parse', `${mergeSha}^1`), fx.baseTip);
-    assert.deepEqual(await fx.ledgerKinds(w.id), ['merge.intent', 'merge-writer.intent', 'merge.trial', 'merge-writer.trial', 'merge.pushed', 'merge-writer.pushed', 'merge.reconciled', 'merge-writer.delivered']);
+    assert.deepEqual(await fx.ledgerKinds(w.id), ['merge.intent', 'merge-writer.intent', 'merge.pushed', 'merge-writer.pushed', 'merge.reconciled', 'merge-writer.delivered']);
     assert.deepEqual(done.mergeLedger && [done.mergeLedger.state, done.mergeLedger.head, done.mergeLedger.baseTip, done.mergeLedger.mergeSha, done.mergeLedger.observedTip], ['reconciled', head1, fx.baseTip, mergeSha, mergeSha]);
     assert.equal(done.delivery!.authorizationRevision, done.revision - 1);
     assert.deepEqual([done.observation?.merged, done.observation?.mergeSha], [true, mergeSha]);
@@ -711,10 +668,7 @@ test('integration:control-plane-merge-end-to-end — a worker commit under a lea
     assert.deepEqual(pushes[0]!.args.slice(2), ['push', 'origin', `--force-with-lease=refs/heads/main:${fx.baseTip}`, `${mergeSha}:refs/heads/main`]);
     assert.equal(pushes[0]!.env?.GIT_SSH_COMMAND, deployKeySshCommand(join(dirname(fx.checkout), 'deploy-key')));
     assert.equal(pushes[0]!.env?.GRAPHYARD_TEST_PORT, undefined, 'no Mainworks variable reaches the push child');
-    assert.equal(trials.length, 1);
-    assert.deepEqual([trials[0]!.mergeSha, trials[0]!.changedFiles, trials[0]!.proofs, trials[0]!.proofFiles], [mergeSha, ['src/app.ts'], ['unit:app-works'], ['tests/app.test.ts']], 'the trial runs on the exact merge commit with the file carrying the item\'s proof');
-    const trialRow = (await fx.store.pool.query("SELECT payload FROM events WHERE work_id=$1 AND kind='merge.trial'", [w.id])).rows[0].payload;
-    assert.deepEqual(trialRow.proofs, { 'unit:app-works': { executed: 1, failed: 0 }, 'e2e:fixture': { executed: 1, failed: 0 } });
+    assert.equal(trials.length, 0, 'no trial runs before the push');
     // Delivered, the item is out of the queue; the gates passed through the ledger.
     assert.equal(nextToMerge([done], snapshotLedger([done]), start), null);
     assert.equal(state.mergeWriter.lastMergeAt, iso(start));
@@ -740,19 +694,13 @@ test('integration:merge-record-delivers-in-one-transaction — POST /api/work/:i
     const intent = await fx.request(token(coordinator), `work/${w.id}/merge-record`, { ...body, baseTip: currentTip, mergeSha }, 'k-intent');
     assert.equal(intent.status, 200, JSON.stringify(intent.body));
     // Review by risk (GY-1525): the fixture's delta touches no sensitive path, so its review comes after the merge and the review gate already passes.
-    assert.deepEqual([intent.body.recorded, intent.body.kind, intent.body.stage, intent.body.mergeLedger.state], [true, 'intent', 'acceptance', 'intent'], 'the intent still owes executed criterion proofs');
+    assert.deepEqual([intent.body.recorded, intent.body.kind, intent.body.stage, intent.body.mergeLedger.state], [true, 'intent', 'merge', 'intent'], 'the intent owes only its push: executed proofs are judged by the batch gate after the merge');
     let doc = await fx.document(w.id);
     assert.deepEqual(doc.gates.find(gate => gate.name === 'test')!.reasons, [], 'the intent on this head and tip is the passing trial the test gate wants');
     assert.ok(doc.gates.find(gate => gate.name === 'merge')!.reasons.includes(pushRefusal(head5)));
     assert.equal((await fx.request(token(coordinator), `work/${w.id}/merge-record`, { ...body, baseTip: currentTip, mergeSha }, 'k-intent')).status, 200, 'a retried key replays');
     assert.equal((await fx.request(token(coordinator), `work/${w.id}/merge-record`, { ...body, baseTip: currentTip, mergeSha: sha('other') }, 'k-intent')).status, 409, 'a key reused with other input is refused');
     assert.equal((await fx.ledgerKinds(w.id)).filter(kind => kind === 'merge.intent').length, 1);
-    // The trial the flight really records between the intent and its push (GY-1528), executing both
-    // proofs nobody in this plane is authorized to produce: the item's proof gaps name them here.
-    doc = await fx.document(w.id);
-    assert.deepEqual(doc.proofGaps, ['unit:app-works', 'e2e:fixture'], 'no principal is authorized for the proofs, so the filed item carries the gaps');
-    assert.equal((await fx.request(token(coordinator), `work/${w.id}/merge-record`, { kind: 'trial', head: head5, baseTip: currentTip, mergeSha, outcome: 'verdict', build: 'pass',
-      tests: { passed: 1, failed: [], files: 1 }, files: ['tests/app.test.ts'], proofs: { 'unit:app-works': { executed: 1, failed: 0 }, 'e2e:fixture': { executed: 1, failed: 0 } }, durationMs: 5, attempts: [] })).status, 200);
     assert.equal(await reads.push(mergeSha, currentTip), 'pushed');
     assert.equal(await reads.fetch(), mergeSha);
     assert.equal((await fx.request(token(coordinator), `work/${w.id}/merge-record`, { kind: 'pushed', mergeSha, pushedAt: iso(start + minute) })).status, 200);
@@ -816,8 +764,8 @@ test('integration:merge-record-refuses-unheld-sha — a reconciled naming a merg
     // Another item's held merge commit still delivers nothing, intent or no intent: the ledger intends head4's merge, not it.
     assert.equal((await fx.request(token(coordinator), `work/${w.id}/merge-record`, { kind: 'reconciled', mergeSha: held, observedTip: held })).body.error, unintendedShaRefusal(w.key, held, head4));
     const after = await fx.document(w.id);
-    // The intent passes the test gate, but executed criterion proofs are still missing: nothing delivered.
-    assert.deepEqual([before.stage, after.stage, after.delivery ?? null, after.mergeLedger?.state], ['test', 'acceptance', null, 'intent'], 'nothing delivered');
+    // The intent passes the test gate, but nothing is pushed: nothing delivered.
+    assert.deepEqual([before.stage, after.stage, after.delivery ?? null, after.mergeLedger?.state], ['test', 'merge', null, 'intent'], 'nothing delivered');
     assert.deepEqual(await fx.ledgerKinds(w.id), [...events, 'merge.intent', 'merge-writer.intent'], 'only the intent was written');
     // A commit that exists only in the object store, never on main, is refused the same way; an unknown sha too.
     assert.equal((await fx.request(token(coordinator), `work/${w.id}/merge-record`, { kind: 'reconciled', mergeSha: 'a'.repeat(40), observedTip: 'a'.repeat(40) })).status, 409);
@@ -854,7 +802,7 @@ test('integration:executor-trial-failure-rework-no-approver — a merge.refused 
   } finally { await fx.close(); }
 });
 
-test('unit:superseded-intent-settles — an item resubmitted with a new head while its intent on the old head is open settles through the real merge-record route: the next cycle records the old intent refused, the queue unblocks, another head merges, and the new head is trialled; a superseded intent the base holds settles refused without delivering; a 409 is adopted at once, not replayed', async () => {
+test('unit:superseded-intent-settles — an item resubmitted with a new head while its intent on the old head is open settles through the real merge-record route: the next cycle records the old intent refused, the queue unblocks, another head merges, and the new head lands; a superseded intent the base holds settles refused without delivering; a 409 is adopted at once, not replayed', async () => {
   const submitBranchHeadOn = async (fx: Awaited<ReturnType<typeof isolatedFixture>>, n: number, head: string) => {
     const actor: Principal = { id: `implementer-superseded-${n}`, role: 'worker' };
     let item = await fx.engine.execute(admin, 'create', null, { type: 'chore', title: `Superseded fixture ${n}`, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['unit:app-works', 'e2e:fixture'] }] }, randomUUID());
@@ -886,7 +834,7 @@ test('unit:superseded-intent-settles — an item resubmitted with a new head whi
         const [head8, head9] = (await gitAsync(fx.checkout, 'rev-parse', 'refs/heads/graphyard/gy-8-1', 'refs/heads/graphyard/gy-9-1')).split('\n') as [string, string];
         const other = await submitBranchHeadOn(fx, 8, head8);
         const w = await submitBranchHeadOn(fx, 9, head9);
-        const { reads, trials } = fx.fixtureReads();
+        const { reads } = fx.fixtureReads();
         const tipA = await reads.fetch();
         const mergedA = await reads.merge(head9, tipA);
         assert.ok('mergeSha' in mergedA);
@@ -905,14 +853,14 @@ test('unit:superseded-intent-settles — an item resubmitted with a new head whi
         assert.deepEqual([docA.mergeLedger?.state, docA.mergeLedger?.head], ['refused', head9]);
         assert.equal(docA.mergeLedger?.refusal?.reason, supersededIntentReason(w.key, head9, newHead));
         assert.equal(docA.stage === 'done', false, 'refusing the old head delivers nothing');
-        // The queue is no longer blocked: the older head merges, then the new head is trialled.
+        // The queue is no longer blocked: the older head merges, then the new head lands.
         const after = mergeQueue([docA, await fx.document(other.id)], snapshotLedger([docA, await fx.document(other.id)]), start);
         assert.deepEqual([after.blockedBy, after.next?.key], [null, other.key]);
         const mergedOther = await mergeOne(reads, await fx.document(other.id));
         assert.equal(mergedOther.outcome, 'merged', "another item's head merges once the block lifts");
         const mergedNew = await mergeOne(reads, await fx.document(w.id));
         assert.equal(mergedNew.outcome, 'merged');
-        assert.ok(trials.some(input => input.mergeSha === (mergedNew as { mergeSha: string }).mergeSha && input.mergeSha !== mergeA), 'the new head was trialled on its own merge commit');
+        assert.notEqual((mergedNew as { mergeSha: string }).mergeSha, mergeA, 'the new head lands on its own merge commit');
         const doneA = await fx.document(w.id);
         assert.deepEqual([doneA.stage, doneA.delivery?.mergeSha], ['done', (mergedNew as { mergeSha: string }).mergeSha]);
       } finally { await fx.close(); }

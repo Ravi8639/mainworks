@@ -11,11 +11,9 @@ import { hwmonFixture } from './helpers/heat-hold.js';
 // workers) a sensor read 98C with CPU pressure near 20 percent — once made the loop hold every
 // launch at the trial guard's own heat limit (GY-3416: min(85C, crit-3)), so ready work idled for
 // hours while the hot work ran on. Now the launch hold reads PSI pressure alone; the sensor keeps
-// governing only the work that makes the heat: the merge writer's trial cap halves (from 5C under
-// the limit) and a trial container waits at its own limit (tests/heat-never-holds-workers.test.ts
+// governing only the work that makes the heat: a trial container waits at its own limit (tests/heat-never-holds-workers.test.ts
 // shows the guard). So at 99C, with pressure low, a ready item launches in the first cycle, its
-// submitted head is trialled with the cap halved, no waiting line stands, and a running session is
-// untouched; below the halving limit the full cap returns. Where no sensor is readable the check
+// submitted head lands, no waiting line stands, and a running session is untouched. Where no sensor is readable the check
 // is skipped. Driven through the loop's own cycle against a temporary control plane, with an
 // injected /sys/class/hwmon tree read by the production reader.
 
@@ -32,7 +30,7 @@ const hwmon = (celsius: number | null) => hwmonFixture('cpu-temperature-hwmon', 
 ]);
 const calm = (stat: number) => ({ pressure: pressureText(20), stat: statText(stat, 0) });
 
-test(`${proof} — at 99C a ready item launches and its head is trialled with the cap halved, no waiting line stands and a running session is untouched; below the halving limit the full cap returns`, async () => {
+test(`${proof} — at 99C a ready item launches and its head lands, no waiting line stands and a running session is untouched, hot or cooler`, async () => {
   const { config, state } = await harness.reset('cpu-temperature-credentials');
   const herdr = { agents: [{ name: 'agent-running', pane_id: 'pane-gy2', agent: 'claude', agent_status: 'working' }] as HerdrAgent[] };
   const { readyItem, runningItem } = await harness.seedWork(config);
@@ -45,10 +43,9 @@ test(`${proof} — at 99C a ready item launches and its head is trialled with th
   await runCycle(config, state, daemon, () => clock);
   await mergeWriterIdle(state);
   assert.deepEqual(seen.dispatched, [readyItem.key], 'a CPU at 99C launches the ready item');
-  assert.ok(seen.trials >= 1, 'a CPU at 99C still trials the submitted head');
+  assert.ok(seen.merges >= 1, 'a CPU at 99C still lands the submitted head');
   assert.deepEqual(seen.ticks, [undefined], 'no launch waits on the temperature');
   assert.equal(state.cpuPressure?.celsius, 99, 'the hottest CPU sensor is read; a hotter non-CPU sensor is not');
-  assert.deepEqual(state.cpuPressure?.trialCap, { now: 2, full: 4 }, 'the merge writer\'s trial cap is halved at 99C');
   let running = (await harness.reload(runningItem.id)).sessions ?? [];
   assert.equal(running.at(-1)?.state, 'running', 'the session already running is untouched');
   assert.ok(!seen.closed.includes('pane-gy2'), 'its pane is never closed');
@@ -56,20 +53,17 @@ test(`${proof} — at 99C a ready item launches and its head is trialled with th
   assert.equal(report.cpuPressure?.celsius, 99, 'master status carries the hottest sensor');
   assert.equal(report.cpuPressure?.avg60, 20);
   assert.equal(report.cpuPressure?.waiting, null, 'master status shows no waiting line for heat');
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 2, full: 4 }, 'master status shows the halved trial cap');
 
   sensors = await hwmon(trialHalfCelsius - 1);
   clock += 61_000;
   await runCycle(config, state, daemon, () => clock);
   await mergeWriterIdle(state);
   assert.deepEqual(seen.ticks, [undefined, undefined], 'nothing holds the launches below the limit either');
-  assert.deepEqual(state.cpuPressure?.trialCap, { now: 4, full: 4 }, `the full trial cap returns at ${trialHalfCelsius - 1}C`);
   running = (await harness.reload(runningItem.id)).sessions ?? [];
   assert.equal(running.at(-1)?.state, 'running', 'the session already running is untouched once cool too');
   report = await harness.status(config, state);
   assert.equal(report.cpuPressure?.celsius, trialHalfCelsius - 1);
   assert.equal(report.cpuPressure?.waiting, null, 'no waiting line stands');
-  assert.deepEqual(report.cpuPressure?.trialCap, { now: 4, full: 4 }, 'master status shows the full cap back');
 });
 
 test(`${proof} — with no readable CPU sensor launches proceed`, async () => {

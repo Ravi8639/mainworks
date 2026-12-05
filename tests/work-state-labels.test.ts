@@ -9,7 +9,7 @@ import WorkPage, { workFilters } from '../web/pages/work.js';
 import WorkDetails from '../web/pages/work-details.js';
 import HomePage from '../web/pages/home.js';
 import GuidePage from '../web/pages/guide.js';
-import FirstTimeChecklist from '../web/components/home-checklist.js';
+import FirstTimeChecklist, { showChecklist } from '../web/components/home-checklist.js';
 
 const minute = 60_000;
 const at = (offset: number) => new Date(NOW + offset).toISOString();
@@ -219,6 +219,7 @@ test('unit:work-state-labels — guide and checklist text use Blocked and the wa
   assert.match(guide, /Waiting for review/, 'Guide page names Waiting for review');
   assert.match(guide, /Queued for testing/, 'Guide page names Queued for testing');
 
+  showChecklist(); // GY-4763: Home shows the checklist only once Help asks for it.
   const checklist = visibleText(renderToStaticMarkup(createElement(FirstTimeChecklist, {})));
   assert.doesNotMatch(checklist, /\bStuck\b/, 'Checklist no longer mentions Stuck');
   assert.match(checklist, /Blocked filter/, 'Checklist names Blocked filter');

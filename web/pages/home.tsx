@@ -6,7 +6,6 @@ import { hostOwnerAddKind, itemHumanOnlyRows, openHumanOnly } from '../../src/mo
 import { humanAsk } from '../../src/model/human-ask';
 import { formatDuration } from '../../src/model/duration';
 import { classify, summarySentence, type BoardItem, type OpenGroup } from '../groups';
-import type { Work } from '../../src/model';
 import { workState } from '../work-state';
 import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';

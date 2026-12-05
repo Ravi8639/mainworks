@@ -309,11 +309,13 @@ test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You str
   expect((await active.boundingBox())!.y, 'Active list starts above the fold').toBeLessThan(820);
   expect((await bottlenecks.boundingBox())!.y, 'Bottlenecks list starts above the fold').toBeLessThan(820);
   const groups = bottlenecks.locator('[data-bottleneck-group]');
-  await expect(groups).toHaveCount(2);
-  await expect(groups.first()).toContainText('3');
-  await expect(groups.first().locator('.home-bottleneck-reason')).toHaveText('Docker daemon unreachable on runner-2 while building trial image');
-  await expect(groups.first().locator('.home-bottleneck-reason')).not.toContainText('GY-');
+  // GY-4949: groups are named by the short Work status; each blocker sentence lives on its own task page.
+  await expect(groups).toHaveCount(1);
+  await expect(groups.first().locator('.bottleneck-count')).toHaveText('4');
+  await expect(groups.first().locator('.home-bottleneck-reason')).toHaveText('Blocked');
   await expect(groups.first().locator('.home-bottleneck-items')).toContainText('GY-501');
+  await expect(groups.first().locator('.home-bottleneck-items')).toContainText('GY-504');
+  await expect(bottlenecks).not.toContainText('Docker daemon unreachable');
   await expect(page.locator('[data-building-now]')).toHaveCount(0);
   for (const title of ['Stream live build logs into task view', 'Compact merge queue latency breakdown', 'Deduplicate trial artifact uploads']) {
     await expect(active.getByRole('button', { name: title, exact: true })).toBeVisible();

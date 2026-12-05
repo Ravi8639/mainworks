@@ -130,9 +130,10 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       }
       await page.getByRole('button', { name: 'Manager guide', exact: true }).click();
       await expect(page.getByRole('link', { name: /claude.ai\/artifact/ })).toHaveAttribute('target', '_blank');
-      for (const [href, heading] of [['#home', 'Overview'], ['#needs-you', 'Needs you'], ['#work', 'Work'], ['#lead', 'Lead'], ['#product', 'Product']]) {
+      for (const [href, heading] of [['#home', 'Overview'], ['#needs-you', 'Needs you'], ['#work', 'Work'], ['#lead', 'Lead'], ['#product', 'Lead']]) {
         await page.getByRole('region', { name: 'First time here?', exact: true }).locator(`a[href="${href}"]`).first().click();
         await expect(page.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible();
+        if (href === '#product') await expect(page.getByRole('tabpanel', { name: 'Product', exact: true })).toBeVisible();
         await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
         const disclosure = page.locator('.overview-more');
         if ((await disclosure.getAttribute('open')) === null) await disclosure.locator('summary').click();

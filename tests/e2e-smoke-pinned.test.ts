@@ -16,6 +16,9 @@ import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { imageLock, withHostLock } from '../src/host-lock.js';
 import { startCluster, type LocalPaths } from '../src/install/local-runtime.js';
+import { parseCase } from '../src/e2e/case.js';
+import { runCases } from '../src/e2e/runner.js';
+import { runProcess } from '../src/e2e/steps.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
@@ -124,4 +127,30 @@ test('unit:e2e-smoke-pinned — shardedCatalog lists .d files in one ls-tree and
   assert.ok(elapsedMs < 600, `expected placement to finish well under 600 ms with 15 ms git latency, took ${elapsedMs} ms`);
   const localCases = ran.filter(shard => shard.host === 'local').flatMap(shard => shard.cases);
   assert.deepEqual(localCases, ['e2e:case-0'], 'a case whose .d file requires Docker still stays on the local host');
+});
+
+// GY-4803: e2e:smoke's step 75 (GY-4553) failed on every trial from 15:01Z to 17:07Z on 12-05, on three
+// machines, with only "the command exited 1: ℹ duration_ms 7553.666871" to show for it: ce1c6f07e4f had
+// glued two of the step's 24 file names into one that does not exist. The suite runner
+// (tests/helpers/bounded-tests.mjs) reports a file that failed with no failing test as `not ok - FILE`,
+// with no number, and runCommandStep kept only ✖, numbered not ok and error lines, so the reason fell
+// back to another file's last line. The runner's real reports — the missing file's, then a passing
+// file's summary — are handed to the case through the process-runner seam in that order.
+test('unit:e2e-smoke-pinned — a command step names the test file that failed without a failing test', { timeout: 60_000 }, async () => {
+  const root = process.cwd(), missing = 'tests/fleet-login-relay.test.tstests/fleet-panel.test.ts', named = `not ok - ${missing}`;
+  const passing = join(await temporaryDirectory('smoke-pinned-passing'), 'passes.test.mjs');
+  await writeFile(passing, "import { test } from 'node:test';\ntest('passes', () => {});\n");
+  const suite = (...files: string[]) => runProcess(process.execPath, ['tests/helpers/bounded-tests.mjs', ...files], { cwd: root, env: { PATH: process.env.PATH ?? '' }, timeoutMs: 60_000, shell: false });
+  const failed = await suite(missing), passed = await suite(passing);
+  assert.equal(failed.code, 1); assert.equal(passed.code, 0);
+  assert.ok(failed.output.split('\n').includes(named), `the suite runner reports the missing file unnumbered: ${failed.output}`);
+  const definition = parseCase('e2e/cases/smoke.json', JSON.stringify({ id: 'smoke', title: 'The deploy smoke', target: 'any', steps: [{ kind: 'command', run: `node --import tsx tests/helpers/run-tests.ts ${missing} tests/fleet-sessions.test.ts`, timeoutSeconds: 120 }] }));
+  const report = await runCases([{ file: 'e2e/cases/smoke.json', definition }], {
+    url: 'http://target.test:4310', token: 'pinned', fetcher: (async () => new Response('{}')) as typeof fetch, root, secretsDirectory: join(root, 'no-install'), artifactsDirectory: await temporaryDirectory('smoke-pinned-step'), hostEnvironment: { PATH: process.env.PATH ?? '' },
+    processRunner: async () => ({ code: 1, output: `${failed.output}\n${passed.output}`, timedOut: false }),
+  });
+  const smoke = report.cases[0]!, reason = smoke.failingStep!.reason;
+  assert.equal(smoke.outcome, 'fail');
+  assert.ok(reason.includes(`${named}: test file failed`), `the reason names the file that failed: ${reason}`);
+  assert.equal(smoke.attemptResults[0]!.steps![0]!.output[0], `${named}: test file failed`, 'the named file leads the kept output');
 });

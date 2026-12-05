@@ -7,7 +7,7 @@
 // .graphyard/e2e-serve-PORT.json. Re-running refreshes the flight's step instant.
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { mergeHeads, mergeRecordKinds } from '../src/merge-writer/executor.ts';
+import { mergeOne, mergeRecordKinds } from '../src/merge-writer/executor.ts';
 import { foldMergeLedger } from '../src/model-boundary/merge-ledger.ts';
 
 const { databaseUrl } = JSON.parse(await readFile(`.graphyard/e2e-serve-${new URL(process.env.TARGET_URL ?? 'http://127.0.0.1:4391').port}.json`, 'utf8'));
@@ -15,7 +15,7 @@ const now = new Date().toISOString(), filed = '2020-01-01T00:00:00.000Z', base =
 const head = n => String(n).repeat(40);
 const item = (n, key, fields = {}) => ({
   id: `3100a000-0000-4000-8000-00000000000${n}`, key, title: `Merge queue head ${n}`, description: 'Seeded for the merge queue board.',
-  type: 'chore', priority: 2, dependencies: [], criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
+  type: 'chore', priority: 2, dependencies: [], criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], scenarioRequirements: [],
   policy: { checks: ['test'], review: true }, policyRevision: 1, revision: 1, stage: 'test', stageEnteredAt: filed,
   ready: true, epoch: 1, lease: null, evidence: [], violations: [], blocker: null, reworkRequested: false, nextAction: null,
   createdAt: `2020-01-01T00:0${n}:00.000Z`, updatedAt: filed,
@@ -35,33 +35,27 @@ const work = [item(1, 'GY-QFLIGHT'), item(2, 'GY-QBATCH-2'), item(3, 'GY-QBATCH-
   item(5, 'GY-QUEUED-1'), item(6, 'GY-QUEUED-2'), item(7, 'GY-QBLOCKED', { blocker: 'Recorded failure' })];
 const batch = work.slice(0, 4);
 const events = [];
-let trials = 0;
 const pool = new pg.Pool({ connectionString: databaseUrl });
 try {
-  const results = await mergeHeads({
+  const ports = {
     baseBranch: 'main', now: () => Date.parse(now), holds: async () => false,
     fetch: async () => base,
     merge: async candidate => ({ mergeSha: candidate, files: [] }),
-    record: async (item, event) => {
+    record: async (entry, event) => {
       const { kind, ...payload } = event;
-      events.push({ kind: mergeRecordKinds[kind], work: item.key, payload: kind === 'intent' ? { ...payload, key: item.key } : payload });
+      events.push({ kind: mergeRecordKinds[kind], work: entry.key, payload: kind === 'intent' ? { ...payload, key: entry.key } : payload });
     },
-    trial: async () => {
-      events.push({ kind: 'merge.trial-step', work: work[0].key, payload: { head: head(1), step: 'tests', at: now } });
-      // Each intent is recorded before its trial starts and merges take turns, so only the last
-      // trial to start has folded every intent — it alone writes the snapshot, so an earlier
-      // trial's staler fold can never land after it.
-      if (++trials !== batch.length) throw new Error('E2E captured pending batch');
-      const ledger = foldMergeLedger(events);
-      for (const item of work) {
-        item.mergeLedger = ledger[item.key] ?? null;
-        await pool.query('INSERT INTO work_items(id, document) VALUES($1, $2) ON CONFLICT (id) DO UPDATE SET document = EXCLUDED.document', [item.id, JSON.stringify(item)]);
-      }
-      // Preserve the snapshot taken inside the running trials, before any verdict or push.
-      throw new Error('E2E captured pending batch');
-    },
-    push: async () => { throw new Error('E2E must not push'); },
-  }, batch);
-  if (results.length !== batch.length || results.some(result => result.error?.message !== 'E2E captured pending batch'))
-    throw new Error('Batch did not reach the pending trial snapshot');
+    push: async () => { throw new Error('E2E captured pending batch'); },
+  };
+  for (const flight of batch) {
+    let caught = null;
+    try { await mergeOne(ports, flight); } catch (error) { caught = error; }
+    if (caught?.message !== 'E2E captured pending batch') throw caught ?? new Error('Batch did not reach the pending intent snapshot');
+  }
+  events.push({ kind: 'merge.trial-step', work: work[0].key, payload: { head: head(1), step: 'tests', at: now } });
+  const ledger = foldMergeLedger(events);
+  for (const entry of work) {
+    entry.mergeLedger = ledger[entry.key] ?? null;
+    await pool.query('INSERT INTO work_items(id, document) VALUES($1, $2) ON CONFLICT (id) DO UPDATE SET document = EXCLUDED.document', [entry.id, JSON.stringify(entry)]);
+  }
 } finally { await pool.end(); }

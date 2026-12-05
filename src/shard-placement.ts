@@ -31,7 +31,8 @@ export async function runShardsOnHosts<R>(input: { count: number; hosts: readonl
   const browserCap = Math.max(1, input.maxBrowserPerHost ?? maxBrowserShardsPerHost), slots = new Map(input.hosts.map(host => [host.name, { run: 0, load: 0, browser: 0 }])), inFlight = new Set<Promise<void>>();
   let queuedWhileIdle = 0, failure: { error: unknown } | null = null;
   const usable = (host: PlacedHost<R>) => host === local || !dropped.has(host.name) && !busy.has(host.name) && readyHost(host.reading);
-  const remoteReady = () => !input.shareLead && input.hosts.some(host => host !== local && host.room > 0 && usable(host));
+  // A shared-slot refusal is temporary capacity pressure, not a reason to spill onto the lead.
+  const remoteReady = () => !input.shareLead && input.hosts.some(host => host !== local && host.room > 0 && !dropped.has(host.name) && readyHost(host.reading));
   const left = (host: PlacedHost<R>) => realFreeCores(host.reading) - slots.get(host.name)!.run * input.breadth;
   const pick = (index: number) => {
     const isLoad = Boolean(input.load?.[index]), isBrowser = !isLoad && Boolean(input.browser?.[index]), lead = input.pinned?.[index] || !remoteReady(), open = input.hosts.filter(host => { const slot = slots.get(host.name)!; return usable(host) && (host === local ? lead : !input.pinned?.[index]) && slot.run < host.room && (!isLoad || !slot.load && !slot.browser) && (!isBrowser || !slot.load && slot.browser < browserCap); }), others = open.filter(host => host !== local);
@@ -56,7 +57,7 @@ export async function runShardsOnHosts<R>(input: { count: number; hosts: readonl
     }
     if (inFlight.size) await Promise.race(inFlight);
     else if (!busy.size || failure || input.stopped?.()) break;
-    else { busy.clear(); await sleepMs(25); }
+    else { busy.clear(); await sleepMs(250); }
   }
   if (failure) throw (failure as { error: unknown }).error;
   return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...dropped] };

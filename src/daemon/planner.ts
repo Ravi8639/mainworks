@@ -79,7 +79,7 @@ const flowLines = (hours: number, flow: FlowNumbers | null, now: number, main?: 
   ? [
       `${hours}-hour flow: ${flow.mergesPerHour.toFixed(1)} merges/h (${flow.merges} merges), ${flow.attemptsPerHour.toFixed(1)} attempts/h (${flow.attempts} attempts), first-pass yield ${percent(flow.firstPassYield)}, trials ${flow.trials}, flaky ${flow.flaky} (${percent(flow.flakyRate)}), reverts ${flow.reverts}, starved ${percent(flow.starvedShare ?? null)}.`,
       `Rework causes (${hours}h): ${reworkCauses.map(cause => `${cause}: ${flow.rework[cause] ?? 0}`).join(', ')}; top review reasons: ${flow.reviewReasons?.length ? flow.reviewReasons.map(r => `${r.label} (${r.count})`).join(', ') : 'none'}.`,
-      ...checkLine(`Lead rework reasons (${hours}h)`, flow.leadReasons?.slice(0, 5), r => `${r.reason} (${r.count}: ${r.keys.join(', ')})`),
+      ...checkLine(`Lead rework reasons (${hours}h)`, flow.leadReasons?.slice(0, 5), r => `${r.reason.length > 160 ? `${r.reason.slice(0, 159)}…` : r.reason} (${r.count}: ${r.keys.join(', ')})`),
       ...checkLine(`Failing checks (${hours}h)`, flow.trialFailures, f => {
         const m = mainCheck(f.check, main);
         return `${f.check} ${f.count}, last failed ${ago(f.lastFailedAt, now)}, ${m.scope}; newest ${f.newest?.key ?? 'unavailable'} head ${f.newest?.head ?? 'unavailable'} base ${f.newest?.base ?? 'unavailable'}; latest main ${m.latest}${note(f.assertion)}`;

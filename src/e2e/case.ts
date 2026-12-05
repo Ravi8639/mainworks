@@ -66,8 +66,6 @@ const commandStep = z.object({
   serial: z.boolean().optional(),
   /** GY-4951: a step bound to a shared slot or host state keeps its order, as `serial` does. */
   slotBound: z.boolean().optional(),
-  /** GY-5013: this step also runs every test a `<case>.d/` pin file names, appended to `run` in file-name order. */
-  pins: z.literal(true).optional(),
 }).strict();
 const agentStep = z.object({
   kind: z.literal('agent'), name: text.optional(),
@@ -121,8 +119,8 @@ export function parseCase(file: string, source: string): E2eCase {
 
 const stepListSchema = z.array(step).min(1);
 /**
- * GY-5013: a `<case>.d/` pin file adds one test file to the case's pins step instead of a step, so heads
- * that each add a smoke check write their own file and never edit the same line of a shared step.
+ * GY-5013: a `<case>.d/` pin file adds one test file to a pins step (a command step in `<case>.d/pins*.json`)
+ * instead of a step, so heads that each add a smoke check write their own file and never edit the same line of a shared step.
  */
 const pinSchema = z.object({ pin: z.string().regex(/^tests\/[\w./-]+\.test\.ts$/, 'a pin names one tests/*.test.ts file'), why: text }).strict();
 
@@ -158,15 +156,16 @@ export async function loadCase(root: string, file: string): Promise<CaseFile> {
     throw error;
   }
   if (!names.length) return { file, definition };
-  const steps = [...definition.steps], pins: { file: string; pin: string }[] = [];
+  const steps = [...definition.steps], pins: { file: string; pin: string }[] = [], pinSteps = new Set<number>();
   for (const name of names) {
     const stepFile = `${dir}/${name}`, dropIn = parseDropIn(stepFile, await readFile(join(root, stepFile), 'utf8'));
+    if (name.startsWith('pins')) dropIn.steps.forEach((s, index) => { if (s.kind === 'command') pinSteps.add(steps.length + index); });
     steps.push(...dropIn.steps);
     if (dropIn.pin) pins.push({ file: stepFile, pin: dropIn.pin });
   }
   for (const { file: pinFile, pin } of pins) {
-    const at = steps.findIndex(s => s.kind === 'command' && s.pins && step.safeParse({ ...s, run: `${s.run} ${pin}` }).success && JSON.stringify(s).length + pin.length < 2000);
-    if (at < 0) throw new Error(`${pinFile}: no step of ${definition.id} has room for this pin: add a command step with "pins": true in its own ${dir}/GY-N.json`);
+    const at = steps.findIndex((s, index) => pinSteps.has(index) && s.kind === 'command' && step.safeParse({ ...s, run: `${s.run} ${pin}` }).success && JSON.stringify(s).length + pin.length < 2000);
+    if (at < 0) throw new Error(`${pinFile}: no step of ${definition.id} has room for this pin: add a command step in a new ${dir}/pins-N.json`);
     const target = steps[at] as Extract<E2eStep, { kind: 'command' }>;
     steps[at] = { ...target, run: `${target.run} ${pin}` };
   }

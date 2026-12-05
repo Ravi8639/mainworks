@@ -54,8 +54,9 @@ test('unit:base-moved-top-file-pinned — two heads that each pin a test to smok
   git(repo, 'worktree', 'add', '-q', '--detach', merged, second.mergeSha);
   const smoke = (await loadCases(merged)).find(entry => entry.definition.id === 'smoke')!;
   assert.equal(smoke.definition.steps.length, before, 'the loaded smoke has the same number of steps');
-  const pinned = smoke.definition.steps.filter(step => step.kind === 'command' && step.pins);
+  const pinned = smoke.definition.steps.filter(step => step.kind === 'command' && step.run.includes('tests/pinned-a.test.ts'));
   assert.equal(pinned.length, 1, 'one smoke step takes the pins');
+  assert.match(pinned[0]!.name ?? '', /smoke\.d\/pins\.json/, 'the pins step is the one in smoke.d/pins.json');
   const runs = pinned[0]!.kind === 'command' ? pinned[0]!.run : '';
   assert.match(runs, /^node --import tsx tests\/helpers\/run-tests\.ts .*tests\/pinned-a\.test\.ts tests\/pinned-b\.test\.ts$/, 'the pins step names both pinned test files, fixed, in name order');
 });
@@ -86,7 +87,7 @@ test('unit:base-moved-top-file-pinned — a pin naming no test file, or with no 
   pinHead(repo, base, 'GY-9021', 'not-a-test.txt');
   await assert.rejects(() => loadCases(repo), /e2e\/cases\/smoke\.d\/GY-9021\.json: pin/);
   git(repo, 'checkout', '-q', '-B', 'no-pins-step', base);
-  for (const name of execFileSync('git', ['-C', repo, 'grep', '-l', '"pins": true', '--', 'e2e/cases'], { encoding: 'utf8' }).split('\n').filter(Boolean)) git(repo, 'rm', '-q', name);
+  git(repo, 'rm', '-q', 'e2e/cases/smoke.d/pins.json');
   git(repo, 'commit', '-qm', 'drop the pins step');
   pinHead(repo, git(repo, 'rev-parse', 'HEAD'), 'GY-9022', 'tests/pinned-c.test.ts');
   await assert.rejects(() => loadCases(repo), /e2e\/cases\/smoke\.d\/GY-9022\.json: no step of smoke has room for this pin/);

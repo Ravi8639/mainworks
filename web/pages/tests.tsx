@@ -125,9 +125,10 @@ const lastWords: Record<string, string> = { passed: 'passed', failed: 'failed', 
  * used and its last run; the lifecycle, waits and cleanup folded. The tests themselves always run on
  * this host. Since GY-3485 the whole block sits in the page's Details fold.
  */
-function WhereTestsRun({ environments }: { environments: EnvironmentRow[] }) {
+function WhereTestsRun({ environments, compact = false }: { environments: EnvironmentRow[]; compact?: boolean }) {
   const named = environments.filter(row => row.lifecycle);
-  return <details className="panel more-details"><summary>Details</summary><section className="where-tests-run" aria-label="Where tests run"><h3>Where tests run</h3>
+  const last = environments.map(row => row.last?.at).filter((at): at is string => !!at).sort().at(-1);
+  return <details className={compact ? 'delivery-row' : 'panel more-details'}><summary>{compact ? <><strong>Where tests run</strong><span>{environments.length} {environments.length === 1 ? 'host' : 'hosts'} · {last ? ago(last) : '—'}</span></> : 'Details'}</summary><section className="where-tests-run" aria-label="Where tests run"><h3>Where tests run</h3>
     <p className="muted">Where the app under test runs. The test runner itself always runs on this host.</p>
     <ul>{environments.map(row => <li key={row.name} data-environment={row.name}><strong className="mono">{row.name}</strong> · {row.where} · {row.when} · last run{' '}
       {row.last ? <><span className={row.last.outcome === 'passed' ? 'pass' : row.last.outcome === 'failed' ? 'fail' : 'amber'}>{lastWords[row.last.outcome] ?? row.last.outcome}</span> {ago(row.last.at)}{row.last.ms !== null ? ` in ${Math.round(row.last.ms / 1000)} s` : ''}</> : 'never'}</li>)}</ul>
@@ -157,7 +158,7 @@ function OlderRuns({ api, id, after, token }: { api: (path: string) => Promise<a
  * proof's item and criterion, failing rows first, the proofs of unbuilt items folded, and every
  * manual and closed-question proof with its state. The page itself writes nothing.
  */
-export default function TestsPage({ api, token, canEdit, setView, openItem }: { api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
+export default function TestsPage({ api, token, canEdit, setView, openItem, compact = false }: { api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void; compact?: boolean }) {
   const [data, setData] = useState<TestsData | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -174,7 +175,7 @@ export default function TestsPage({ api, token, canEdit, setView, openItem }: { 
     finally { if (version === request.current) setLoading(false); }
   };
   useEffect(() => { void load(); return () => { request.current++; }; }, []);
-  return <TestsView data={data} error={error} loading={loading} filter={filter} setFilter={setFilter} item={item} setItem={setItem} view={view} setTestsView={setTestsView} matrix={matrix} setMatrix={setMatrix} selectedFeature={selectedFeature} setSelectedFeature={setSelectedFeature} retry={() => void load()} api={api} token={token} canEdit={canEdit} setView={setView} openItem={openItem}/>;
+  return <TestsView compact={compact} data={data} error={error} loading={loading} filter={filter} setFilter={setFilter} item={item} setItem={setItem} view={view} setTestsView={setTestsView} matrix={matrix} setMatrix={setMatrix} selectedFeature={selectedFeature} setSelectedFeature={setSelectedFeature} retry={() => void load()} api={api} token={token} canEdit={canEdit} setView={setView} openItem={openItem}/>;
 }
 
 /** One case's row. */
@@ -378,8 +379,8 @@ function CoverageOverview({ coverage, selectedFeature, onSelectFeature }: { cove
 }
 
 /** The page as rendered from one read, so it can be drawn and tested without the network. */
-export function TestsView({ data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, selectedFeature = null, setSelectedFeature = () => {}, retry, api, token, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
-  view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; selectedFeature?: string | null; setSelectedFeature?(feature: string | null): void; retry(): void; api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void }) {
+export function TestsView({ compact = false, data, error, loading, filter, setFilter, item = '', setItem = () => {}, view = 'matrix', setTestsView = () => {}, matrix = allPlaces, setMatrix = () => {}, selectedFeature = null, setSelectedFeature = () => {}, retry, api, token, canEdit, setView, openItem }: { data: TestsData | null; error: string; loading: boolean; filter: Filter; setFilter(filter: Filter): void; item?: string; setItem?(item: string): void;
+  view?: TestsViewMode; setTestsView?(view: TestsViewMode): void; matrix?: MatrixFilter; setMatrix?(filter: MatrixFilter): void; selectedFeature?: string | null; setSelectedFeature?(feature: string | null): void; retry(): void; api: (path: string) => Promise<any>; token?: string; canEdit: boolean; setView?: (view: string) => void; openItem?: (id: string) => void; compact?: boolean }) {
   const cases = data?.cases ?? [], manual = data?.manual ?? [];
   const activeFeature = selectedFeature ? data?.coverage?.features.find(f => f.name === selectedFeature) ?? null : null;
   const featureCaseIds = activeFeature ? new Set(activeFeature.cases) : null;
@@ -401,11 +402,9 @@ export function TestsView({ data, error, loading, filter, setFilter, item = '', 
       <button key={id} type="button" className={view === id ? 'chip active' : 'chip'} aria-pressed={view === id} onClick={() => setTestsView(id)}>{label}</button>)}
     {activeFeature && <button type="button" className="chip active" aria-pressed={true} onClick={() => setSelectedFeature(null)}>Feature: {activeFeature.name} ×</button>}
   </>;
-  return <section className="tests-page" aria-label="Tests">
-    <PageHeader title="Tests" fact={data ? total ? `${failing ? `${failing} failing` : 'Nothing failing'}${flaky ? ` · ${flaky} flaky` : ''} · ${total} ${total === 1 ? 'proof' : 'proofs'} tracked.` : 'Nothing is tested yet.' : error ? 'Tests could not be read.' : 'Reading tests…'}
-      actions={canEdit && setView && <button type="button" onClick={() => setView('scenarios')}>Define test cases</button>}/>
-    {error && <div role="alert" className="notice danger">{error} <button type="button" disabled={loading} onClick={retry}>Retry loading tests</button>{data ? <p>Previously loaded results are shown; they may be stale.</p> : null}</div>}
-    {loading && !data && <p role="status">Loading tests…</p>}
+  const latestAt = cases.map(entry => entry.latest?.at).filter((at): at is string => !!at).sort().at(-1);
+  const content = <>
+    {compact && canEdit && setView && <button type="button" onClick={() => setView('scenarios')}>Define test cases</button>}
     {data?.coverage && <CoverageOverview coverage={data.coverage} selectedFeature={selectedFeature} onSelectFeature={setSelectedFeature}/>}
     {data && !cases.length && !manual.length && <EmptyState title="No test cases yet.">{canEdit && setView ? 'Add the first one with Define test cases; its runs show here.' : 'Cases show here once the owner adds the first one.'}<MoreDetails summary="From the repository">Add a case as <code>e2e/cases/ID.json</code>, register it with <code>mainworks e2e sync</code>, and <code>mainworks e2e run</code> records its runs here.</MoreDetails></EmptyState>}
     {view === 'matrix' && (cases.length > 0 || manual.length > 0) && <Matrix cases={matrixCases} focused={!!activeFeature} filter={matrix} setFilter={setMatrix} openItem={openItem} showHistory={() => setTestsView('cases')} viewChips={viewChips}/>}
@@ -416,11 +415,19 @@ export function TestsView({ data, error, loading, filter, setFilter, item = '', 
       {visible.length > 0 && <CaseTable cases={visible} label="Test cases" api={api} token={token} openItem={openItem}/>}
       {unbuilt.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuilt.length)}</summary><CaseTable cases={unbuilt} label="Test cases of items not built yet" api={api} token={token} openItem={openItem}/></details>}
       {!shown.length && <p className="muted">No test case matches this filter.</p>}
-      {manual.length > 0 && <section className="panel" aria-label="Manual and judged proofs"><h2>Manual and judged proofs</h2>
+      {!compact && manual.length > 0 && <section className="panel" aria-label="Manual and judged proofs"><h2>Manual and judged proofs</h2>
         {visibleProofs.length > 0 && <ProofTable proofs={visibleProofs} label="Manual and judged proofs" openItem={openItem}/>}
         {unbuiltProofs.length > 0 && <details className="unbuilt-proofs"><summary>{folded(unbuiltProofs.length)}</summary><ProofTable proofs={unbuiltProofs} label="Manual proofs of items not built yet" openItem={openItem}/></details>}
         {!proofs.length && <p className="muted">No manual proof matches this filter.</p>}</section>}
     </>}
-    {data?.environments?.length ? <WhereTestsRun environments={data.environments}/> : null}
+  </>;
+  return <section className="tests-page" aria-label="Tests">
+    {!compact && <PageHeader title="Tests" fact={data ? total ? `${failing ? `${failing} failing` : 'Nothing failing'}${flaky ? ` · ${flaky} flaky` : ''} · ${total} ${total === 1 ? 'proof' : 'proofs'} tracked.` : 'Nothing is tested yet.' : error ? 'Tests could not be read.' : 'Reading tests…'}
+      actions={canEdit && setView && <button type="button" onClick={() => setView('scenarios')}>Define test cases</button>}/> }
+    {error && <div role="alert" className="notice danger">{error} <button type="button" disabled={loading} onClick={retry}>Retry loading tests</button>{data ? <p>Previously loaded results are shown; they may be stale.</p> : null}</div>}
+    {loading && !data && <p role="status">Loading tests…</p>}
+    {compact ? <details className="delivery-row"><summary><strong>Latest test runs</strong><span>{data ? failing ? `${failing} failing` : `${total} proofs` : error ? 'Unavailable' : 'Loading'} · {latestAt ? ago(latestAt) : '—'}</span></summary>{content}</details> : content}
+    {data?.environments?.length ? <WhereTestsRun compact={compact} environments={data.environments}/> : null}
+    {compact && <details className="delivery-row"><summary><strong>Manual and judged proofs</strong><span>{data ? `${manual.length} proofs` : error ? 'Unavailable' : 'Loading'} · —</span></summary>{manual.length ? <ProofTable proofs={manual} label="Manual and judged proofs" openItem={openItem}/> : <p>No proofs yet.</p>}</details>}
   </section>;
 }

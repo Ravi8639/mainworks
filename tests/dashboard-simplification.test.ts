@@ -151,7 +151,7 @@ test('integration:dashboard-navigation — six destinations (Overview, Work, Goa
   assert.doesNotMatch(markup(createElement(MainTopBar, dashboard())), /class="nav-link/);
   const tabs = (d: Dashboard, view: string) => [...markup(createElement(TopBar, { ...d, view })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
   assert.deepEqual(tabs(dashboard(), 'work'), [], 'Work alone draws no tab row');
-  assert.deepEqual(tabs(dashboard(), 'tests'), ['Tests', 'Releases', 'Test cases']);
+  assert.deepEqual(tabs(dashboard(), 'tests'), ['Releases', 'Tests', 'Test cases']);
   assert.deepEqual(tabs(dashboard(), 'agents'), [], 'Settings draws its own tabs, not a section tab row');
   assert.deepEqual(tabs(dashboard(), 'lead'), [], 'Product is a tab inside the Lead page (GY-4958), not a sub-page');
   assert.deepEqual(tabs(dashboard(), 'home'), [], 'Overview alone draws no tab row');
@@ -169,7 +169,7 @@ test('integration:dashboard-navigation — six destinations (Overview, Work, Goa
   assert.ok(!tabs(dashboard({}, 'reader', probed.features), 'tests').includes('Test cases'), 'an empty test-case library is no tab for a reader');
   assert.ok(tabs(dashboard({}, 'admin', probed.features), 'tests').includes('Test cases'), 'the admin who fills it keeps the tab');
   const none = dashboard({}, 'admin', probed.features);
-  assert.ok(!tabs(none, 'tests').includes('Releases'), 'Releases hidden when unconfigured');
+  assert.ok(tabs(none, 'tests').includes('Releases'), 'Delivery always exposes main, health observation and release checks');
   assert.ok(!rows(none, 'guide').includes('Operator automation'), 'no automation row while automation is unconfigured');
   const failing = await probeFeatures(async () => { throw new Error('unavailable'); }, true, false);
   assert.deepEqual(failing.features, { releases: null, validation: false, automation: null, scenarios: null }, 'an outage never hides a page');

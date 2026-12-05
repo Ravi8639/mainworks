@@ -101,6 +101,8 @@ async function openPage(page: Page, section: 'Work' | 'Tests' | 'Settings', tab:
   const btn = tabs.getByRole('button', { name: tab, exact: true });
   if (!(await btn.isVisible()) && (await advanced.count())) await advanced.locator('summary').click();
   await btn.click();
+  if (tab === 'Test cases') await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
+  if (tab === 'Releases') await page.locator('summary').filter({ hasText: 'Release history and reverts' }).click();
 }
 const itemPage = (page: Page, name?: string) => name ? page.getByRole('article', { name }) : page.locator('article.item-page');
 const technicalDetails = async (page: Page) => { await itemPage(page).getByRole('tab', { name: 'Details' }).click(); await itemPage(page).getByText('Technical details', { exact: true }).click(); };

@@ -275,7 +275,7 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
     let verdict;
     try {
       verdict = await runTrial(trialOptionsFixture({
-        root: vitestRepo.root, base: vitestBase, mergeSha: vitestRepo.sha, key: 'GY-PROOF', run: vitestRun, cores: 6, trialHost: taken.host,
+        root: vitestRepo.root, base: vitestBase, mergeSha: vitestRepo.sha, key: 'GY-PROOF', run: vitestRun, cores: 6, trialHost: taken.host, slotsDirectory: vitestSlots,
         countProofs: async checkout => { countedProofs = await countByRunner({ ...checkout, proofs: ['unit:remote-proof'] }); },
         remote: { hosts: ['gy-compute@host-a', 'gy-compute@host-b'], read: vitestRead },
       }));
@@ -613,9 +613,11 @@ test('GY-4176: remote trials use the same test-result cache and check E2E hostab
 
   // First remote trial populates the test-result cache; second remote trial skips both cached files.
   const base = await temporaryDirectory('whole-cache-base');
+  const cacheSlots = await temporaryDirectory('whole-cache-slots');
+  writeMachines(cacheSlots, machinesTwoHosts(false));
   const read = sharedRead;
   const first = await runTrial(trialOptionsFixture({
-    root: repo.root, base, caches: true, mergeSha: repo.sha, key: 'GY-CACHE-1', run, cores: 6, trialHost: 'gy-compute@host-a',
+    root: repo.root, base, caches: true, mergeSha: repo.sha, key: 'GY-CACHE-1', run, cores: 6, trialHost: 'gy-compute@host-a', slotsDirectory: cacheSlots,
     remote: { hosts: ['gy-compute@host-a'], read },
   }));
   assert.equal(first.build, 'pass', first.logTail);
@@ -623,7 +625,7 @@ test('GY-4176: remote trials use the same test-result cache and check E2E hostab
   assert.deepEqual(first.testCache, { cached: 0, ran: 2 }, 'first remote trial runs both files and records passes');
 
   const second = await runTrial(trialOptionsFixture({
-    root: repo.root, base, caches: true, mergeSha: repo.sha, key: 'GY-CACHE-2', run, cores: 6, trialHost: 'gy-compute@host-a',
+    root: repo.root, base, caches: true, mergeSha: repo.sha, key: 'GY-CACHE-2', run, cores: 6, trialHost: 'gy-compute@host-a', slotsDirectory: cacheSlots,
     remote: { hosts: ['gy-compute@host-a'], read },
   }));
   assert.equal(second.build, 'pass', second.logTail);

@@ -222,10 +222,15 @@ const readOwner = (path: string): SlotOwner | null => {
 
 type HeldEntry = { slot: number; owner: SlotOwner | null };
 /** The slots held now, with their owners. */
-export function heldSlots(directory: string): HeldEntry[] {
+export function heldSlots(directory: string, includeReclaimed = false): HeldEntry[] {
   let names: string[] = [];
   try { names = readdirSync(directory); } catch { return []; }
-  return names.flatMap(name => { const match = /^slot-(\d+)$/.exec(name); return match ? [{ slot: Number(match[1]), owner: readOwner(join(directory, name)) }] : []; }).sort((a, b) => a.slot - b.slot);
+  return names.flatMap(name => {
+    const match = /^slot-(\d+)$/.exec(name);
+    if (!match) return [];
+    const path = join(directory, name), owner = readOwner(path);
+    return !includeReclaimed && owner && readHostActivity(path, owner)?.reclaimed ? [] : [{ slot: Number(match[1]), owner }];
+  }).sort((a, b) => a.slot - b.slot);
 }
 const localSlots = (directory: string) => heldSlots(directory).filter(entry => entry.slot < declarationSlot);
 
@@ -254,7 +259,7 @@ export const reclaimStaleSlot = (directory: string, slot: number) => reclaimStal
 
 /** Reclaim dead slots matching `match` and return the current held slots. */
 async function reclaimStaleSlots(directory: string, match: (entry: HeldEntry) => boolean = () => true): Promise<HeldEntry[]> {
-  for (const entry of heldSlots(directory)) if (match(entry)) await reclaimStale(slotPath(directory, entry.slot));
+  for (const entry of heldSlots(directory, true)) if (match(entry)) await reclaimStale(slotPath(directory, entry.slot));
   return heldSlots(directory);
 }
 
@@ -340,8 +345,12 @@ export const shardsOnHost = (directory: string, host: string) => countHostSlots(
 
 /** A reservation may wait between host steps for five minutes; running steps keep it. */
 const idleHostSlotMs = 5 * 60_000;
-type HostActivity = { active: number; lastHostAt: string };
+type HostActivity = { ownerAt: string; label: string; active: number; lastHostAt: string; reclaimed?: true };
 const activityFile = (path: string) => join(path, 'activity.json');
+const readHostActivity = (path: string, owner: SlotOwner) => {
+  const activity = readJson<HostActivity>(activityFile(path));
+  return activity?.ownerAt === owner.at && activity.label === owner.label ? activity : null;
+};
 // Both reclamation and step admission change the same reservation, including across detached runners.
 async function withHostAccounting<T>(directory: string, body: () => Promise<T>): Promise<T> {
   mkdirSync(directory, { recursive: true });
@@ -355,15 +364,18 @@ export async function reclaimIdleHostSlots(directory: string, now = Date.now()):
   await withHostAccounting(directory, async () => {
     for (const entry of heldSlots(directory)) {
       if (entry.slot < hostTrialSlot || entry.slot >= hostSlot || !entry.owner) continue;
-      const path = slotPath(directory, entry.slot), activity = readJson<HostActivity>(activityFile(path));
+      const path = slotPath(directory, entry.slot), activity = readHostActivity(path, entry.owner);
       if (activity?.active || now - Date.parse(activity?.lastHostAt ?? entry.owner.at) < idleHostSlotMs) continue;
-      detachSlot(path, `idle-${randomUUID()}`);
+      // Stop counting the reservation; its live owner still closes its own lock directory.
+      // A concurrent release/replacement cannot reclaim the replacement's capacity.
+      try { writeJsonAtomic(activityFile(path), { ownerAt: entry.owner.at, label: entry.owner.label, active: 0, lastHostAt: activity?.lastHostAt ?? entry.owner.at, reclaimed: true }, false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
   });
 }
 
 /** The real host-step boundary: a reclaimed trial retakes capacity before it sends work. */
-export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal) {
+export function hostTrialSteps(directory: string | undefined, label: string, host: string | undefined, project?: string, signal?: AbortSignal, onStep?: (step: string) => void) {
   const retaken: HeldSlot[] = [];
   const matching = () => directory && host ? heldSlots(directory).find(entry => entry.slot >= hostTrialSlot && entry.slot < hostSlot && entry.owner?.host === host && entry.owner.label === label && (entry.owner.project ?? '') === (project ?? '')) : undefined;
   const setStep = (step: string) => {
@@ -378,7 +390,7 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
     setStep,
     async run<T>(target: string, step: string, body: () => Promise<T>): Promise<T> {
       if (!directory || target !== host) return body();
-      let path: string | undefined, ownerAt: string | undefined;
+      let path: string | undefined, ownerAt: string | undefined, waited = false;
       while (!path) {
         signal?.throwIfAborted();
         await reclaimIdleHostSlots(directory);
@@ -393,20 +405,21 @@ export function hostTrialSteps(directory: string | undefined, label: string, hos
             entry = { slot: held.slot, owner: readOwner(held.path) };
           }
           ownerAt = entry.owner?.at;
-          const path = slotPath(directory, entry.slot), activity = readJson<HostActivity>(activityFile(path));
-          writeJsonAtomic(activityFile(path), { active: (activity?.active ?? 0) + 1, lastHostAt: new Date().toISOString() }, false);
+          const path = slotPath(directory, entry.slot), activity = entry.owner ? readHostActivity(path, entry.owner) : null;
+          writeJsonAtomic(activityFile(path), { ownerAt, label, active: (activity?.active ?? 0) + 1, lastHostAt: new Date().toISOString() }, false);
           setStep(step);
           return path;
         });
-        if (!path) await sleep(envPollMs() ?? 1000);
+        if (!path) { if (!waited) { waited = true; onStep?.(`waiting for a host heavy-job slot on ${machineName(target)}`); } await sleep(envPollMs() ?? 1000); }
       }
+      if (waited) onStep?.(step);
       try { return await body(); }
       finally {
         await withHostAccounting(directory, async () => {
           const owner = readOwner(path!);
-          if (owner?.at !== ownerAt || owner?.label !== label) return; // cancellation may already have returned this slot
-          const activity = readJson<HostActivity>(activityFile(path!));
-          if (activity) writeJsonAtomic(activityFile(path!), { active: activity.active - 1, lastHostAt: new Date().toISOString() }, false);
+          if (!owner || owner.at !== ownerAt || owner.label !== label) return; // cancellation may already have returned this slot
+          const activity = readHostActivity(path!, owner);
+          if (activity) writeJsonAtomic(activityFile(path!), { ownerAt, label, active: activity.active - 1, lastHostAt: new Date().toISOString() }, false);
         });
       }
     },
@@ -734,7 +747,7 @@ export async function sessionVerificationSlot(label: string, environment: NodeJS
 
 /** What a detached child of a job that holds a slot carries: the lock directory and the mark that it takes no slot of its own. */
 export const heldJobEnvironment = (): Record<string, string> =>
-  setting(slotsDirectoryVariable) ? { [slotsDirectoryVariable]: setting(slotsDirectoryVariable)!, [heldVariable]: '1' } : {};
+  setting(slotsDirectoryVariable) ? { [slotsDirectoryVariable]: setting(slotsDirectoryVariable)!, [heldVariable]: '1', ...(setting(projectVariable) ? { [projectVariable]: setting(projectVariable)! } : {}) } : {};
 
 type HeavyJobOptions = { onWait?: (line: string) => void; signal?: AbortSignal; until?: AbortSignal; reserved?: boolean | 'deploy'; /** GY-3446: a job that takes a slot only under a strict cap. */ strictOnly?: boolean; directory?: string; step?: string };
 const heldTrialHost = new AsyncLocalStorage<string | undefined>();

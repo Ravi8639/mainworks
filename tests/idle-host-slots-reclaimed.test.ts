@@ -143,6 +143,7 @@ test('integration:idle-host-slots-reclaimed — reclaimed holders retake a slot,
     let ran = false;
     const next = steps.run('host-a', 'after local tests', async () => {
       ran = true;
+      original.release();
       assert.ok(slotHolders(slots).some(holder => holder.label === 'test merge GY-1'), 'capacity retaken before host writes');
       await writeFile(join(slots, 'host-write'), 'ran');
       t.mock.timers.tick(360_000);
@@ -196,4 +197,29 @@ test('integration:idle-host-slots-reclaimed — loop names idle capacity, waitin
       assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null);
     });
   } finally { abort.abort(new Error('finished')); await Promise.allSettled(waiting); local.release(); held.forEach(slot => slot?.release()); steps.forEach(step => step.close()); restore(); }
+});
+
+test('integration:idle-host-slots-reclaimed — a detached runner updates its project reservation instead of waiting for a second slot', async () => {
+  const slots = await temporaryDirectory('idle-host-detached');
+  const { tryTakeHostTrialSlot, heldJobEnvironment, projectVariable } = await import('../src/master/verification-slots.js');
+  const { runEnvironment } = await import('../src/runner/pi.js');
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: 'host-a', away: false, cores: 6, busy: 0, celsius: 40 }]);
+  const original = await tryTakeHostTrialSlot(slots, 'test merge GY-1', 'acme/app');
+  assert.ok(original);
+  const restore = patchEnv({ [slotsDirectoryVariable]: slots, [projectVariable]: 'acme/app' });
+  try {
+    const code = `
+      import { writeFile } from 'node:fs/promises';
+      import { hostTrialSteps, slotHolders, projectVariable, slotsDirectoryVariable } from ${JSON.stringify(new URL('../src/master/verification-slots.ts', import.meta.url).href)};
+      const directory = process.env[slotsDirectoryVariable];
+      const steps = hostTrialSteps(directory, 'test merge GY-1', 'host-a', process.env[projectVariable]);
+      try { await steps.run('host-a', 'detached host step', async () => {
+        if (slotHolders(directory).length !== 1) throw new Error('took a second reservation');
+        await writeFile(${JSON.stringify(join(slots, 'detached-write'))}, 'ran');
+      }); } finally { steps.close(); }
+    `;
+    await defaultChildRun(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { env: runEnvironment(process.env, heldJobEnvironment()), timeoutMs: 10_000 });
+    assert.equal(await readFile(join(slots, 'detached-write'), 'utf8'), 'ran');
+    assert.equal(slotHolders(slots)[0]?.step, 'detached host step');
+  } finally { restore(); original.release(); }
 });

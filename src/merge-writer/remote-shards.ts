@@ -393,7 +393,8 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
 }
 
 /** One trial's remote hosts: prepares each host once via `prepare-run`, runs shards/steps/checks, and cleans up on `close`. */
-export function remoteShardSession(input: { root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void }) {
+type HostStep = <T>(host: string, body: () => Promise<T>) => Promise<T>;
+export function remoteShardSession(input: { withHostStep?: HostStep; root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number; signal?: AbortSignal; transport?: ShardSshSession; hosts?: readonly Pick<HostReading, 'name' | 'verbs' | 'hotCelsiusOverride' | 'shim'>[]; warm?: (version: 'v1' | 'v2') => Promise<string>; onWait?: (reason: string | null) => unknown; hostsFile?: string; silenceMs?: number; silencePollMs?: number; readHost?: (target: string) => Promise<HostReading | null>; onLog?: (line: string) => void }) {
   const repo = mirrorName(input.root), local = localRunner(input.run, input.deadline), transport = input.transport ?? shardSshSession(input.run);
   const hostsByName = new Map((input.hosts ?? []).map(host => [host.name, host])), verbsOf = (target: string) => hostsByName.get(target)?.verbs;
   const hotOverride = (target: string) => { const override = hostsByName.get(target)?.hotCelsiusOverride; return override !== undefined && supportsHeatLimit(verbsOf(target)) ? { hotCelsius: override } : {}; };
@@ -442,37 +443,41 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
   const ready = new Map<string, Promise<string>>(), ensureReady = (target: string) => ready.get(target) ?? ready.set(target, prepare(target)).get(target)!;
   const readHost = input.readHost ?? (async (name: string) => (await readRemoteHosts([name], input.run, transport, undefined, input.hostsFile))[0] ?? null);
   const executeRemote = async (target: string, verb: 'run-shard' | 'run-e2e', id: number, files: readonly string[], argv: string[], cpus: number, kind: 'shard' | 'step', withRecords: boolean): Promise<RemoteShardEnd> => {
-    const run = await ensureReady(target), nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null;
-    const request = JSON.stringify({ files, argv, cpus, deadline: input.deadline, ...(nonce ? { nonce } : {}), ...hotOverride(target) });
-    const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
-    const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
-    let end: Omit<RemoteShardEnd, 'records'>;
-    try {
-      const opts = watcher ? { timeoutMs: remainingMs(input.deadline), ...watcher.opts } : { timeoutMs: remainingMs(input.deadline), ...(input.signal ? { signal: input.signal } : {}) };
-      end = { ok: true, out: String(await transport.session(target, words => input.run('sh', ['-c', sshPipe(`printf '%s' ${shellQuote(request)}`, words, `${verb} ${run} ${id}`, false)], opts))), status: 0 };
-    } catch (error) {
-      if (watcher?.reason() != null) throw new HostDroppedError(target, watcher.reason()!);
-      const failed = error as { status?: number | null; stdout?: unknown; stderr?: unknown; timedOut?: boolean };
-      if (failed.timedOut) throw error;
-      end = { ok: false, out: `${String(failed.stdout ?? '')}${String(failed.stderr ?? '')}`, status: failed.status ?? null };
-    } finally { watcher?.stop(); }
-    if (!end.ok && /graphyard-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);
-    const fault = trialContainerFault(end.out);
-    const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(/^(?:graphyard|mainworks) trial container: (waiting|starting).*\n/gm, '').slice(-500).trim();
-    const drop = async (reason: string): Promise<never> => { if (withRecords) await noteMissingImage(target, end.out); throw new HostDroppedError(target, reason); };
-    const closed = (code: number | null) => `the SSH connection to ${target} closed mid-${kind} (exit ${code ?? 'signal'})`;
-    // Older helpers (no verdict nonce) leave records behind for `fetch-records`; newer ones return them in the verdict.
-    const fetched = nonce === null && withRecords && (end.ok || end.status !== 255) ? await shim(target, `fetch-records ${run} ${id}`) : '';
-    if (!end.ok && (end.status === 255 || end.status === null || fault || (nonce === null && withRecords && !fetched.trim()))) await drop(fault ?? (said || closed(end.status)));
-    if (nonce === null) return { ...end, records: fetched };
-    const parsed = parseTrialVerdict<{ status?: unknown; records?: unknown }>(end.out, nonce);
-    if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null) {
-      if (!end.ok && /graphyard-host-shim refuses:/i.test(end.out)) throw new HostDroppedError(target, said);
-      return { ok: false, out: `${parsed.stripped ? `${parsed.stripped}\n` : ''}${trialVerdictMissingNonce}`, status: end.status || 1, records: '', verdictError: trialVerdictMissingNonce };
-    }
-    const records = typeof parsed.value.records === 'string' ? parsed.value.records : '', status = typeof parsed.value.status === 'number' ? parsed.value.status : end.status, ok = end.ok && status === 0;
-    if (withRecords && !ok && !records.trim()) await drop(said || closed(status));
-    return { ok, out: parsed.stripped, status, records };
+    const run = await ensureReady(target);
+    const execute = async () => {
+      const nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null;
+      const request = JSON.stringify({ files, argv, cpus, deadline: input.deadline, ...(nonce ? { nonce } : {}), ...hotOverride(target) });
+      const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
+      const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
+      let end: Omit<RemoteShardEnd, 'records'>;
+      try {
+        const opts = watcher ? { timeoutMs: remainingMs(input.deadline), ...watcher.opts } : { timeoutMs: remainingMs(input.deadline), ...(input.signal ? { signal: input.signal } : {}) };
+        end = { ok: true, out: String(await transport.session(target, words => input.run('sh', ['-c', sshPipe(`printf '%s' ${shellQuote(request)}`, words, `${verb} ${run} ${id}`, false)], opts))), status: 0 };
+      } catch (error) {
+        if (watcher?.reason() != null) throw new HostDroppedError(target, watcher.reason()!);
+        const failed = error as { status?: number | null; stdout?: unknown; stderr?: unknown; timedOut?: boolean };
+        if (failed.timedOut) throw error;
+        end = { ok: false, out: `${String(failed.stdout ?? '')}${String(failed.stderr ?? '')}`, status: failed.status ?? null };
+      } finally { watcher?.stop(); }
+      if (!end.ok && /graphyard-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);
+      const fault = trialContainerFault(end.out);
+      const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(/^(?:graphyard|mainworks) trial container: (waiting|starting).*\n/gm, '').slice(-500).trim();
+      const drop = async (reason: string): Promise<never> => { if (withRecords) await noteMissingImage(target, end.out); throw new HostDroppedError(target, reason); };
+      const closed = (code: number | null) => `the SSH connection to ${target} closed mid-${kind} (exit ${code ?? 'signal'})`;
+      // Older helpers (no verdict nonce) leave records behind for `fetch-records`; newer ones return them in the verdict.
+      const fetched = nonce === null && withRecords && (end.ok || end.status !== 255) ? await shim(target, `fetch-records ${run} ${id}`) : '';
+      if (!end.ok && (end.status === 255 || end.status === null || fault || (nonce === null && withRecords && !fetched.trim()))) await drop(fault ?? (said || closed(end.status)));
+      if (nonce === null) return { ...end, records: fetched };
+      const parsed = parseTrialVerdict<{ status?: unknown; records?: unknown }>(end.out, nonce);
+      if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null) {
+        if (!end.ok && /graphyard-host-shim refuses:/i.test(end.out)) throw new HostDroppedError(target, said);
+        return { ok: false, out: `${parsed.stripped ? `${parsed.stripped}\n` : ''}${trialVerdictMissingNonce}`, status: end.status || 1, records: '', verdictError: trialVerdictMissingNonce };
+      }
+      const records = typeof parsed.value.records === 'string' ? parsed.value.records : '', status = typeof parsed.value.status === 'number' ? parsed.value.status : end.status, ok = end.ok && status === 0;
+      if (withRecords && !ok && !records.trim()) await drop(said || closed(status));
+      return { ok, out: parsed.stripped, status, records };
+    };
+    return input.withHostStep ? input.withHostStep(target, execute) : execute();
   };
   return {
     ready: ensureReady,
@@ -493,7 +498,8 @@ export function remoteShardSession(input: { root: string; sha: string; baseTip?:
           else if (answer !== 'have') throw new HostDroppedError(target, `receive-image check answered ${answer.slice(0, 200)}`);
         }
       }
-      const out = await shim(target, `run-check ${run}`, `printf '%s' ${shellQuote(JSON.stringify({ ...check, deadline: input.deadline, ...hotOverride(target) }))}`);
+      const execute = () => shim(target, `run-check ${run}`, `printf '%s' ${shellQuote(JSON.stringify({ ...check, deadline: input.deadline, ...hotOverride(target) }))}`);
+      const out = await (input.withHostStep ? input.withHostStep(target, execute) : execute());
       try { return remoteCheckEnd(target, out); }
       catch (error) { if (error instanceof HostDroppedError) await noteMissingImage(target, out); throw error; }
     },
@@ -618,11 +624,11 @@ async function catalogImage(input: { root: string; commit: string; baseTip?: str
 }
 
 const catalogHarness = `\${GRAPHYARD_WARM_DIR:-${warmDirectory}}/harness`;
-export async function catalogHosts(input: { root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
+export async function catalogHosts(input: { withHostStep?: HostStep; root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
   const targets = input.hosts ?? await shardHosts(), transport = shardSshSession(input.run), image = input.image ?? trialImage();
   const read = (named: readonly string[]) => readRemoteHosts(named, input.run, transport, input.read);
   const readings = targets.length ? await rereadHotHosts(await read(targets), read, { delayMs: input.heatRereadMs, sleep: input.heatSleep, signal: input.signal }) : [];
-  const session = remoteShardSession({ root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
+  const session = remoteShardSession({ withHostStep: input.withHostStep, root: input.root, sha: input.commit, image, run: input.run, deadline: input.deadline, signal: input.signal, transport, hosts: readings, onLog: input.onLog, warm: version => catalogImage({ root: input.root, commit: input.commit, baseTip: input.baseTip, image, run: input.run, deadline: input.deadline, version }) });
   return {
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
     run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {

@@ -893,12 +893,12 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const enter = (next: TrialPhase = phase) => { const at = now(); phases[phase] += Math.max(0, at - phaseAt); phase = next; phaseAt = at; return { ...phases }; };
   const timeoutError = (targetPhase: TrialPhase = phase, detail = tail()) => new TrialTimeoutError(targetPhase, Math.max(0, now() - startedAt), detail);
   // GY-2963: report step starts and log each step's duration.
-  const hostSteps = hostTrialSteps(input.slotsDirectory ?? setting(slotsDirectoryVariable), input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), input.trialHost, setting(projectVariable), AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(input.timeoutMs)]));
+  const hostSteps = hostTrialSteps(input.slotsDirectory ?? setting(slotsDirectoryVariable), input.localSlot ?? testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), input.trialHost, setting(projectVariable), AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(input.timeoutMs)]), input.onStep);
   let stepLabel = 'checkout', stepAt = startedAt, stepClosed = false;
   const closeStep = () => { if (!stepClosed && !stepLabel.startsWith('waiting for ')) input.onTiming?.(stepLabel, Math.max(0, now() - stepAt)); stepClosed = true; };
   const stepSeconds = (ms: number) => `${Math.round(ms / 100) / 10}s`;
   input.onStep?.(stepLabel);
-  const imageWait = (reason: string | null) => { if (reason) log.push(`[remote] ${reason}`); input.onStep?.(reason ?? stepLabel); };
+  const imageWait = (reason: string | null) => { if (reason) log.push(`[remote] ${reason}`); hostSteps.setStep(reason ?? stepLabel); input.onStep?.(reason ?? stepLabel); };
   const enterStep = (label: string) => { const at = now(); log.push(`[step] ${stepLabel} took ${stepSeconds(at - stepAt)}`); closeStep(); stepClosed = false; stepLabel = label; stepAt = at; hostSteps.setStep(label); input.onStep?.(label); };
   let checkout: Awaited<ReturnType<typeof allocateSessionCheckout>> | null = null;
   const roots = input.temporaryRoots ?? trialTemporaryRoots();
@@ -925,15 +925,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     if (reading && isOverloadedHost(reading)) input.onTiming?.(`placement: skipped ${shortHost} (${overloadedHostReason(reading)})`, 0);
     return { why };
   };
-  const openRemoteSession = (transport: ShardSshSession | undefined, hosts: HostReading[], extra: Partial<Parameters<typeof remoteShardSession>[0]> = {}) => {
-    const session = remoteShardSession({ root: input.root, sha: input.mergeSha, baseTip: input.baseTip, image: runImage ?? trialImage(), run, deadline, signal: input.signal, transport, hosts, onWait: imageWait, silenceMs: input.remote?.silenceMs, silencePollMs: input.remote?.silencePollMs, hostsFile: input.remote?.hostsFile, ...extra });
-    return { ...session,
-      ready: (...args: Parameters<typeof session.ready>) => hostSteps.run(args[0], stepLabel, () => session.ready(...args)),
-      step: (...args: Parameters<typeof session.step>) => hostSteps.run(args[0], stepLabel, () => session.step(...args)),
-      run: (...args: Parameters<typeof session.run>) => hostSteps.run(args[0], stepLabel, () => session.run(...args)),
-      check: (...args: Parameters<typeof session.check>) => hostSteps.run(args[0], stepLabel, () => session.check(...args)),
-    };
-  };
+  const openRemoteSession = (transport: ShardSshSession | undefined, hosts: HostReading[], extra: Partial<Parameters<typeof remoteShardSession>[0]> = {}) =>
+    remoteShardSession({ root: input.root, sha: input.mergeSha, baseTip: input.baseTip, image: runImage ?? trialImage(), run, deadline, signal: input.signal, transport, hosts, onWait: imageWait, silenceMs: input.remote?.silenceMs, silencePollMs: input.remote?.silencePollMs, hostsFile: input.remote?.hostsFile,
+      withHostStep: (target, body) => hostSteps.run(target, stepLabel, body), ...extra });
   const recordHeat = (kind: 'check' | 'shard', count: number, hosts: string[]) =>
     recordHeatFallback(input.root, { kind, count, at: new Date().toISOString(), hosts }).catch(() => {});
   const gitAt = (cwd: string, args: string[], signal?: AbortSignal) =>
@@ -1466,7 +1460,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
         if (!hostable.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
-          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
+          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
           here(stay),
         ]);

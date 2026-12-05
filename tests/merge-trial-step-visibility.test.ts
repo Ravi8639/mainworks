@@ -125,7 +125,7 @@ test('unit:merge-trial-step-and-elapsed-reported — a trial advancing between s
   assert.deepEqual(stalledCards([work], now), [], 'an advancing trial is never stalled');
   assert.deepEqual(actionlessCards([work], now).flatMap(card => card.movedBy ? [card.movedBy] : []), ['the merge writer\'s trial (tests: test:browser)']);
   const screen = text(renderToStaticMarkup(createElement(WorkPage, workList(work, now))));
-  assert.match(screen, /Merging: tests: test:browser, 25m/);
+  assert.match(screen, /Testing GY-1 GY-1 1h 15m/);
   assert.doesNotMatch(screen, /PR #\d+/, 'a control-plane candidate names no pull request');
 });
 
@@ -148,7 +148,8 @@ test('unit:merge-trial-step-and-elapsed-reported — a trial whose process exits
   assert.deepEqual(stalled.map(card => card.item.key), ['GY-1'], 'a trial that exited with no verdict is stalled once no step has advanced for the bound');
   assert.match(stalled[0]!.missing, /its trial last ran tests: test/);
   const screen = text(renderToStaticMarkup(createElement(WorkPage, workList(work, now))));
-  assert.match(screen, /its trial last ran tests: test/);
+  assert.match(screen, /Blocked GY-1 GY-1 1h 20m/);
+  assert.doesNotMatch(screen, /its trial last ran tests: test/);
 });
 
 // ---- AC-2: the checkout starts promptly, and every step's duration reaches the trial's log --------

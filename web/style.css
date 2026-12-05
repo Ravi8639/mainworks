@@ -685,11 +685,12 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .goal-group>summary{cursor:pointer}.goal-group>summary>h2{display:inline;margin:0}.goal-group>h2{margin-bottom:6px}
 .goal-progress{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--space-3);font-size:var(--type-small)}.goal-progress progress{width:160px;max-width:40%;accent-color:var(--shipped)}
 .sessions-table.work-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--type-small);color:var(--text)}
-.sessions-table.work-table th{text-align:left;font-weight:500;color:var(--text-3);padding:6px 8px}
-.sessions-table.work-table td{padding:8px;border-top:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
-.sessions-table.work-table th:nth-child(1){width:92px}.sessions-table.work-table th:nth-child(2){width:32%}.sessions-table.work-table th:nth-child(4){width:130px}.sessions-table.work-table th:nth-child(5){width:84px}.sessions-table.work-table th:nth-child(6){width:120px}
+.sessions-table.work-table th{text-align:left;font-weight:500;color:var(--text-3);padding:6px 8px;white-space:nowrap}
+.sessions-table.work-table td{padding:8px;border-top:1px solid var(--border);vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sessions-table.work-table th:nth-child(1){width:132px}.sessions-table.work-table th:nth-child(3){width:76px}.sessions-table.work-table th:nth-child(4){width:140px}.sessions-table.work-table th:nth-child(5){width:88px}.sessions-table.work-table th:nth-child(6){width:132px}
 .sessions-table.work-table [data-col=task] a{flex:1 1 0;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
-.sessions-table.work-table [data-col=state],.sessions-table.work-table [data-col=time]{color:var(--text-2)}
+.sessions-table.work-table code{display:inline;margin:0;padding:1px 5px}
+.sessions-table.work-table [data-col=state],.sessions-table.work-table [data-col=now],.sessions-table.work-table [data-col=time]{color:var(--text-2)}
 .task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}.task-row[data-stuck=true] [data-col=state]{color:var(--blocked)}
 @media(max-width:650px){.sessions-table.work-table thead{display:none}.sessions-table.work-table,.sessions-table.work-table tbody{display:block}
   .sessions-table.work-table tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"state task time" "now now now" "builder builder pr";gap:2px var(--space-2);padding:8px 4px;border-top:1px solid var(--border)}

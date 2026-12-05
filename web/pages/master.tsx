@@ -278,7 +278,6 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
       <ul className="master-owes">
         {stalled.slice(0, 5).map(entry => <li key={entry.key}>
           {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{notMovingLine(entry)}</button> : <span className="muted">{notMovingLine(entry)}</span>}
-          {entry.blocker && <span className="muted master-owes-blocker" title={entry.blocker}>{entry.blocker}</span>}
         </li>)}
         {stalled.length > 5 && <li key="more"><span className="muted">+{stalled.length - 5} more not moving</span></li>}
       </ul>
@@ -287,7 +286,6 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
       <ul className="master-owes">
         {held.map(entry => <li key={entry.key}>
           {entry.id ? <button className="text-button" onClick={() => setSelected(entry.id!)}>{heldLine(entry)}</button> : <span className="muted">{heldLine(entry)}</span>}
-          <span className="muted master-owes-blocker" title={entry.reason}>{entry.reason}</span>
         </li>)}
       </ul>
     </section>}

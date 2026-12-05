@@ -147,7 +147,7 @@ export const statusRoutes = defineRoutes('status', [
         // Workers page's pressure and steal figures; null while no live loop names any.
         cpu: loopRegistry(engine).live(observedAt)?.cpu ?? null,
         // GY-3407: every host the live loop reads — this machine and each added one — for the Workers page's host list.
-        hosts: loopRegistry(engine).live(observedAt)?.hosts ?? [],
+        hosts: loopRegistry(engine).hosts(observedAt),
         // GY-3438: every live agent session's CPU and memory use against its caps, for the Workers page.
         sessions: loopRegistry(engine).live(observedAt)?.sessions ?? [],
         // GY-3593: the caretaker's newest report; Home shows its "needs the owner" lines under Needs you.

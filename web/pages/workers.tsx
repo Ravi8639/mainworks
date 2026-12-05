@@ -246,7 +246,7 @@ function Hosts({ hosts, now }: { hosts: HostRow[]; now: number }) {
         {host.limit == null || host.away ? null : <div className="muted" data-host-limit title={host.sensor}>Heat limit {Math.round(host.limit)}°C</div>}
         {host.sessionCooldown && Date.parse(host.sessionCooldown.until) > now ? <div className="muted" data-session-cooldown>Sessions paused for {Math.ceil((Date.parse(host.sessionCooldown.until) - now) / 60_000)} min: {host.sessionCooldown.reason}</div> : null}
         {host.fallback ? <div className="muted" data-host-fallback>{fallbackLine(host.fallback)}</div> : null}</th>
-      {host.away ? <td data-label="State" colSpan={4}><span className="muted" title={host.reason ? stripHostAdd(host.reason) : undefined}>{host.update ? 'Away: needs an update, see the line at the top' : 'Away: not answering, tried again each cycle'}</span></td> : <>
+      {host.away ? <td data-label="State" colSpan={4}><span className="muted" title={host.reason ? stripHostAdd(host.reason) : undefined}>{host.reason ? `Away: ${host.reason}` : 'Away: not answering, tried again each cycle'}</span></td> : <>
         <td data-label="Cores">{cores(host)}</td>
         <td data-label="Temperature">{figure(host.celsius, '°C')}</td>
         <td data-label="Steal">{figure(host.steal, '%')}</td>

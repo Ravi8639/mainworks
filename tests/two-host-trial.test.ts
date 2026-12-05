@@ -107,7 +107,7 @@ async function trial(remote: string[], timings: string[] = []) {
   return { result, lines, byFile: Object.fromEntries(lines.map(line => [line.file, line.answer])) };
 }
 
-test(`${proof} — shards split across both hosts; the verdict and the oracle-checked hard-math answers equal a one-host run; logs return`, { timeout: 600_000 }, async () => {
+test(`${proof} — every shard runs on the ready host; the verdict and the oracle-checked hard-math answers equal a one-host run; logs return`, { timeout: 600_000 }, async () => {
   const timings: string[] = [];
   const [one, two] = await Promise.all([trial([]), trial([target], timings)]);
   assert.equal(one.result.build, 'pass', one.result.logTail);
@@ -118,7 +118,7 @@ test(`${proof} — shards split across both hosts; the verdict and the oracle-ch
   assert.equal(two.result.build, 'pass', two.result.logTail);
   assert.deepEqual({ passed: two.result.tests.passed, failed: two.result.tests.failed, files: two.result.tests.files }, { passed: one.result.tests.passed, failed: [], files: one.result.tests.files }, two.result.logTail);
   const remote = two.lines.filter(line => line.remote);
-  assert.ok(remote.length > 0 && remote.length < files.length, `shards split across both hosts: ${JSON.stringify(two.lines)}`);
+  assert.equal(remote.length, files.length, `every shard ran on the ready host (GY-4964): ${JSON.stringify(two.lines)}`);
   assert.ok(timings.some(step => step.endsWith(` on ${target}`)), timings.join(', '));
   // GY-3910: a shard on a host may use that host's cores, as one on this machine does; held to its lane's one CPU, a file running four browsers took 60 s there.
   const shards = await dockerCreates(join(hosts.root, 'hosts', 'loopback', 'docker'));

@@ -45,7 +45,7 @@ import { type DaemonEffects, record } from './effects.js';
 import { mergeWriterStep, quietedBaseFailures, snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
-import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain } from '../master/verification-slots.js';
+import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
 import { batchGateStep } from './cycle-batch-gate.js';
 import { benchStep } from '../bench.js';
 import { lessonsToCode } from './lessons-to-code.js';
@@ -264,6 +264,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
       await leadRepairStep(cycle, { background: true });
       await controlPlaneStep(cycle, stalled);
       await leftoversStep(state, clock, effects.leftoverDisk, log);
+      await effects.diagnostics?.(state).catch(error => log(`[mainworks-master] the host diagnostics snapshot was not written: ${message(error)}`));
       await effects.usage?.(state.master.continuity?.current ?? null).catch(error => log(`[mainworks-master] token usage was not reported and is reported again: ${message(error)}`));
     }
   });
@@ -278,8 +279,8 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
 }
 
 /** Shared step-bookkeeping helpers: record/note actions, run fallible per-stage actions, close panes, and patch session handles. */
-const recordAction = (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, extra: { principal?: string | null; epoch?: number | null; attempts?: number; cycle?: number } = {}) =>
-  record(cycle.state, key, { kind, work, principal: extra.principal ?? null, state: outcome, detail, attempts: extra.attempts ?? (cycle.state.actions[key]?.attempts ?? 0) + 1, ...(extra.epoch !== undefined ? { epoch: extra.epoch } : {}), cycle: extra.cycle ?? cycle.state.cycle }, cycle.now(), cycle.effects.persist);
+const recordAction = (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, extra: { principal?: string | null; epoch?: number | null; attempts?: number; cycle?: number; since?: string } = {}) =>
+  record(cycle.state, key, { kind, work, principal: extra.principal ?? null, state: outcome, detail, attempts: extra.attempts ?? (cycle.state.actions[key]?.attempts ?? 0) + 1, ...(extra.epoch !== undefined ? { epoch: extra.epoch } : {}), ...(extra.since ? { since: extra.since } : {}), cycle: extra.cycle ?? cycle.state.cycle }, cycle.now(), cycle.effects.persist);
 const note = async (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, principal: string | null = null) =>
   cycle.performed.push(await recordAction(cycle, key, kind, work, outcome, detail, { principal }));
 async function tryNote(cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, run: () => Promise<string>, failed: string, principal: string | null = null, skipDone = false): Promise<boolean> {
@@ -332,7 +333,10 @@ async function closeStep(cycle: Cycle) {
     }
     if (!here || session.kind !== 'implementation') return;
     // GY-4719: a launched Builder session that writes no run log line within 5 minutes is ended as a failed launch.
-    const launchStartedAt = session.runtimeStartedAt ?? session.startedAt;
+    // Launch preparation belongs to the silence window; completing it must not restart the clock.
+    const dispatch = state.actions[`dispatch:${item.id}:${epoch - 1}`];
+    const launchStartedAt = dispatch?.state === 'done' && dispatch.principal === session.principal
+      ? dispatch.since ?? dispatch.at : session.runtimeStartedAt ?? session.startedAt;
     const launchAge = clock - Date.parse(launchStartedAt);
     if (effects.sessionHasLog && effects.endSilentLaunch && Number.isFinite(launchAge) && launchAge >= silentLaunchMs) {
       const hasLog = await Promise.resolve(effects.sessionHasLog(session)).catch(() => null);
@@ -759,8 +763,8 @@ async function dispatchStep(cycle: Cycle) {
             else state.canaries[offer.runtime] = { ...claimed, epoch: epoch ?? item.epoch + 1, startedAt: startedAt ?? iso(cycle.now()), inconclusive: null };
           }
         };
-        const attempts = (state.actions[key]?.attempts ?? 0) + 1;
-        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts });
+        const attempts = (state.actions[key]?.attempts ?? 0) + 1, since = iso(cycle.now());
+        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts, since });
         await entry('started', `Dispatching ${item.key} to ${profile.name}`);
         try {
           const onRun = async (run: WorkerRun) => effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, run));
@@ -802,7 +806,10 @@ async function dispatchStep(cycle: Cycle) {
     const repeating = repeatingItems(state.failureRuns), unheld = (item: Work) => !repeating.has(item.key) && !reworkCapHeld(item);
     const releasable = releasableBacklog(snapshot.work, identity).filter(item => (item.owner ?? null) === null);
     const alarm = stallAlarm({ now: clock, work: snapshot.work, open: open.filter(unheld), ready: claimable.filter(unheld), releasable,
-      released: open.filter(item => item.ready && item.stage !== 'done').length, freeSlots, state });
+      released: open.filter(item => item.ready && item.stage !== 'done').length, freeSlots, state,
+      hosts: state.hosts, holders: currentSlotHolders(heavyJobsDirectory()),
+      waitingTrials: (state.mergeWriter.inFlights ?? []).filter(trial => trial.step.includes('waiting for a host heavy-job slot')).map(({ key }) => ({ key })) });
+    await reclaimIdleHostSlots(heavyJobsDirectory());
     if (recordStallAlarm(state, alarm, clock)) { cycle.log(`[mainworks-master] cycle ${state.cycle}: ${alarm ?? 'the stall alarm cleared'}`); await effects.persist(state); }
     recordSupplyReading(state, { inFlight: snapshot.work.filter(isReleasedInFlight).length, ready: snapshot.work.filter(item => isReadyOrReleasedUnclaimed(item, clock)).length, freeSlots: Math.max(0, freeSlots) }, clock);
     plannerStep(cycle, { freeSlots, releasableCount: releasable.length });

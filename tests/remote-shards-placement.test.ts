@@ -33,8 +33,8 @@ test(`${proof} — a shard pinned local-only still runs on the coordinator`, asy
   assert.deepEqual(await starts({ count: 3, hosts: machines(4), pinned: [false, true, false] }), ['box', 'coordinator', 'box']);
 });
 
-test(`${proof} — when the remote machine is full, the shards beyond its room run on the coordinator`, async () => {
-  assert.deepEqual(await starts({ count: 4, hosts: machines(2) }), ['box', 'box', 'coordinator', 'coordinator']);
+test(`${proof} — when the remote machine is full, the shards beyond its room wait for it, not the coordinator (GY-4964)`, async () => {
+  assert.deepEqual(await starts({ count: 4, hosts: machines(2) }), ['box', 'box', 'box', 'box']);
 });
 
 test(`${proof} — a hot remote machine takes no shard, and one that drops hands its shards back to the coordinator`, async () => {

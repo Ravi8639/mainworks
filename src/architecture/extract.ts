@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { builtinModules } from 'node:module';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { promisify } from 'node:util';
 import { resolveRelativeImport } from '../cli/relative-imports.js';
 
 /**

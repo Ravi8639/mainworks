@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { extractArchitecture, type ArchitectureDocument } from '../src/architecture/extract.js';
+import { extractArchitecture, type ArchitectureDocument, type Evidence } from '../src/architecture/extract.js';
 import { gitRepo } from './helpers/git-repo.js';
 
 // GY-4973: the architecture document of Mainworks itself, read from committed blobs at origin/main
@@ -60,7 +60,7 @@ test('integration:architecture-extract-mainworks — import edges daemon→merge
   const lines = source.flatMap((text, index) => /from '\.\.\/merge-writer\//.test(text) ? [index + 1] : []);
   assert.ok(lines.length > 0);
   for (const line of lines) {
-    const evidence = daemon.evidence.find(entry => entry.path === 'src/daemon/cycle-merge-writer.ts' && entry.line === line);
+    const evidence: Evidence | undefined = daemon.evidence.find(entry => entry.path === 'src/daemon/cycle-merge-writer.ts' && entry.line === line);
     assert.ok(evidence, `src/daemon/cycle-merge-writer.ts:${line} is evidence`);
     assert.equal(evidence.text, source[line - 1]!.trim());
   }

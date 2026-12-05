@@ -52,18 +52,30 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     else input.onWait?.('waiting for a free build machine: merge trials go first');
   };
   // GY-4952: count toward trialCap with merge trials and yield to the batch gate and waiting merge trials.
-  let held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify });
-  while (!held) {
-    if (Date.now() >= deadline) throw new Error('No build machine was free for 55 minutes: run check trial again later');
-    await sleep(input.pollMs ?? 15_000);
-    held = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify });
-  }
+  // GY-4969: the check holds its build-machine slot only while it runs there; it says so, and gives the slot up on any wait.
+  const take = async (host?: string) => {
+    let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host });
+    while (!taken) {
+      if (Date.now() >= deadline) throw new Error('No build machine was free for 55 minutes: run check trial again later');
+      await sleep(input.pollMs ?? 15_000);
+      taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host });
+    }
+    waited.clear();
+    input.onWait?.(`running on ${taken.host}`);
+    return taken;
+  };
+  let held: Awaited<ReturnType<typeof take>> | null = await take();
+  const host = held.host;
+  const yieldHost = {
+    release: (line: string) => { held?.release(); held = null; input.onWait?.(line); },
+    retake: async () => { held = await take(host); },
+  };
   try {
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
       root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.timeout(timeoutMs), key: work.key, retries: 0, secretScan: false,
-      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: held.host, keepGoing: true, attribute: false,
+      hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, keepGoing: true, yieldHost, attribute: false,
       proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
     });
@@ -73,6 +85,6 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
       ...(run.e2e ?? []).filter(entry => entry.failed || entry.missing || !entry.executed)
         .map(entry => `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}`),
     ];
-    return { head, host: held.host, passed: failures.length === 0, failures, output: run.logTail };
-  } finally { held.release(); }
+    return { head, host, passed: failures.length === 0, failures, output: run.logTail };
+  } finally { held?.release(); }
 }

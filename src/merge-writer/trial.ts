@@ -14,7 +14,7 @@ import { pinnedNodePath } from '../node-pin.js';
 import { readTempOwner, tempOwnerGone, tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
 import { gitleaksIgnorePath, runSecretScan, secretScanArgv, secretScanCacheDirectory, type SecretScanInput, type SecretScanResult } from './secret-scan.js';
 import { machineName } from '../model/machine-load.js';
-import type { TrialE2eCase } from './e2e-trial.js';
+import { reproductionCommit, type TrialE2eCase } from './e2e-trial.js';
 import { underTestRunner } from '../runtime-environment.js';
 import type { HostMemoryReading } from '../master/host-memory.js';
 import { parseFailedTests } from '../model/base-failure.js';
@@ -28,6 +28,7 @@ import type { GateCheck } from '../model/delivery-policy.js';
 import { containerTrialE2e, trialContainerBoundary, trialContainerDependencies, trialImage } from './trial-container.js';
 import { cachedPasses, commitDependencies, dependencyKey, recordPasses, testResultKeys, testResultKeysFromGit, warmDependencies } from './trial-caches.js';
 import { shellQuote } from '../shell-quote.js';
+import { smokeProof } from '../model/proof.js';
 import { recordTestSelection, selectionCounts } from './test-selection.js';
 import { supportsCheckImages, supportsNetworkedE2e } from '../host-shim.js';
 import type { HeldSlot } from '../master/verification-slots.js';
@@ -666,6 +667,8 @@ export interface RunTrialInput {
   localSlot?: string;
   onMetrics?: (metrics: TrialRunMetrics) => void;
   keepGoing?: boolean; // GY-4908 check trial: every check and e2e step runs and reports; a local part takes only an idle slot.
+  /** GY-4969: a check trial's build-machine slot, given up while a local part waits for this machine and taken back before the run goes on. */
+  yieldHost?: { release: (line: string) => void; retake: () => Promise<void> };
 }
 const tailLength = 4000;
 /**
@@ -861,8 +864,8 @@ export function setTrialAttempts(error: unknown, attempts: TrialNoVerdict[], dia
 }
 
 /** Runs `runTrialAttempt`, retrying once (`trialRetries`) on host/timeout/cancel no-verdict errors (GY-1832). */
-export async function runTrial(input: RunTrialInput): Promise<TrialRun> {
-  const attempts: TrialNoVerdict[] = [], retries = Math.max(0, Math.floor(input.retries ?? trialRetries)), selections = input.selections ?? new Map();
+export async function runTrial(given: RunTrialInput): Promise<TrialRun> {
+  const input = given.trialHost && given.e2eFrom ? { ...given, mergeSha: await reproductionCommit(given) } : given, attempts: TrialNoVerdict[] = [], retries = Math.max(0, Math.floor(input.retries ?? trialRetries)), selections = input.selections ?? new Map();
   for (let attempt = 0; ; attempt++) {
     try {
       input.onAttempt?.(attempt);
@@ -907,9 +910,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let localPrepared = false, localDepsReady = false, localBuilt = false;
   const makeGate = () => { let wait: Promise<void> | null = null; return async (fn: () => Promise<void>) => { while (wait) await wait; let done!: () => void; wait = new Promise<void>(resolve => { done = resolve; }); try { await fn(); } finally { wait = null; done(); } }; };
   const slotGate = makeGate(), readyGate = makeGate();
-  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel;
+  let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel, hostYielded = false;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
-  const firstRemoteStepIndex = 9001;
+  const firstRemoteStepIndex = 9001, firstStepLaneIndex = 7001;
   let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname());
   const stepLabelFor = (label: string, localOnly = false) => remoteTrial && !localOnly ? `${label} on ${remoteTrial.shortHost}` : label;
   const onRemoteLog = (line: string) => { log.push(line); input.onLog?.(line); };
@@ -978,7 +981,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       localFallbackPreviousStep = stepLabel;
       const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
       if (directory) {
-        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal) : await slots.acquireVerificationSlot({
+        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), input.signal, undefined,
+          { onWait: line => { if (!hostYielded && input.yieldHost) { hostYielded = true; input.yieldHost.release(line); } } }) : await slots.acquireVerificationSlot({
           directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
           onWait: () => enterStep(slots.waitStep(directory)),
           signal: input.signal, drainable: true,
@@ -987,8 +991,15 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       enterStep(`${step} on this machine`);
       localFallbackSlotDepth++;
     });
-    try { return await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); } // a nested heavy job takes no second slot
-    finally { if (--localFallbackSlotDepth === 0) { localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep); } }
+    let finished = false;
+    try { const result = await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); finished = true; return result; } // a nested heavy job takes no second slot
+    finally {
+      if (--localFallbackSlotDepth === 0) {
+        localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep);
+        // The build machine is taken back only when the run goes on there: not after a host-drop fallback finished it here, a failure or an abort.
+        if (hostYielded) { hostYielded = false; if (finished && step !== 'host-drop fallback' && !input.signal?.aborted) await input.yieldHost!.retake(); }
+      }
+    }
   };
   const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
     withLocalFallbackSlot(step, async () => { await ensureLocalReady({ build }); return part(); });
@@ -1449,20 +1460,40 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       enterStep(stepLabelFor('tests: e2e'));
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']);
       const cpuBefore = cpu.sample();
-      const here = (proofs: readonly string[]) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
+      const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, GRAPHYARD_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
-        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal,
+        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal: input.signal, stepHosts,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
+      // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
+      const hereOnLanes = async (proofs: readonly string[], hosts: readonly string[]) => {
+        const ownTransport = !input.remote?.transport, transport = input.remote?.transport ?? shardSshSession(run);
+        let session: ReturnType<typeof remoteShardSession> | null = null, index = firstStepLaneIndex;
+        try {
+          // A machine that cannot be read or prepared gets no lane; smoke runs here all the same.
+          const readings = (await readHostsFor(transport)(hosts).catch(error => { log.push(`[remote] smoke steps stay on this machine: ${errorMessage(error)}`); return []; }))
+            .slice(1).filter(reading => readyHost(reading) && realFreeCores(reading) >= 4);
+          session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
+          const opened = session;
+          const prepared = (await Promise.all(readings.map(reading => opened.ready(reading.name).then(() => reading, error => { log.push(`[remote] ${reading.name} takes no smoke steps: ${errorMessage(error)}`); return null; })))).filter(reading => reading !== null);
+          return await here(proofs, prepared.map(reading => ({ name: reading.name, slots: Math.floor(realFreeCores(reading) / 4), step: async (command: string, timeoutMs: number) => {
+            const ended = await opened.step(reading.name, index++, ['sh', '-c', `VITEST_MAX_WORKERS=4 timeout -s KILL ${Math.max(1, Math.ceil(timeoutMs / 1000))} sh -c ${shellQuote(command)}`], 4);
+            return { code: ended.status, output: ended.out, timedOut: ended.status === 124 || ended.status === 137 };
+          } })));
+        } finally { await (session ? session.close() : ownTransport ? transport.close() : Promise.resolve()).catch(() => {}); }
+      };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const hosts = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
         const hostable: string[] = [], stay: string[] = [];
         for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
-        if (!hostable.length) return await here(input.e2eProofs!);
+        const laned = !remoteTrial && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
+        if (!hostable.length && !laned.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
-          trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
+          !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal: input.signal, onLog: onRemoteLog })
             .catch(error => { log.push(`[remote] e2e cases run on this machine: ${errorMessage(error)}`); return { cases: [], here: hostable, faults: [] }; }),
           here(stay),
         ]);
+        // Local-only cases stay off the lanes; smoke runs after them, so one served head at a time.
+        if (laned.length) local.push(...await hereOnLanes(laned, hosts));
         e2eShare = { cases: input.e2eProofs!.length, remote: remote.cases.length };
         for (const entry of remote.cases) log.push(`[remote] ${entry.proof} ran on ${entry.host}`);
         for (const fault of remote.faults) log.push(`[remote] host fault: ${fault}; it runs on this machine`);

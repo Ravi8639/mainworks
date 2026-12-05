@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describeStep, registeredRevision, scenarioDefinition, type Api, type CaseFile, type E2eStep, type ReleaseContract } from './case.js';
 import { checkoutRepositoryPolicy, repositoryPolicy } from '../model-boundary/repository-policy.js';
@@ -7,6 +8,7 @@ import { type RepositoryPolicy } from '../model/repository-policy.js';
 import { E2eHostError, installSecretsDirectory, loadSecrets, redact, redactValues, runAgentStep, runCommandStep, runProcess, stepEnvironment, type CompareJudge, type ProcessRunner, type StepRecord } from './steps.js';
 import type { ExternalEvidence, ExternalRunResult, ExternalVerdict } from '../runner-report.js';
 import { importedEvidenceArtifacts, type EvidenceArtifact } from '../model/evidence.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, runShardsOnHosts, type HostReading, type PlacedHost } from '../shard-placement.js';
 
 /**
  * E2E case runner (GY-1351, GY-1378, GY-1536): runs repository cases against one target URL with
@@ -63,6 +65,49 @@ export interface E2eReport {
 }
 
 interface CreatedWork { id: string; key: string | null; case: string }
+/** GY-4951: where a case's concurrent command steps run: a machine's process runner, how many steps it takes at once, and its host reading for shard placement. */
+export interface StepLane { name: string; slots: number; run: ProcessRunner; reading?: HostReading }
+/** One lane on this machine, a step slot for every four free cores (cores less the load) with per-step worker concurrency capped to share cores cleanly; GRAPHYARD_E2E_SERIAL=1 runs every step alone, as before GY-4951. */
+export const defaultStepLanes = (run: ProcessRunner, environment: NodeJS.ProcessEnv = process.env, cores = availableParallelism(), load = loadavg()[0] ?? 0): StepLane[] => {
+  const slots = environment[serialStepsVariable] === '1' ? 1 : Math.max(1, Math.floor((cores - load) / 4));
+  const perStep = Math.max(1, Math.floor(cores / slots));
+  const bounded: ProcessRunner = slots === 1 ? run : (command, args, opts) => run(command, args, { ...opts, env: { VITEST_MAX_WORKERS: String(perStep), ...opts.env } });
+  return [{ name: 'here', slots, run: bounded }];
+};
+/** A relayed step's request line: the trial outside the container runs DIRECTORY/ID.json on build machine NAME and answers in DIRECTORY/ID.out.json. */
+export const laneRequest = /^\[e2e-lane\] (\S+) ([\w-]+)$/;
+export interface LaneAnswer { code?: number | null; output?: string; timedOut?: boolean; dropped?: string; busy?: boolean }
+/** GY-4951: a build machine's lane seen from inside the trial container: each step goes out as a request line and comes back as the trial's answer file. */
+export const relayLane = (directory: string, name: string, slots: number, log: (line: string) => void, pollMs = 250): StepLane => ({
+  name, slots: Math.max(1, slots),
+  run: async (command, _args, options) => {
+    const id = randomUUID(), answer = join(directory, `${id}.out.json`);
+    await writeFile(join(directory, `${id}.json`), JSON.stringify({ command, timeoutMs: options.timeoutMs }));
+    log(`[e2e-lane] ${name} ${id}`);
+    for (;;) {
+      const text = await readFile(answer, 'utf8').catch(() => null);
+      if (text !== null) {
+        const ended = JSON.parse(text) as LaneAnswer;
+        if (ended.busy) throw new HostBusyError(name);
+        if (ended.dropped !== undefined) throw new HostDroppedError(name, ended.dropped);
+        return { code: ended.code ?? null, output: ended.output ?? '', timedOut: ended.timedOut === true };
+      }
+      if (options.signal?.aborted) return { code: null, output: '', timedOut: false };
+      await new Promise(resolve => setTimeout(resolve, pollMs));
+    }
+  },
+});
+/** The trial's side of a relayed step: run the request on the build machine and write its answer where the lane reads it. */
+export async function answerLaneRequest(directory: string, id: string, step: (command: string, timeoutMs: number) => Promise<LaneAnswer>): Promise<void> {
+  let ended: LaneAnswer;
+  try { const { command, timeoutMs } = JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8')) as { command: string; timeoutMs: number }; ended = await step(command, timeoutMs); }
+  catch (error) { ended = error instanceof HostBusyError ? { busy: true } : { dropped: error instanceof Error ? error.message : String(error) }; }
+  await writeFile(join(directory, `${id}.tmp`), JSON.stringify(ended));
+  await rename(join(directory, `${id}.tmp`), join(directory, `${id}.out.json`));
+}
+export const serialStepsVariable = 'GRAPHYARD_E2E_SERIAL';
+const orderedStep = (step: E2eStep) => step.kind !== 'command' || step.serial === true || step.slotBound === true || /\{\{/.test(step.run) || /\bTARGET_URL\b/.test(step.run);
+const commandStepFiles = (step: Extract<E2eStep, { kind: 'command' }>) => [...step.run.matchAll(/(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g)].map(match => match[0]);
 export interface RunOptions {
   url: string; token: string; environment?: string; runId?: string;
   stepTimeoutMs?: number; retries?: number;
@@ -80,6 +125,8 @@ export interface RunOptions {
   baselineUrl?: string;
   judge?: CompareJudge;
   hostEnvironment?: NodeJS.ProcessEnv; processRunner?: ProcessRunner;
+  /** GY-4951: the lanes command steps run on; one on this machine by default. */
+  lanes?: readonly StepLane[];
   signal?: AbortSignal;
   versionPath?: string;
   onProgress?: (line: string) => void;
@@ -237,7 +284,7 @@ async function runStep(step: E2eStep, index: number, context: CaseContext): Prom
 }
 
 /** Run one case once: declared secrets first, then steps in order, stopping at the first failure unless the environment keeps going. */
-async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, 'url' | 'token' | 'stepTimeoutMs' | 'root' | 'artifactsDirectory' | 'hostEnvironment' | 'processRunner'>> & { runId: string; attempt: number; fetcher: typeof fetch; launcher: () => Promise<E2eLauncher>; secretsDirectory: () => string; signal?: AbortSignal; withholdSecrets?: boolean; waitPollMs?: number; maxWaitSeconds?: number; waitUntil?: number; waitBudgetMs?: number; now: () => number; sleep: (ms: number) => Promise<void>; created: (item: { id: string; key: string | null }) => void; baselineUrl?: string; judge?: CompareJudge; onProgress?: (line: string) => void }) {
+async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, 'url' | 'token' | 'stepTimeoutMs' | 'root' | 'artifactsDirectory' | 'hostEnvironment' | 'processRunner'>> & { runId: string; attempt: number; fetcher: typeof fetch; launcher: () => Promise<E2eLauncher>; secretsDirectory: () => string; signal?: AbortSignal; withholdSecrets?: boolean; waitPollMs?: number; maxWaitSeconds?: number; waitUntil?: number; waitBudgetMs?: number; now: () => number; sleep: (ms: number) => Promise<void>; created: (item: { id: string; key: string | null }) => void; baselineUrl?: string; judge?: CompareJudge; onProgress?: (line: string) => void; lanes?: readonly StepLane[] }) {
   const { definition } = entry;
   const steps: StepRecord[] = [];
   let secrets: Record<string, string>;
@@ -270,23 +317,72 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
   const name = (step: E2eStep) => { let ran = step; try { ran = substitute(step, vars); } catch { /* the failure names the missing value */ } return describeStep(redactValues(ran, secrets)); };
   const closeOnCancel = () => { if (browser) (browser as E2eBrowser).close().catch(() => {}); };
   options.signal?.addEventListener('abort', closeOnCancel, { once: true });
-  try {
-    for (const [index, step] of definition.steps.entries()) {
-      if (options.signal?.aborted) { failingStep = { index, name: name(step), reason: 'the run was cancelled' }; break; }
-      executed++;
-      const stepBudgetMs = timeoutOf(step, context);
-      options.onProgress?.(`[e2e] ${definition.id} step ${index + 1}/${definition.steps.length} (${Math.ceil(stepBudgetMs / 1000)}s): ${name(step)}`);
-      try {
-        const record = await withTimeout(runStep(step, index, context), stepBudgetMs + 1_000, `step ${index + 1}`);
-        if (record) steps.push({ index, name: name(step), ...record });
-      } catch (error) {
-        const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
-        if (record) steps.push({ index, name: name(step), ...record });
-        const failed = { index, name: name(step), reason: record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets) };
-        failingStep ??= failed; failures.push(failed); hostFailure ||= error instanceof E2eHostError;
-        if (!keepGoing || hostFailure) break;
-      }
+  // GY-4951: hand independent command steps to runShardsOnHosts across this machine and any ready build machine;
+  // http/browser/agent steps, saved-variable or TARGET_URL steps, and serial/slotBound steps keep their order.
+  const lanes = options.lanes ?? defaultStepLanes(options.processRunner, options.hostEnvironment);
+  const placed: PlacedHost<StepLane>[] = lanes.map(lane => ({
+    name: lane.name, room: Math.max(1, lane.slots),
+    reading: lane.reading ?? { name: lane.name, cores: Math.max(1, lane.slots), busy: 0, steal: 0, celsius: null, limit: 100, away: false },
+    remote: lane,
+  }));
+  const counted = new Set<number>();
+  const runOne = async (index: number, step: E2eStep, run: ProcessRunner) => {
+    const stepBudgetMs = timeoutOf(step, context);
+    const stepContext = run === context.general.run ? context : { ...context, general: { ...context.general, run } };
+    try {
+      const record = await withTimeout(runStep(step, index, stepContext), stepBudgetMs + 1_000, `step ${index + 1}`);
+      if (record) steps.push({ index, name: name(step), ...record });
+    } catch (error) {
+      if (error instanceof HostBusyError || error instanceof HostDroppedError) throw error;
+      const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
+      if (record) steps.push({ index, name: name(step), ...record });
+      const failed = { index, name: name(step), reason: record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets) };
+      failures.push(failed); hostFailure ||= error instanceof E2eHostError;
     }
+  };
+  const stopped = () => hostFailure || (!keepGoing && failures.length > 0);
+  const serialOnly = placed.length === 1 && placed[0]!.room <= 1;
+  try {
+    for (let cursor = 0; cursor < definition.steps.length; ) {
+      if (stopped()) break;
+      const step = definition.steps[cursor]!;
+      if (serialOnly || orderedStep(step)) {
+        if (options.signal?.aborted) { failures.push({ index: cursor, name: name(step), reason: 'the run was cancelled' }); break; }
+        executed++;
+        options.onProgress?.(`[e2e] ${definition.id} step ${cursor + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(step, context) / 1000)}s): ${name(step)}`);
+        await runOne(cursor, step, context.general.run);
+        cursor++;
+        continue;
+      }
+      const batch: { index: number; step: Extract<E2eStep, { kind: 'command' }> }[] = [];
+      while (cursor < definition.steps.length && !orderedStep(definition.steps[cursor]!)) {
+        batch.push({ index: cursor, step: definition.steps[cursor] as Extract<E2eStep, { kind: 'command' }> });
+        cursor++;
+      }
+      if (batch.length === 1 && placed.length === 1) {
+        const only = batch[0]!;
+        if (options.signal?.aborted) { failures.push({ index: only.index, name: name(only.step), reason: 'the run was cancelled' }); break; }
+        executed++;
+        options.onProgress?.(`[e2e] ${definition.id} step ${only.index + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(only.step, context) / 1000)}s): ${name(only.step)}`);
+        await runOne(only.index, only.step, context.general.run);
+        continue;
+      }
+      await runShardsOnHosts({
+        count: batch.length, hosts: placed, breadth: 1, stopped: () => stopped() || Boolean(options.signal?.aborted),
+        load: batch.map(item => commandStepFiles(item.step).some(isLoadTestFile)),
+        browser: batch.map(item => commandStepFiles(item.step).some(file => isBrowserTestFile(file, '')) || /\bplaywright\b|\bchromium\b/.test(item.step.run)),
+        run: async (host, pos) => {
+          const item = batch[pos]!;
+          if (options.signal?.aborted) { failures.push({ index: item.index, name: name(item.step), reason: 'the run was cancelled' }); return; }
+          if (!counted.has(item.index)) { counted.add(item.index); executed++; }
+          options.onProgress?.(`[e2e] ${definition.id} step ${item.index + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(item.step, context) / 1000)}s): ${name(item.step)}`);
+          await runOne(item.index, item.step, host.remote!.run);
+        },
+      });
+    }
+    failures.sort((a, b) => a.index - b.index);
+    steps.sort((a, b) => a.index - b.index);
+    failingStep = failures[0] ?? null;
   } finally {
     options.onProgress?.(`[e2e] ${definition.id} done`);
     options.signal?.removeEventListener('abort', closeOnCancel);
@@ -321,7 +417,7 @@ export async function runCases(cases: readonly CaseFile[], options: RunOptions):
     const attemptResults: AttemptResult[] = [];
     do {
       const began = now(), attemptBudgetMs = Math.max(0, started + waitBudgetMs - began) / (retries + 1 - attemptResults.length);
-      const result = await attemptCase(entry, { url: options.url, token: options.token, stepTimeoutMs, runId, attempt: attemptResults.length + 1, fetcher, launcher: launch, signal, withholdSecrets: options.withholdSecrets, waitPollMs: options.waitPollMs, created: item => created.push({ ...item, case: id }), baselineUrl: options.baselineUrl, judge: options.judge, onProgress: options.onProgress,
+      const result = await attemptCase(entry, { url: options.url, token: options.token, stepTimeoutMs, runId, attempt: attemptResults.length + 1, fetcher, launcher: launch, signal, withholdSecrets: options.withholdSecrets, waitPollMs: options.waitPollMs, created: item => created.push({ ...item, case: id }), baselineUrl: options.baselineUrl, judge: options.judge, onProgress: options.onProgress, lanes: options.lanes,
         maxWaitSeconds: pendingCases.includes(id) ? 0 : options.maxWaitSeconds, waitUntil: began + attemptBudgetMs, waitBudgetMs: attemptBudgetMs, now, sleep, ...general });
       attemptResults.push({ attempt: attemptResults.length + 1, outcome: result.failingStep ? 'fail' : 'pass', durationMs: Math.max(0, now() - began), ...result });
     } while (attemptResults.at(-1)!.outcome === 'fail' && attemptResults.length <= retries && !signal?.aborted);
@@ -480,7 +576,7 @@ const contractPendingCases = (contract: Pick<ReleaseContract, 'outcomes'> | null
   !contract || !pendingOutcomes?.length ? [] : [...new Set(contract.outcomes.filter(outcome => pendingOutcomes.includes(outcome.id)).flatMap(outcome => outcome.cases))]
     .filter(id => !contract.outcomes.some(outcome => !pendingOutcomes.includes(outcome.id) && outcome.cases.includes(id)));
 
-type E2eSuiteOptions = Pick<RunOptions, 'fetcher' | 'launcher' | 'stepTimeoutMs' | 'root' | 'signal' | 'withholdSecrets' | 'hostEnvironment' | 'artifactsDirectory' | 'policy' | 'processRunner' | 'versionPath' | 'waitUntil' | 'now' | 'sleep' | 'onProgress'> & {
+type E2eSuiteOptions = Pick<RunOptions, 'fetcher' | 'launcher' | 'stepTimeoutMs' | 'root' | 'signal' | 'withholdSecrets' | 'hostEnvironment' | 'artifactsDirectory' | 'policy' | 'processRunner' | 'lanes' | 'versionPath' | 'waitUntil' | 'now' | 'sleep' | 'onProgress'> & {
   report?: (report: E2eReport) => void | Promise<void>;
   select?: (entry: CaseFile) => boolean;
   runAll?: boolean;
@@ -500,7 +596,7 @@ export const e2eSuite = (cases: readonly CaseFile[], token: string, options: E2e
     const suspendedPreviews = applicationSuspendedCases(selected, probed.previewsServed);
     const pendingCases = pendingUnder([...contractPendingCases(options.contract, candidate?.pendingOutcomes), ...suspended, ...suspendedPreviews], policy);
     const report = await runCases(selected, { url, token, environment: 'uat', runId: candidate ? `rc-${candidate.id}` : undefined, fetcher: options.fetcher, launcher: options.launcher, stepTimeoutMs: options.stepTimeoutMs,
-      root: options.root, retries: releaseRetries, waitUntil: options.waitUntil ?? (options.now ?? Date.now)() + releaseWaitBudgetMs, now: options.now, sleep: options.sleep, stopOnRequiredFailure: !options.runAll, signal: options.signal, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, pendingCases, policy, processRunner: options.processRunner, versionPath: options.versionPath, onProgress: options.onProgress });
+      root: options.root, retries: releaseRetries, waitUntil: options.waitUntil ?? (options.now ?? Date.now)() + releaseWaitBudgetMs, now: options.now, sleep: options.sleep, stopOnRequiredFailure: !options.runAll, signal: options.signal, withholdSecrets: options.withholdSecrets, hostEnvironment: options.hostEnvironment, artifactsDirectory: options.artifactsDirectory, pendingCases, policy, processRunner: options.processRunner, lanes: options.lanes, versionPath: options.versionPath, onProgress: options.onProgress });
     if (suspended.length) report.suspendedDeliveries = { cases: suspended, merger: probed.merger, repositoryWired: probed.repositoryWired };
     if (suspendedPreviews.length) report.suspendedPreviews = { cases: suspendedPreviews };
     if (!options.signal && probed.merger === 'unreadable') report.deliveryProbe = 'unreadable';

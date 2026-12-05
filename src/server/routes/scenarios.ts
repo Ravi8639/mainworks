@@ -1,4 +1,4 @@
-import { defineScenario, recordCaseRun, scenarios, trackedCases } from '../../scenarios.js';
+import { computeTestCoverage, defineScenario, recordCaseRun, scenarios, trackedCases } from '../../scenarios.js';
 import { runHistory } from '../../test-runs.js';
 import { caseDirectory } from '../../e2e/case.js';
 import type { Engine } from '../../engine.js';
@@ -36,10 +36,16 @@ export const scenarioRoutes = defineRoutes('scenarios', [
   { method: 'POST', path: '/api/scenarios', handle: async context => defineScenario(context.services.engine.store, context.actor, await parseJson(context), context.idempotencyKey(), context.services.engine.operatorAuthorizer) },
   { method: 'POST', path: /^\/api\/scenarios\/([^/]+)\/runs$/, handle: async (context, [id]) => recordCaseRun(context.services.engine.store, context.actor, decodeURIComponent(id), await parseJson(context), context.services.engine.operatorAuthorizer, context.services.repository) },
   { method: 'GET', path: '/api/tests', handle: async ({ services }) => {
+    const root = setting('REPOSITORY_ROOT') ?? process.cwd();
     const gate = servedGate(services.repository);
+    const summary = await trackedCases(services.engine.store.pool, services.repository, await mainCases(services.engine), gate);
     // GY-3296: where the app under test runs, beside the cases: local and each declared environment.
-    return { ...await trackedCases(services.engine.store.pool, services.repository, await mainCases(services.engine), gate),
-      environments: environmentRows(setting('REPOSITORY_ROOT') ?? process.cwd(), gate?.lastOutcome ? { ...gate.lastOutcome, tip: gate.lastOutcome.tip ?? null, reason: gate.lastOutcome.reason ?? null } : null) };
+    // GY-4771: product E2E coverage across featureMap, e2e/contract.json outcomes, and run freshness.
+    return {
+      ...summary,
+      coverage: await computeTestCoverage(root, summary.cases),
+      environments: environmentRows(root, gate?.lastOutcome ? { ...gate.lastOutcome, tip: gate.lastOutcome.tip ?? null, reason: gate.lastOutcome.reason ?? null } : null),
+    };
   } },
   { method: 'GET', path: /^\/api\/tests\/([^/]+)\/runs$/, handle: ({ services, url }, [id]) => runHistory(services.engine.store.pool, decodeURIComponent(id), url.searchParams) },
 ]);

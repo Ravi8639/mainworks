@@ -1,0 +1,1 @@
+{ "kind": "command", "name": "the daily full-suite diagnostic keeps the whole machine while merge trials are in flight (GY-4751)", "run": "node --import tsx tests/helpers/run-tests.ts tests/full-suite-pinned.test.ts", "timeoutSeconds": 120 }

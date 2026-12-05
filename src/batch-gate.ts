@@ -12,7 +12,7 @@ import { cpus, hostname, loadavg } from 'node:os';
 import { flakeBurstFiling, flakeBurstThreshold, type FlakeBurstMachine } from './model/flake-burst.js';
 import { trialAssertionBound } from './model/merge-ledger.js';
 import { smokeProof } from './model/proof.js';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { EnvironmentFault } from './app-environments.js';
 import { failingStepName, judgeSmoke, type SmokeFailure } from './model/smoke-failure.js';
 import type { Work } from './model.js';
@@ -24,9 +24,9 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial.js';
 import { stateDirectory } from './install/layout.js';
-import { timeoutHold } from './batch-gate-status.js';
+import { bisectCapLine, gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
-export { diagnosticsAttention, gateHoldAttention } from './batch-gate-status.js';
+export { codeSizeSummary, diagnosticsAttention, gateHoldAttention } from './batch-gate-status.js';
 
 export const gateLimitMs = 45 * 60_000;
 export const gateNoTestRetryMs = 15 * 60_000;
@@ -38,8 +38,6 @@ export const gateRunsMaxAgeMs = 7 * 24 * 60 * 60_000;
 const gateRunsWindow = 5;
 const revertRateWindow = 20;
 const revertRateLimit = 1 / 5;
-const codeSizeWindow = 30;
-const dayMs = 24 * 60 * 60_000;
 const filingNotesWindow = 5;
 const onboardingCheck = 'onboarding:first-merge';
 
@@ -66,16 +64,6 @@ export function gateBoundMs(record: Pick<GateRecord, 'verifiedRuns'> & Partial<P
 }
 
 interface GateMerge { sha: string; item: string; reverted: boolean }
-interface CodeSizeReading { day: string; commit: string; source: number; tests: number }
-interface CodeSizeSummary {
-  day: string;
-  commit: string;
-  source: number;
-  tests: number;
-  sourceChange: number | null;
-  testsChange: number | null;
-  baselineDay: string | null;
-}
 interface GateLastOutcome {
   tip: string | null;
   outcome: 'verified' | 'reverted' | 'timeout' | 'retry' | 'held' | 'error';
@@ -89,30 +77,6 @@ export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string }
 type OwnedLanding = ServeLanding & { item: Work };
 
-function recordCodeSize(readings: readonly CodeSizeReading[] | undefined, reading: CodeSizeReading): CodeSizeReading[] {
-  return [...(readings ?? []).filter(entry => entry.day !== reading.day), reading]
-    .sort((a, b) => a.day.localeCompare(b.day))
-    .slice(-codeSizeWindow);
-}
-
-/** Latest code-base size reading and its change against seven days earlier (or the oldest reading kept). */
-export function codeSizeSummary(record: Pick<GateRecord, 'codeSize'> | null): CodeSizeSummary | null {
-  if (!record?.codeSize?.length) return null;
-  const sorted = [...record.codeSize].sort((a, b) => a.day.localeCompare(b.day));
-  const latest = sorted.at(-1)!, prior = sorted.slice(0, -1);
-  const targetMs = Date.parse(`${latest.day}T00:00:00Z`) - 7 * dayMs;
-  const baseline = prior.findLast(entry => Date.parse(`${entry.day}T00:00:00Z`) <= targetMs) ?? prior[0] ?? null;
-  return {
-    day: latest.day,
-    commit: short(latest.commit),
-    source: latest.source,
-    tests: latest.tests,
-    sourceChange: baseline ? latest.source - baseline.source : null,
-    testsChange: baseline ? latest.tests - baseline.tests : null,
-    baselineDay: baseline?.day ?? null,
-  };
-}
-
 /** The gate's persisted state in `.graphyard/main-gate.json`. */
 export interface GateRecord {
   repository: string | null;
@@ -121,7 +85,7 @@ export interface GateRecord {
   inFlight: {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     whole?: boolean; step?: string; progress?: string; waitedMs?: number; seenAt?: string;
-    run?: { commit: string; input: string; directory: string };
+    run?: { commit: string; input: string; directory: string }; newestFails?: Record<string, number>;
   } | null;
   lastOutcome: GateLastOutcome | null;
   attempt: { recuts: number; timeouts: number };
@@ -269,6 +233,7 @@ export type GateOutcome =
 
 class GateTimeout extends Error {}
 class SwitchTip extends Error { constructor(readonly tip: string) { super(tip); } }
+class BisectCapped extends Error { constructor(readonly checks: string[], readonly latest: string) { super(checks.join(', ')); } }
 
 /** Slowest recent whole-catalog gate run within the age window, else diagnostics' catalogMs, else null. */
 export function measuredCatalogMs(record: Pick<GateRecord, 'catalogMs' | 'gateRuns'>, now: number): number | null {
@@ -344,7 +309,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const checks = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings, whole);
   const finished: Record<string, string[]> = adopted?.results ?? {};
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
-  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, whole };
+  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, whole, step: undefined, progress: undefined };
   if (adopted?.seenAt) patchFlight({ seenAt: at(), waitedMs: (adopted.waitedMs ?? 0) + Math.max(0, ports.now() - Date.parse(adopted.seenAt)) });
   await ports.checkpoint?.();
   const step = async (label: string) => { patchFlight({ step: label.slice(0, 200) }); await ports.checkpoint?.(); };
@@ -393,20 +358,33 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       return failed;
     } finally { clearInterval(timer); }
   };
-  const inStep = async <T>(label: string, action: () => Promise<T>) => { await step(label); return action(); };
+  const inStep = async <T>(label: string, action: () => Promise<T>) => {
+    const text = label.slice(0, 200);
+    await step(text);
+    const result = await action();
+    if (record.inFlight && (record.inFlight.step === text || record.inFlight.step?.startsWith(`${text}: `))) {
+      patchFlight({ step: undefined, progress: undefined }); await ports.checkpoint?.();
+    }
+    return result;
+  };
   const hold = (reason: string): GateOutcome => { record.held = { tip, reason, at: at() }; return { outcome: 'held', tip, reason }; };
+  const knownFlaky: { check: string; item: string }[] = [];
+  const noteFlaky = (check: string, flakyItem: string | null | undefined) => {
+    if (!flakyItem) return false;
+    knownFlaky.push({ check, item: flakyItem });
+    const { [flakyItem]: earlier = [], ...others } = record.flaky ?? {};
+    record.flaky = Object.fromEntries([...Object.entries(others), [flakyItem, pushBounded(earlier, [{ check, tip, at: at() }], filingNotesWindow)]].slice(-10));
+    return true;
+  };
+  const exemptFlaky = async (check: string, description: string) => {
+    await fileFailure(ports, record, at(), checkFailure('flake', check, description));
+    noteFlaky(check, record.filed?.[`flake:${check}`]?.item);
+  };
   try {
     const failed = await inStep(`running ${checks.length} check(s) on ${short(tip)}`, () => run(tip, checks, false, true));
     if (!mainCached) measure(ports.now() - mainStarted);
-    const confirmed: string[] = [], knownRed: string[] = [], knownFlaky: { check: string; item: string }[] = [];
+    const confirmed: string[] = [], knownRed: string[] = [];
     let flakes: string[] = [];
-    const noteFlaky = (check: string, flakyItem: string | null | undefined) => {
-      if (!flakyItem) return false;
-      knownFlaky.push({ check, item: flakyItem });
-      const { [flakyItem]: earlier = [], ...others } = record.flaky ?? {};
-      record.flaky = Object.fromEntries([...Object.entries(others), [flakyItem, pushBounded(earlier, [{ check, tip, at: at() }], filingNotesWindow)]].slice(-10));
-      return true;
-    };
     const probe = async (probed: readonly string[]) => {
       const needed = probed.filter(check => record.results[verified]?.[check] === undefined);
       if (!needed.length) return;
@@ -419,10 +397,11 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     if (failed.length) {
       // GY-4900: smoke is never excused by an open flaky item: it gets its one re-run, and a smoke that fails again is judged below.
       const rerun = failed.filter(check => check === smokeProof || !noteFlaky(check, ports.flaky?.(check)));
-      if (rerun.length) await step(`re-running ${rerun.join(', ')}`);
       // GY-3620: test files rerun in a step of their own, so a hanging one never takes other checks' results with it.
-      const testChecks = rerun.filter(check => check.startsWith('test:')), others = rerun.filter(check => !check.startsWith('test:'));
-      const again = [...others.length ? await run(tip, others) : [], ...testChecks.length ? await run(tip, testChecks, true) : []];
+      const again = rerun.length ? await inStep(`re-running ${rerun.join(', ')}`, async () => {
+        const testChecks = rerun.filter(check => check.startsWith('test:')), others = rerun.filter(check => !check.startsWith('test:'));
+        return [...others.length ? await run(tip, others) : [], ...testChecks.length ? await run(tip, testChecks, true) : []];
+      }) : [];
       const seenAssertion = (check: string) => ports.seen?.assertions[check] ?? (check.startsWith('test:') ? ports.seen?.assertions[check.slice(5)] : undefined) ?? '';
       flakes = rerun.filter(check => !again.includes(check));
       for (const check of flakes) if (check.startsWith('test:')) noteFlake(check.slice(5));
@@ -450,22 +429,22 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         rest.map(check => checkFailure('known-red', check, `${check.startsWith('test:') ? `The test ${check.slice(5)}` : `The E2E case ${check.slice(4)}`} fails on the verified commit ${short(verified)} and on ${short(tip)}. The batch gate exempts it until it is fixed.`)));
     }
     const verifiedPasses = async (check: string): Promise<boolean> => { await probe([check]); return !record.results[verified]![check]; };
-    const exemptFlaky = async (check: string, description: string) => {
-      await fileFailure(ports, record, at(), checkFailure('flake', check, description));
-      noteFlaky(check, record.filed?.[`flake:${check}`]?.item);
-    };
     record.sweeps = pushBounded((record.sweeps ?? []).filter(sweep => sweep.tip !== tip), [{
       at: at(), tip, items: landings.flatMap(landing => landing.item ? [landing.item.key] : []), failed: confirmed.filter(check => check.startsWith('test:')).map(check => check.slice(5)),
     }], 20);
-    // GY-4337: re-check failing checks on main's newest tip before bisecting and between bisect steps.
-    const checkedNewest = new Set<string>();
+    // GY-4337, GY-4934: re-check failing checks on newest main; end bisect after two confirmations without a culprit.
+    const checkedNewest = new Set<string>(), newestFails: Record<string, number> = { ...adopted?.newestFails };
     const checkNewestTip = async () => {
       const latest = (await ports.fetch()).toLowerCase();
       if (latest === tip || latest === verified || visitedTips.has(latest) || checkedNewest.has(latest)) return;
       checkedNewest.add(latest);
       const stillFailing = await inStep(`re-checking ${confirmed.join(', ')} on newest main ${short(latest)}`, () => run(latest, confirmed));
-      ports.log?.(`Batch gate on ${short(tip)}: ${stillFailing.length ? `${stillFailing.join(', ')} still failed on newest main ${short(latest)}; continuing bisect` : `${confirmed.join(', ')} passed on newest main ${short(latest)}; stopping bisect to verify ${short(latest)}`}`);
+      for (const check of stillFailing) newestFails[check] = (newestFails[check] ?? 0) + 1;
+      const capped = stillFailing.filter(check => newestFails[check]! >= 2);
+      if (stillFailing.length) { patchFlight({ newestFails: { ...newestFails } }); await ports.checkpoint?.(); }
+      ports.log?.(`Batch gate on ${short(tip)}: ${capped.length ? `${capped.join(', ')} still failed on newest main ${short(latest)} twice without a culprit; ending bisect` : stillFailing.length ? `${stillFailing.join(', ')} still failed on newest main ${short(latest)}; continuing bisect` : `${confirmed.join(', ')} passed on newest main ${short(latest)}; stopping bisect to verify ${short(latest)}`}`);
       if (!stillFailing.length) throw new SwitchTip(latest);
+      if (capped.length) throw new BisectCapped(capped, latest);
     };
     if (confirmed.length) await checkNewestTip();
     if (confirmed.length && record.attempt.recuts >= 1) await probe(confirmed);
@@ -491,21 +470,24 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       const failsHere = async (commit: string) => (await run(commit, [check])).includes(check) && (check !== smokeProof || smoke?.knownStep?.name !== failingStepName(stepAt(commit, check)));
       const bisect = async (candidates: readonly OwnedLanding[], priorReverts: readonly OwnedLanding[], tipCommit: string, testLast: boolean): Promise<OwnedLanding | null> => {
         if (!candidates.length) return null;
-        await step(`bisecting ${check} over the batch's prefixes`);
         let lo = 0, hi = testLast ? candidates.length : candidates.length - 1;
         while (lo < hi) {
           const middle = (lo + hi - 1) >> 1, landing = candidates[middle]!;
           const commit = middle === candidates.length - 1 ? tipCommit
             : priorReverts.length && ports.without ? (await ports.without(landing.sha, priorReverts)) ?? landing.sha
             : landing.sha;
-          if (await failsHere(commit)) hi = middle; else lo = middle + 1;
+          if (await inStep(`bisecting ${check} over the batch's prefixes`, () => failsHere(commit))) hi = middle; else lo = middle + 1;
           await checkNewestTip();
         }
         return candidates[lo] ?? null;
       };
       const pendingReverts: OwnedLanding[] = [];
       let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, culprit = await bisect(remaining, alreadyReverted, tip, false);
-      const tryRevert = (target: OwnedLanding, label: string) => inStep(label, () => ports.revert(target, tip, check, pendingReverts, line => void step(`${label}: ${line}`).catch(() => undefined)));
+      const tryRevert = (target: OwnedLanding, label: string) => inStep(label, async () => {
+        let active = true;
+        try { return await ports.revert(target, tip, check, pendingReverts, line => { if (active) void step(`${label}: ${line}`).catch(() => undefined); }); }
+        finally { active = false; }
+      });
       while (culprit) {
         let revertedOut = await tryRevert(culprit, `reverting ${culprit.item.key} for ${check}`), fallback: string | undefined;
         if ('held' in revertedOut && introduced && introduced !== culprit && !pendingReverts.length) {
@@ -549,6 +531,16 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     return { outcome: 'verified', tip, checks, flakes, knownRed, ...(knownFlaky.length ? { knownFlaky } : {}) };
   } catch (error) {
     if (error instanceof SwitchTip) { record.inFlight = null; return gateFlight(ports, record, keepInFlight, error.tip, visitedTips); }
+    if (error instanceof BisectCapped) {
+      const lines: string[] = [];
+      for (const check of error.checks) {
+        if (check !== smokeProof) await exemptFlaky(check, `The batch gate's check ${check} failed on ${short(tip)} and still failed on newest main (${short(error.latest)}) twice without naming a culprit. The batch gate recorded it as flaky and ended the bisect.`);
+        lines.push(bisectCapLine(check, check === smokeProof ? null : record.filed?.[`flake:${check}`]?.item ?? null));
+      }
+      const reason = lines.join(' ');
+      record.held = { tip: error.latest, reason, at: at() };
+      return { outcome: 'held', tip: error.latest, reason };
+    }
     if (error instanceof TrialHeatError && error.files.length) {
       const rerunChecks = [...new Set(error.files.map(file => `test:${file}`))];
       record.inFlight = { tip, startedAt: at(), files, ...(mainKey in finished ? { checks, results: finished, whole } : { checks: rerunChecks, results: {}, whole: false }) };
@@ -607,11 +599,7 @@ export function gateSummary(record: GateRecord | null) {
   const rate = revertRate(record);
   return {
     verified: record.verified ? short(record.verified) : null, verifiedAt: record.verifiedAt,
-    inFlight: record.inFlight ? {
-      tip: short(record.inFlight.tip), startedAt: record.inFlight.startedAt, step: record.inFlight.step ?? null,
-      progress: record.inFlight.progress ?? null, run: record.inFlight.run ? basename(record.inFlight.run.directory) : null, waitedMs: record.inFlight.waitedMs ?? 0,
-      holds: 'first claim on trial slots (up to half; merge trials keep the rest); implementation continues within heat and worker capacity limits',
-    } : null,
+    inFlight: gateInFlightSummary(record.inFlight),
     lastOutcome: record.lastOutcome ? { ...record.lastOutcome, tip: record.lastOutcome.tip ? short(record.lastOutcome.tip) : null } : null,
     held: record.held, revertRate: `${rate.reverted}/${rate.merges}`, diagnosticsAt: record.diagnosticsAt, diagnostics: record.diagnosticsRun ?? null, catalogMs: measuredCatalogMs(record, Date.now()),
     previewCases: Object.values(record.previewCases ?? {}).map(run => ({ ...run, commit: short(run.commit) })),

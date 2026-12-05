@@ -33,6 +33,7 @@ import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
 import { currentMergeStep } from '../../model/merge-ledger.js';
 import { codeSizeSummary, gateRecordPath, readGateRecord } from '../../batch-gate.js';
+import { releaseCheckNotice } from '../../batch-gate-status.js';
 import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
@@ -134,8 +135,8 @@ export const statusRoutes = defineRoutes('status', [
         codeSize: codeSizeSummary(gate),
         // GY-4116: the deploy commands run for the latest verified commit, with the changes it carries, for each change's page.
         deploys: gate?.deploy ?? null,
-        // GY-3601: since when the release check on main has tried without passing, across runs and holds, for Home's incidents.
-        releaseCheck: (since => since ? { since } : null)(releaseCheckSince(gate, visibleWork)),
+        // GY-3601, GY-4934: since when the release check on main has tried without passing, and any bisect-ended notice, for Home.
+        releaseCheck: ((since, note) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}) } : null)(releaseCheckSince(gate, visibleWork), releaseCheckNotice(gate)),
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
         owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
         // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight

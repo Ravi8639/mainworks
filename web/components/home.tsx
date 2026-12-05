@@ -22,6 +22,7 @@ export function HomeStatus({ work, status, now, setView, setSelected }: HomeStat
       <span>{line.mergesPerHour.toFixed(1)} merges an hour today</span>
       {line.codeSize && <span>{line.codeSize}</span>}
     </p>
+    {status?.releaseCheck?.note && !incidents.some(incident => incident.kind === 'release-check') && <p className="muted" data-release-check-note>{status.releaseCheck.note}</p>}
     {incidents.length > 0 && <section className="incidents" aria-label="Incidents">
       {incidents.map((incident, n) => <article key={`${incident.kind}-${n}`} className="panel incident" data-incident={incident.kind}>
         <p className="incident-broke">{incident.broke}</p>

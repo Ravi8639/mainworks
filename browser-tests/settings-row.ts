@@ -15,3 +15,9 @@ export async function openSetting(page: Page, id: string) {
   if (await row.getAttribute('open') === null) await row.locator('summary').click();
   await expect(row).toHaveAttribute('open', '');
 }
+
+/** The Settings row each old Settings tab became (GY-4959). */
+export const settingOf: Record<string, string> = {
+  Agents: 'agents', Workers: 'workers', Costs: 'costs', Slack: 'slack', Release: 'release', Setup: 'setup',
+  Environments: 'environments', Help: 'guide', 'Operator automation': 'automation',
+};

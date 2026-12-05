@@ -82,13 +82,15 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   const { posted } = await open(page);
   const main = page.getByRole('main');
 
-  // Runtimes, each with its launch contract.
+  // Runtimes, each with its launch contract, under Workers › Fleet and hosts (GY-4959).
+  await openSetting(page, 'fleet');
   await expect(main.locator('[data-runtime]')).toHaveCount(3);
   for (const runtime of ['claude', 'codex', 'pi']) await expect(main.locator(`[data-runtime="${runtime}"] strong`)).toHaveText(new RegExp(`^${runtime}`));
   await expect(main.locator('[data-runtime="pi"]')).toContainText('account home in PI_CODING_AGENT_DIR');
   await expect(main.locator('[data-runtime="pi"]')).toContainText('tools flag --tools');
 
-  // Every account: host, credential home, login, quota state and reset time.
+  // Every account: host, credential home, login, quota state and reset time, under Accounts.
+  await openSetting(page, 'agents');
   const resetShown = await page.evaluate(iso => new Date(iso).toLocaleString(), resetsAt);
   const account = (name: string) => main.locator(`[data-account="${name}"]`);
   await expect(account('claude-a')).toContainText('Credential by reference: /home/agent/.coding_agents/claude-a on agent-host-1');
@@ -101,6 +103,7 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(account('pi-b')).toContainText('Login: not observed');
 
   // The role mapping and each role's launch policy.
+  await openSetting(page, 'fleet');
   const role = (name: string) => main.locator(`[data-role="${name}"]`);
   await expect(role('worker')).toContainText('Preference order: claude-a → claude-b → codex');
   await expect(role('worker')).toContainText('Launch policy: flags --permission-mode bypassPermissions · every tool the runtime allows · each account\'s own model');
@@ -117,7 +120,10 @@ test('integration:agents-settings-page — Settings › Agents renders every run
   await expect(running.locator('tr[data-session="00000000-0000-4000-8000-000000000002"]')).toContainText(/producer\s*GY-169\s*claude-b\s*claude\s*sonnet/);
   await expect(running).not.toContainText('GY-168');
 
-  // No secret-shaped string anywhere on the page, rendered or in its markup.
+  // No secret-shaped string anywhere on either page, rendered or in its markup.
+  expect(await main.innerText()).not.toMatch(secretShaped);
+  expect(await page.content()).not.toMatch(secretShaped);
+  await openSetting(page, 'agents');
   expect(await main.innerText()).not.toMatch(secretShaped);
   expect(await page.content()).not.toMatch(secretShaped);
 

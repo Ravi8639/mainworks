@@ -3,6 +3,7 @@ import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, type AgentRegistry } from '../src/model/registry';
 import { NOW, boardApi } from './ui-board';
 import { openSignedIn } from './signed-in';
+import { openSetting, settingOf } from './settings-row';
 
 // GY-3482: the Settings pages read in plain words. With an automation identity, an account whose
 // smoke test the provider refused with a 429 JSON body and a live master seeded, Operator
@@ -46,9 +47,7 @@ async function open(page: Page, alerts: number | false) {
 
 async function openTab(page: Page, tab: string, heading: string) {
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  if (tab === 'Operator automation') await tabs.getByText('Advanced', { exact: true }).click();
-  await tabs.getByRole('button', { name: tab, exact: true }).click();
+  await openSetting(page, settingOf[tab] ?? tab);
   await expect(page.getByRole('main').getByRole('heading', { name: heading, level: 1 })).toBeVisible();
 }
 
@@ -78,11 +77,15 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await expect(main.locator('[data-identity] details')).toContainText('work.create, work.release');
 
   // Agents: one fact, one row per role, a short phrase for the provider's error with the raw body in its title.
-  await openTab(page, 'Agents', 'Agents');
-  await expect(main.locator('.page-fact')).toHaveText('1 of 3 roles ready · 3 accounts');
+  // GY-4959: the roles read under Workers › Fleet and hosts, the accounts under Accounts.
+  await openTab(page, 'fleet', 'Fleet');
+  await expect(main.locator('.page-fact')).toHaveText('1 of 3 roles ready');
   await expect(main.locator('[data-role-launch="worker"]')).toHaveText('Workers · ready (claude-b)');
   await expect(main.locator('[data-role-launch="master"]')).toHaveText('Master · running (claude-m)');
   await expect(main.locator('[data-role-launch="reviewer"]')).toHaveText(`Reviewers · waiting: limit reached until ${day(NOW + 20 * minute)}`);
+  await plain(page, 'Fleet');
+  await openTab(page, 'Agents', 'Accounts');
+  await expect(main.locator('.page-fact')).toHaveText(/^3 accounts · \d+ sign-ins? due$/);
   const why = main.locator('[data-account-row="spent-a"] .status-note');
   await expect(why).toHaveText('Limit reached');
   await expect(why).toHaveAttribute('title', /\{"code":"rate_limit_exceeded"/);

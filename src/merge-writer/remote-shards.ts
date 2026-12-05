@@ -37,7 +37,8 @@ export const overloadedHostReason = (reading: HostReading) => `overloaded (load 
 export const hostNotReadyReason = (reading: HostReading) => reading.away ? reading.reason ?? 'away'
   : !underHeatLimit(reading) ? `too hot (${reading.sensor ? `${reading.sensor} ` : ''}${reading.celsius}°C, limit ${reading.limit}°C)` : overloadedHostReason(reading);
 const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(reading);
-export const heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
+// GY-4835: remoteCleanMs bounds a host's clean, so a host that never answers it cannot hold the verdict to the deadline.
+export const remoteCleanMs = 30_000, heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
 const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;
 const sleepMs = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
@@ -349,11 +350,11 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     if (missing) await benchHost(target, `${target}: ${missing.reason}`, { ...(missing.image ? { image: missing.image } : {}), file: input.hostsFile }).catch(() => {});
     return missing;
   };
-  const shim = async (target: string, verb: string, source?: string) => {
+  const shim = async (target: string, verb: string, source?: string, timeoutMs?: number) => {
     try {
       return await transport.session(target, async words => {
         const piped = () => input.run('sh', ['-c', sshPipe(source!, words, verb)], { timeoutMs: remainingMs(input.deadline) });
-        return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: remainingMs(input.deadline) })
+        return String(!source ? await input.run('ssh', [...words, verb], { timeoutMs: Math.min(timeoutMs ?? Infinity, remainingMs(input.deadline)) })
           : source.startsWith('docker save ') ? await sendInTurn(target, () => sendImagePipe(input.run, s => sshPipe(s, words, verb), source, remainingMs(input.deadline), input.signal), input.onWait) : await piped());
       });
     } catch (error) {
@@ -453,7 +454,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
       catch (error) { if (error instanceof HostDroppedError) await noteMissingImage(target, out); throw error; }
     },
     async close() {
-      await Promise.all([...ready.entries()].map(async ([target, prepared]) => { const run = await prepared.catch(() => null); if (run) await shim(target, `clean ${run}`).catch(() => {}); }));
+      await Promise.all([...ready.entries()].map(async ([target, prepared]) => { const run = await prepared.catch(() => null); if (run) await shim(target, `clean ${run}`, undefined, remoteCleanMs).catch(() => {}); }));
       await transport.close();
       await Promise.all(markers.map(marker => rm(marker, { force: true })));
     },

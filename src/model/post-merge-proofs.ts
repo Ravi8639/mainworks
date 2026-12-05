@@ -1,5 +1,8 @@
 import { deploySmokeProof } from './proof.js';
 
+/** The proof a gate filing owes once the batch gate passes again; the loop records it itself (GY-3443) and the merge never waits on it (GY-5006). */
+export const repairedProof = 'manual:batch-gate-repaired';
+
 /**
  * A post-merge proof is never a pre-merge gate (GY-188).
  *

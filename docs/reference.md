@@ -132,6 +132,8 @@ The detail the [getting-started guide](setup.md) leaves out.
 - Responsibility, first match wins: `override`, `manifest-description`, `readme` (first paragraph), `barrel-comment` (the directory's index or same-named entry file), `module-comment` (the most-imported module's leading comment), `names`.
 - Ids carry over by manifest name, then path, then Git rename following when half a component's modules moved.
 - A merge keeps the largest contributor's id; the others are listed under `retired` with `merged_into`.
+- The loop posts each revision's document to `POST /api/architecture/graphs` (`document`, or `sameAs` an unchanged earlier revision). Revisions are immutable, so a repeat post stores nothing.
+- `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and the graph. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
 - Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
 
 ```json
@@ -139,3 +141,10 @@ The detail the [getting-started guide](setup.md) leaves out.
 ```
 
 - An entry without `paths` only sets the responsibility of the component with that name.
+- `mainworks architecture layout [--doc FILE | --repo DIR --rev REV] [--anchors FILE] [--seed SEED] [--tidy] [--out FILE]` computes a deterministic layout from an architecture document and persisted anchors.
+- Districts are placed on a fixed square spiral by first appearance (`external` for third-party packages, top-level directory for internal components, `root` for root modules). Each district reserves at least 50% free slots for growth.
+- Existing components keep their exact persisted placement across revisions (including renames, which show the new name at the same slot). New components are placed by a seeded force layout with neighbours fixed into the free slot in their district nearest their strongest neighbour.
+- Campus style transitions by internal component count: `workshop` (0–3), `courtyard` (4–7), `campus` (8–14), `districts` (15+).
+- Building size classes come from module counts and are explained with module and line counts in panel data: `shed` (0–2), `house` (3–7), `hall` (8–19), `tower` (20+).
+- Removed and merged components become vacant lots at their former slot for 10 revisions (merged lots name the component they merged into) and their slot is not reused until the lot expires. `--tidy` clears vacant lots and compacts active placements.
+- Decorative roads, rail and river are generated solely from the repository seed and never from dependency edges; the legend data states this explicitly.

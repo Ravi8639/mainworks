@@ -92,7 +92,7 @@ for (const width of [390, 1280]) {
     await page.getByRole('button', { name: '← Back' }).click();
     await expect(section).toBeVisible({ timeout: 15_000 });
     await section.locator('summary').click();
-    await section.getByRole('button', { name: /DEMO-105/ }).click();
+    await section.getByRole('button', { name: item105.title }).click();
     await expect(page.getByRole('heading', { name: item105.title, level: 1 })).toBeVisible();
   });
 }

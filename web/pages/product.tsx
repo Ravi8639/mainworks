@@ -21,15 +21,15 @@ export default function ProductPage({ api }: { api: (path: string) => Promise<an
 /** The page as rendered from one read, so it can be drawn and tested without the network. */
 export function ProductView({ brief, error, loading, retry }: { brief: ProductBrief | null; error: string; loading: boolean; retry(): void }) {
   const when = (at: string) => new Date(at).toLocaleString();
-  return <section className="product-page" aria-label="Product">
+  return <section className="panel product-page" aria-label="Product">
     <h2>Product brief</h2>
     <p className="muted">{brief ? `Updated ${new Date(brief.updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} by the Lead.` : loading ? 'Reading the product brief…' : error ? 'The product brief could not be read.' : 'No product brief yet; the Lead writes it, and it shows here.'}
       {error && <> <button type="button" onClick={retry}>Retry</button></>}</p>
     {error && <p role="alert" className="amber">{error}</p>}
     {/* No brief: the shared empty state (GY-3322) says what will fill it, without a command (GY-3962). */}
     {!loading && !error && !brief && <EmptyState title="What the product brief holds">The problem, the users, what success looks like, the current bets and open questions.</EmptyState>}
-    {brief && <article className="product-brief panel">{briefBlocks(brief.markdown)}</article>}
-    {brief && brief.history.length > 0 && <details className="panel product-history"><summary>Changes ({brief.history.length})</summary><ul>
+    {brief && <article className="product-brief">{briefBlocks(brief.markdown)}</article>}
+    {brief && brief.history.length > 0 && <details className="product-history"><summary>Changes ({brief.history.length})</summary><ul>
       {brief.history.map(change => <li key={`${change.at}:${change.by}`}>{when(change.at)} — {change.by}: {change.why} ({change.words} words)</li>)}
     </ul></details>}
   </section>;

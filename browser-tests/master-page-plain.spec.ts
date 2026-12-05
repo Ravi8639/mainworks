@@ -56,12 +56,15 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
 
       // GY-4949 AC-2: Not moving lists the blocked item with age on Lead, and keeps the longer blocker explanation on the item's own task page.
       // GY-4789: the list is one summary line with its count that expands on click.
+      // GY-4958: it sits on the Conversation tab under the composer.
+      await page.getByRole('tab', { name: 'Conversation' }).click();
       const owes = page.locator('[data-not-moving]');
       await expect(owes.locator('summary')).toHaveText('Not moving (1)', settled);
       await owes.locator('summary').click();
       await expect(owes).toContainText('Watch a worker');
       await expect(owes).toContainText(/· \d+[mhd]/);
       await expect(owes).not.toContainText(blocker);
+      await liveTab.click();
 
       // Nothing above the terminal carries a message body; messages live in the Messages tab, hidden until selected.
       const above = await page.evaluate(() => {

@@ -414,7 +414,7 @@ tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset
 .master-tabpanel>.lead-history,.master-tabpanel>.lead-product,.master-tabpanel>.master-messages{flex:1;min-height:0;margin-top:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 /* GY-3602: the Lead conversation — the page never scrolls; the feed scrolls inside its panel. */
 .lead-conversation{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-.lead-status{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
+.lead-status{flex-shrink:0;display:flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
 .lead-dot{width:8px;height:8px;border-radius:50%;background:var(--backlog);flex-shrink:0}
 .lead-status[data-lead-state='working'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}

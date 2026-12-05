@@ -275,7 +275,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
       <ul className="lead-rows">
         {rows.map(row => <li key={row.key}>
           {row.id ? <button type="button" className="text-button" onClick={() => setSelected(row.id!)}>{row.title}</button> : <span>{row.title}</span>}
-          <span className="muted">{state(row)} · {formatDuration(row.ageMs / 60_000)}</span>
+          <span className="muted">{`${state(row)} · ${formatDuration(row.ageMs / 60_000)}`}</span>
         </li>)}
       </ul>
     </details>;
@@ -326,7 +326,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     </article>}
   </>;
   return <>
-    <PageHeader title="Lead" fact={<span className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</span>}/>
+    <PageHeader title="Lead" fact="Steer the Lead and act on its cards."/>
     <div className="tabs master-tabs" role="tablist" aria-label="Lead views">
       {tabs.map((entry, index) => <button
         key={entry.id}
@@ -350,11 +350,12 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
       </div>
       {/* GY-4958: decisions, the latest update and the composer first; held and not-moving work one line each. */}
       {activeTab === 'conversation' && <section className="lead-conversation" aria-label="Conversation with the Lead">
+        <p className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</p>
         {approvals.length > 0 && <details className="lead-summary" data-decisions aria-label="Decisions">
           <summary>Decisions ({approvals.length})</summary>
           <ol className="lead-decision-cards">{approvals.map(entry => <li key={entry.row.id + entry.row.request.at} className="lead-entry" data-kind="approval">{card(entry)}</li>)}</ol>
         </details>}
-        <h2 className="lead-heading">Latest update</h2>
+        <h3 className="lead-heading">Latest update</h3>
         <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
           {conversation.map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
           {conversation.length === 0 && <li className="lead-entry lead-empty"><p className="muted">Nothing yet: message the Lead, or wait for its replies.</p></li>}

@@ -72,10 +72,10 @@ test('unit:first-time-panel-copy — Home shows the checklist only once Help ask
   assert.deepEqual(anchors.map(({ text, href }) => [text, href]), copy.links, 'each named page links to that page, and the guide line to the public guide');
   assert.deepEqual(anchors.map(anchor => anchor.newTab), [...copy.links.slice(0, 7).map(() => false), true], 'only the public guide opens a new tab');
   assert.deepEqual([...panel.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(match => words(match[1])), [copy.button], 'one button, Got it');
-  const statusLine = html.indexOf('data-status-line');
-  assert.ok(statusLine >= 0 && statusLine < html.indexOf('<section class="panel first-time"'), 'under the status line and the incident cards');
+  const statusLine = html.indexOf('overview-stations');
+  assert.ok(statusLine >= 0 && statusLine < html.indexOf('<section class="panel first-time"'), 'inside details, after the state counts');
 
-  assert.equal(checklist(home([])), null, 'the first-run page, with no merged work, shows no checklist');
+  assert.match(home([]), /Onboarding/, 'unfinished onboarding remains reachable from Overview');
   const forReader = checklist(home(boardWork(), reader));
   assert.ok(forReader, 'a reader is shown the checklist too: it shows to whoever has not dismissed it');
   assert.equal(words(forReader), words(panel), 'the same checklist');

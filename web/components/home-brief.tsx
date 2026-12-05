@@ -1,6 +1,6 @@
 import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { useEffect, useState, type ReactNode } from 'react';
-import { isClosed, type Work } from '../../src/model';
+import { type Work } from '../../src/model';
 import { formatDuration } from '../../src/model/duration';
 import { mergedAt } from '../groups';
 
@@ -39,9 +39,6 @@ export default function HomeBrief({ work: openWork, counts, status, now, api, ch
   const led = since ? decisions(work, since) : [];
   const spend = since ? work.flatMap(w => (w.humanRequests ?? []).filter(r => r.kind === 'money-or-accounts' && r.answer?.outcome === 'provided' && Date.parse(r.answer.at) > since)).length : 0;
   const bullets = [...(live.length ? [{ text: `Live: ${live.slice(0, 3).map(w => w.title).join(', ')}${live.length > 3 ? ` and ${live.length - 3} more` : ''}.` }] : []), ...led.map(d => ({ text: d.text, decision: d }))].slice(0, 3);
-  // Active goals as Work groups them (a task's own `goal`): any goal with a task still open, and how many of its tasks shipped.
-  const goals = [...new Set(work.flatMap(w => w.goal && w.stage !== 'done' && !isClosed(w) ? [w.goal] : []))].sort((a, b) => a.localeCompare(b))
-    .map(goal => { const all = work.filter(w => w.goal === goal && !isClosed(w)); return { goal, ...(counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length }) }; });
   async function send() {
     try { await api('master/messages', { text: draft }); setSent('Sent to the Lead.'); setDraft(''); } catch (e) { setSent((e as Error).message); }
   }
@@ -54,9 +51,6 @@ export default function HomeBrief({ work: openWork, counts, status, now, api, ch
       </>}
     </section>}
     {children}
-    {goals.length > 0 && <section className="panel goals" aria-label="Active goals"><h2>Active goals</h2>
-      <ul>{goals.map(({ goal, shipped, total }) => <li key={goal} data-goal={goal}><strong>{goal}</strong> <span className="muted">{shipped} of {plural(total, 'task')} shipped</span></li>)}</ul>
-    </section>}
     {failed && <p className="muted" role="alert">Could not load recent activity. Reload to try again.</p>}
     {operator && <form className="panel tell-lead" aria-label="Tell the Lead" onSubmit={event => { event.preventDefault(); if (draft.trim()) void send(); }}>
       <label htmlFor="tell-lead">Tell the Lead</label>

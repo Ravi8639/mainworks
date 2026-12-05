@@ -221,16 +221,18 @@ test('e2e:master-tabs — the Lead page has Conversation, Live session, History 
         await expect(page.locator('.terminal-host')).toBeHidden();
         await assertNoDocumentScroll(page, `${label} History`);
 
-        const panelMetrics = await page.locator('.typed-input').evaluate(el => ({
+        // GY-4958: what was typed sits behind its disclosure under the recovery events; the History panel scrolls.
+        await page.getByText(/^Typed into the Lead \(\d+\)$/).click();
+        const panelMetrics = await page.locator('.lead-history').evaluate(el => ({
           scrollHeight: el.scrollHeight,
           clientHeight: el.clientHeight,
           scrollTop: el.scrollTop,
         }));
         expect(panelMetrics.scrollHeight, `${label} History panel overflows internally`).toBeGreaterThan(panelMetrics.clientHeight);
-        const histBox = (await page.locator('.typed-input').boundingBox())!;
-        await page.mouse.move(histBox.x + histBox.width / 2, histBox.y + histBox.height / 2);
+        const histBox = (await page.locator('.lead-history').boundingBox())!;
+        await page.mouse.move(histBox.x + histBox.width / 2, histBox.y + Math.min(histBox.height / 2, 200));
         await page.mouse.wheel(0, 600);
-        await expect.poll(() => page.locator('.typed-input').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+        await expect.poll(() => page.locator('.lead-history').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
         expect(await page.evaluate(() => window.scrollY), `${label} History wheel leaves window.scrollY at 0`).toBe(0);
         await assertNoDocumentScroll(page, `${label} History after wheel`);
 

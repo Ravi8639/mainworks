@@ -41,7 +41,7 @@ const copy = {
 /** Every page the copy names, in order: the link's text, where it goes, and the title of the page it opens. */
 const pages: [string, string, string][] = [
   ['Home', '#home', 'Overview'], ['Needs you', '#needs-you', 'Needs you'], ['Work', '#work', 'Work'], ['Work', '#work', 'Work'],
-  ['Lead', '#lead', 'Lead'], ['Lead', '#lead', 'Lead'], ['Product', '#product', 'Product'],
+  ['Lead', '#lead', 'Lead'], ['Lead', '#lead', 'Lead'], ['Product', '#product', 'Lead'],
 ];
 
 const panel = (page: Page) => page.getByRole('region', { name: copy.heading, exact: true });

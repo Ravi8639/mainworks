@@ -52,7 +52,7 @@ import { worktreeRoot } from '../install/worktree-root.js';
 import { ensureTrialImage } from '../install/trial-image.js';
 import { controlPlaneRecordPath, deployOnce, readControlPlaneRecord, updateNowPath } from '../deploy-watch.js';
 import { watchPorts } from '../cli/upgrade.js';
-import { loopCodeRoot } from './checkout-state.js';
+import { loopCodeRoot, runningCheckoutRoot } from './checkout-state.js';
 import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
@@ -78,6 +78,13 @@ import { installIdFor } from '../install/types.js';
 import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, loopUnitOf, restartEndedBySupervisorStop } from '../install/loop-unit.js';
 import { deployProject } from '../deploy-commands.js';
 import { writeHostDiagnostics } from './host-diagnostics.js';
+
+/**
+ * The release this process loaded (GY-4830): the checkout its code comes from, read when first asked and held for
+ * the process. Its commit is one `rev-parse`; whether tracked files differ is a full status of that checkout, which
+ * the loop owes once at its startup, not once per construction of these effects. A read that finds no commit is not held.
+ */
+let runningRelease: ReturnType<typeof readRelease> | undefined;
 
 /** Effects bound to the real coordinator process; `config` may be a live source the loop reloads. */
 export function daemonEffects(root: string, source: MasterConfig | (() => MasterConfig), deps: {
@@ -327,7 +334,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
         }
         hostsLatest = readings;
         // GY-3528: every install on this machine budgets heavy jobs from these readings.
-        writeMachines(heavyJobsDirectory(), readings.map(reading => ({ name: reading.host, local: reading.local, away: reading.away, cores: reading.cores, busy: reading.busy ?? null, celsius: reading.celsius, ...(reading.limit !== undefined ? { limit: reading.limit } : {}), ...(reading.sensor ? { sensor: reading.sensor } : {}), ...(reading.share ? { share: reading.share } : {}), ...(reading.factories?.length ? { factories: reading.factories } : {}) })));
+        writeMachines(heavyJobsDirectory(), readings.map(reading => ({ name: reading.host, local: reading.local, away: reading.away, ...(reading.reason ? { reason: reading.reason } : {}), cores: reading.cores, busy: reading.busy ?? null, celsius: reading.celsius, ...(reading.limit !== undefined ? { limit: reading.limit } : {}), ...(reading.sensor ? { sensor: reading.sensor } : {}), ...(reading.share ? { share: reading.share } : {}), ...(reading.factories?.length ? { factories: reading.factories } : {}) })));
       })().catch(() => {}).finally(() => { hostsReading = null; });
       return hostsLatest ?? previous;
     },
@@ -422,8 +429,11 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // GY-3335: the loop's own machinery, like dispatch beside it, under the coordinator credential.
     resubmit,
     get release() { return current().operatorAgent ? release : undefined; },
-    // The release this process loaded: the checkout its code comes from, read once at startup.
-    loadedRelease: readRelease(loopCodeRoot(current().cliPath, root)),
+    // The release this process loaded: the checkout its code comes from, read when first asked and held for the process.
+    get loadedRelease() {
+      if (!runningRelease?.commit) runningRelease = readRelease(runningCheckoutRoot());
+      return runningRelease;
+    },
     notify: async state => { await run('systemd-notify', state === 'ready' ? ['--ready'] : ['WATCHDOG=1']); },
     // GY-3233: control-plane faults go to the upstream install while the live configuration names one.
     get fileUpstream() { const upstream = current().upstream; return upstream ? upstreamFiler(upstream, fetcher) : undefined; },

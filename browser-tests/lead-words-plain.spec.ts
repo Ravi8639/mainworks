@@ -60,8 +60,8 @@ for (const width of [390, 1280]) {
 
     // 1. Lead · Product: says "by the Lead", never "by the master".
     await page.evaluate(() => { location.hash = 'product'; });
-    await expect(page.getByRole('heading', { name: 'Product', level: 1 })).toBeVisible();
-    await expect(page.locator('.page-fact')).toHaveText('Updated Nov 13 by the Lead.');
+    await expect(page.getByRole('tab', { name: 'Product' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('region', { name: 'Product' })).toContainText('Updated Nov 13 by the Lead.');
     await expect(page.getByRole('main')).not.toContainText(/by the master/i);
     await noSidewaysScroll(page, 'Lead · Product', width);
 

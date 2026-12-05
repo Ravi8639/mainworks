@@ -97,8 +97,13 @@ test('integration:lead-page-facts-current — the Lead page lists only open goal
         const [status, snapshot, history] = await Promise.all([apiOk(url, token, 'status'), apiOk(url, token, 'work-snapshot'), apiOk(url, token, 'work-snapshot?view=closed')]);
         const open = snapshot.work as Work[], closed = history.work as Work[];
         const work = [...open, ...closed.filter(item => !open.some(o => o.id === item.id))];
-        const page = renderToStaticMarkup(createElement(MasterPage, { work, observedAt: Date.now(), token, api: async () => ({}), setSelected: () => {}, status, action: async () => {}, busy: false }));
-        const rail = page.slice(page.indexOf('<h3>Goal order</h3>'), page.indexOf('<h3>Waiting on you</h3>'));
+        // GY-4958: the goal order is on the Lead's Product tab, which #product opens.
+        const saved = Object.getOwnPropertyDescriptor(globalThis, 'location');
+        Object.defineProperty(globalThis, 'location', { value: { hash: '#product' }, configurable: true });
+        let page: string;
+        try { page = renderToStaticMarkup(createElement(MasterPage, { work, observedAt: Date.now(), token, api: async () => ({}), setSelected: () => {}, status, action: async () => {}, busy: false })); }
+        finally { if (saved) Object.defineProperty(globalThis, 'location', saved); else delete (globalThis as { location?: unknown }).location; }
+        const rail = page.slice(page.indexOf('data-goal-order'), page.indexOf('</section>', page.indexOf('data-goal-order')));
         return { status, work, goals: [...rail.matchAll(/<span data-title="true">(.*?)<\/span>/g)].map(match => match[1]!), line: text(renderToStaticMarkup(createElement(ReleaseLine, { status }))!) };
       } finally { await close(); }
     };

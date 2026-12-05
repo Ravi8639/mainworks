@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
-import { repairedProof } from '../src/daemon/control-plane.js';
+import { repairedProof } from '../src/model/unproduced-attestation.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { Work } from '../src/model.js';
 import { gateWorld } from './helpers/gate-world.js';

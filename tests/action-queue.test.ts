@@ -168,11 +168,16 @@ test('integration:typed-next-action — the control plane names one typed action
   Object.assign(answered, evaluate(answered, [answered], new Date()));
   assert.equal(nextAction(answered, [answered], new Date())!.kind, 'request-rework');
 
-  // Approved: the merge writer trials and merges it (GY-2010), so nothing is named — the item
-  // waits on the writer, and its reconciled record delivers it.
+  // Approved but unproven: the merge writer takes no head whose acceptance proofs are missing, so
+  // the item waits on its proofs, never on the writer.
   item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], baseTree: sha40('7e') }));
   assert.equal(item.nextAction, null, 'no executor step merges');
-  const merging = actionAccount(item, [item], new Date());
+  const unproven = actionAccount(item, [item], new Date());
+  assert.equal(unproven.gate, 'acceptance'); assert.notEqual(unproven.wait?.on, 'merge-writer');
+  // Proven: the merge writer trials and merges it (GY-2010), so nothing is named — the item
+  // waits on the writer, and its reconciled record delivers it.
+  const proven = { ...item, gates: item.gates.map(gate => gate.name === 'acceptance' ? { ...gate, passed: true, reasons: [] } : gate) } as Work;
+  const merging = actionAccount(proven, [proven], new Date());
   assert.equal(merging.wait?.kind, 'session'); assert.equal(merging.wait?.on, 'merge-writer');
   assert.match(merging.wait!.detail, new RegExp(`queued for the merge writer, which trials and pushes it: merge writer has not trialled ${head.slice(0, 12)}`));
 

@@ -407,50 +407,29 @@ test('e2e:factory-console-declutter — AC-2 inverse: Work keeps its PR column f
   await expect(prHeading).toHaveCount(1);
 });
 
-test('e2e:factory-console-declutter — AC-3: Lead displays unclipped full-height conversation beside a collapsible status rail', async ({ page }) => {
+test('e2e:factory-console-declutter — AC-3: Lead displays an unclipped conversation with Not moving and Held collapsed under the composer', async ({ page }) => {
   test.setTimeout(90_000);
   await openConsole(page, '#lead', { withOwnerAsk: true, viewport: { width: 1440, height: 900 } });
   await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
-  // Not moving and Held live inside the status rail, not squashing the conversation from above.
-  const rail = page.locator('aside.lead-rail');
-  await expect(rail).toBeVisible();
-  await expect(rail.locator('[data-not-moving]')).toBeVisible();
-  await expect(rail.locator('[data-held]')).toBeVisible();
+  // GY-4958: Not moving and Held are one collapsed line each under the composer, not squashing the conversation from above.
+  const conversation = page.locator('.lead-conversation');
+  await expect(conversation.locator('[data-not-moving]')).toBeVisible();
+  await expect(conversation.locator('[data-held]')).toBeVisible();
 
   const layout = await page.evaluate(() => {
     const conv = document.querySelector('.lead-conversation')!.getBoundingClientRect();
     const feed = document.querySelector('.lead-feed')!.getBoundingClientRect();
     const box = document.querySelector('.lead-box')!.getBoundingClientRect();
-    const railRect = document.querySelector('aside.lead-rail')!.getBoundingClientRect();
-    return {
-      convTop: conv.top,
-      convHeight: conv.height,
-      feedHeight: feed.height,
-      boxBottom: box.bottom,
-      railLeft: railRect.left,
-      convWidth: conv.width,
-      scrollHeight: document.documentElement.scrollHeight,
-      clientHeight: document.documentElement.clientHeight,
-    };
+    const notMoving = document.querySelector('[data-not-moving]')!.getBoundingClientRect();
+    return { convTop: conv.top, convHeight: conv.height, feedHeight: feed.height, boxBottom: box.bottom, notMovingTop: notMoving.top, scrollHeight: document.documentElement.scrollHeight, clientHeight: document.documentElement.clientHeight };
   });
   expect(layout.convTop, 'conversation starts near top, not pushed down by Not moving/Held').toBeLessThan(260);
   expect(layout.convHeight, 'conversation gets full usable vertical height').toBeGreaterThanOrEqual(580);
   expect(layout.feedHeight, 'conversation feed is unclipped and tall').toBeGreaterThanOrEqual(450);
   expect(layout.boxBottom, 'message composer stays inside the viewport').toBeLessThanOrEqual(900);
+  expect(layout.notMovingTop, 'Not moving sits under the composer').toBeGreaterThanOrEqual(layout.boxBottom);
   expect(layout.scrollHeight, 'Lead page does not scroll document').toBe(layout.clientHeight);
-
-  // Collapsing the status rail hides it and widens the feed column; expanding restores it.
-  const toggle = page.locator('[data-rail-toggle]');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  const feedWidthBefore = (await page.locator('.lead-feed-col').boundingBox())!.width;
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(rail).toBeHidden();
-  const feedWidthAfter = (await page.locator('.lead-feed-col').boundingBox())!.width;
-  expect(feedWidthAfter, 'collapsing status rail gives conversation full width').toBeGreaterThan(feedWidthBefore + 150);
-  await toggle.click();
-  await expect(rail).toBeVisible();
 
   await noSideScroll(page);
   await page.setViewportSize({ width: 390, height: 844 });

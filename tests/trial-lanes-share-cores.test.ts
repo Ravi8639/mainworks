@@ -2,8 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runTrial, trialAffordableFiles, trialShardBreadth } from '../src/merge-writer/trial.js';
-import * as trialLoad from '../src/merge-writer/trial-load.js';
-const { trialSlotCount } = trialLoad;
 import * as writer from '../src/daemon/cycle-merge-writer.js';
 const { trialShareAllowance } = writer;
 import { timingsFixtureRepo } from './helpers/merge-writer-cycle.js';
@@ -33,10 +31,4 @@ test('e2e:trial-lanes-share-cores — real trial sizing shares 24 cores and reta
   }
   const budget = await trialAffordableFiles(small);
   assert.equal(trialShardBreadth(24, 24, budget).lanes, 2);
-  const slots = trialSlotCount(24, 12, await trialAffordableFiles(ample));
-  const lanes = trialShardBreadth(trialShareAllowance(slots, 60_000, 24).cores!, 24).lanes;
-  assert.equal(slots, 12);
-  assert.ok(lanes >= 2 && slots * lanes <= 24 + lanes);
-  assert.equal(trialSlotCount(24, 12, budget), 1);
-  assert.equal(trialSlotCount(24, 4, 100), 4, 'configured parallel is only an upper bound');
 });

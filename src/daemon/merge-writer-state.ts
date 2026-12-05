@@ -3,8 +3,6 @@ import { batchLimit, maxMergeWriterParallel } from '../master/merge-writer-setti
 import { mergeRefusalCauseSchema } from '../model-boundary/merge-ledger.js';
 /** How many queued heads, how many refusals, how many pending rework requests and how many trial-timeout records `state.mergeWriter` keeps. */
 export const mergeWriterKeptQueue = 50, mergeWriterKeptRefusals = 20, mergeWriterKeptReworks = 50, mergeWriterKeptTimeouts = 50;
-/** GY-2079: the trial timeouts a head is refused to rework after, counted only on trials where another queued head passed since the head's previous timeout (a timeout alone measures the host, not the merge). */
-export const mergeWriterTrialTimeoutRefusals = 2;
 /** How many record writes whose reply was lost `state.mergeWriter` keeps, and how many cycles one is replayed before the ledger is adopted instead (GY-1852). */
 export const mergeWriterKeptUnconfirmed = 20, mergeWriterUnconfirmedReplays = 10;
 const shaField = z.string().max(64), instant = z.string().max(64);

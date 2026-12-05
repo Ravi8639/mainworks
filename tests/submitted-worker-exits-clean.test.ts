@@ -171,6 +171,7 @@ setTimeout(() => {}, 30_000);
     // Renewal can stop the worker after the commit but before its submit response arrives.
     // Observe the committed submission, not a marker the stopped worker might never write.
     await until(async () => {
+      if (submittedRunResult && !submittedRunResult.ok) throw submittedRunResult.error;
       const current = (await api(url, coordinator.token, `work/${submittedWork.key}`)).body as Work;
       return current.submission?.epoch === submittedEpoch;
     }, 'worker submitted its head', 10_000, 50);

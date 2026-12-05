@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../src/cli/index.js';
-import { configuredHostReadings, readHosts, readHostReadings } from '../src/hosts.js';
+import { readHosts, readHostReadings } from '../src/hosts.js';
+import * as hostReports from '../src/hosts.js';
 import { fakeHosts } from './helpers/fake-hosts.js';
 import { patchEnv } from './helpers/env.js';
 import { useTestStore } from './helpers/test-store.js';
@@ -14,7 +15,7 @@ let url = '';
 useTestStore('host_away_not_vanished', { credentials: [{ id: 'loop', role: 'coordinator', sessionKind: 'ai', token }] }, ctx => { ctx.engine.gitRunner = null; url = ctx.url; });
 
 test('integration:host-away-not-vanished — real probes remain visible when reports stop, become stale, and recover', async t => {
-  const fixture = await fakeHosts('host-away-not-vanished', [{ name: 'box' }, { name: 'other' }]);
+  const fixture = await fakeHosts('host-away-not-vanished', [{ name: 'box' }, { name: 'other' }, { name: 'new' }]);
   patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: `${fixture.root}/config`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
   await main(['host', 'add', 'gy-compute@box']);
   await main(['host', 'add', 'gy-compute@other']);
@@ -22,13 +23,6 @@ test('integration:host-away-not-vanished — real probes remain visible when rep
     [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '15', ...(hosts ? { [loopHostsHeader]: encodeLoopHosts(hosts) } : {}),
   } });
   const status = async () => (await apiOk(url, token, 'status') as { hosts: Awaited<ReturnType<typeof readHostReadings>> }).hosts;
-  await report(configuredHostReadings([], await readHosts()));
-  const never = (await status()).find(h => h.host === 'gy-compute@box');
-  assert.equal(never?.away, true);
-  assert.equal(never?.reason, 'Last reported never; last probe error: none recorded');
-  await report();
-  assert.equal((await status()).find(h => h.host === 'gy-compute@box')?.reason, never?.reason,
-    'a machine that never reported must not acquire an invented probe time or error');
   const ready = await readHostReadings([], { local: 'local' });
   await report(ready);
   assert.equal((await status()).find(h => h.host === 'gy-compute@box')?.away, false);
@@ -39,6 +33,15 @@ test('integration:host-away-not-vanished — real probes remain visible when rep
   assert.equal(missing.away, true);
   assert.ok(missing.reason?.includes(ready[1]!.at!));
   assert.match(missing.reason!, /last probe error: none recorded/i);
+  // A newly added machine is configured even before its first probe finishes.
+  await main(['host', 'add', 'gy-compute@new']);
+  await report(hostReports.configuredHostReadings(ready, await readHosts()));
+  const never = (await status()).find(h => h.host === 'gy-compute@new');
+  assert.equal(never?.away, true);
+  assert.equal(never?.reason, 'Last reported never; last probe error: none recorded');
+  await report();
+  assert.equal((await status()).find(h => h.host === 'gy-compute@new')?.reason, never?.reason,
+    'a machine that never reported must not acquire an invented probe time or error');
   // A failed real probe, then that report aging while the loop still polls.
   const { rename } = await import('node:fs/promises');
   await rename(fixture.home('box'), `${fixture.home('box')}-away`);
@@ -46,7 +49,7 @@ test('integration:host-away-not-vanished — real probes remain visible when rep
   assert.equal(failed[1]!.away, true);
   const lastError = failed[1]!.reason!;
   await report(failed);
-  await report(configuredHostReadings(failed.filter(h => h.host !== 'gy-compute@box'), await readHosts()));
+  await report(hostReports.configuredHostReadings(failed.filter(h => h.host !== 'gy-compute@box'), await readHosts()));
   const partial = await status();
   const omitted = partial.find(h => h.host === 'gy-compute@box')!;
   assert.equal(omitted.away, true);

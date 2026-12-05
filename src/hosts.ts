@@ -10,6 +10,7 @@ import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { atomicPrivateWrite } from './private-file.js';
 import { standardConfigPair } from './install/layout.js';
 import { configHome } from './install/secrets.js';
+import { parseProbeLaunchChecks } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { cpuSensorNames, trialHotCelsius } from './merge-writer/trial-load.js';
 import { cpuStatTotals, stealPercent } from './daemon/cpu-pressure.js';
@@ -316,8 +317,8 @@ export function parseHostProbe(text: string) {
   const number = (pattern: RegExp) => { const value = Number(pattern.exec(text)?.[1]); return Number.isFinite(value) ? value : null; };
   const tempMedian = number(/^temp-median (\d+)$/m), tempLimit = /^temp-limit (\d+)(?: (.+))?$/m.exec(text);
   const temps = [...text.matchAll(/^temp (\S+) (\d+)$/gm)].filter(m => cpuSensorNames.includes(m[1]!)).map(m => Math.floor(Number(m[2]) / 1000));
-  const user = /^user (\d+) ?(.*)$/m.exec(text), verbs = /^verbs (.*)$/m.exec(text)?.[1]?.split(' ').filter(Boolean) ?? null, share = parseHostShare(text);
-  return { shim: /^shim ([0-9a-f]{64})$/m.exec(text)?.[1] ?? null, verbs, migrated: /^migrated 1$/m.test(text), compose: /^compose \S/m.test(text), sandbox: /^sandbox 1$/m.test(text), cores: number(/^cores (\d+)$/m), load: number(/^load ([\d.]+)$/m), runs: number(/^runs\s+(\d+)$/m), celsius: tempMedian ?? (temps.length ? Math.max(...temps) : null), limit: tempLimit ? Number(tempLimit[1]) : trialHotCelsius, sensor: tempLimit?.[2]?.trim() || null, stat: cpuStatTotals(text), turboOff: /^turbo-off ([01])$/m.exec(text) ? /^turbo-off 1$/m.test(text) : null, uid: user ? Number(user[1]) : null, groups: user ? user[2]!.split(/\s+/).filter(Boolean) : [], ...(share ? { share } : {}) };
+  const user = /^user (\d+) ?(.*)$/m.exec(text), verbs = /^verbs (.*)$/m.exec(text)?.[1]?.split(' ').filter(Boolean) ?? null, share = parseHostShare(text), launchChecks = parseProbeLaunchChecks(text);
+  return { shim: /^shim ([0-9a-f]{64})$/m.exec(text)?.[1] ?? null, verbs, migrated: /^migrated 1$/m.test(text), compose: /^compose \S/m.test(text), sandbox: /^sandbox 1$/m.test(text), cores: number(/^cores (\d+)$/m), load: number(/^load ([\d.]+)$/m), runs: number(/^runs\s+(\d+)$/m), celsius: tempMedian ?? (temps.length ? Math.max(...temps) : null), limit: tempLimit ? Number(tempLimit[1]) : trialHotCelsius, sensor: tempLimit?.[2]?.trim() || null, stat: cpuStatTotals(text), turboOff: /^turbo-off ([01])$/m.exec(text) ? /^turbo-off 1$/m.test(text) : null, uid: user ? Number(user[1]) : null, groups: user ? user[2]!.split(/\s+/).filter(Boolean) : [], ...(share ? { share } : {}), ...(launchChecks ? { launchChecks } : {}) };
 }
 const targetHost = (target: string) => target.replace(/^.*@/, '').replace(/:\d+$/, '');
 const parseSshConfig = (output: string) => ({ hostname: /^hostname (\S+)$/m.exec(output)?.[1] ?? null, port: /^port (\d+)$/m.exec(output)?.[1] ?? null });
@@ -352,12 +353,14 @@ export const sshSessionEnv = (env: Record<string, string>, { cli, gitName, gitEm
 });
 export function spawnSshSession(
   words: readonly string[], command: string,
-  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onError?: (error: Error) => void; onClose?: (status: number | null, signal: NodeJS.Signals | null) => void; beforeClose?: () => Promise<void> } = {},
+  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; signal?: AbortSignal; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onError?: (error: Error) => void; onClose?: (status: number | null, signal: NodeJS.Signals | null) => void; beforeClose?: () => Promise<void> } = {},
 ): Promise<number> {
   return new Promise<number>(resolve => {
     const child = spawn('ssh', [...words, command], { stdio: handlers.stdio ?? ['pipe', 'pipe', 'pipe'] });
-    const forward = (signal: NodeJS.Signals) => { try { child.kill(signal); } catch {} }, cleanup = () => { process.off('SIGTERM', forward); process.off('SIGINT', forward); }, write = (text: string) => { child.stdin?.write(text); };
+    const forward = (signal: NodeJS.Signals) => { try { child.kill(signal); } catch {} }, onAbort = () => forward('SIGTERM');
+    const cleanup = () => { process.off('SIGTERM', forward); process.off('SIGINT', forward); handlers.signal?.removeEventListener('abort', onAbort); }, write = (text: string) => { child.stdin?.write(text); };
     process.on('SIGTERM', forward); process.on('SIGINT', forward); child.stdin?.on('error', () => {});
+    if (handlers.signal?.aborted) onAbort(); else handlers.signal?.addEventListener('abort', onAbort, { once: true });
     if (handlers.stdin) write(handlers.stdin);
     if (handlers.onStdout && child.stdout) child.stdout.on('data', handlers.onStdout);
     if (handlers.onStderrLine && child.stderr) createInterface({ input: child.stderr }).on('line', line => handlers.onStderrLine!(line, write));

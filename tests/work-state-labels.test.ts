@@ -188,6 +188,11 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   const homeFallback = visibleText(renderToStaticMarkup(createElement(HomePage, dashboard({ work: homeWork, board: null }))));
   assert.match(homeWithBoard, /3 Held/, 'Home header blocked count matches Work Blocked filter (board)');
   assert.match(homeFallback, /3 Held/, 'Home header blocked count matches Work Blocked filter (fallback)');
+  for (const overview of [homeWithBoard, homeFallback]) {
+    assert.match(overview, /1 Building/);
+    assert.match(overview, /2 In review/);
+    assert.match(overview, /3 Queued/);
+  }
 
   // AC-1: the word 'Stuck' no longer appears on Work or any Task page
   assert.doesNotMatch(visibleText(page), /\bStuck\b/, 'Work page never shows Stuck');

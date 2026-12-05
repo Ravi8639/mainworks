@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadCase, parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
-import { defaultStepLanes, keepGoingVariable, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
+import { defaultStepLanes, keepGoingVariable, remoteStepLane, runCases, serialStepsVariable, type StepLane } from '../src/e2e/runner.js';
 import { runProcess, type ProcessRunner } from '../src/e2e/steps.js';
-import { HostDroppedError, remoteStepLane, type HostReading } from '../src/merge-writer/remote-shards.js';
+import { HostDroppedError, type HostReading } from '../src/merge-writer/remote-shards.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { listen } from './helpers/http-server.js';
 

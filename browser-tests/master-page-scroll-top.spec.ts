@@ -53,12 +53,19 @@ async function fixture(browser: Browser, width: 1280 | 390) {
   await serveXterm(context);
   const page = await context.newPage();
   // Capture the real xterm instance for scroll-position assertions, without replacing its behavior.
-  await page.addInitScript(() => {
+  await page.addInitScript(lateHistory => {
     let original: any;
     Object.defineProperty(window, 'Terminal', { configurable: true, get: () => original, set: value => {
-      original = class extends value { constructor(options: unknown) { super(options); (window as any).testTerminal = this; } };
+      original = class extends value {
+        constructor(options: unknown) { super(options); (window as any).testTerminal = this; }
+        // Pin text rendering before the initial history/viewport completion callback.
+        write(data: Uint8Array | string, callback?: () => void) {
+          super.write(data, callback && lateHistory ? () => setTimeout(callback, 4000) : callback);
+        }
+      };
     } });
-  });
+  }, process.env.MASTER_SCROLL_LATE_HISTORY === '1');
+  if (process.env.MASTER_SCROLL_LATE_HISTORY === '1') console.log('master-scroll: late initial history completion');
   const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string };
   await page.goto(`${url}/#sign-in=${code}&master`);
   await expect(page.getByRole('heading', { name: 'Lead', exact: true })).toBeVisible({ timeout: 15_000 });

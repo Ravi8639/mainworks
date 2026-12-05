@@ -407,6 +407,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       return { ...reads,
         ensureTrialImage: () => ensureTrialImage(),
         note,
+        // GY-4732: record completed batch-gate E2E case runs with step evidence and screenshots.
+        recordCaseRun: (id: string, body: unknown, key: string) => mutate(`scenarios/${encodeURIComponent(id)}/runs`, body, key),
         serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
         ...(createWork ? { createWork,
           attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),

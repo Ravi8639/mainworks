@@ -132,7 +132,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
       const connect = () => {
         if (!live) return;
         writable = false;
-        let opened = false, refused = false;
+        let opened = false, established = false, refused = false;
         const query = new URLSearchParams({ cols: String(terminal.cols), rows: String(terminal.rows) });
         const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, ['graphyard', token]);
         socket.binaryType = 'arraybuffer';
@@ -143,8 +143,8 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
         // scrollback and sent the retry into the same 2 s race.
         // GY-4598: retry directly from the deadline instead of waiting for attempt.onclose and another
         // backoff delay, and cap the first unanswered-upgrade wait at 1 s (growing with backoff as
-        // delay * 2). That cuts the client wait on a held first reconnect from 2.75 s (250 + 2000 + 500)
-        // to 1.25 s (250 + 1000) and never stalls if a hung CONNECTING socket's close() is slow.
+        // delay * 2). A stuck CONNECTING socket's slow close cannot stall the retry.
+        // Established drops now start their first replacement directly in onclose below.
         clearTimeout(unanswered);
         unanswered = setTimeout(() => {
           if (!live || attempt.readyState !== WebSocket.CONNECTING) return;
@@ -171,6 +171,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
                 ? { ...message.session, state: 'absent' } : message.session);
             }
             if (message.mode) {
+              established = true;
               writable = message.mode === 'control' && !!message.session?.pane; viewOnly = !writable; setState(message.mode); setReason(''); delay = 250;
               release(writable);
               fit();
@@ -212,7 +213,13 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
           // (a loaded host) or failure is still connecting; calling it reconnecting counted a
           // reconnect no drop caused, and master-page-ux saw 4 after its third drop.
           setState(current => current === 'connecting' ? current : 'reconnecting');
-          reconnect = setTimeout(() => { reconnect = undefined; connect(); }, delay); delay = Math.min(2000, delay * 2);
+          const wait = delay; delay = Math.min(2000, delay * 2);
+          // An established session has already proved the endpoint is usable. Start its
+          // replacement in this event: a busy browser can delay a separate backoff task
+          // well beyond 250 ms, before the unanswered-upgrade deadline even starts.
+          // Attempts that never established a session still back off as before.
+          if (established) connect();
+          else reconnect = setTimeout(() => { reconnect = undefined; connect(); }, wait);
         };
       };
       // Text goes in as one bracketed paste, never a raw ^V; a file or image is uploaded and its saved path pasted.

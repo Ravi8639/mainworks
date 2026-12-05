@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { gateLimitMs } from '../src/batch-gate.js';
+import { gateLimitMs, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { heavyTrial } from '../src/daemon/cycle-merge-writer.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
@@ -79,6 +79,8 @@ test('integration:gate-rerun-releases-slot — a gate that times out while rerun
   // A test fails twice, and its probe on the verified commit runs past the gate's bound.
   {
     const yard = await world(t, 'gate-probe-slot', { verdict: entry => entry.commit === yard.verified ? null : Promise.resolve(entry.call <= 2 ? failingTest : passing) });
+    // A batch cut with its affected tests before they left the verdict, adopted after a restart.
+    await writeGateRecord(yard.file, { ...yard.record(), inFlight: { tip: yard.tip, startedAt: new Date(yard.now()).toISOString(), checks: ['build', 'affected'] } });
     const flight = (await batchGateStep(yard.cycle))!.gate!;
     await until(() => yard.checks.some(entry => entry.commit === yard.verified), 'the gate probes the failed test on the verified commit', 15_000);
     assert.deepEqual(holders(yard.slots), ['test merge batch-gate'], 'the probe holds a slot');

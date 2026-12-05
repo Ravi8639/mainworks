@@ -843,7 +843,7 @@ export function testQueueStatus(work: readonly Work[], mergeWriter: MergeWriterQ
 /** GY-2991, GY-3694, GY-3102: backlog items eligible for auto-release, ordered by yardRepair, priority, then age. */
 function releasableBacklog(work: readonly Work[], identity?: { id: string; role: 'operator-agent' }): Work[] {
   return work
-    .filter(item => item.criteria.length > 0 && item.stage !== 'done' && !item.ready && !item.hold && !item.blocker && !loopOwnedRefusal(item) && !ownerHoldRefusal(item, identity) && !hostCauseRefusal(item)
+    .filter(item => item.criteria.length > 0 && item.stage !== 'done' && !item.ready && (item.horizon ?? 'now') === 'now' && !item.hold && !item.blocker && !loopOwnedRefusal(item) && !ownerHoldRefusal(item, identity) && !hostCauseRefusal(item)
       && item.dependencies.every(dep => work.find(entry => entry.id === dep)?.stage === 'done'))
     .sort((a, b) => Number(!!b.yardRepair) - Number(!!a.yardRepair) || a.priority - b.priority || Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }

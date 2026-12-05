@@ -190,7 +190,7 @@ exit 0
       cliRoot, repoRoot: cliRoot,
       current: checkoutRelease(cliRoot),
       target: { version: targetVersion, revision: newer, schema: schemaVersion },
-      databaseSchema: older.schema, install: installRecord, url, backupFile, cliChanges: [], databaseUrl: dbUrl,
+      databaseSchema: older.schema, install: installRecord, url, backupFile, cliChanges: [], databaseUrl: dbUrl, skipChecks: 'this end-to-end test covers the steps after the checks',
     };
     const plan = upgradePlan(inputs);
     const redeployCommand = plan.steps.find(step => step.id === 'redeploy')!.command;
@@ -199,7 +199,7 @@ exit 0
 
     const result = await withEnv({ PATH: `${binDir}:${process.env.PATH ?? ''}`, UPGRADE_TARGET_COMMIT: newer }, () =>
       runUpgrade(plan, liveEffects(inputs, join(directory, 'upgrade.json'))));
-    assert.deepEqual(result, { ok: true, steps: ['backup', 'checkout', 'npm-ci', 'redeploy', 'restart', 'refresh', 'health'] });
+    assert.deepEqual(result, { ok: true, steps: ['checks', 'backup', 'checkout', 'npm-ci', 'redeploy', 'restart', 'refresh', 'health'] });
 
     // 4. Verify every step executed, backup captured the older generation, DB migrated, and healthz serves the target commit.
     const logged = (await readFile(stepLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));

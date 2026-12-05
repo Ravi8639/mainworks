@@ -18,7 +18,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 // push was rejected each time because merges kept landing on main under it. While the gate holds a
 // pending revert, the merge writer now holds its pushes; they resume in queue order once it lands.
 
-const repository = 'owner/project', check = 'test:tests/a.test.ts';
+const repository = 'owner/project', check = 'build';
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } as NodeJS.ProcessEnv;
 const passing = { build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: {}, e2e: [] } as unknown as MergeTrialRun;
 const culprit = { id: 'w2', key: 'GY-2', title: 'change', description: 'change', type: 'feature', priority: 2, criteria: [{ id: 'AC-1', text: 'works', proofs: ['unit:works'] }], mergeLedger: null } as unknown as Work;

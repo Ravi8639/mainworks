@@ -348,7 +348,8 @@ test('unit:agents-page-simple-default — the page opens on account cards and th
   assert.ok(markup.includes('Roles:'), 'each card states the roles that use the account');
   assert.ok(markup.includes('Login:'), 'each card states its health (login and quota)');
   assert.ok(markup.includes('Resets:'), 'each card states when exhausted quota resets');
-  assert.ok(markup.includes('data-change-roles="claude-a"'), 'the card offers change, which opens the role editor');
+  assert.ok(markup.includes('data-account-details-toggle="claude-a"'), 'each row offers expandable diagnostics');
+  assert.ok(markup.includes('data-change-roles="claude-a"'), 'the row offers Edit, which opens the role editor');
   assert.ok(markup.includes('https://example.com/device') && markup.includes('ABCD-1234'), 'a sign-in under way shows its URL and code');
   // Nothing on the default view asks for an executable, a home variable, a host path or a CLI flag:
   // every form field sits inside the collapsed Advanced section and nowhere else.

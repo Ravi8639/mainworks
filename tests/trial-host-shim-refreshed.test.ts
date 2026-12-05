@@ -19,11 +19,11 @@ import { trialE2eHosts } from './helpers/trial-e2e-hosts.js';
 // helper keeps its shard: an older helper is capacity, never a fault.
 
 const proof = 'integration:trial-host-shim-refreshed';
-/** The verbs a helper spoke before GY-4685 added run-e2e:2, the short e2e root. */
-const beforeGy4685 = hostShimVerbs.filter(verb => verb !== 'run-e2e:2');
+/** The verbs a helper spoke before GY-4685 added run-e2e:2, the short e2e root (and GY-4929 run-e2e:3, the e2e CPU weight). */
+const beforeGy4685 = hostShimVerbs.filter(verb => !/^run-e2e:[23]$/.test(verb));
 const olderDigest = '4812'.repeat(16);
 const older = 'gy-compute@older', current = 'gy-compute@current', refusing = 'gy-compute@refusing';
-const shortRoot = /^\/var\/tmp\/g-[A-Za-z0-9_]{8}\/s-[A-Za-z0-9_]{6}\/c$/;
+const shortRoot = /^\/mnt\/s-[A-Za-z0-9_]{6}\/c$/;
 
 /** The helper `host add` left on omarchypc: this release's script without GY-4685's short e2e root, printing another digest. */
 function olderHelper(root: string, signers = join(root, 'mainworks-helper-signers')): string {

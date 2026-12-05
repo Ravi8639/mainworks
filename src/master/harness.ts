@@ -288,7 +288,7 @@ export async function startMaster(root: string, kind: WorkerProfile['kind'], age
     // The master is confined like every other launched session (GY-1658): its configuration,
     // administration and browser-flow commands run from the coordinator root with the checkout
     // read-only, its managed .graphyard state writable; a host that cannot confine it refuses.
-    ({ delivery } = await launchSession({ name, kind, args: launch.args, text: masterPrompt(config) + masterBriefSection(memory) + masterLessonsSection(memory), workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { GRAPHYARD_MASTER: '1', ...launch.environment }, run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { directory: root, confirm: 'follow', retry: masterRetry, environment: launch.environment, confinement: 'master', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(launch.environment, null, launch.kind)), herdrPaths: herdrSessionPaths(config) } }));
+    ({ delivery } = await launchSession({ name, kind, args: launch.args, text: masterPrompt(config) + masterBriefSection(memory) + masterLessonsSection(memory), workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { GRAPHYARD_MASTER: '1', ...launch.environment }, run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { directory: root, confirm: 'follow', retry: masterRetry, environment: launch.environment, confinement: 'master', unconfined: config.run.leadSandbox === 'off', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(launch.environment, null, launch.kind)), herdrPaths: herdrSessionPaths(config) } }));
   } catch (error) {
     const malformedTab = (error as any)?.herdrTab as string | undefined;
     if (pane || tabId || malformedTab) try { await stopCreatedHerdrTab(pane, tabId ?? malformedTab, run); }
@@ -343,6 +343,8 @@ export function masterHarness(root: string, config: MasterConfig, harness: strin
  */
 /** Submission guidance in every worker request's pre-submit list; merge trials judge trial-only tests. */
 export const submissionPolicyRule = "The full test suite is CI's gate: run the build and npm run test:affected -- BOUND_PROOF_TEST_FILES, not npm test. ";
+/** GY-4908: the one brief line naming the Builder's trial check as the step before complete. */
+export const trialCheckRule = (cliPath: string, key: string) => `5. Changed tests, fixtures or trial code? Run node ${cliPath} check trial ${key}. `;
 export const sandboxFailureRule = "For sandbox-only test failures, including required criteria tests lacking Docker, unnested bubblewrap or a trial-image fixture: record command and environment error in the commit message, submit with complete instead of recording a blocker; the merge trial runs the test and decides. Fix or block assertion failures, build errors and refusals of your own writes. ";
 /** Every character an empty-source refspec's name can start with as typed: a ref name's first character, a quote, or an expansion. */
 export const emptySourceStarts = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', ...'_.-/@\'"$`{~'];

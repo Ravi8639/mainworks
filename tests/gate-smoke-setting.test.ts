@@ -85,12 +85,20 @@ async function leadInstall(world: World) {
   return { write, stored, config, status };
 }
 
-test(`${proof} — gateSmoke=off through lead config leaves smoke out of the batch gate's case list, which says so in its outcome; unset or on, the gate runs smoke as before; the setting changes only by an operator identity, each change stays in its history with who and when, lead status shows it under batchGate, and the README names the setting in one short paragraph`, { timeout: 280_000 }, async () => {
+interface ScenarioSeam {
+  finalDiagnostics?(run: () => ReturnType<MergeWriterReads['trial']>): ReturnType<MergeWriterReads['trial']>;
+  beforeClose?(loop: Loop): void | Promise<void>;
+  close?(loop: Loop, close: () => Promise<void>): Promise<void>;
+}
+
+async function gateSmokeSettingScenario(seam: ScenarioSeam = {}) {
   // The base commit already fails smoke's first step, as main does while the owner waits for a fix.
   const world = await pipelineWorld('gate-smoke-setting', { [`e2e/cases/${smoke}.json`]: smokeCase, broken: 'yes\n' });
   const gateFile = gateRecordPath(world.checkout), gate: Gate = () => readGateRecord(gateFile)!;
   const filed = (key: string) => world.filings.filter(entry => entry.key === key);
   const item = async (id: string) => (await world.work()).find(entry => entry.id === id)!;
+  let loop!: Loop;
+  let finalPhase = false;
   try {
     // The rollout serves the base, and the daily diagnostics have already run.
     await writeGateRecord(gateFile, { ...bootstrapGate(repository, world.base), diagnosticsAt: new Date().toISOString() });
@@ -111,11 +119,12 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     const watch = (reads: MergeWriterReads): MergeWriterReads => ({
       ...reads, trial: async (mergeSha, files, asked, ...rest) => {
         trials.push({ key: asked.key, commit: mergeSha, proofs: asked.criteria.flatMap(criterion => criterion.proofs).filter(name => name.startsWith('e2e:')), verdict: !!rest[5] });
-        return reads.trial(mergeSha, files, asked, ...rest);
+        const run = () => reads.trial(mergeSha, files, asked, ...rest);
+        return finalPhase && !rest[5] && seam.finalDiagnostics ? seam.finalDiagnostics(run) : run();
       },
     });
     const startLoop = () => pipelineLoop({ ...world, get config() { return config; }, snapshot: world.work }, { gate: true, wrapMergeWriter: watch });
-    let loop = startLoop();
+    loop = startLoop();
     /** One clean change that binds smoke, landed and gated: the item, the record and the loop's outcome line once the gate verified a commit holding its merge, and where the trials of that gate begin. */
     const gated = async (title: string, file: string) => {
       const mark = trials.length, change = await world.submit(title, { [file]: 'clean\n' }, { proofs: [smokeProof] });
@@ -200,6 +209,7 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     assert.deepEqual((await lead.status()).batchGate?.smoke, { on: true, by: operator, at: turnedOn.at, history: [{ enabled: false, by: operator, at: turnedOff.at }] }, 'lead status shows smoke on again, with who set it, when, and the history');
 
     // AC-1 (on): the gate runs smoke again, as before the setting existed.
+    finalPhase = true;
     const on = await gated('A clean change under gateSmoke=on', 'on.txt');
     assert.equal(on.record.lastOutcome!.reason, null);
     assert.deepEqual(gateTrials(trials, on.mark, on.tip).map(run => run.proofs), [Object.keys(casesOf(unset.record)).map(id => `e2e:${id}`)], 'the case list is the unset one again, smoke included');
@@ -211,5 +221,44 @@ test(`${proof} — gateSmoke=off through lead config leaves smoke out of the bat
     assert.match(reference, /lead config gateSmoke=off` leaves the shared smoke case out of each release check/);
     assert.match(reference, /The daily run still covers smoke/);
     assert.match(reference, /lead config gateSmoke=on` runs smoke in the release check again/);
-  } finally { await world.close(); }
+  } finally {
+    if (loop) await seam.beforeClose?.(loop);
+    // Verification can finish before its post-verify sweep. Keep the plane alive until both
+    // flights finish their trials and writes, just as we do before restarting the loop above.
+    const flights = loop && batchGateFlights.get(loop.state);
+    await Promise.all([flights?.gate, flights?.diagnostics]);
+    if (loop && seam.close) await seam.close(loop, () => world.close());
+    else await world.close();
+  }
+}
+
+test(`${proof} — gateSmoke=off through lead config leaves smoke out of the batch gate; unset or on runs smoke; daily diagnostics and smoke-step trials still run it`, { timeout: 280_000 }, () => gateSmokeSettingScenario());
+
+test('unit:e2e-gate-smoke-setting-pinned — the full setting scenario drains a pending diagnostics sweep before closing its plane', { timeout: 280_000 }, async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let started = 0, finished = 0;
+  await gateSmokeSettingScenario({
+    finalDiagnostics: async run => {
+      started++;
+      await held;
+      try { return await run(); } finally { finished++; }
+    },
+    beforeClose: async loop => {
+      await cycles(loop, 'the final diagnostics sweep starts', () => started > 0);
+      release();
+    },
+    close: async (loop, close) => {
+      const flights = batchGateFlights.get(loop.state);
+      try {
+        assert.ok(started > 0, 'the final post-verify sweep reached its real trial');
+        assert.equal(finished, started, 'all diagnostics trials finish before the plane closes');
+        assert.equal(flights?.diagnostics, null, 'the diagnostics flight has settled');
+      } finally {
+        // Even a failing regression must drain before closing its real HTTP server and database.
+        await Promise.all([flights?.gate, flights?.diagnostics]);
+        await close();
+      }
+    },
+  });
 });

@@ -37,7 +37,7 @@ function gatePorts(
     run: async (commit, checks) => {
       runs.push({ commit, checks: [...checks] });
       const call = calls++;
-      const expanded = checks.flatMap(check => check === 'affected' ? ['test:tests/a.test.ts'] : [check]);
+      const expanded = checks;
       return expanded.filter(check => fails(commit, check, call));
     },
     ...(without ? { without: async (commit: string, prior: readonly ServeLanding[]) => without(commit, prior.map(entry => entry.item!.key)) } : {}),
@@ -57,15 +57,15 @@ test('integration:gate-retry-files-flaky — a batch with two culprits for one c
   const verified = sha(1), batch = [landing(2), landing(3), landing(4)], tip = sha(4);
   const fresh = () => gateRecord(verified, { repository });
 
-  // 1. Two culprits (GY-2 and GY-4; GY-3 is innocent) break test:tests/a.test.ts, which passes on verified.
-  // Reverting GY-2 alone leaves GY-4 failing the test, so the revert trial answers baseStillFails with R1 = sha(8).
+  // 1. Two culprits (GY-2 and GY-4; GY-3 is innocent) break e2e:create-work-item, which passes on verified.
+  // Reverting GY-2 alone leaves GY-4 failing the case, so the revert trial answers baseStillFails with R1 = sha(8).
   // The gate bisects R1 over [GY-3, GY-4], skips innocent GY-3 (whose prefix without GY-2 is sha(7), passing),
   // finds GY-4 on R1, reverts both together onto R2 = sha(9), and the recut on R2 settles verified.
   {
     const r1 = sha(8), r2 = sha(9), gy3WithoutGy2 = sha(7);
     const { ports, filed, reverted } = gatePorts(
       batch,
-      (commit, check) => check === 'test:tests/a.test.ts' && ![verified, gy3WithoutGy2, r2].includes(commit),
+      (commit, check) => check === 'e2e:create-work-item' && ![verified, gy3WithoutGy2, r2].includes(commit),
       (culprit, prior) => culprit === 'GY-2' && !prior.length
         ? { retry: baseStillFailsText, revertSha: r1 }
         : culprit === 'GY-4' && prior.join(',') === 'GY-2'

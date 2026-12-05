@@ -32,7 +32,7 @@ import { lifecycle } from './helpers/work-lifecycle.js';
 // Every fixture item carries an E2E proof and declares the serve its trial needs.
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
-const repository = 'owner/project', check = 'test:tests/a.test.ts';
+const repository = 'owner/project', check = 'build';
 const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'agent-a', role: 'worker', runtime: 'claude' };
 const writer: Principal = { id: 'merge-writer', role: 'coordinator', sessionKind: 'ai' };

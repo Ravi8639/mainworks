@@ -57,7 +57,8 @@ for (const [fault, error] of [['a trial-host fault', () => new Error('the trial 
     assert.equal(failed.inFlight, null, 'the thrown gate settles its batch');
     await gateOnce(yard.loop().cycle);
     assert.deepEqual(yard.adopted, [], 'the finished run is not adopted');
-    assert.equal(yard.launched.length, 2, 'a fresh run launches');
+    // After the timeout the batch verified in the first cycle, so the second runs its post-verify sweep.
+    assert.equal(yard.launched.length, error() instanceof TrialTimeoutError ? 3 : 2, 'a fresh run launches');
     const after = readGateRecord(yard.file)!;
     assert.equal(after.verified, yard.tip, 'the fresh run on main\'s tip verifies');
     assert.equal(after.lastOutcome?.outcome, 'verified');

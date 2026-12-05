@@ -114,7 +114,7 @@ test('e2e:batch-gate-median-bound — a gate run on the real loop step and detac
   const stalled = await yard.watching(0);
   assert.ok(yard.runs[0]!.timeoutMs! <= bound, `the detached run's own clock follows the gate's bound (${yard.runs[0]!.timeoutMs} ms), not hours`);
   const checks = yard.record().inFlight!.checks!;
-  assert.deepEqual([checks[0], checks.at(-1)], ['build', 'affected'], 'the build and affected tests are cut into the batch');
+  assert.deepEqual(checks, ['build', 'e2e:graphyard-feature-map'], 'the build and the real-app feature check are cut into the batch');
   yard.advance(bound - minute);
   await sleep(1500);
   assert.equal(stalled.signal?.aborted, false, 'inside its bound the run goes on');
@@ -231,7 +231,7 @@ test('e2e:batch-gate-own-wait-liveness — a gate on a hot host reports its wait
   await until(() => yard.summary()?.progress === 'build', 'status names the run\'s step', 15_000);
   assert.equal(yard.summary()!.run, basename(run.directory), 'status names the exact run');
   assert.ok(yard.summary()!.waitedMs >= 10 * minute, 'status counts the slot wait as waited');
-  assert.deepEqual(yard.record().inFlight!.checks, ['build', 'e2e:graphyard-feature-map', 'affected'], 'the batch\'s checks: the build, the real-app feature check and the affected tests');
+  assert.deepEqual(yard.record().inFlight!.checks, ['build', 'e2e:graphyard-feature-map'], 'the batch\'s checks: the build and the real-app feature check');
   await until(() => !!yard.record().inFlight?.seenAt, 'the loop\'s sight of the run is on the record', 15_000);
 
   // The loop restarts under the run: it stops watching, the run goes on, and an hour passes before the next loop.

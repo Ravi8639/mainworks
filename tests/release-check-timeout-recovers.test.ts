@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { bootstrapGate, catalogFits, gateRecordPath, readGateRecord, runGate, writeGateRecord } from '../src/batch-gate.js';
+import { bootstrapGate, gateRecordPath, readGateRecord, runGate, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
@@ -14,19 +14,18 @@ import { gatePortsFixture } from './helpers/gate-world.js';
 const start = Date.parse('2030-01-01T00:00:00Z'), short = 464_165;
 const repository = 'owner/project', verified = 'a'.repeat(40), tip = 'b'.repeat(40);
 
-test('integration:release-check-timeout-recovers — a prior whole-catalog timeout runs the affected subset even when the stored catalog time is short', async () => {
+test('integration:release-check-timeout-recovers — after a prior timeout the next attempt runs only the build and the core cases and verifies', async () => {
   const priorTimeout = { tip, outcome: 'timeout' as const, reason: 'past 45 minutes', finishedAt: new Date(start - 60_000).toISOString() };
   for (const seeded of [
     { ...bootstrapGate(repository, verified), catalogMs: short, attempt: { recuts: 0, timeouts: 1 }, lastOutcome: priorTimeout },
     { ...bootstrapGate(repository, verified), catalogMs: short, attempt: { recuts: 0, timeouts: 1 } },
     { ...bootstrapGate(repository, verified), catalogMs: short, lastOutcome: priorTimeout },
   ]) {
-    assert.equal(catalogFits(seeded, start), false, 'a prior timeout disqualifies the whole catalog even with a short stored catalogMs');
     const selections: string[][] = [];
     const ports = gatePortsFixture({ now: () => start, fetch: async () => tip, files: async () => ['app.ts'], catalog: async () => ['smoke', 'unrelated'],
       run: async (_commit, checks) => { selections.push([...checks]); return []; } });
     assert.equal((await runGate(ports, seeded)).outcome, 'verified');
-    assert.deepEqual(selections, [['build', 'affected']], 'the next attempt runs the affected subset, not the whole catalog');
+    assert.deepEqual(selections, [['build']], 'the next attempt runs no affected tests and no unrelated catalog case');
     assert.equal(seeded.verified, tip);
     assert.equal(seeded.attempt.timeouts, 0);
   }
@@ -34,7 +33,7 @@ test('integration:release-check-timeout-recovers — a prior whole-catalog timeo
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 
-test('e2e:release-check-timeout-recovers — on a running test install a release check that timed out on the whole catalog runs the affected subset next and verifies a commit', async () => {
+test('e2e:release-check-timeout-recovers — on a running test install a release check that timed out runs only its blocking checks next and verifies a commit', async () => {
   const { root: checkout, head: before } = await gitRepo({ label: 'release-check-timeout-recovers', origin: true,
     files: { 'graphyard.json': '{"featureMap":[]}', ...Object.fromEntries(['smoke', 'unrelated'].map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, steps: [] })])) } });
   await writeFile(join(checkout, 'app.ts'), 'export const recovered = true;\n');
@@ -53,7 +52,7 @@ test('e2e:release-check-timeout-recovers — on a running test install a release
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       selections.push(proofs);
-      assert.deepEqual(files, ['app.ts'], 'the release check runs the affected files');
+      assert.deepEqual(files, [], 'no test file blocks the release check');
       return mergeTrialRunFixture({ e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 0 })) } as unknown as MergeTrialRun);
     },
     merge: async () => { throw new Error('unused'); }, holds: async () => true,
@@ -63,7 +62,7 @@ test('e2e:release-check-timeout-recovers — on a running test install a release
     snapshot: { work: [], now: new Date(start).toISOString() } as never, performed: [], now: () => start, log: () => {} };
   const step = await batchGateStep(cycle);
   await step!.gate; await step!.diagnostics;
-  assert.deepEqual(selections, [['e2e:graphyard-feature-map']], 'the retry runs only the affected subset, not unrelated catalog cases');
+  assert.deepEqual(selections, [['e2e:graphyard-feature-map']], 'the retry runs only the blocking cases, not unrelated catalog cases');
   const record = readGateRecord(file)!;
   assert.equal(record.verified, head);
   assert.equal(record.lastOutcome?.outcome, 'verified');

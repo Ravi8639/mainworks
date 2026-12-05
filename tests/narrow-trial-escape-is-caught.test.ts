@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { changedDeclarations, changedExports, dependencyMap, listTestFiles, repositoryRoot, selectAffected } from '../scripts/ci-tests.mjs';
-import { bootstrapGate, runGate } from '../src/batch-gate.js';
+import { bootstrapGate, runDiagnostics, runGate } from '../src/batch-gate.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { Work } from '../src/model.js';
@@ -13,14 +13,14 @@ import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-w
 import { git, gitRepo } from './helpers/git-repo.js';
 
 // GY-3750: an item's trial of a body-only change runs only the tests importing what it reaches, so
-// a test reaching it through another module can escape the trial. The batch gate's selection is
-// unchanged and remains the sweep: it runs that test on main, finds it failing, names the culprit
-// and reverts its merge.
+// a test reaching it through another module can escape the trial. The batch gate's verdict runs no
+// test file; the post-verify sweep runs the batch's affected selection on the verified commit, finds
+// that test failing and files it, reverting nothing.
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } as NodeJS.ProcessEnv;
 const item = (key: string, proofs: string[]): Work => ({ id: `work-${key}`, key, title: `${key} change`, description: `${key} change`, type: 'feature', priority: 2, criteria: [{ id: 'AC-1', text: `${key} works`, proofs }], mergeLedger: null }) as unknown as Work;
 
-test('e2e:narrow-trial-escape-is-caught — a body-only change whose trial selection misses a failing test lands; the release check runs the sweep, finds it, names the culprit and reverts it', async () => {
+test('e2e:narrow-trial-escape-is-caught — a body-only change whose trial selection misses a failing test lands; the release check verifies, and its post-verify sweep finds the test and files it', async () => {
   const base = await temporaryDirectory('narrow-escape');
   const pusher = join(base, 'pusher'), coordinator = join(base, 'coordinator');
   const write = async (files: Record<string, string>) => {
@@ -78,14 +78,14 @@ test('e2e:narrow-trial-escape-is-caught — a body-only change whose trial selec
     createWork: async () => ({ key: 'GY-100' }),
   });
   const ports = batchGatePorts({ ...reads, git: reads.git! }, [item('GY-1', ['e2e:case-1']), item('GY-2', ['e2e:case-2'])], () => verified);
-  const outcome = await runGate(ports, bootstrapGate('owner/project', verified));
+  const record = { ...bootstrapGate('owner/project', verified), diagnosticsAt: new Date().toISOString() };
+  const outcome = await runGate(ports, record);
+  assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
+  assert.equal(record.verified, tip);
 
-  assert.ok(ran.some(entry => entry.commit === tip && entry.files.includes('tests/outer.test.ts')), 'the release check sweeps the test the trial skipped');
-  assert.equal(outcome.outcome, 'reverted', JSON.stringify(outcome));
-  assert.equal(outcome.outcome === 'reverted' && outcome.culprit, 'GY-1', 'it names the culprit');
-  const main = git(coordinator, 'rev-parse', 'origin/main');
-  assert.notEqual(main, tip);
-  assert.match(git(coordinator, 'log', '-1', '--format=%s', main), /^Revert "Merge GY-1/);
-  assert.equal(git(coordinator, 'show', `${main}:src/core.ts`), 'export function inner(n: number) { return n + 1; }', 'the culprit came back out');
-  assert.equal(git(coordinator, 'show', `${main}:docs/note.md`), 'note', 'the innocent merge stays');
+  const failed = await runDiagnostics(ports, record);
+  assert.ok(ran.some(entry => entry.commit === tip && entry.files.includes('tests/outer.test.ts')), 'the sweep runs the test the trial skipped');
+  assert.deepEqual(failed, ['test:tests/outer.test.ts'], 'and finds it failing');
+  assert.ok('diagnostic:test:tests/outer.test.ts' in (record.filed ?? {}), 'the failure is filed');
+  assert.equal(git(coordinator, 'rev-parse', 'origin/main'), tip, 'nothing is reverted');
 });

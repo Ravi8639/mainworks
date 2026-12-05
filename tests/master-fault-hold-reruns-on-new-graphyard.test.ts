@@ -23,9 +23,10 @@ test('integration:master-fault-hold-reruns-on-new-graphyard — a tip held on a 
   let projectFault = false;
   const runs: { commit: string; files: readonly string[]; proofs: string[]; serving: string | null }[] = [];
   const reads = yard.reads({
-    trial: async (commit, files, item) => {
+    trial: async (commit, files, item, _base, _step, _timing, _heads, _share, signal) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs), serving = cycle.state.release?.commit ?? null;
-      runs.push({ commit, files: [...files], proofs, serving });
+      // The gate's verdict checks run under its signal; the post-verify sweep's trials are not counted.
+      if (signal) runs.push({ commit, files: [...files], proofs, serving });
       const fails = proofs.filter(proof => proof === featureMap && (projectFault ? commit !== yard.verified : !serving?.startsWith('b')));
       return mergeTrialRunFixture({ e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: fails.includes(proof) ? 1 : 0 })) } as unknown as MergeTrialRun);
     },
@@ -42,7 +43,7 @@ test('integration:master-fault-hold-reruns-on-new-graphyard — a tip held on a 
   assert.match(held.reason, /^Master fault: owner\/project/);
   assert.equal(held.serving, commit('a'), 'the hold records the serving Mainworks commit');
   const firstGate = runs.filter(run => run.commit === yard.tip)[0]!;
-  assert.deepEqual(firstGate, { commit: yard.tip, files: ['f1.ts'], proofs: [featureMap], serving: commit('a') }, 'the full gate ran on the tip: its build, the core case and the affected files');
+  assert.deepEqual(firstGate, { commit: yard.tip, files: [], proofs: [featureMap], serving: commit('a') }, 'the full gate ran on the tip: its build and the core case');
   assert.match(gateHoldAttention(yard.record(), yard.now())[0]!.next, /Mainworks commit changes/);
 
   // The same commit reruns nothing.

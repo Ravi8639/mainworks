@@ -107,10 +107,10 @@ test('unit:ui-reads-session-state — Up next says what an item waits on: the de
   assert.equal(nextActor(item('GY-12'), 'up-next', NOW, undefined, work).does, 'Hands it to the next free builder agent', 'GY-12 really is waiting for a worker');
 
   const html = renderToStaticMarkup(createElement(WorkPage as any, dashboard(work)));
-  // GY-3600: each Up next row of the Work list says what it waits on.
+  // GY-4949: each Up next row shows short status and age only, never "Waiting for a worker" or a sentence.
   const row = (key: string) => { const start = html.indexOf(`data-row="${key}"`); assert.ok(start >= 0, key); assert.match(html.slice(start, start + 100), /group-up-next/); return visibleWords(html.slice(start, html.indexOf('</tr>', start))).join(' '); };
-  assert.match(row('GY-13'), /Waiting for GY-17 to ship first/);
-  assert.match(row('GY-17'), /Starts after GY-14 \(shares staging-db\)/);
+  assert.match(row('GY-13'), /\bUp next\b/);
+  assert.match(row('GY-17'), /\bUp next\b/);
   for (const key of ['GY-13', 'GY-17']) assert.doesNotMatch(row(key), /Waiting for a worker|next free builder/);
   // Planned-file overlap alone holds nothing (dispatch is optimistic): GY-17 still shares web/groups.ts with GY-14, and without the resource it waits for a worker.
   Object.assign(item('GY-17'), { exclusiveResources: [] });

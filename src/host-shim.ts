@@ -29,6 +29,7 @@ export const hostProbeScript = [
   'unshare -Urm true >/dev/null 2>&1 && echo "sandbox 1"',
   // GY-4008: whether turbo (intel_pstate) or boost (cpufreq) is off now; no line on a CPU with neither.
   turboProbeLine,
+  '_weight=$(cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/cpu.weight" 2>/dev/null) || _weight=unknown; echo "slice-cpu-weight $_weight"',
 ].join('\n');
 
 /** The warm image a host runs shards in: the trial image's digest, the lockfile's hash (`none` without one), and the commit it was built from (optional for older tags). */
@@ -37,12 +38,12 @@ const warmImagePattern = /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)(?:-
 /** GY-3405: no agent session runs longer on a host; Mainworks ends every session well before. */
 const sessionHours = 8;
 /** GY-3517: the verbs this shim speaks, each with a revision; bump only when a release changes behaviour a trial relies on. */
-export const hostShimVerbs = ['probe:1', 'probe:2', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'run-e2e:3', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
+export const hostShimVerbs = ['probe:1', 'probe:2', 'probe:3', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'run-e2e:3', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
 /** The verbs a merge trial uses: a host whose shim lacks any of them (and every older form the coordinator still speaks) takes no shards until prepare runs again there. */
 export const trialVerbs = hostShimVerbs.filter(verb => !/^(?:run-session|update-shim|shares?|run-e2e):/.test(verb));
 /** GY-3804: older verb revisions the coordinator still speaks beside the current one in `hostShimVerbs`. */
 const olderTrialVerbs: Readonly<Record<string, readonly string[]>> = {
-  'probe:2': ['probe:1'], 'prepare-run:2': ['prepare-run:1'], 'receive-image:3': ['receive-image:2', 'receive-image:1'], 'receive-image:4': ['receive-image:3', 'receive-image:2', 'receive-image:1'],
+  'probe:3': ['probe:2', 'probe:1'], 'probe:2': ['probe:1'], 'prepare-run:2': ['prepare-run:1'], 'receive-image:3': ['receive-image:2', 'receive-image:1'], 'receive-image:4': ['receive-image:3', 'receive-image:2', 'receive-image:1'],
   'run-shard:3': ['run-shard:2'], 'run-shard:4': ['run-shard:3', 'run-shard:2'], 'run-shard:5': ['run-shard:4', 'run-shard:3', 'run-shard:2'], 'run-shard:6': ['run-shard:5', 'run-shard:4', 'run-shard:3', 'run-shard:2'],
 };
 type ShimProbe = { shim: string | null; verbs: string[] | null };
@@ -540,7 +541,8 @@ else:
         load_spec = {'slots': os.path.join(base_home, '.gy', 'trial-slots'), 'cap': cap, 'order': ${trialStartOrder.merge}, 'hotCelsius': ${trialHotCelsius}, **({'cpuShares': ${e2eCpuShares}} if verb == 'run-e2e' else {}),
                      'floorBytes': float(os.environ.get('GRAPHYARD_HOST_FLOOR_GB', ${defaultDiskFloorGb})) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': ${trialPressureBoundSeconds}}
         if hot_override is not None: load_spec['hotCelsiusOverride'] = hot_override
-        spec = {'image': run_image, 'mounts': [[run, run, False], *extra_mounts], 'network': network,
+        scratch = tempfile.mkdtemp(prefix='var-tmp-', dir=run); os.chmod(scratch, 0o1777)
+        spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
                 'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0', 'dockerHung': DOCKER_HUNG, 'dockerSeconds': DOCKER_SECONDS,
                 'limits': {'cpus': max(min(4, cores) if verb == 'run-e2e' else 1, min(cpus, cores)), 'pids': 4096},
                 'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}

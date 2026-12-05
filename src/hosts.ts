@@ -10,6 +10,7 @@ import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { atomicPrivateWrite } from './private-file.js';
 import { standardConfigPair } from './install/layout.js';
 import { configHome } from './install/secrets.js';
+import { parseProbeLaunchChecks } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { cpuSensorNames, trialHotCelsius } from './merge-writer/trial-load.js';
 import { cpuStatTotals, stealPercent } from './daemon/cpu-pressure.js';
@@ -24,7 +25,7 @@ export interface HostShareProbe { install: string; shards: number; shardsTotal: 
 /** `sessions` (GY-3405): how many agent sessions the host takes at once; absent or 0, it takes test shards only. `login` (GY-3836): the owner's USER@HOST login the host was added with. `factories` (GY-4245): factories using this build machine. `hotCelsius` (GY-4255): optional per-host heat limit override in °C. */
 export interface HostRecord { target: string; addedAt: string; sessions?: number; login?: string; factory?: string; factories?: string[]; hotCelsius?: number }
 /** GY-3517: `at` is when this probe read the host; `update` marks one away only because its shim lacks a trial verb. */
-export interface HostReading { sessionCooldown?: SessionCooldown; /** GY-4160: benched after a missing-image or pull-denied fault. */ bench?: HostBench; /** GY-4062: why a host opened to sessions takes none while its helper lacks run-session; it keeps taking test shards. */ takesNone?: string; host: string; local?: boolean; at?: string; away: boolean; /** GY-3601: when an away host stopped answering. */ since?: string; update?: boolean; /** GY-3780: why it did not take this release's helper; GY-3896: when, so the loop retries at most hourly; GY-4313: which release recorded the failure. */ updateError?: string; updateFailedAt?: string; updateDigest?: string; /** GY-3744: its helper's digest is not this release's. */ older?: boolean; /** GY-4150: its helper still counts trial slots per install instead of in gy-compute's shared pool. */ perInstallPool?: boolean; /** GY-4348: its helper still caps trial container memory. */ memoryCapped?: boolean; /** GY-4140: its helper has no run-e2e, so e2e cases run on this machine; it keeps taking test shards. */ e2eLocal?: boolean; /** GY-3891: updated through update-shim:1 without sudo; the root-installed helper is still the previous one. */ migrated?: boolean; /** GY-3836: the owner's login target (`USER@HOST`) for hints. */ login?: string; /** GY-4245: factories using this build machine. */ factories?: string[]; reason?: string; cores: number | null; celsius: number | null; /** GY-4255: this machine's heat limit in °C (from its CPU sensor or host-list override). */ limit?: number; /** GY-4255: the CPU sensor name and label the probe read. */ sensor?: string; steal: number | null; runs: number | null; /** GY-3528: cores busy (the 1-minute load). */ busy?: number | null; /** GY-4008: turbo or boost is off; absent on a CPU with neither. */ turboOff?: boolean; stat?: { total: number; steal: number } | null; /** GY-4010: this install's share on the host when shares.json is present. */ share?: HostShareProbe | null }
+export interface HostReading { sliceCpuWeight?: number | null; sessionCooldown?: SessionCooldown; /** GY-4160: benched after a missing-image or pull-denied fault. */ bench?: HostBench; /** GY-4062: why a host opened to sessions takes none while its helper lacks run-session; it keeps taking test shards. */ takesNone?: string; host: string; local?: boolean; at?: string; away: boolean; /** GY-3601: when an away host stopped answering. */ since?: string; update?: boolean; /** GY-3780: why it did not take this release's helper; GY-3896: when, so the loop retries at most hourly; GY-4313: which release recorded the failure. */ updateError?: string; updateFailedAt?: string; updateDigest?: string; /** GY-3744: its helper's digest is not this release's. */ older?: boolean; /** GY-4150: its helper still counts trial slots per install instead of in gy-compute's shared pool. */ perInstallPool?: boolean; /** GY-4348: its helper still caps trial container memory. */ memoryCapped?: boolean; /** GY-4140: its helper has no run-e2e, so e2e cases run on this machine; it keeps taking test shards. */ e2eLocal?: boolean; /** GY-3891: updated through update-shim:1 without sudo; the root-installed helper is still the previous one. */ migrated?: boolean; /** GY-3836: the owner's login target (`USER@HOST`) for hints. */ login?: string; /** GY-4245: factories using this build machine. */ factories?: string[]; reason?: string; cores: number | null; celsius: number | null; /** GY-4255: this machine's heat limit in °C (from its CPU sensor or host-list override). */ limit?: number; /** GY-4255: the CPU sensor name and label the probe read. */ sensor?: string; steal: number | null; runs: number | null; /** GY-3528: cores busy (the 1-minute load). */ busy?: number | null; /** GY-4008: turbo or boost is off; absent on a CPU with neither. */ turboOff?: boolean; stat?: { total: number; steal: number } | null; /** GY-4010: this install's share on the host when shares.json is present. */ share?: HostShareProbe | null }
 
 /** GY-4243: one machine directory per owner, shared by every factory on this machine (or MAINWORKS_CLUSTER_HOME). */
 export function ownerMachineDirectory(home?: string): string {
@@ -198,6 +199,11 @@ if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ]; then
 fi
 ${hostHelperInstallLines(publicKey, shim, signer)}
 uid=$(id -u "$user")
+# Keep the build user's whole tree below the factory services, including rootless Docker.
+mkdir -p "/etc/systemd/system/user-$uid.slice.d"
+printf '[Slice]\\nCPUWeight=20\\n' > "/etc/systemd/system/user-$uid.slice.d/50-mainworks-compute.conf"
+systemctl daemon-reload
+systemctl set-property --runtime "user-$uid.slice" CPUWeight=20
 # Rootless Docker for $user (GY-3419): the host's own extras when both tools are installed, else the
 # static rootless extras for the host's reported Docker version plus a static slirp4netns fetched
 # into $user's home, as $user — nothing is fetched when a copy is already there. The setup tool writes the
@@ -316,8 +322,8 @@ export function parseHostProbe(text: string) {
   const number = (pattern: RegExp) => { const value = Number(pattern.exec(text)?.[1]); return Number.isFinite(value) ? value : null; };
   const tempMedian = number(/^temp-median (\d+)$/m), tempLimit = /^temp-limit (\d+)(?: (.+))?$/m.exec(text);
   const temps = [...text.matchAll(/^temp (\S+) (\d+)$/gm)].filter(m => cpuSensorNames.includes(m[1]!)).map(m => Math.floor(Number(m[2]) / 1000));
-  const user = /^user (\d+) ?(.*)$/m.exec(text), verbs = /^verbs (.*)$/m.exec(text)?.[1]?.split(' ').filter(Boolean) ?? null, share = parseHostShare(text);
-  return { shim: /^shim ([0-9a-f]{64})$/m.exec(text)?.[1] ?? null, verbs, migrated: /^migrated 1$/m.test(text), compose: /^compose \S/m.test(text), sandbox: /^sandbox 1$/m.test(text), cores: number(/^cores (\d+)$/m), load: number(/^load ([\d.]+)$/m), runs: number(/^runs\s+(\d+)$/m), celsius: tempMedian ?? (temps.length ? Math.max(...temps) : null), limit: tempLimit ? Number(tempLimit[1]) : trialHotCelsius, sensor: tempLimit?.[2]?.trim() || null, stat: cpuStatTotals(text), turboOff: /^turbo-off ([01])$/m.exec(text) ? /^turbo-off 1$/m.test(text) : null, uid: user ? Number(user[1]) : null, groups: user ? user[2]!.split(/\s+/).filter(Boolean) : [], ...(share ? { share } : {}) };
+  const user = /^user (\d+) ?(.*)$/m.exec(text), verbs = /^verbs (.*)$/m.exec(text)?.[1]?.split(' ').filter(Boolean) ?? null, share = parseHostShare(text), launchChecks = parseProbeLaunchChecks(text);
+  return { sliceCpuWeight: /^slice-cpu-weight /m.test(text) ? number(/^slice-cpu-weight (\d+)$/m) : undefined, shim: /^shim ([0-9a-f]{64})$/m.exec(text)?.[1] ?? null, verbs, migrated: /^migrated 1$/m.test(text), compose: /^compose \S/m.test(text), sandbox: /^sandbox 1$/m.test(text), cores: number(/^cores (\d+)$/m), load: number(/^load ([\d.]+)$/m), runs: number(/^runs\s+(\d+)$/m), celsius: tempMedian ?? (temps.length ? Math.max(...temps) : null), limit: tempLimit ? Number(tempLimit[1]) : trialHotCelsius, sensor: tempLimit?.[2]?.trim() || null, stat: cpuStatTotals(text), turboOff: /^turbo-off ([01])$/m.exec(text) ? /^turbo-off 1$/m.test(text) : null, uid: user ? Number(user[1]) : null, groups: user ? user[2]!.split(/\s+/).filter(Boolean) : [], ...(share ? { share } : {}), ...(launchChecks ? { launchChecks } : {}) };
 }
 const targetHost = (target: string) => target.replace(/^.*@/, '').replace(/:\d+$/, '');
 const parseSshConfig = (output: string) => ({ hostname: /^hostname (\S+)$/m.exec(output)?.[1] ?? null, port: /^port (\d+)$/m.exec(output)?.[1] ?? null });
@@ -352,12 +358,14 @@ export const sshSessionEnv = (env: Record<string, string>, { cli, gitName, gitEm
 });
 export function spawnSshSession(
   words: readonly string[], command: string,
-  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onError?: (error: Error) => void; onClose?: (status: number | null, signal: NodeJS.Signals | null) => void; beforeClose?: () => Promise<void> } = {},
+  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; signal?: AbortSignal; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onError?: (error: Error) => void; onClose?: (status: number | null, signal: NodeJS.Signals | null) => void; beforeClose?: () => Promise<void> } = {},
 ): Promise<number> {
   return new Promise<number>(resolve => {
     const child = spawn('ssh', [...words, command], { stdio: handlers.stdio ?? ['pipe', 'pipe', 'pipe'] });
-    const forward = (signal: NodeJS.Signals) => { try { child.kill(signal); } catch {} }, cleanup = () => { process.off('SIGTERM', forward); process.off('SIGINT', forward); }, write = (text: string) => { child.stdin?.write(text); };
+    const forward = (signal: NodeJS.Signals) => { try { child.kill(signal); } catch {} }, onAbort = () => forward('SIGTERM');
+    const cleanup = () => { process.off('SIGTERM', forward); process.off('SIGINT', forward); handlers.signal?.removeEventListener('abort', onAbort); }, write = (text: string) => { child.stdin?.write(text); };
     process.on('SIGTERM', forward); process.on('SIGINT', forward); child.stdin?.on('error', () => {});
+    if (handlers.signal?.aborted) onAbort(); else handlers.signal?.addEventListener('abort', onAbort, { once: true });
     if (handlers.stdin) write(handlers.stdin);
     if (handlers.onStdout && child.stdout) child.stdout.on('data', handlers.onStdout);
     if (handlers.onStderrLine && child.stderr) createInterface({ input: child.stderr }).on('line', line => handlers.onStderrLine!(line, write));
@@ -484,7 +492,7 @@ async function prepareOverSsh(target: string, script: string, knownHosts: string
     throw Object.assign(new Error(`${target} was not prepared: ${lastLine(String(error?.stderr ?? '')) || (error?.timedOut ? 'no answer within 120 seconds' : String(error?.message ?? error))}`), isSshConnectError(error, detail) ? { sshConnectFailed: true } : {});
   }
 }
-export async function addHost(target: string, options: { file?: string; knownHosts?: string; run?: ChildRun; terminal?: boolean; publicKey?: string; factory?: string } = {}) {
+export async function addHost(target: string, options: { file?: string; knownHosts?: string; run?: ChildRun; terminal?: boolean; publicKey?: string; factory?: string; prepare?: boolean } = {}) {
   const file = options.file ?? hostsFile(), run = options.run ?? defaultChildRun, knownHosts = knownHostsFor(options), factory = options.factory ?? setting('REPOSITORY') ?? undefined;
   if (target.length > 300 || !hostTargetPattern.test(target)) throw new Error(`Name the host as USER@HOST, USER@HOST:PORT or an ssh-config alias, for example ${hostUser}@omarchypc:${computePort}: got ${JSON.stringify(target)}`);
   const record = (t: string, checkOp: boolean, login?: string) => recordHost(t, file, run, knownHosts, checkOp, login, factory);
@@ -507,9 +515,9 @@ export async function addHost(target: string, options: { file?: string; knownHos
     if (extra.length) { candidates = [...candidates, ...extra]; probes = [...probes, ...(await Promise.all(extra.map(c => probeHost(c, run, knownHosts, loginTarget))))]; }
   }
   const current = candidates.find((_, i) => { const p = probes[i]!; return p.ok && p.shim === hostShimDigest; });
-  if (current) return { ...(await record(current, false, loginTarget)), target: current, prepared: true };
+  if (current && !options.prepare) return { ...(await record(current, false, loginTarget)), target: current, prepared: true };
   const updatableIndex = candidates.findIndex((_, i) => { const p = probes[i]!; return 'shim' in p && p.shim !== hostShimDigest && Boolean(shimUpdateForm(p.verbs)); });
-  if (updatableIndex >= 0) {
+  if (updatableIndex >= 0 && !options.prepare) {
     const updatable = candidates[updatableIndex]!, probed = probes[updatableIndex]!;
     if (!(await applyHostHelperUpdate(updatable, 'verbs' in probed ? probed.verbs : null, run, knownHosts, loginTarget, true)).error) return { ...(await record(updatable, false, loginTarget)), target: updatable, prepared: false };
   }
@@ -632,16 +640,16 @@ export async function readHostReadings(previous: HostReading[], options: { file?
     const at = new Date().toISOString(), since = was?.away ? was.since ?? was.at ?? at : at;
     const shared = { host, ...(target ? {} : { local: true }), ...(record?.factories?.length ? { factories: record.factories } : {}), at, ...(updateError ? { updateError, updateFailedAt, ...(updateDigest ? { updateDigest } : {}) } : {}), ...(cooldown ? { sessionCooldown: cooldown } : {}), ...(bench ? { bench } : {}) };
     if (!probe.ok) {
-      if (target && !login) login = await resolveLoginTarget(target, options.run);
+      if (target && (!login || login.startsWith(`${hostUser}@`))) login = await resolveLoginTarget(target, options.run);
       if (target && isSshKeyRefusal(probe.reason) && !(was?.away && was.reason === probe.reason)) options.log?.(`[hosts] ${probe.reason}`);
       return { ...shared, ...(login ? { login } : {}), away: true, since, ...('update' in probe ? { update: true } : {}), reason: probe.reason, cores: null, celsius: null, steal: null, runs: null, busy: null, stat: null };
     }
     const older = Boolean(target && (probe.shim !== hostShimDigest || (probe.verbs !== null && trialVerbs.some(v => !probe.verbs!.includes(v)))));
     const perInstallPool = Boolean(target && !hasSharedTrialSlots(probe)), memoryCapped = Boolean(target && !hasUncappedTrialMemory(probe)), migrated = Boolean(target && probe.migrated), e2eLocal = Boolean(target && !supportsNetworkedE2e(probeShimVerbs(probe)));
-    if (target && (older || perInstallPool || memoryCapped || migrated || updateError) && !login) login = await resolveLoginTarget(target, options.run);
+    if (target && (older || perInstallPool || memoryCapped || migrated || updateError || (typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20)) && (!login || login.startsWith(`${hostUser}@`))) login = await resolveLoginTarget(target, options.run);
     const takesNone = record?.sessions && target ? sessionHelperReason(target, probe, login) : null;
     const limit = typeof record?.hotCelsius === 'number' && Number.isFinite(record.hotCelsius) ? record.hotCelsius : probe.limit;
-    const reading = { ...shared, ...(login ? { login } : {}), away: false, ...(older ? { older: true } : {}), ...(perInstallPool ? { perInstallPool: true } : {}), ...(memoryCapped ? { memoryCapped: true } : {}), ...(e2eLocal ? { e2eLocal: true } : {}), ...(migrated ? { migrated: true } : {}), ...(takesNone ? { takesNone } : {}), cores: probe.cores, celsius: probe.celsius, limit, ...(probe.sensor ? { sensor: probe.sensor } : {}), steal: stealPercent(was?.stat ?? null, probe.stat), runs: probe.runs, busy: probe.load, ...(probe.turboOff === null ? {} : { turboOff: probe.turboOff }), stat: probe.stat, ...(probe.share ? { share: probe.share } : {}) };
+    const reading = { ...shared, ...(target && probe.sliceCpuWeight !== undefined ? { sliceCpuWeight: probe.sliceCpuWeight } : {}), ...(login ? { login } : {}), away: false, ...(older ? { older: true } : {}), ...(perInstallPool ? { perInstallPool: true } : {}), ...(memoryCapped ? { memoryCapped: true } : {}), ...(e2eLocal ? { e2eLocal: true } : {}), ...(migrated ? { migrated: true } : {}), ...(takesNone ? { takesNone } : {}), cores: probe.cores, celsius: probe.celsius, limit, ...(probe.sensor ? { sensor: probe.sensor } : {}), steal: stealPercent(was?.stat ?? null, probe.stat), runs: probe.runs, busy: probe.load, ...(probe.turboOff === null ? {} : { turboOff: probe.turboOff }), stat: probe.stat, ...(probe.share ? { share: probe.share } : {}) };
     return bench && target ? { ...reading, away: true, since, reason: bench.reason } : reading;
   }));
 }

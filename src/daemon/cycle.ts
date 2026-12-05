@@ -293,9 +293,25 @@ const closePane = async (effects: DaemonEffects, pane: string | null | undefined
 };
 const recordSessionPatch = (effects: DaemonEffects, item: Work, session: NonNullable<Work['sessions']>[number], patch: { state: 'running' | 'finished'; outcome?: string; workTree?: { head: string | null; dirty: string | null; at: string } }) =>
   effects.recordSession?.(item, { id: session.id, kind: session.kind, principal: session.principal, runtime: session.runtime, host: session.host, subject: session.subject, ...patch });
+const isControlPlaneUnreachable = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  if ((error as { confirmedRefusal?: unknown }).confirmedRefusal === true) return false;
+  const status = (error as { status?: unknown }).status;
+  if (typeof status === 'number') return status === 502 || status === 503 || status === 504;
+  const name = (error as { name?: unknown }).name;
+  if (name === 'TimeoutError' || name === 'AbortError' || name === 'FleetUnreachableError') return true;
+  const text = typeof (error as { message?: unknown }).message === 'string' ? (error as { message: string }).message : '';
+  return /^(?:fetch failed|terminated)$/i.test(text)
+    || /is unreachable:|operation was aborted due to timeout|timed out|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT/i.test(text);
+};
 
 async function closeStep(cycle: Cycle) {
   const attemptedPanes = new Set<string>(), original = cycle.effects;
+  // GY-4968: once a control-plane call in closeStep fails as unreachable (e.g. a 30 s HTTP timeout),
+  // skip later control-plane calls in this cycle so sequential timeouts never stack past the 60 s step bound.
+  let planeUnreachable = false;
+  const trackPlane = <T>(call: () => Promise<T> | undefined): Promise<T | undefined> =>
+    Promise.resolve().then(call).catch(error => { if (isControlPlaneUnreachable(error)) planeUnreachable = true; throw error; });
   cycle = { ...cycle, effects: { ...original, closeSession: pane => {
     attemptedPanes.add(pane);
     let timer: NodeJS.Timeout | undefined;
@@ -321,7 +337,7 @@ async function closeStep(cycle: Cycle) {
       tryNote(cycle, key, 'close', item.key, async () => {
         if (here) await closePane(effects, session.pane);
         const detail = await run();
-        await recordSessionPatch(effects, item, session, { state: 'finished', outcome: outcome.slice(0, 500) });
+        await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'finished', outcome: outcome.slice(0, 500) }));
         return detail;
       }, failed, session.principal);
     if (reason) {
@@ -344,7 +360,7 @@ async function closeStep(cycle: Cycle) {
         const mins = Math.round(silentLaunchMs / 60_000);
         const why = `${item.key} epoch ${epoch}: failed launch — the ${session.runtime ?? 'worker'} session wrote no run log line within ${mins} minutes of launch`;
         await closeAndRecord(why, `Could not end silent launch ${session.id}`, async () => {
-          await effects.endSilentLaunch!(item, session, why);
+          await trackPlane(() => effects.endSilentLaunch!(item, session, why));
           recordLaunchFailure(state, session.runtime ?? null, item, why, clock);
           const previous = state.actions[earlyExitKey(item)];
           await record(state, earlyExitKey(item), { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: why.slice(0, 500),
@@ -360,8 +376,8 @@ async function closeStep(cycle: Cycle) {
     const space = item.workspaces?.find(entry => entry.epoch === epoch && entry.host === config.hostId);
     const reading = space ? await Promise.resolve(effects.worktreeState?.(space)).catch(() => null) ?? null : null;
     const changed = !!reading && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty);
-    if (reading && changed) try {
-      await recordSessionPatch(effects, item, session, { state: 'running', workTree: { ...reading, at: iso(clock) } });
+    if (reading && changed && !planeUnreachable) try {
+      await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { ...reading, at: iso(clock) } }));
       session.updatedAt = iso(clock);
     } catch { /* the reading stands for the next cycle */ }
     const age = clock - Date.parse(claimedAt), bound = attemptBoundMs(config.run), ceiling = attemptCeilingMs(config.run);
@@ -370,22 +386,24 @@ async function closeStep(cycle: Cycle) {
       ? `it ran past the ${boundMinutes(ceiling)} ceiling with no submission, however steadily it progressed`
       : `it made no commit and no file change for ${boundMinutes(attemptProgressWindowMs)} past the ${boundMinutes(bound)} bound`;
     await closeAndRecord(`stopped by the attempt bound: ${why}`, `Could not end ${session.id} at its attempt bound`, async () => {
-      const kept = await effects.endAttemptBound!(item, session, why);
+      const kept = await trackPlane(() => effects.endAttemptBound!(item, session, why));
       return `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: the attempt ${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`;
     });
   })));
   // GY-3346: end live registry sessions recorded on another host so their role slots return before dispatch.
-  if (effects.registry && effects.endRegistrySession) {
-    const registry = await effects.registry().catch(() => null);
+  if (!planeUnreachable && effects.registry && effects.endRegistrySession) {
+    const registry = await trackPlane(() => effects.registry!()).catch(() => null);
     for (const session of liveSessions({ sessions: registry?.sessions ?? [] })) {
+      if (planeUnreachable) break;
       if (session.host === config.hostId) continue;
       await tryNote(cycle, `close:registry:${session.id}`, 'close', session.work, async () => {
-        await effects.endRegistrySession!(session.id, `recorded on ${session.host}, this install runs on ${config.hostId}`);
+        await trackPlane(() => effects.endRegistrySession!(session.id, `recorded on ${session.host}, this install runs on ${config.hostId}`));
         return `Ended the ${session.role} registry session ${session.id}: recorded on ${session.host}, this install runs on ${config.hostId}`;
       }, `Could not end the ${session.role} registry session ${session.id} recorded on ${session.host}`);
     }
   }
-  if (effects.reclaimLease) for (const item of snapshot.work) {
+  if (!planeUnreachable && effects.reclaimLease) for (const item of snapshot.work) {
+    if (planeUnreachable) break;
     if (item.stage === 'done' || item.submission) continue;
     const lease = item.lease, end = (item as Work & CoordinationRounds).attemptEnd;
     // GY-2953, GY-2956: preserve uncommitted work on a lapsed or already-reconciled expired lease.
@@ -395,8 +413,8 @@ async function closeStep(cycle: Cycle) {
     const ended = lease ? (Date.parse(lease.expiresAt) <= clock ? lease : null) : reconciled ? { owner: reconciled.owner, epoch: reconciled.epoch } : null;
     if (!ended) continue;
     await tryNote(cycle, `reclaim:lease:${item.id}:${ended.epoch}`, 'reclaim', item.key, async () => {
-      const kept = effects.endExpiredLease ? await effects.endExpiredLease(item, ended) : null;
-      if (!kept && lease) await effects.reclaimLease!(item);
+      const kept = effects.endExpiredLease ? await trackPlane(() => effects.endExpiredLease!(item, ended)) : null;
+      if (!kept && lease) await trackPlane(() => effects.reclaimLease!(item));
       return kept
         ? `${item.key}: epoch ${ended.epoch}'s lease lapsed with nothing submitted; its work is on the record for the redispatch's handoff (${kept.state}${kept.commit ? `, commit ${kept.commit.slice(0, 12)}` : ''}${kept.branch ? ` on ${kept.branch}` : ''})${lease ? ', and the lease is ended' : ', whose reconciliation the control plane had already recorded'}`
         : `${item.key}: the lease ${ended.owner} held under epoch ${ended.epoch} lapsed with nothing submitted; the control plane reconciles it`;
@@ -446,17 +464,21 @@ async function closeStep(cycle: Cycle) {
     });
   }
   // GY-2944: release agent-registry sessions for settled or vanished review/proof panes.
-  if (effects.releaseRegistrySession) for (const item of snapshot.work) for (const session of item.sessions ?? []) {
-    if (session.state !== 'running' || session.host !== config.hostId || (session.kind !== 'review' && session.kind !== 'proof')) continue;
-    const paneGone = !!session.pane && cycle.herdr.available && !cycle.herdr.agents.some(agent => agent.pane_id === session.pane);
-    const reason = settledPurpose(item, session, clock)
-      ?? (paneGone ? `the Herdr inventory no longer reports pane ${session.pane} (${session.agentName ?? session.id}), so its session is gone` : null);
-    if (!reason) continue;
-    const kind = session.kind;
-    await tryNote(cycle, `release:${item.id}:${session.id}`, 'close', item.key, async () => {
-      const ended = await effects.releaseRegistrySession!({ key: item.key, id: session.id, kind, head: session.head ?? null, pane: session.pane ?? null, agentName: session.agentName ?? null }, reason);
-      return `Released ${session.id}'s agent-registry session (${ended ?? 'none recorded'}): ${reason}`;
-    }, `Could not release ${session.id}'s agent-registry session`, session.principal ?? null, true);
+  if (!planeUnreachable && effects.releaseRegistrySession) for (const item of snapshot.work) {
+    if (planeUnreachable) break;
+    for (const session of item.sessions ?? []) {
+      if (planeUnreachable) break;
+      if (session.state !== 'running' || session.host !== config.hostId || (session.kind !== 'review' && session.kind !== 'proof')) continue;
+      const paneGone = !!session.pane && cycle.herdr.available && !cycle.herdr.agents.some(agent => agent.pane_id === session.pane);
+      const reason = settledPurpose(item, session, clock)
+        ?? (paneGone ? `the Herdr inventory no longer reports pane ${session.pane} (${session.agentName ?? session.id}), so its session is gone` : null);
+      if (!reason) continue;
+      const kind = session.kind;
+      await tryNote(cycle, `release:${item.id}:${session.id}`, 'close', item.key, async () => {
+        const ended = await trackPlane(() => effects.releaseRegistrySession!({ key: item.key, id: session.id, kind, head: session.head ?? null, pane: session.pane ?? null, agentName: session.agentName ?? null }, reason));
+        return `Released ${session.id}'s agent-registry session (${ended ?? 'none recorded'}): ${reason}`;
+      }, `Could not release ${session.id}'s agent-registry session`, session.principal ?? null, true);
+    }
   }
   // GY-3188: close idle panes whose session ended or whose runtime exited in a removed worktree.
   const launched = new Set<string>(), ended = new Set<string>(), live = new Set<string>();
@@ -476,12 +498,18 @@ async function closeStep(cycle: Cycle) {
     if (!/\/\.(graphyard|mainworks)\/worktrees\//.test(cwd) && !managedRoots.some(root => cwd.startsWith(root + sep))) continue;
     const gone = !existsSync(cwd), exited = !agent.agent || endedRuntimeStates.includes(agent.agent_status ?? '');
     const due = () => ended.has(pane) || (gone && exited && launched.has(pane));
-    if (!due() && effects.sessionHistory) {
+    if (!due() && !planeUnreachable && effects.sessionHistory) {
       const key = [...cwd.matchAll(/(?:^|[/-])(GY-\d+)(?=[/-]|$)/gi)].at(-1)?.[1].toUpperCase();
       const item = snapshot.work.find(work => work.key === key || work.workspaces?.some(space => space.path === cwd));
       if (item && !recoveredItems.has(item.id)) {
-        for (const session of await effects.sessionHistory(item)) judge(item, session);
-        recoveredItems.add(item.id);
+        const history = await trackPlane(() => effects.sessionHistory!(item)).catch(error => {
+          if (isControlPlaneUnreachable(error)) return null;
+          throw error;
+        });
+        if (history) {
+          for (const session of history) judge(item, session);
+          recoveredItems.add(item.id);
+        }
       }
     }
     if (live.has(pane) || !due()) continue;
@@ -544,7 +572,7 @@ async function closeStep(cycle: Cycle) {
   await diskHeadroomStep(reclaimDone ? { ...cycle, afterReclaim: reclaimDone } : cycle);
   await cpuPressureStep(cycle);
   // GY-3553: clear host-caused blockers once their cause clears; person/change blockers stay.
-  if (effects.unblock && effects.environmentReadings) {
+  if (!planeUnreachable && effects.unblock && effects.environmentReadings) {
     const blocked = snapshot.work.flatMap(item => {
       const cause = item.stage !== 'done' && item.blocker && !item.lease ? environmentCause(item.blocker) : null;
       return cause ? [{ item, cause }] : [];
@@ -552,10 +580,11 @@ async function closeStep(cycle: Cycle) {
     if (blocked.length) {
       const readings = { ...await effects.environmentReadings(), heatClear: heatClear(state) };
       for (const { item, cause } of blocked) {
+        if (planeUnreachable) break;
         const key = `environment-unblock:${item.id}:${item.blockedAt ?? item.revision}`;
         if (state.actions[key]?.state === 'done' || !await causeCleared(cause, item, readings)) continue;
         const reason = `The loop cleared the blocker: the ${cause} has cleared`;
-        await tryNote(cycle, key, 'blocker', item.key, async () => { await effects.unblock!(item, reason); return `${item.key}: ${reason}`; }, `Could not clear ${item.key}'s blocker (${cause} cleared)`);
+        await tryNote(cycle, key, 'blocker', item.key, async () => { await trackPlane(() => effects.unblock!(item, reason)); return `${item.key}: ${reason}`; }, `Could not clear ${item.key}'s blocker (${cause} cleared)`);
       }
     }
   }

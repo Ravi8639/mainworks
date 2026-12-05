@@ -82,5 +82,5 @@ test('e2e:review-skips-broken-account — a reviewer account whose sessions fail
   const attention = loggedOutAttention(await fx.registry.snapshot(fx.hostId));
   assert.equal(attention.length, 1, JSON.stringify(attention));
   assert.equal(attention[0]!.subject, 'account muse');
-  assert.match(attention[0]!.text, /muse is not logged in: .*missing meta credentials.* — skipped for reviewer$/);
+  assert.equal(attention[0]!.text, `muse sign-in needed on ${fx.hostId} (muse): run muse login there`);
 });

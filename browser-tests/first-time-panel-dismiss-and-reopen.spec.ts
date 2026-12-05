@@ -17,7 +17,7 @@ const work = [merged];
 const status = { actor: { id: 'operator', role: 'admin', sessionKind: 'human' }, repository: 'fixture/repository', jobs: [] };
 
 const panel = (page: Page) => page.getByRole('region', { name: 'First time here?', exact: true });
-const homeShown = (page: Page) => expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+const homeShown = (page: Page) => expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 const helpTab = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Help', exact: true }).click();
 const show = (page: Page) => page.getByRole('button', { name: 'Show the first-time checklist', exact: true });
 /** Help shows the guide link line at its top, offers one Show the first-time checklist button, and pressing it opens Home with the checklist. */

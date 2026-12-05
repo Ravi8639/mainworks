@@ -50,7 +50,7 @@ function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
  * then what changed since the last visit, and the Active/Bottlenecks split above the fold.
  */
 export default function HomePage(dashboard: Dashboard) {
-  const { work, board, status, observedAt, api, setView, setFilter, setSelected, setCreating } = dashboard;
+  const { work, board, status, observedAt, api, setView, setFilter, setSelected } = dashboard;
   const [flow, setFlow] = useState<FlowReport | null>(null);
   useEffect(() => {
     let active = true;
@@ -93,7 +93,6 @@ export default function HomePage(dashboard: Dashboard) {
         backlog: byGroup.backlog.length,
       };
   const stall = typeof status?.setup?.stallAlarm === 'string' ? status.setup.stallAlarm : null;
-  const admin = status?.actor?.role === 'admin';
   // GY-3827: each test machine whose helper is older than this release waits on its owner's one-time prepare.
   const outdated = hostsNeedingUpdate(status);
   const local = Array.isArray(status?.hosts) ? status.hosts.find((host: { local?: unknown; host?: unknown }) => host?.local === true && typeof host.host === 'string')?.host : undefined;
@@ -122,7 +121,7 @@ export default function HomePage(dashboard: Dashboard) {
 
     <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>
 
-    <PageHeader title="Home" fact={fact} actions={admin && <button type="button" className="compact-btn" onClick={() => setCreating(true)}>New task</button>}/>
+    <PageHeader title="Overview" fact={fact}/>
     {stall && <PageSection title="Stall alarm" className="work-group group-blocked" actions={<button type="button" className="text-button" onClick={() => setView('lead')}>Open Lead →</button>}>
       <p className="stall-alarm" role="alert">{stall}</p>
     </PageSection>}

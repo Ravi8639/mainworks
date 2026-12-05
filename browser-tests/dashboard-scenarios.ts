@@ -42,16 +42,16 @@ async function defaultLogin(page: Page) {
 async function defaultSidebarEntry(page: Page, entry: string) {
   const mainNav = page.getByRole('navigation', { name: 'Main' });
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  if (['Home', 'Work', 'Lead', 'Settings'].includes(entry)) {
+  if (['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
     await mainNav.getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
   } else if (entry === 'Tests') {
-    await mainNav.getByRole('link', { name: 'Work', exact: true }).click();
+    await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
   }
 }
 
 async function defaultOpenPage(page: Page, section: 'Work' | 'Tests' | 'Settings', tab: string, expect = baseExpect) {
-  await defaultSidebarEntry(page, section === 'Settings' ? 'Settings' : 'Work');
+  await defaultSidebarEntry(page, section === 'Settings' ? 'Settings' : section === 'Tests' || ['Tests', 'Releases', 'Test cases'].includes(tab) ? 'Delivery' : 'Work');
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
   await expect(tabs).toBeVisible();
   const advanced = tabs.locator('details.tabs-advanced');
@@ -71,7 +71,7 @@ async function delayScenarioRoute(tag: string, options: DashboardScenarioOptions
 async function openTestCases(page: Page, options: DashboardScenarioOptions) {
   const expect = options.expect ?? baseExpect;
   const sidebarEntry = options.sidebarEntry ?? defaultSidebarEntry;
-  await sidebarEntry(page, 'Work');
+  await sidebarEntry(page, 'Delivery');
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
   await expect(tabs).toBeVisible();
   const advanced = tabs.locator('details.tabs-advanced');

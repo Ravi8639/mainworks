@@ -106,6 +106,6 @@ test(`${proof} — a two-host trial runs the local-only files only on this machi
   assert.ok(two.lines.every(line => line.passed), 'no false failure from the host that has no Docker socket');
   assert.ok(two.lines.filter(line => line.file.includes('uses-docker')).every(line => !line.remote), 'every local-only file ran on this machine only');
   const plainLines = two.lines.filter(line => !line.file.includes('uses-docker'));
-  assert.ok(plainLines.some(line => line.remote) && plainLines.some(line => !line.remote), `the plain files ran on both hosts: ${JSON.stringify(plainLines)}`);
+  assert.ok(plainLines.length > 0 && plainLines.every(line => line.remote), `the plain files ran on the ready host only (GY-4964): ${JSON.stringify(plainLines)}`);
   assert.match(two.result.logTail ?? '', /on the second host/, 'the second host\'s output returns into the trial log');
 });

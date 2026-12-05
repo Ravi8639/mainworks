@@ -52,7 +52,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
 
   // AC-1: Delivery shows no delivery.applications text and no Mode row, and says there is no app to preview;
   // Where it runs still names the one setting to add (e2e:where-it-runs).
-  await openTab(page, 'Settings', 'Delivery', 'Delivery');
+  await openTab(page, 'Settings', 'Environments', 'Environments');
   await expect(main.getByText('No app to preview yet.', { exact: true })).toBeVisible();
   const deliveryText = await main.innerText();
   expect(deliveryText).not.toContain('delivery.applications');

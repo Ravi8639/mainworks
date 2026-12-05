@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { signIn, openLivePlane, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
+import { openSetting } from './settings-row';
 
 test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
   test.setTimeout(900_000);
@@ -111,14 +112,15 @@ test('e2e:lead-conversation-above-fold — failed history read stays in the head
       return route.fallback();
     });
     await signInWithLink(page, plane.url, 'fleet');
-    await expect(page.getByText(/No role is configured yet/)).toBeVisible();
+    await expect(page.getByText(/No role is configured yet, so/)).toBeVisible();
     failHistory = true;
     const failedHistory = page.waitForResponse(response => response.url().includes('view=closed') && response.status() === 503);
     await page.locator('[data-nav="lead"]').click();
     await failedHistory;
     await expect(page.locator('.caretaker-pill')).toContainText('Reconnecting');
     await page.locator('[data-nav="settings"]').click();
-    await expect(page.getByText(/No role is configured yet/)).toBeVisible();
+    await openSetting(page, 'fleet');
+    await expect(page.getByText(/No role is configured yet, so/)).toBeVisible();
     expect(await page.locator('.notice:visible, .stall-alarm:visible').allTextContents()).toHaveLength(1);
     await page.locator('[data-nav="lead"]').click();
     const recoveredHistory = page.waitForResponse(response => response.url().includes('view=closed') && response.ok());

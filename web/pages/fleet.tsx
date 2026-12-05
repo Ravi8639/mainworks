@@ -520,7 +520,7 @@ export default function FleetPage({ api, status, observedAt, part }: Pick<Dashbo
   const launchable = fleet ? fleet.roles.filter(role => roleLaunch(role, fleet, now).canLaunch).length : 0;
   const accounts = fleet ? `${fleet.accounts.length} ${fleet.accounts.length === 1 ? 'account' : 'accounts'}` : '';
   const due = signInsDue(fleet, connects);
-  if (part === 'fleet') return <><PageHeader title="Fleet" fact={!fleet ? (loadError ? 'The fleet could not be read.' : 'Reading the fleet…') : fleet.roles.length ? `${launchable} of ${fleet.roles.length} roles ready` : 'No role is configured yet.'}/>
+  if (part === 'fleet') return <><PageHeader title="Fleet" fact={!fleet ? (loadError ? 'The fleet could not be read.' : 'Reading the fleet…') : `${launchable} of ${fleet.roles.length} roles ready`}/>
     {loadError && <div role="alert" className="notice danger">{loadError} <button onClick={() => void load()}>Retry loading the fleet</button></div>}
     {fleet && <FleetOverview fleet={fleet} now={now} part="fleet"/>}
     {fleet && <section className="panel"><MoreDetails summary="Roles, runtimes and recent selections"><FleetReference fleet={fleet}/></MoreDetails></section>}

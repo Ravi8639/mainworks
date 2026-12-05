@@ -70,7 +70,20 @@ const loopPresenceLiveMs = (intervalSeconds: number) => Math.max(3 * intervalSec
 /** The loop as the control plane last saw it read, in memory beside the engine. */
 export class LoopRegistry {
   private latest: LoopPresence | null = null;
+  private reportedHosts: LoopHost[] = [];
+  /** Keep the last host report when a coordination poll has none. A new full report replaces it. */
+  hosts(now: Date): LoopHost[] {
+    const live = this.live(now);
+    return this.reportedHosts.map(host => {
+      const at = host.at ?? this.latest?.seenAt;
+      if (live?.hosts && at && now.getTime() - Date.parse(at) <= 10 * 60_000) return host;
+      return { ...host, away: true, since: host.since ?? at,
+        reason: `Last reported ${at ?? 'never'}; last probe error: ${host.reason ?? 'none recorded'}`,
+        cores: null, celsius: null, steal: null, runs: null, busy: null };
+    });
+  }
   observe(poll: { principal: string; intervalSeconds: number; supervision?: LoopSupervision | null; alerts?: number | false | null; checkoutTrust?: string | null; workerGrowth?: string | null; stepFailure?: string | null; fetchRefusal?: string | null; stallAlarm?: string | null; cycleFailure?: string | null; cpu?: LoopCpu | null; hosts?: LoopHost[] | null; sessions?: LoopSession[] | null }, now: Date) {
+    if (poll.hosts) this.reportedHosts = poll.hosts.map(host => ({ ...host, at: host.at ?? now.toISOString() }));
     this.latest = { principal: poll.principal, intervalSeconds: poll.intervalSeconds, seenAt: now.toISOString(), ...(poll.supervision ? { supervision: poll.supervision } : {}), ...(poll.alerts === null || poll.alerts === undefined ? {} : { alerts: poll.alerts }), ...(poll.checkoutTrust ? { checkoutTrust: poll.checkoutTrust } : {}), ...(poll.workerGrowth ? { workerGrowth: poll.workerGrowth } : {}), ...(poll.stepFailure ? { stepFailure: poll.stepFailure } : {}), ...(poll.fetchRefusal ? { fetchRefusal: poll.fetchRefusal } : {}), ...(poll.stallAlarm ? { stallAlarm: poll.stallAlarm } : {}), ...(poll.cycleFailure ? { cycleFailure: poll.cycleFailure } : {}), ...(poll.cpu ? { cpu: poll.cpu } : {}), ...(poll.hosts?.length ? { hosts: poll.hosts } : {}), ...(poll.sessions?.length ? { sessions: poll.sessions } : {}) };
   }
   /** Whether this process has ever seen the loop read: once it has, a lapse means the loop stopped. */

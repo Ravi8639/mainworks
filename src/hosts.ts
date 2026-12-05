@@ -619,6 +619,16 @@ export async function setHostSessions(target: string, sessions: number, options:
   if (problem) throw new Error(problem);
   await updateHosts(file, hosts, h => h.target === target ? { sessions } : null);
 }
+/** Include configured machines before their first probe completes; status must not hide capacity. */
+export function configuredHostReadings(readings: readonly HostReading[], configured: readonly HostRecord[]): HostReading[] {
+  const seen = new Set(readings.filter(host => !host.local).map(host => machineName(host.host)));
+  return [...readings, ...configured.filter(host => !seen.has(machineName(host.target))).map(host => ({
+    host: host.target, factories: host.factories, away: true,
+    reason: 'Last reported never; last probe error: none recorded',
+    cores: null, celsius: null, steal: null, runs: null,
+  }))];
+}
+
 export async function readHostReadings(previous: HostReading[], options: { file?: string; knownHosts?: string; run?: ChildRun; local?: string; update?: boolean; factory?: string; log?: (line: string) => void } = {}): Promise<HostReading[]> {
   const knownHosts = knownHostsFor(options), factory = options.factory?.trim();
   if (options.update && !setting('CONFINEMENT')) await refreshTailnetPeers({ run: options.run }).catch(() => {});

@@ -118,8 +118,7 @@ export const independenceRefusal = (reviewer: string, how: 'implemented' | 'requ
  * Only the original reader identity is recovered; verdict routes still enforce the launch's
  * token, head, policy binding and independence inside their write transaction.
  */
-export async function launchTokenActor(services: Services, tokenHash: string): Promise<Principal | null> {
-  const rows = await services.engine.store.pool.query(`
+export const launchTokenSql = `
     SELECT launch FROM work_items
     CROSS JOIN LATERAL (
       SELECT value AS launch FROM jsonb_each(CASE WHEN jsonb_typeof(document->'reviewLaunches') = 'object' THEN document->'reviewLaunches' ELSE '{}'::jsonb END)
@@ -127,13 +126,12 @@ export async function launchTokenActor(services: Services, tokenHash: string): P
       SELECT document->'reviewLaunch'
       WHERE jsonb_typeof(document->'reviewLaunch') = 'object' AND COALESCE(jsonb_typeof(document->'reviewLaunches'), 'null') <> 'object'
     ) AS launches
-    WHERE launch->>'tokenHash' = $1
+    WHERE (jsonb_path_query_array(document, '$.reviewLaunches.*.tokenHash') || jsonb_path_query_array(document, '$.reviewLaunch.tokenHash')) @> to_jsonb(ARRAY[$1::text])
+      AND launch->>'tokenHash' = $1
       AND (launch->>'expiresAt')::timestamptz > now()
       AND launch->>'verdict' IS NULL AND launch->>'refused' IS NULL
-    LIMIT 1`, [tokenHash]);
-  const launch = rows.rows[0]?.launch;
-  return launch ? { id: launch.reviewer, role: 'reader' } : null;
-}
+    LIMIT 1`;
+
 
 
 export async function recordReviewLaunch(services: Services, actor: Principal, id: string, body: unknown, key: string) {

@@ -7,7 +7,7 @@ import { consumePlannerRunRequest } from './state.js';
 import { emptyBoardAlarmSince } from './stall-alarm.js';
 import type { Work } from '../model/work.js';
 import { formatAge } from '../model/duration.js';
-import { briefSection } from '../model/project-memory.js';
+import { briefSection, plainGoal } from '../model/project-memory.js';
 import { percent, reworkCauses, type FlowNumbers } from '../flow-numbers.js';
 import { readTestSelections, testSelectionSummary } from '../merge-writer/test-selection.js';
 import { readTrialTimings, trialCriticalPath, type TrialCriticalPath } from '../merge-writer/trial-timings.js';
@@ -16,7 +16,8 @@ import { headlessRunMs } from '../headless-session.js';
 import { liveRun } from '../runner/registry.js';
 const minuteMs = 60_000, hourMs = 60 * minuteMs;
 const plannerHoldMs = 30 * minuteMs, plannerCooldownMs = 2 * hourMs, plannerMaxBackoffMs = 24 * hourMs, deliveredWindowMs = 7 * 24 * hourMs;
-const plannerKey = 'planner', maxPlannerDrafts = 3, maxSlotPlannerDrafts = 8;
+const plannerKey = 'planner', maxPlannerDrafts = 3, maxSlotPlannerDrafts = 8, openTitleMax = 120, openSectionMax = 24_000;
+export const defaultPlannerWipCap = 25;
 const plannerBackoffMs = (failures: number) => failures <= 1 ? plannerHoldMs : Math.min(plannerMaxBackoffMs, plannerCooldownMs * 2 ** Math.min(failures - 1, 10));
 /** GY-4601: asks for and keeps up to min(free builder slots + 2, 8) drafts when freeSlots is given, else 3. */
 export const plannerDraftLimit = (freeSlots?: number): number =>
@@ -33,12 +34,10 @@ const itemLabel = (item: Pick<Work, 'key' | 'title'>) => `${item.key}: ${item.ti
 const ago = (at: string | number, now: number) => `${formatAge(at, now)} ago`;
 const note = (text?: string | null) => text ? ` (${text})` : '';
 /** GY-3835: open unreleased planner drafts awaiting criteria from the Lead. */
-export const plannerDraftAttention = (open: readonly Work[]) =>
-  open.filter(isPlannerDraftAwaitingCriteria).map(item => ({
-    subject: item.key,
-    text: `Planner draft awaiting Lead review (${item.key}): ${item.title}`,
-    next: `Write criteria (mainworks master requirements ${item.key} FILE REASON) or close (mainworks master close ${item.key} REASON)`,
-  }));
+export const plannerDraftAttention = (open: readonly Work[]) => open.filter(isPlannerDraftAwaitingCriteria).map(item => ({
+  subject: item.key, text: `Planner draft awaiting Lead review (${item.key}): ${item.title}`,
+  next: `Write criteria (mainworks master requirements ${item.key} FILE REASON) or close (mainworks master close ${item.key} REASON)`,
+}));
 export const plannerTrialCriticalPath = (root: string): TrialCriticalPath | null => trialCriticalPath(readTrialTimings(root));
 export const plannerTestSelection = (root: string): PlannerTestSelection => testSelectionSummary(readTestSelections(root));
 const recentDone = (work: readonly Work[], now: number, keep: (item: Work) => boolean, at: (item: Work) => string | null | undefined, suffix: (item: Work, parsed: number) => string, windowMs = deliveredWindowMs) =>
@@ -52,10 +51,7 @@ export const recentlyDeliveredTitles = (work: readonly Work[], now: number): str
   recentDone(work, now, item => !item.closure, item => item.delivery?.mergedAt ?? item.observation?.mergedAt, (_, at) => ` (merged ${ago(at, now)})`);
 /** GY-3911: planner-origin drafts closed in the last seven days with their close reasons, newest first. */
 export const recentlyClosedDrafts = (work: readonly Work[], now: number): string[] =>
-  recentDone(work, now, item => isPlannerDraft(item) && !!item.closure, item => item.closure?.at, item => {
-    const reason = item.closure!.reason.trim();
-    return reason ? ` — ${reason}` : '';
-  });
+  recentDone(work, now, item => isPlannerDraft(item) && !!item.closure, item => item.closure?.at, item => item.closure!.reason.trim() ? ` — ${item.closure!.reason.trim()}` : '');
 
 /** All items closed in the last 24 hours, regardless of origin. */
 export const recentlyClosedItems = (work: readonly Work[], now: number): string[] =>
@@ -115,20 +111,21 @@ const section = (heading: string, lines: readonly (string | null | undefined)[])
 const bullets = (heading: string, entries?: readonly string[]) => section(heading, (entries ?? []).map(entry => `- ${entry}`));
 
 export interface PlannerPromptContext {
-  brief: string | null;
-  flow6h: FlowNumbers | null;
-  flow24h?: FlowNumbers | null;
-  trialCriticalPath?: TrialCriticalPath | null;
-  slowestTrialFiles?: readonly { file: string; seconds: number }[];
-  growingSourceFiles?: readonly GrowingSourceFile[];
-  testSelection?: PlannerTestSelection;
-  openTitles: readonly string[];
-  deliveredTitles?: readonly string[];
-  closedDrafts?: readonly string[];
-  closedItems?: readonly string[];
-  now?: number;
-  main?: GateRecord | null;
-  freeSlots?: number;
+  brief: string | null; flow6h: FlowNumbers | null; flow24h?: FlowNumbers | null;
+  trialCriticalPath?: TrialCriticalPath | null; slowestTrialFiles?: readonly { file: string; seconds: number }[];
+  growingSourceFiles?: readonly GrowingSourceFile[]; testSelection?: PlannerTestSelection;
+  openTitles: readonly string[]; deliveredTitles?: readonly string[]; closedDrafts?: readonly string[]; closedItems?: readonly string[];
+  now?: number; main?: GateRecord | null; freeSlots?: number;
+}
+function compactOpenTitles(titles: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0, used = 0; i < titles.length; i++) {
+    const clean = oneLine(titles[i]!); if (!clean) continue;
+    const line = clean.length > openTitleMax ? `${clean.slice(0, openTitleMax - 1)}…` : clean;
+    if (used + line.length + 3 > openSectionMax) { out.push(`… and ${titles.length - i} more open items`); break; }
+    out.push(line); used += line.length + 3;
+  }
+  return out;
 }
 
 /** Builds the headless planner prompt from the product brief, flow numbers, rework causes, test selection, growing source files, diagnostics failures, critical-path files, open items, recent deliveries and closed drafts. */
@@ -168,7 +165,7 @@ export function plannerPrompt(context: PlannerPromptContext): string {
     ...bullets('Latest daily-diagnostics failures:', diagnosticFailureLines(context.main, now)),
     ...criticalPath,
     'Skip a draft if an open item or an item closed in the last 24 hours covers its subject.',
-    ...bullets('Currently open items (do not duplicate):', context.openTitles),
+    ...bullets('Currently open items (do not duplicate):', compactOpenTitles(context.openTitles)),
     ...bullets('Items closed in the last 24 hours (do not redraft):', context.closedItems),
     ...bullets('Delivered in the last 7 days (do not redraft):', context.deliveredTitles),
     ...bullets('Planner drafts closed in the last 7 days (do not re-propose):', context.closedDrafts?.filter(entry => !context.closedItems?.includes(entry))),
@@ -193,14 +190,14 @@ function parsePlannerRows(output: string): unknown[] | undefined {
   return undefined;
 }
 
-/** Parses at most plannerDraftLimit(freeSlots) valid drafts (title, why, simplest; no criteria) from the planner session's output, dropping placeholder drafts. */
-export function parsePlannerDrafts(output: string, options?: { freeSlots?: number }): PlannerDraft[] {
+/** Parses at most plannerDraftLimit(freeSlots) valid drafts (title, why, simplest; no criteria) from the planner session's output, dropping placeholder drafts; a goal naming a brief entry as Bet N takes the entry's plain title (GY-4828). */
+export function parsePlannerDrafts(output: string, options?: { freeSlots?: number; brief?: string | null }): PlannerDraft[] {
   const limit = plannerDraftLimit(options?.freeSlots);
   const drafts: PlannerDraft[] = [];
   for (const row of parsePlannerRows(output) ?? []) {
     if (drafts.length >= limit) break;
     const entry = (row && typeof row === 'object' ? row : {}) as Record<string, unknown>;
-    const [title, why, simplest, goal] = [cleanText(entry.title, 200), cleanText(entry.why, 300), cleanText(entry.simplest, 300), cleanText(entry.goal, 120)];
+    const [title, why, simplest, goal] = [cleanText(entry.title, 200), cleanText(entry.why, 300), cleanText(entry.simplest, 300), plainGoal(cleanText(entry.goal, 120), options?.brief)];
     if (!title || !why || !simplest || placeholderDraftPattern.test(title) || placeholderDraftPattern.test(why)) continue;
     const type = (['feature', 'bug', 'chore'] as const).find(kind => kind === entry.type);
     const priority = typeof entry.priority === 'number' && Number.isInteger(entry.priority) && entry.priority >= 0 && entry.priority <= 4 ? entry.priority : undefined;
@@ -272,7 +269,8 @@ export function plannerStep(
   const cooldownMs = freeSlots > 0 && readyCount + releasableCount < supplyLowWater && draftsAwaiting < maxPlannerDrafts ? plannerHoldMs : plannerCooldownMs;
   const since = (when: string | null | undefined) => when ? clock - Date.parse(when) : Infinity;
   if (!runRequest && (work.some(item => isPlannerDraft(item) && since(item.createdAt) < cooldownMs) || since(prior?.filedAt) < cooldownMs || since(prior?.nextAt) < 0 || (!prior?.result.startsWith('Interrupted:') && since(prior?.at) < plannerHoldMs))) return;
-  const at = new Date(clock).toISOString(), priorFiledAt = state.planner?.filedAt ?? null, priorFailures = state.planner?.failures ?? 0;
+  const at = new Date(clock).toISOString(), priorFiledAt = state.planner?.filedAt ?? null, priorFailures = state.planner?.failures ?? 0, wipCap = config.run.plannerWipCap ?? defaultPlannerWipCap;
+  if (open.length > wipCap) { void finish(at, priorFiledAt, priorFailures, { skipped: `open WIP ${open.length} exceeds cap ${wipCap}` }, runRequest?.requestedBy); return; }
   const input: PlannerInput = {
     brief: state.projectMemory.brief?.markdown ?? null, openTitles: open.map(itemLabel),
     deliveredTitles: recentlyDeliveredTitles(work, clock), closedDrafts: recentlyClosedDrafts(work, clock), closedItems: recentlyClosedItems(work, clock),

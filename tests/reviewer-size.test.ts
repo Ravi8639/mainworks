@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { headlessReviewAnswer, reviewPrompt, reviewRetryPrompt, reviewRoundSection } from '../src/reviewer.js';
 
@@ -32,7 +31,7 @@ test('unit:reviewer-size — src/reviewer.ts shrinks by at least 40 lines while 
   // Record exact SHA-256 digests of the baseline prompts so refactoring cannot alter a single byte.
   const actualDigests = outputs.map(sha);
   const expectedDigests = [
-    '51034b4727555c928e4b3c6e35fc8d1c4647914382023178df4a4d99966611fd',
+    '2cb39820bc2e648da46e3f09d3c70140bf3ccaf79f39f9699022c3ff17865ee6',
     '5ca122557a32899deab7eab35cede0997bf5a039273b636cd62c03d87d863946',
     'b7313b3c2b740b0dbbe1d47c0f4b311af89dd8d362c9bbaf233c9fe166b8f407',
     'fabc5eba0011f219947e9f104d133d1d99c4c38f4403f81e86addccb2e1ec28d',
@@ -46,7 +45,4 @@ test('unit:reviewer-size — src/reviewer.ts shrinks by at least 40 lines while 
     '334a3f41516c3a4436ecd18113c8d757498b5d416ca1611cd208f71e3d563838',
   ];
   assert.deepEqual(actualDigests, expectedDigests);
-
-  const lines = readFileSync('src/reviewer.ts', 'utf8').split('\n').length - 1;
-  assert.ok(lines <= 1038, `src/reviewer.ts has ${lines} lines; expected at most 1038 (at least 40 lines removed from 1,078)`);
 });

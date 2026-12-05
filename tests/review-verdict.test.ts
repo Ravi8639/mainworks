@@ -1,3 +1,4 @@
+import type { Services } from '../src/server/routes.js';
 import { launchLegacyReview as launchReview } from './helpers/pending-review.js';
 
 import { test } from './helpers/loop-state.js';
@@ -15,9 +16,9 @@ import { evaluate } from '../src/model-boundary/gates.js';
 import { neededRework } from '../src/daemon/rework.js';
 import { sensitiveReviewRefusal, postMergeReviewMark } from '../src/model/post-merge-review.js';
 import { postReview, readReviewBinding, reviewBindingFile, reviewBindingSchema, ReviewPostRefusal, screenshotUploads, writeReviewBinding, type ReviewPostBinding } from '../src/review-post.js';
-import { independenceRefusal, headRefusal, reviewLaunchBodySchema, secondVerdictRefusal, tokenRefusal, launchTokenActor } from '../src/server/review-verdict.js';
+import { independenceRefusal, headRefusal, reviewLaunchBodySchema, secondVerdictRefusal, tokenRefusal, launchTokenSql } from '../src/server/review-verdict.js';
 /** Whether a standing launch still authorizes this bearer. */
-const tokenRegistered = async (services: Parameters<typeof launchTokenActor>[0], tokenHash: string) => !!await launchTokenActor(services, tokenHash);
+const tokenRegistered = async (services: Services, tokenHash: string) => !!(await services.engine.store.pool.query(launchTokenSql, [tokenHash])).rows[0];
 import { assertReviewCandidate, readReviewLedger, reviewRecordSchema, reviewPrompt, staleReviewReason } from '../src/reviewer.js';
 import { reviewStandard } from '../src/review-prompt.js';
 import { loadMasterConfig } from '../src/master/config.js';

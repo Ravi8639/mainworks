@@ -9,6 +9,13 @@ const workItems = defineTable({
   ddl: `CREATE TABLE IF NOT EXISTS work_items (
   id uuid PRIMARY KEY, number bigserial UNIQUE, document jsonb NOT NULL
 );
+-- Authentication probes only the launch hashes, including the legacy single-slot record.
+DO $review_token_index$ BEGIN
+  IF to_regclass('work_review_token_hashes') IS NULL THEN
+    CREATE INDEX work_review_token_hashes ON work_items USING gin
+      ((jsonb_path_query_array(document, '$.reviewLaunches.*.tokenHash') || jsonb_path_query_array(document, '$.reviewLaunch.tokenHash'))) WITH (fastupdate=off);
+  END IF;
+END $review_token_index$;
 -- GY-3013: retire compatibility fields once at startup, rather than on every read and write.
 UPDATE work_items SET document = (document - ARRAY[
   'queue', 'queueSequence', 'queueEjection', 'queueHistory',

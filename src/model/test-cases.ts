@@ -1,7 +1,7 @@
 import type { Work } from './work.js';
 import { currentEvidence, type Evidence } from './evidence.js';
 import type { MergeLedgerTrial } from './merge-ledger.js';
-import { deploySmokeProof } from './proof.js';
+import { deploySmokeProof, smokeProof } from './proof.js';
 
 /**
  * The test-case repository's run history (GY-162). A test case is a versioned scenario (see
@@ -104,7 +104,8 @@ export function linkedCases(work: Work, definitions: readonly CaseDefinition[] |
   // The registry read lists every revision, newest first per case; the newest names the case.
   const latest = new Map<string, CaseDefinition>();
   for (const definition of definitions ?? []) if (!latest.has(definition.id)) latest.set(definition.id, definition);
-  const proofs = [...new Set(work.criteria.flatMap(criterion => criterion.proofs))].filter(testProof);
+  // GY-4900: a control-plane item's smoke is the batch gate's to judge on the merged batch; a merge trial that counted none lists it with no result on the head.
+  const proofs = [...new Set(work.criteria.flatMap(criterion => criterion.proofs))].filter(proof => testProof(proof) && (proof !== smokeProof || !work.observation || work.observation.source !== 'control-plane' || !!work.mergeLedger?.trial?.proofs?.[proof]));
   const trial = headTrial(work);
   const linked = proofs.map((proof): LinkedCase => {
     const id = proof.slice(proof.indexOf(':') + 1);

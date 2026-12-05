@@ -1,0 +1,28 @@
+import type { Work } from './work.js';
+import { isClosed } from './closure.js';
+import { mergedAt, releasedAt } from './board.js';
+import { noRelease, type ReleaseView } from './release.js';
+
+export interface DashboardCounts {
+  open: number; delivered: number; closed: number; mergedToday: number; merged6h: number; mergedWeek: number;
+  reviewToLive: number | null;
+  goals: Record<string, { shipped: number; total: number }>;
+}
+
+export function dashboardCounts(work: Work[], now: number, dayStart: number, release: ReleaseView = noRelease): DashboardCounts {
+  const delivered = work.filter(w => w.stage === 'done' && !isClosed(w) && !!(w.delivery?.mergedAt ?? w.observation?.mergedAt));
+  const durations = delivered.flatMap(w => {
+    const live = releasedAt(w, release), submitted = Date.parse(w.pipeline?.submittedAt ?? w.candidate?.createdAt ?? '');
+    return live !== null && now - live <= 86_400_000 && Number.isFinite(submitted) && live >= submitted ? [live - submitted] : [];
+  }).sort((a, b) => a - b);
+  const middle = Math.floor(durations.length / 2);
+  const goals: DashboardCounts['goals'] = {};
+  for (const w of work) if (w.goal && !isClosed(w)) {
+    const goal = goals[w.goal] ??= { shipped: 0, total: 0 }; goal.total++; if (w.stage === 'done') goal.shipped++;
+  }
+  return { open: work.filter(w => w.stage !== 'done').length, delivered: delivered.length, closed: work.filter(isClosed).length,
+    mergedToday: delivered.filter(w => mergedAt(w) >= dayStart).length,
+    merged6h: delivered.filter(w => now - mergedAt(w) <= 6 * 3_600_000).length,
+    mergedWeek: delivered.filter(w => now - mergedAt(w) <= 7 * 86_400_000).length,
+    reviewToLive: durations.length ? durations.length % 2 ? durations[middle]! : (durations[middle - 1]! + durations[middle]!) / 2 : null, goals };
+}

@@ -136,6 +136,7 @@ describe('trial-e2e-runs-once', () => {
         throw err;
       }
       if (command === 'node' && args.at(-1)?.endsWith('/run.mjs')) {
+        assert.doesNotMatch(steps.at(-1) ?? '', / on host-a$/, 'local e2e must not implicate the assigned remote host');
         await appendFile(eventsFile, `${JSON.stringify({ step: 'e2e', where: 'here' })}\n`);
         const nonce = ((options as { input?: string } | undefined)?.input ?? '').trim();
         return `mainworks-verdict:${nonce} ${JSON.stringify([{ proof: 'e2e:smoke', case: 'smoke', executed: 1, failed: 0 }])}\n`;

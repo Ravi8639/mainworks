@@ -1,3 +1,6 @@
+import { shippedCounts } from '../../model/board.js';
+import { noRelease } from '../../model/release.js';
+import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
 import { newestCaretakerReport } from './caretaker.js';
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
@@ -30,6 +33,7 @@ import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
 import { currentMergeStep } from '../../model/merge-ledger.js';
 import { codeSizeSummary, gateRecordPath, readGateRecord } from '../../batch-gate.js';
+import { releaseCheckNotice } from '../../batch-gate-status.js';
 import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
@@ -124,15 +128,15 @@ export const statusRoutes = defineRoutes('status', [
       const gate = servingRoot ? readGateRecord(gateRecordPath(servingRoot)) : null;
       const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map(row => [row.work_id, (row.at as Date).getTime()]));
       return { workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, app, delegation: delegationSnapshot(principals.map(p => p.actor), visibleWork, observedAt.getTime(), limits), repository: repository || null,
-        baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving, live, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
+        baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving, live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
         // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
         thisWeek: servingRoot && actor.role !== 'operator-agent' ? await thisWeekReport(servingRoot, observedAt.getTime()) : null,
         // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.
         codeSize: codeSizeSummary(gate),
         // GY-4116: the deploy commands run for the latest verified commit, with the changes it carries, for each change's page.
         deploys: gate?.deploy ?? null,
-        // GY-3601: since when the release check on main has tried without passing, across runs and holds, for Home's incidents.
-        releaseCheck: (since => since ? { since } : null)(releaseCheckSince(gate, visibleWork)),
+        // GY-3601, GY-4934: since when the release check on main has tried without passing, and any bisect-ended notice, for Home.
+        releaseCheck: ((since, note) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}) } : null)(releaseCheckSince(gate, visibleWork), releaseCheckNotice(gate)),
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
         owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
         // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight
@@ -162,7 +166,10 @@ export const statusRoutes = defineRoutes('status', [
         // The first-run facts the Setup page and `mainworks up` read beside the App and the fleet (GY-1419):
         // whether a master loop is live, and who reviews and merges as the live loop names it (GY-1501):
         // `supervised` drops the reviewer App and reviewing account from the Setup checklist.
-        setup: { loop: !!loop?.live, supervision: loopRegistry(engine).live(observedAt)?.supervision ?? null,
+        setup: { loop: !!loop?.live,
+          // GY-4822: when the loop last named a master pane, so the Lead page says when the Lead last was attached once none reaches it.
+          leadAttachedAt: loopPanesRegistry(engine).attachedAt,
+          supervision: loopRegistry(engine).live(observedAt)?.supervision ?? null,
           // GY-3101: and whether the loop alerts the operator directly when queued work can neither start nor merge (null while the live loop names nothing, an older loop).
           alerts: loopRegistry(engine).live(observedAt)?.alerts ?? null,
           // GY-3225: and the standing checkout-trust refusal the live loop raised (an untrusted checkout carrying repository Claude configuration), for the Setup checklist's one item.
@@ -203,22 +210,30 @@ export const statusRoutes = defineRoutes('status', [
   {
     method: 'GET', path: '/api/work-snapshot',
     async handle({ actor, req, url, services, operatorVisible }) {
-      // Three views. The default (GY-422) is what every reader uses: open items whole, and each
+      // The default (GY-422) preserves CLI reads: open items whole, and each
       // settled delivery as its summary (key, stage, delivery; store/summary-sql.ts), whose history
       // `GET /api/work/:id` answers per item. The coordination view is the bounded read the master
       // loop and dispatcher poll (work-view.ts). `view=full` carries every document whole, for an
-      // export; no product reader asks for it, as it grows with the ledger.
+      // export. The dashboard opts into open board fields and counts; closed lists load separately.
       const requested = url.searchParams.get('view') ?? req.headers[coordinationViewHeader.toLowerCase()];
-      const view = z.enum(['bounded', 'full', 'coordination']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
+      const view = z.enum(['bounded', 'full', 'coordination', 'dashboard', 'closed', 'details']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
       // The loop's own read is its presence (GY-916): it merges while it lives, however long nothing is mergeable.
       const loopInterval = actor.role === 'coordinator' ? loopPresenceInterval(req.headers[loopPresenceHeader.toLowerCase()]) : null;
       if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]) }, new Date());
-      if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]));
+      if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]), new Date());
       if (loopInterval !== null) loopWhereRegistry(services.engine).observe(loopWhere(req.headers[loopWhereHeader.toLowerCase()]));
       const scope = <T extends { work: Work[]; jobs: IntegrationJob[] }>(snapshot: T) => {
         const visibleWork = operatorVisible(snapshot.work);
         return { ...snapshot, workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), work: visibleWork, jobs: actor.role === 'operator-agent' ? snapshot.jobs.filter(job => visibleWork.some(work => work.id === job.work_id)) : snapshot.jobs };
       };
+      if (view === 'dashboard' || view === 'closed') {
+        const visible = actor.role === 'operator-agent' && !actor.scope?.workItems.includes('*') ? actor.scope?.workItems ?? [] : undefined;
+        const dayStart = url.searchParams.get('dayStart') ?? req.headers['x-graphyard-day-start'] ?? null;
+        demand(dayStart === null || Number.isFinite(Number(dayStart)), 'dayStart must be a timestamp', 400);
+        const after = url.searchParams.get('after');
+        demand(after === null || Number.isFinite(Date.parse(after)), 'after must be an ISO timestamp', 400);
+        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', sessions: url.searchParams.get('sessions') === 'recent', after, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() } });
+      }
       // Paging (GY-864): a reader that must still walk every document — an export, a migration —
       // asks for `cursor` (the number of the work item it last saw, the suffix of its key) and
       // `pageSize`, and streams page by page. The page is chosen in the database, so a page reads
@@ -233,7 +248,7 @@ export const statusRoutes = defineRoutes('status', [
         const pageSize = pageSizeParam === null ? defaultPageSize : Number(pageSizeParam);
         demand(cursor === undefined || Number.isSafeInteger(cursor) && cursor >= 0, 'cursor must be a work item number', 400);
         demand(Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= maxPageSize, `pageSize must be an integer from 1 to ${maxPageSize}`, 400);
-        demand(view !== 'coordination', 'the coordination view is not paged; it is the bounded read the loop polls', 400);
+        demand(view !== 'coordination' && view !== 'details', 'the coordination view is not paged; it is the bounded read the loop polls', 400);
         // A scoped operator agent's page is chosen from its own work, so the cursor and `hasMore`
         // disclose nothing of the items outside its scope.
         const visible = actor.role === 'operator-agent' && !actor.scope?.workItems.includes('*') ? actor.scope?.workItems ?? [] : undefined;
@@ -251,6 +266,10 @@ export const statusRoutes = defineRoutes('status', [
         const cut = trimmed.get(work.id);
         if (cut) { trimmedView.omitted.evidence += cut.evidence; trimmedView.omitted.dispatchHistory += cut.dispatchHistory; trimmedView.omitted.queueHistory += cut.queueHistory; trimmedView.omitted.actionHistory += cut.actionHistory; trimmedView.omitted.sessions += cut.sessions; }
       }
+      if (view === 'details') return { ...trimmedView, work: trimmedView.work.map(work => {
+        const compact = dashboardWork(work);
+        return { ...compact, evidence: work.evidence, observation: { ...compact.observation, files: work.observation?.files } };
+      }), view };
       return trimmedView;
     },
   },

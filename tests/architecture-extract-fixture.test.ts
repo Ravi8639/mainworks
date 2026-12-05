@@ -64,3 +64,35 @@ test('e2e:architecture-extract-fixture — the architecture command writes the f
   assert.equal((await apiOk(url, token(loop), 'architecture/graphs', { body })).stored, false, 'posting the same revision again is idempotent');
   assert.deepEqual((await apiOk(url, token(loop), 'architecture?repository=owner/fixture')).graph, doc, 'components, edges and evidence come back unchanged');
 });
+
+// GY-4974: the same command on a fixture deployed the way Mainworks is: compose server and db, a
+// Dockerfile CMD on the built entry, a package.json bin and SQL tables.
+test('e2e:architecture-extract-fixture — the architecture command maps compose, Dockerfile and bin into services, CREATE TABLE into storage, with deploy and data edges', async () => {
+  const repo = await gitRepo({ label: 'architecture-fixture-deploy', files: {
+    'package.json': `${JSON.stringify({ name: 'fixture', bin: { fixture: './bin/fixture.mjs' } }, null, 2)}\n`,
+    'bin/fixture.mjs': "#!/usr/bin/env node\nimport '../src/cli.ts';\n",
+    'src/cli.ts': "import { save } from './store/db.js';\nsave();\n",
+    'src/server.ts': "import { save } from './store/db.js';\nimport { poll } from './store/jobs.js';\nsave();\npoll();\n",
+    'src/store/tables.ts': "export const schema = `\n  CREATE TABLE IF NOT EXISTS events (id serial);\n  CREATE TABLE IF NOT EXISTS jobs (id serial);\n`;\n",
+    'src/store/db.ts': "export const save = () => 'INSERT INTO events(id) VALUES (1)';\n",
+    'src/store/jobs.ts': "export const poll = () => 'SELECT id FROM jobs FOR UPDATE SKIP LOCKED LIMIT 1';\n",
+    'Dockerfile': 'FROM node:24 AS build\nWORKDIR /app\nCOPY . .\nRUN npm run build\n\nFROM node:24\nWORKDIR /app\nCOPY --from=build /app/dist ./dist\nEXPOSE 4310\nCMD ["node", "dist/server.mjs"]\n',
+    'compose.yaml': 'services:\n  db:\n    image: postgres:17-alpine\n  server:\n    build: { context: . }\n    environment:\n      DATABASE_URL: postgres://app:app@db:5432/app\n    depends_on:\n      db: { condition: service_healthy }\n',
+  } });
+  const out = join(await temporaryDirectory('architecture-fixture-deploy-out'), 'architecture.json');
+  await run(process.execPath, [cli, 'architecture', '--repo', repo.root, '--out', out], { encoding: 'utf8', env: { ...process.env, MAINWORKS_URL: 'http://127.0.0.1:9' } });
+  const doc = JSON.parse(await readFile(out, 'utf8')) as ArchitectureDocument;
+  const byName = (name: string) => doc.components.find(entry => entry.name === name)!;
+  const server = byName('server'), commandLine = byName('CLI'), postgres = byName('Postgres');
+  assert.deepEqual([server.kind, server.rule, server.deploy?.command, server.deploy?.entries], ['service', 'compose', 'node dist/server.mjs', ['src/server.ts']]);
+  assert.deepEqual(server.deploy?.evidence.map(entry => `${entry.path}:${entry.line}`), ['compose.yaml:4', 'Dockerfile:10']);
+  assert.deepEqual([commandLine.kind, commandLine.rule, commandLine.deploy?.entries], ['service', 'package-bin', ['bin/fixture.mjs']]);
+  assert.deepEqual(server.modules, ['src/server.ts', 'src/store/jobs.ts'], 'modules both services reach are libraries, not owned');
+  assert.deepEqual(server.deploy?.libraries, [byName('src/store').id]);
+  assert.deepEqual([postgres.kind, postgres.tables?.map(table => `${table.name} ${table.evidence[0]!.path}:${table.evidence[0]!.line}`)], ['storage', ['events src/store/tables.ts:2', 'jobs src/store/tables.ts:3']]);
+  const edge = (kind: string, from: string, table?: string) => doc.edges.find(entry => entry.kind === kind && entry.from === byName(from).id && entry.to === postgres.id && entry.table === table);
+  assert.deepEqual(edge('deploy', 'server')?.evidence.map(entry => entry.line).sort(), [7, 9], 'DATABASE_URL and depends_on name the db');
+  assert.deepEqual(edge('data', 'src/store', 'events')?.evidence.map(entry => `${entry.path}:${entry.line}`), ['src/store/db.ts:1']);
+  assert.deepEqual(edge('data', 'src/store', 'jobs')?.evidence.map(entry => `${entry.path}:${entry.line}`), ['src/store/jobs.ts:1']);
+  assert.deepEqual(doc.unknown, []);
+});

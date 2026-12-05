@@ -15,7 +15,7 @@ import { patchEnv } from './helpers/env.js';
 // GY-2964: the dashboard header of a managed install names the managed repository's own serving —
 // what a deploy record naming it serves — never the control plane's own commit, and "not live yet"
 // is counted only against a configured deploy. With none configured the header shows no release
-// line (GY-3483); /api/status still names main's tip for Settings → Delivery.
+// line (GY-3483); /api/status still names main's tip for Settings → Environments.
 
 const game = 'owner/openworld', plane = 'f'.repeat(40);
 const operator: Principal = { id: 'operator', role: 'admin' };

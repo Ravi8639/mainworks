@@ -36,6 +36,11 @@ export async function fleetCommand(session: MasterSession): Promise<unknown> {
       await agentToken(root, master, 'operatorAgent');
       if (settings.planner === 'off') settings.planner = { enabled: false, by: master.operatorAgent!.id, at: new Date().toISOString() };
     }
+    if (settings.gateSmoke !== undefined) {
+      // GY-4960: only the master's operator-agent identity turns the gate's smoke off or back on; the setting records who set it and when.
+      await agentToken(root, master, 'operatorAgent');
+      settings.gateSmoke = { enabled: settings.gateSmoke === 'on', by: master.operatorAgent!.id, at: new Date().toISOString() };
+    }
     // GY-4899: the sandboxed Lead never lifts its own sandbox; the owner sets it from the host shell.
     if (settings.leadSandbox !== undefined && insideMasterConfinement()) throw new Error('Change leadSandbox from the host shell, not from inside the sandboxed Lead');
     const saved = Object.keys(settings).length || hostHeavyJobs === undefined ? await saveMasterSettings(root, settings) : {};

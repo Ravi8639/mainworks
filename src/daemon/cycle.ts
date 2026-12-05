@@ -15,7 +15,7 @@ import { workersAllowed } from '../master/worker-pool.js';
 import { assertDispatchable, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
 import { providerLimit, type ExhaustionSignal } from '../model/capacity.js';
 import { checkoutTrustLine } from '../harness.js';
-import { detectRuntimeExhaustion } from '../master/runtime-prompt.js';
+import { detectPaneLoggedOut, detectRuntimeExhaustion } from '../master/runtime-prompt.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
 import { capacityRefusal } from '../fleet.js';
 import type { CoordinationRounds } from '../server/work-view.js';
@@ -950,11 +950,12 @@ async function masterSession(cycle: Cycle, open: Work[]) {
   if (!recoveryFailed && !cycle.launcher.busy(masterKey(config, masterLaunchKey))) {
     const liveMaster = state.master, exited = endedRuntimeStates.includes(handle.agent_status ?? ''), pane = handle.pane_id ?? liveMaster.pane ?? null;
     const screen = pane ? await Promise.resolve(effects.sessionScreen?.({ pane, agentName: liveMaster.agentName })).catch(() => null) ?? null : null;
-    let notice: ExhaustionSignal | null = screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null;
+    const login = screen !== null ? detectPaneLoggedOut(screen) : null;
+    let notice: ExhaustionSignal | null = login ?? (screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null);
     const bare = handle.agent === null && !exited;
     liveMaster.misses = bare ? liveMaster.misses + 1 : 0;
     if (notice || exited || (bare && liveMaster.misses >= 2)) {
-      let reason = notice ? `its pane showed its provider's limit notice: ${notice.reason}` : bare ? 'its pane held a bare shell with no agent on two consecutive cycles, so the session is gone' : `its pane's runtime reports ${handle.agent_status}, so the session is gone`;
+      let reason = login ? `its sign-in expired: ${login.reason}` : notice ? `its pane showed its provider's limit notice: ${notice.reason}` : bare ? 'its pane held a bare shell with no agent on two consecutive cycles, so the session is gone' : `its pane's runtime reports ${handle.agent_status}, so the session is gone`;
       let falseAlarm = false;
       const key = masterKey(config, masterFailoverKey);
       try {
@@ -963,7 +964,7 @@ async function masterSession(cycle: Cycle, open: Work[]) {
           if (checked?.available || checked?.until && Date.parse(checked.until) <= clock) {
             if (!exited && !(bare && liveMaster.misses >= 2)) falseAlarm = true;
             else { notice = null; reason = 'its session exited; its account passed the live check'; }
-          } else if (checked?.until) {
+          } else if (checked?.until && !login) {
             notice = { ...notice, reason: checked.reason ?? notice.reason, resetsAt: checked.until };
             reason = `its account failed the live request: ${notice.reason}`;
           }
@@ -971,8 +972,8 @@ async function masterSession(cycle: Cycle, open: Work[]) {
         if (!falseAlarm) {
           await closePane(effects, handle.pane_id);
           state.master = { ...liveMaster, agentName: null, pane: null, runtime: null, adopted: false, rotations: liveMaster.rotations + 1, misses: 0,
-            lastEnd: { cause: notice ? 'exhausted' : 'exited', at: iso(clock), detail: reason.slice(0, 500) }, limitedUntil: notice?.resetsAt ?? null };
-          await note(cycle, key, 'failover', null, 'done', `The master session ${liveMaster.agentName} is treated as absent (${reason}); the account it spent is held until its reset, and the master launches on the role's next account`);
+            lastEnd: { cause: notice && !login ? 'exhausted' : 'exited', at: iso(clock), detail: reason.slice(0, 500) }, limitedUntil: notice?.resetsAt ?? null };
+          await note(cycle, key, 'failover', null, 'done', `The master session ${liveMaster.agentName} is treated as absent (${reason}); ${login ? 'the account is signed out until its login works' : 'the account it spent is held until its reset'}, and the master launches on the role's next account`);
           submitMasterLaunch(cycle, open, undefined, pane);
           return;
         }
@@ -999,7 +1000,7 @@ async function masterSession(cycle: Cycle, open: Work[]) {
     if (!movable.length) state.master.heartbeatStreak = 0;
     return;
   }
-  const prompt = changed.length ? masterCausePrompt(changed) : `Mainworks coordinator heartbeat: open in-scope work remains. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval.`;
+  const prompt = changed.length ? masterCausePrompt(changed) : `Mainworks coordinator heartbeat: open in-scope work remains. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval; when a gate stands in the way of a better path, ask the owner in one line for permission to take it.`;
   const key = masterKey(config, 'master:wake');
   cycle.launcher.submit(key, [], async sink => {
     try {
@@ -1022,6 +1023,7 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
     || (standing?.state === 'failed' && standing.attempts >= masterLaunchBackoffAfter && cycle.now() - Date.parse(standing.at) < masterLaunchRetryMs(standing.attempts))) return;
   const failoverKey = masterKey(config, masterFailoverKey);
   launcher.submit(launchKey, [], async sink => {
+    const signedOut = new Set<string>();
     let pendingFailover: { account: string; count: number; error: unknown; detail: string } | null = null, clearedHolds = false;
     const flushFailover = async () => {
       if (!pendingFailover) return;
@@ -1031,7 +1033,7 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
     for (;;) {
       const unusable = activeUnusableAccounts(state.master, cycle.now());
       state.master.unusableAccounts = unusable;
-      const exclude = Object.keys(unusable);
+      const exclude = [...new Set([...Object.keys(unusable), ...signedOut])];
       try {
         // GY-3091: end every live master-role registry session before launching a replacement.
         if (sessions.end) {
@@ -1064,6 +1066,8 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
         sink.push(await recordAction(cycle, launchKey, 'session', null, 'done', `Launched the master session ${launched.agentName} in pane ${launched.pane}`, { attempts: 1 }));
         return;
       } catch (error) {
+        const login = (error as { signedOutAccount?: string })?.signedOutAccount;
+        if (login && !signedOut.has(login)) { signedOut.add(login); continue; }
         const exhausted = exclude.length > 0 && (error as { accountsExhausted?: unknown })?.accountsExhausted === true && !capacityRefusal(error);
         if (exhausted) { state.master.unusableAccounts = {}; if (!pendingFailover && !clearedHolds) { clearedHolds = true; continue; } }
         let reportError = error;

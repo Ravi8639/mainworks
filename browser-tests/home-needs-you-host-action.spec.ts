@@ -22,7 +22,7 @@ test('e2e:home-needs-you-host-action — one Needs you card per outdated test ma
     hosts = [{ host: 'vishrog', local: true, away: false }, old('gy-compute@vish-msi'), old('gy-compute@omarchypc')];
     await page.setViewportSize({ width, height: 900 });
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
     const section = page.locator('.group-needs-you');
     const cards = section.locator('[data-host-action]');
     await expect(cards).toHaveCount(2);
@@ -45,12 +45,12 @@ test('e2e:home-needs-you-host-action — one Needs you card per outdated test ma
     // The owner prepares vish-msi; the next read shows it current and its card goes.
     hosts = [{ host: 'vishrog', local: true, away: false }, { host: 'gy-compute@vish-msi', away: false }, old('gy-compute@omarchypc')];
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
     await expect(cards).toHaveCount(1);
     await expect(section.locator('[data-host-action="gy-compute@vish-msi"]')).toHaveCount(0);
     hosts = [{ host: 'vishrog', local: true, away: false }, { host: 'gy-compute@vish-msi', away: false }, { host: 'gy-compute@omarchypc', away: false }];
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-host-action]')).toHaveCount(0);
     expect(await noSideScroll(page)).toBe(true);
   }

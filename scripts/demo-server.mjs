@@ -29,6 +29,11 @@ export function startDemoServer(dist) {
         state = buildDemoState('build');
         return res.end(JSON.stringify(state.work[0]));
       }
+      // GY-4790: the large fixture's one failing read, answered as a control plane that cannot reach its store would.
+      if (state.failingRead?.route === route) {
+        res.statusCode = 503;
+        return res.end(JSON.stringify({ error: state.failingRead.error }));
+      }
       if (phase === 'error' && route !== 'status') {
         res.statusCode = 503;
         return res.end(JSON.stringify({ error: 'The control plane is restarting' }));

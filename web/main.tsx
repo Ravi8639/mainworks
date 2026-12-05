@@ -8,7 +8,7 @@ import type { IntegrationJob } from '../src/coordination';
 import type { Dashboard } from './pages/dashboard';
 import { allRouteIds, oldRouteRedirects, redirects, resolveViewId, route, viewFor } from './pages';
 import type { WorkFilter } from './pages/work';
-import PageHeader, { MainTopBar } from './components/top-bar';
+import PageHeader, { MainNav, MainTopBar } from './components/top-bar';
 import { useFeatures } from './features';
 import LoginPage, { HUMAN_SESSION_KEY, RECONNECTING, SESSION_ENDED, SIGN_IN_NEEDED, endedSession, pageTitle, readInstall, storedToken, wantsSignIn } from './pages/login';
 import WorkDetails, { useOpenedWork } from './pages/work-details';
@@ -27,7 +27,7 @@ applyTheme();
 boot();
 
 /**
- * The dashboard shell: session state, polling, the four-place top bar generated from the view
+ * The dashboard shell: session state, polling, the header and six-destination navigation generated from the view
  * registry, and the page it selects — or the open work item's page. Pages live under web/pages/.
  */
 function App() {
@@ -225,8 +225,9 @@ function App() {
   if (!status) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onVerified={firstLoad}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
+    <div className="shell-body"><MainNav {...dashboard}/>
     <main className="main">{error && error !== RECONNECTING && <div role="alert" className="notice danger">{error}{error === SIGN_IN_NEEDED && <> <button type="button" onClick={signOut}>Sign in</button></>}</div>}
-      <PageHeader {...dashboard}/>{/* Keyed by item: a task opened from another open task starts on its own first tab, never on the last task's open diffs. */item ? <WorkDetails key={item.id} {...dashboard} item={item}/> : viewFor(view).render(dashboard)}</main>
+      <PageHeader {...dashboard}/>{/* Keyed by item: a task opened from another open task starts on its own first tab, never on the last task's open diffs. */item ? <WorkDetails key={item.id} {...dashboard} item={item}/> : viewFor(view).render(dashboard)}</main></div>
     {creating && <CreateWork {...dashboard}/>}
     {shipped && <ShippedToast key={shipped.item.id} item={shipped.item} goal={shipped.goal} onClose={() => setShipped(null)}/>}
     <KeyboardNav dashboard={dashboard} palette={palette} setPalette={setPalette}/>

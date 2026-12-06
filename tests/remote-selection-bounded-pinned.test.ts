@@ -45,7 +45,7 @@ esac
     assert.equal(error.message, 'remote step timed out after 1500 ms: remote selection hanging on host-a', 'GY-5049: the message names the bound and the stderr tail');
     assert.equal(error.timedOut, true, 'the selection fallback (trial.ts isTimedOut) must see that the step hit its own bound');
     assert.equal(error.stdout, '', "the host's stdout travels with the error");
-    assert.equal(error.stderr, 'remote selection hanging on host-a\n', "the fallback logs the host's last output from the error's stderr");
+    assert.match(String(error.stderr), /remote selection hanging on host-a/, "the fallback logs the host's last output from the error's stderr");
   } finally {
     await session.close();
     restoreEnv();

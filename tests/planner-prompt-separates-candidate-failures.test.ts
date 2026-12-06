@@ -18,7 +18,7 @@ test('integration:planner-prompt-separates-candidate-failures — recorded candi
   main.diagnosticsAt = at(2);
   main.diagnosticsRun = { at: at(2), outcome: 'passed', reason: null };
   main.sweeps = [{ at: at(1), tip: 'main-tip', items: ['GY-3'], failed: ['tests/main.test.ts'] }];
-  const prompt = plannerPrompt({ brief: null, flow6h: flow, slowestTrialFiles: [], openTitles: [], now, main });
+  const prompt = plannerPrompt({ brief: null, flow6h: flow, openTitles: [], now, main });
   assert.ok(prompt.includes('tests/candidate.test.ts 2, last failed 3h ago, candidate-only; newest GY-2 head candidate-2 base base-2; latest main pass at ' + at(2)), prompt);
   assert.ok(prompt.includes('tests/main.test.ts 2, last failed 3h ago, also failed on main; newest GY-2 head candidate-2 base base-2; latest main fail at ' + at(1)), prompt);
 });

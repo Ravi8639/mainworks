@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { boardStatus, boardWork, NOW } from './ui-board';
-import { openSignedIn } from './signed-in';
+import { firstDashboardLoad, openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
+import { openSetting } from './settings-row';
 
 // GY-3272 AC-2: the dashboard is keyboard-first — Cmd/Ctrl+K opens the palette (an item key and
 // Enter opens that item), j/k walk the Work rows and Enter opens the one under the cursor,
@@ -19,7 +20,9 @@ const stripWork = () => boardWork().map(item => {
 async function serve(page: Page) {
   const state = { work: stripWork() };
   await serveXterm(page); // the Lead page's xterm.js, served locally (GY-3357)
+  const loaded = firstDashboardLoad(page);
   await openSignedIn(page, { work: () => state.work, now: NOW, status: { ...boardStatus('admin'), checksRunning: 1 } });
+  await loaded; // Sign-in has clicked; the snapshot and board must answer before rendering Work.
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
   // The keys walk rows, so the test waits for the board the way its reader does.
   await expect(page.locator('[data-row]').first()).toBeVisible();
@@ -130,7 +133,7 @@ test('e2e:keyboard-palette — the top bar strip counts agents working, checks r
   await expect(page.locator('[data-filter="shipped-today"]')).toHaveText('Shipped today 1');
   // The same numbers the Workers page reads off the same board.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible();
   await expect(page.locator('.page-heading .page-fact')).toContainText('2 agent sessions open. 1 not seen recently.');
   await expect(strip).toContainText('1 merged');

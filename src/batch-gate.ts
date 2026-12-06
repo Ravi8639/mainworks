@@ -18,7 +18,6 @@ import { EnvironmentFault } from './app-environments.js';
 import { failingStepName, judgeSmoke, type SmokeFailure } from './model/smoke-failure.js';
 import type { Work } from './model.js';
 import { baseStillFails, type ServeLanding } from './merge-writer/serve-revert.js';
-import type { ReleaseSweep } from './merge-writer/test-selection.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js';
@@ -76,8 +75,14 @@ interface ReleaseFlake { file: string; tip: string; at: string; assertion: strin
 interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
 export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string }
+/** A check's failing step and the tail of its output, as one run reported them. */
+export interface CheckFailure { detail: string | null; output: string[] }
+/** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
+const failureText = (failure: CheckFailure | undefined) => !failure ? '' : `${failure.detail ? ` The failing run reported: ${failure.detail.slice(0, 2000)}.` : ''}${failure.output.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${failure.output.join('\n').slice(-3000)}\n\`\`\`` : ''}`;
 type OwnedLanding = ServeLanding & { item: Work };
 
+/** GY-3840: a release check's items and the test files it caught failing (that failed again and pass on the verified commit). */
+export interface ReleaseSweep { at: string; /** The batch tip the check ran on. */ tip?: string; items: string[]; failed: string[] }
 /** The gate's persisted state in `.graphyard/main-gate.json`. */
 export interface GateRecord {
   repository: string | null;
@@ -147,8 +152,8 @@ export interface GatePorts {
   waiting?(): boolean;
   without?(commit: string, reverted: readonly ServeLanding[]): Promise<string | null>;
   revert(landing: OwnedLanding, tip: string, check: string, prior?: readonly OwnedLanding[], onStep?: (step: string) => void): Promise<{ revertSha: string } | { held: string } | { retry: string; revertSha?: string }>;
-  /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. */
-  seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null> };
+  /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. */
+  seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure> };
   file(input: { title: string; description: string; key: string; refile?: string }): Promise<{ item: string | null } | void>;
   faultDedup?(key: string): boolean;
   open?(item: string): boolean;
@@ -313,6 +318,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     record.flakes = pushBounded(record.flakes, [{ file, tip, at: at(), assertion: ports.seen?.assertions[file] ?? null }], 200); };
   // GY-4900: smoke is judged by its failing step at each commit, which a batch adopted after a restart did not keep; such a cached smoke failure runs again, the whole batch run aside.
   const stepAt = (commit: string, check: string) => ports.seen?.steps?.[`${commit} ${check}`];
+  const failureAt = (commit: string, check: string) => failureText(ports.seen?.failures?.[`${commit} ${check}`]);
   const stepless = (commit: string, failed: readonly string[]) => !!ports.seen?.steps && failed.includes(smokeProof) && stepAt(commit, smokeProof) === undefined;
   const run = async (commit: string, runChecks: readonly string[], perFile = false, batchRun = false) => {
     const key = batchRun || commit !== tip ? stepKey(commit, runChecks) : rerunKey(commit, runChecks, checks);
@@ -373,7 +379,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     return true;
   };
   const exemptFlaky = async (check: string, description: string) => {
-    await fileFailure(ports, record, at(), checkFailure('flake', check, description));
+    await fileFailure(ports, record, at(), checkFailure('flake', check, `${description}${failureAt(tip, check)}`));
     noteFlaky(check, record.filed?.[`flake:${check}`]?.item);
   };
   try {
@@ -407,7 +413,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         return rest.length >= flakeBurstThreshold ? [flakeBurstFiling({
           trial: `batch gate on ${short(tip)}`, checks: rest,
           machines: machines?.length ? machines : [{ host: hostname(), local: true, away: false, cores: cpus().length, busy: loadavg()[0] ?? null, celsius: null }],
-        })] : rest.map(check => checkFailure('flake', check, `The batch gate's check ${check} failed on ${short(tip)} and passed on its re-run. Make it deterministic.`));
+        })] : rest.map(check => checkFailure('flake', check, `The batch gate's check ${check} failed on ${short(tip)} and passed on its re-run. Make it deterministic.${failureAt(tip, check)}`));
       });
       let outright: Set<string> | null = null;
       const mustPass = async () => outright ??= new Set([smokeProof, ...(await ports.core(tip)).map(id => `e2e:${id}`), ...boundCases(record, landings).map(bound => `e2e:${bound.id}`)]);
@@ -423,7 +429,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       for (const check of again) ((check === smokeProof ? !!smoke?.known : probed.includes(check) && !!record.results[verified]![check]) ? knownRed : confirmed).push(check);
       if (knownRed.includes('e2e:graphyard-feature-map')) return hold(`Master fault: ${record.repository}'s real application feature check already fails on the verified commit; repair its serve and feature map before verifying this batch.`);
       await fileWithHostCauses(ports, record, at, knownRed, seenAssertion, `The batch gate on ${short(tip)} and verified commit ${short(verified)}`, rest =>
-        rest.map(check => checkFailure('known-red', check, `${check.startsWith('test:') ? `The test ${check.slice(5)}` : `The E2E case ${check.slice(4)}`} fails on the verified commit ${short(verified)} and on ${short(tip)}. The batch gate exempts it until it is fixed.`)));
+        rest.map(check => checkFailure('known-red', check, `${check.startsWith('test:') ? `The test ${check.slice(5)}` : `The E2E case ${check.slice(4)}`} fails on the verified commit ${short(verified)} and on ${short(tip)}. The batch gate exempts it until it is fixed.${failureAt(tip, check)}`)));
     }
     const verifiedPasses = async (check: string): Promise<boolean> => { await probe([check]); return !record.results[verified]![check]; };
     record.sweeps = pushBounded((record.sweeps ?? []).filter(sweep => sweep.tip !== tip), [{

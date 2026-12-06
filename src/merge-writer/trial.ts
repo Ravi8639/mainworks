@@ -31,7 +31,6 @@ import { containerTrialE2e, trialContainerBoundary, trialContainerDependencies, 
 import { cachedPasses, commitDependencies, dependencyKey, recordPasses, testResultKeys, testResultKeysFromGit, warmDependencies } from './trial-caches.js';
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
-import { recordTestSelection, selectionCounts } from './test-selection.js';
 import { supportsCheckImages, supportsNetworkedE2e } from '../host-shim.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
 import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, readShardHosts, recordHeatFallback, rereadHotHosts, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, hostNotReadyReason, type HostReading, type PlacedHost } from './remote-shards.js';
@@ -43,7 +42,6 @@ import { maskSecrets } from '../redaction.js';
 import { setting } from '../setting.js';
 import { loopAuthorEnvironment } from '../check-in-author.js';
 import { stateDirectory } from '../install/layout.js';
-import { recordTrialTimings, type LastShardTiming } from './trial-timings.js';
 
 /** One git call in the coordinator's object store: the arguments after `git -C <root>`, the child's stdout. */
 export type TrialGit = (args: string[], env?: Record<string, string>) => Promise<string>;
@@ -1619,9 +1617,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         : await runSelectionLocally(input.e2eFrom ? 'reproduce on base' : 'local-only selection');
       if (hostEnded(selection)) throw runnerFailure('selection', selection);
       if (!selection.ok) return null;
-      const counts = narrow ? selectionCounts(selection.out.split('\n')[0] ?? '') : null;
       let selected = selection.out.split('\n').map(line => line.trim()).filter(line => pattern.test(line));
-      if (counts) await recordTestSelection(input.root, { ...counts, ...(await gitRoot(['ls-tree', '-r', '--name-only', input.mergeSha]).catch(() => '').then(out => { const all = out.split('\n').filter(line => pattern.test(line)).length; return all ? { all } : {}; })), key: input.key, files: selected }).catch(() => {});
       const cached = dependencies ? cachedPasses(caches, resultKeys(selected)) : new Set<string>();
       if (cached.size) { log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`); selected = selected.filter(file => !cached.has(file)); }
       return { selected, cached };
@@ -1764,21 +1760,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         await Promise.all([runRemotePool(), runLocalSubset(localIndices, false, input.e2eFrom ? 'reproduce on base' : 'local-only tests')]);
         return { ran: ran.filter(Boolean), queuedWhileIdle, dropped: [...droppedHosts] };
       })();
-      const fileDurations: { file: string; durationMs: number }[] = [];
-      let lastShard: LastShardTiming | undefined, lastFinishedAt = -Infinity;
-      for (let index = 0; index < settledShards.length; index++) {
-        const settled = settledShards[index];
-        if (!settled) continue;
-        const shardFiles: { file: string; durationMs: number }[] = [];
-        for (const record of durationRecords(settled.records)) { fileDurations.push(record); if (settled.group.files.includes(record.file)) shardFiles.push(record); }
-        if (settled.finishedAt > lastFinishedAt || (settled.finishedAt === lastFinishedAt && settled.durationMs > (lastShard?.durationMs ?? -1))) {
-          lastFinishedAt = settled.finishedAt;
-          shardFiles.sort((a, b) => b.durationMs - a.durationMs || a.file.localeCompare(b.file));
-          lastShard = { shard: index + 1, machine: settled.machine, durationMs: Math.round(settled.durationMs), files: Object.fromEntries(shardFiles.map(entry => [entry.file, Math.round(entry.durationMs)])) };
-        }
-      }
-      if (fileDurations.length && !input.rerun && !input.localSlot) await recordTrialTimings(input.root, { at: new Date().toISOString(), run: input.key === gateTrialKey ? 'release check' : 'merge trial', commit: input.mergeSha,
-        files: Object.fromEntries(fileDurations.map(entry => [entry.file, Math.round(entry.durationMs)])), ...(lastShard ? { lastShard } : {}) }).catch(() => {});
+      const fileDurations = settledShards.flatMap(settled => settled ? durationRecords(settled.records) : []);
       if (input.onMetrics) {
         const shardsPerHost: Record<string, number> = {};
         for (const host of placement.ran) { const name = host === 'local' ? hostname() : host; shardsPerHost[name] = (shardsPerHost[name] ?? 0) + 1; }

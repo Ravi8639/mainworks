@@ -17,8 +17,6 @@ import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures, testQueueStatus, workerGrowthKey, masterLaunchKey, masterLaunchBackoffAfter, nextHeartbeatLine } from '../daemon/cycle.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
 import { cpuPerMergedItem, cpuWaiting } from '../daemon/cpu-pressure.js';
-import { missedByNarrowing, readTestSelections, testSelectionSummary } from '../merge-writer/test-selection.js';
-import { readTrialTimings, slowestTrialFiles, trialCriticalPath } from '../merge-writer/trial-timings.js';
 import { heatReading } from '../merge-writer/trial-load.js';
 import { overloadAlarm, overloaded, sessionFigures } from '../session-share.js';
 import { profileHealth, repeatedLaunchFailures, signedOutRuntimes } from '../daemon/sessions.js';
@@ -93,6 +91,17 @@ export async function itemLedger(masterApi: (path: string) => Promise<any>, id: 
 
 const short = (sha: string | null | undefined) => sha ? sha.slice(0, 12) : null;
 
+/** The install's first release, even when later items land before it or it is held and released again. */
+async function firstItemLine(api: (path: string) => Promise<any>): Promise<string> {
+  try {
+    const [released] = await api('events?kind=ready&order=asc&limit=1&payload=none');
+    const [merged] = released ? await api(`events?work=${released.work_id}&kind=merge-writer.delivered&order=asc&limit=1&payload=details`) : [];
+    if (!merged) return 'First item: no first item has merged yet';
+    const minutes = Math.round((Date.parse(merged.details.mergedAt) - Date.parse(released.created_at)) / 6000) / 10;
+    return `First item: ${minutes} min from release to merge`;
+  } catch { return 'First item: timing unavailable; retry status'; }
+}
+
 /** One open item's line: its plain stage (GY-2988; Waiting with its reason, GY-3095), its attempt (and the one it resumed, GY-2971), who holds it, the head it submitted, and what blocks it. */
 export function itemLine(item: Work, now: number, launched: AttemptLaunch | null = null) {
   const lease = item.lease && Date.parse(item.lease.expiresAt) > now ? item.lease : null;
@@ -144,6 +153,7 @@ export const masterStatus = (root: string, master: MasterConfig, masterApi: (pat
   });
 
 export async function masterStatusReport(root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) {
+  const firstItemRead = firstItemLine(masterApi);
   // An unreachable control plane (GY-2966) is reported, not thrown: since when, the server's last exit and the free disk space, as the loop recorded them.
   let unreachable: string | null = null;
   // GY-3699: the flow numbers come from their own route, read beside the other reads so a slow or failed read delays nothing; a failure carries its reason.
@@ -463,6 +473,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       '7d': flow['7d'],
       onboarding: flow.onboarding,
     } : null,
+    firstItem: await firstItemRead,
     flowError: 'error' in flowAnswer ? flowAnswer.error : null,
     // GY-3763: the server computes flow at most once a minute; this is how old the numbers above are.
     flowAgeSeconds: flow?.ageSeconds ?? null,
@@ -486,15 +497,6 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3412: test shards run on other hosts over the last 20 trials — the share run remotely, trial
     // wall time, waits while a host idled, this machine's peak CPU temperature and each host's latest probe (GY-3517).
     remoteShards: remoteShardSummary(remoteRuns, stateHosts.length ? stateHosts : undefined, listedMachines, factoriesByMachine, now),
-    // GY-3750: over the last 20 item trials, the median shares of reachable and of all test files the trial selected.
-    // GY-3840: with how many failing test files the last 20 release checks caught that no item trial of their batch selected.
-    testSelection: ((runs) => { const summary = testSelectionSummary(runs); return { ...summary || {}, missedByNarrowing: missedByNarrowing(gateRecord?.sweeps ?? [], runs) }; })(readTestSelections(root)),
-    // GY-3838: the five slowest test files over the last 20 merge trials and release checks, by median seconds.
-    // GY-4285: beside it, the files that most often sat on the shard that finished last and each trial's last shard.
-    ...(timings => ({
-      slowestTrialFiles: timings.length ? { trials: timings.length, files: slowestTrialFiles(timings) } : null,
-      trialCriticalPath: trialCriticalPath(timings),
-    }))(readTrialTimings(root)),
     // GY-3119: the batch gate on main — the verified commit that serves, the gate in flight with its current step, the last run's outcome with its reason or failing check (GY-3141), a held batch and the revert rate over the last 20 merges.
     // GY-4960: and whether the release check runs the shared smoke (the install's gateSmoke setting), with who last changed it and when.
     batchGate: gateSummary(gateRecord, master.run.gateSmoke),

@@ -32,12 +32,12 @@ export const flowLedgerSql = `SELECT ${columns} FROM events WHERE work_id IS NOT
   ORDER BY seq`;
 
 /**
- * Each item's attempts, the three fields the flow reads, from the work index (GY-3764): no event and
+ * Each item's attempts, the fields the flow reads, from the work index (GY-3764): no event and
  * no whole document is read. Only items open, merged within the window, or whose stage or attempts
  * changed within it are read; an item with neither had no attempt end inside the window.
  */
 export const flowAttemptsSql = `SELECT id, attempts FROM work_index WHERE attempts IS NOT NULL AND (NOT settled OR merged_at > $1 OR touched_at > $1)`;
-type Attempts = Map<string, { claimedAt: string; endedAt: string | null; end?: string | null }[]>;
+type Attempts = Map<string, { claimedAt: string; endedAt: string | null; end?: string | null; cause?: string }[]>;
 
 const onboardingItemSql = `(COALESCE(w.document->>'title' = 'Add Mainworks onboarding', false)
   OR COALESCE(w.document->'candidate'->>'branch' = '${onboardingBranch}', false)
@@ -113,7 +113,7 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
       mergedAt: item.delivery?.mergedAt ?? item.observation?.mergedAt ?? null,
       ...(deployed.has(item.id) ? { deployedAt: deployed.get(item.id) } : {}),
       ...(awaitingSignoff ? { awaitingSignoff: true } : {}),
-      attempts: (attempts.get(item.id) ?? []).map(attempt => ({ claimedAt: attempt.claimedAt, endedAt: attempt.endedAt, end: attempt.end ?? null })),
+      attempts: (attempts.get(item.id) ?? []).map(attempt => ({ claimedAt: attempt.claimedAt, endedAt: attempt.endedAt, end: attempt.end ?? null, ...(attempt.cause ? { cause: attempt.cause } : {}) })),
       events: events.get(item.id) ?? [] };
   });
 }

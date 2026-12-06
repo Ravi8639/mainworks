@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { boardStatus, boardWork, NOW } from './ui-board';
 import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
+import { openSetting } from './settings-row';
 
 // A loaded trial host renders the dashboard past the 5 s default wait (GY-3469).
 const settled = { timeout: 15_000 };
@@ -22,7 +23,7 @@ test('e2e:master-in-left-menu — Lead is a left-menu entry, opens the Lead page
 
   // Workers sits under Settings; no sub-page row offering Master beside it.
   await menu.nth(5).click();
-  await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: 'Workers', exact: true }).click();
+  await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible(settled);
   await expect(page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: /^Lead$/ })).toHaveCount(0, settled);
 });

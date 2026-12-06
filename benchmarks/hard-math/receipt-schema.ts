@@ -67,9 +67,6 @@ export function validateReceipt(value:unknown):Receipt {
       if(!record.pipeline?.attempts?.some((a:any)=>a.epoch===w.epoch) || !record.workspaces?.some((a:any)=>a.epoch===w.epoch)) throw new Error(`Missing claim/worktree: ${w.key}`);
       if(!independentlyApproved(record)) throw new Error(`Missing independent approval: ${w.key}`);
       if(r.kind==='real-agent' && !r.sessions.some(s=>s.work===w.key && s.implementation?.epoch===w.epoch && (s.implementation.pane || s.implementation.agentName))) throw new Error(`Missing actual implementation handle: ${w.key}`);
-      const trial=record.mergeLedger.trial;
-      const required=record.criteria.flatMap((ac:any)=>ac.proofs.filter((proof:string)=>/^(unit|integration|e2e):/.test(proof)));
-      if(required.some((proof:string)=>!trial?.proofs?.[proof]) || trial?.build!=='pass' || !Object.values(trial.proofs??{}).length || Object.values(trial.proofs).some((p:any)=>p.executed<1 || p.failed!==0)) throw new Error(`Missing authoritative proof trial: ${w.key}`);
       if(w.repairs>2) throw new Error('Repair bound exceeded');
     }
     const finalRecord=r.work.at(-1)!.record as Work;

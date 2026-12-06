@@ -17,6 +17,8 @@ const featureMap = z.array(z.object({
 export const repositoryConfigSchema = z.object({
   featureMap: featureMap.optional(),
   documentation: z.unknown().optional(),
+  /** The architecture map's overrides (GY-4973); src/architecture/extract.ts reads it and turns a malformed entry into a warning. */
+  architecture: z.unknown().optional(),
   delivery: deliveryPolicySchema.optional(),
   app: z.object({
     url: z.url({ protocol: /^https?$/ }).max(500).optional(),

@@ -69,13 +69,14 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
   const sendKey = useRef<(key: string) => void>(() => {});
   const handleRef = useRef<TerminalHandle>(noHandle);
   const [state, setState] = useState('connecting');
+  const [historyReady, setHistoryReady] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [reason, setReason] = useState('');
   const reported = useRef(onSession);
   reported.current = onSession;
   useEffect(() => { reported.current?.(session, state, reason); }, [session, state, reason]);
   useEffect(() => {
-    setSession(null); setReason(''); setState('connecting');
+    setSession(null); setReason(''); setState('connecting'); setHistoryReady(false);
     if (!token) { setReason('Sign in to see the terminal.'); setState('refused'); return; }
     let live = true, stop = () => {};
     loadTerminal().then(Terminal => {
@@ -131,7 +132,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
       };
       const connect = () => {
         if (!live) return;
-        writable = false;
+        writable = false; setHistoryReady(false);
         let opened = false, established = false, refused = false;
         const query = new URLSearchParams({ cols: String(terminal.cols), rows: String(terminal.rows) });
         const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, ['graphyard', token]);
@@ -182,6 +183,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
           }
           const frame = bytesWithoutAlternateScreen(new Uint8Array(event.data));
           if (pendingReset) {
+            setHistoryReady(false);
             const prefix = encoder.encode(`\x1b[r\x1b[3J\x1b[2J\x1b[H\x1b[0m\x1b[?2004l${pendingScrollback ?? ''}`);
             pendingReset = false; pendingScrollback = null;
             const combined = new Uint8Array(prefix.length + frame.length);
@@ -189,7 +191,12 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
             // CSI erases the buffer but does not clear xterm's held viewport. An old
             // pane scroll can land while this replacement is queued; follow only after
             // xterm has parsed the new history and screen, including its new base row.
-            terminal.write(combined, () => terminal.scrollToBottom());
+            terminal.write(combined, () => {
+              terminal.scrollToBottom();
+              // Rendered text can precede this callback. Scrolling is ready only after
+              // the initial history has finished moving the viewport to its starting row.
+              if (live) setHistoryReady(true);
+            });
           } else terminal.write(frame);
         };
         socket.onclose = async () => {
@@ -303,7 +310,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
     }, () => { if (live) { setReason('xterm.js did not load. Reload to try again.'); setState('refused'); } });
     return () => { live = false; stop(); };
   }, [token]);
-  return <section ref={section} className={`live-terminal${session?.state === 'working' ? ' working' : ''}`} aria-label={label} data-terminal={state}>
+  return <section ref={section} className={`live-terminal${session?.state === 'working' ? ' working' : ''}`} aria-label={label} data-terminal={state} data-history-ready={historyReady}>
     <div className="terminal-info" role="status">
       {session && <span className="terminal-session" title={`${session.account ?? 'Account unknown'} · ${session.runtime ?? 'Runtime unknown'} · ${session.pane ?? 'No pane'}`}>{session.state === 'absent' ? 'Lead is restarting…' : `${session.state.charAt(0).toUpperCase()}${session.state.slice(1)}`}</span>}
       <span>{state === 'connecting' ? 'Connecting…' : state === 'reconnecting' ? 'Reconnecting…' : state === 'control' ? 'You can type here' : state === 'observe' ? 'View only' : reason}</span>

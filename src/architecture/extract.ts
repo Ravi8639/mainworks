@@ -4,6 +4,10 @@ import { builtinModules } from 'node:module';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { resolveRelativeImport } from '../cli/relative-imports.js';
+import { extractors as defaultExtractors } from './extractors/index.js';
+import { words, type Evidence, type Extractor, type SourceExtract, type Unit } from './units.js';
+
+export type { Evidence };
 
 /**
  * The architecture document of one revision of a TypeScript/Node repository (GY-4973): its components
@@ -19,6 +23,8 @@ export interface ArchitectureDocument {
   edges: Edge[];
   /** Ids no longer in the map, with the component a merge folded each into. */
   retired: { id: string; name: string; merged_into: string | null }[];
+  /** What the extractors could not tell statically (a catch-all route, an app nothing starts), with the reason. */
+  unknown: { subject: string; reason: string; evidence: Evidence[] }[];
   warnings: string[];
   stats: { blobs: number; blobs_read: number; blobs_cached: number };
 }
@@ -26,22 +32,36 @@ export interface ArchitectureDocument {
 export interface Component {
   id: string;
   name: string;
-  kind: 'module' | 'library' | 'external';
-  /** The partition rule that made this a component: workspace-package, source-directory, root-modules, override or external-package. */
+  kind: 'module' | 'library' | 'external' | 'service' | 'job' | 'storage';
+  /** The partition rule that made this a component: workspace-package, source-directory, root-modules, override or external-package; for a service, job or storage the extractor that found it. */
   rule: string;
   paths: string[];
   manifest: string | null;
   responsibility: { text: string; rule: string };
   size: { modules: number; lines: number; bytes: number; excluded: number };
+  /** For a service or job: the modules reachable from its entries and from no other service or job. */
   modules: string[];
+  /** Services, jobs and storage (GY-4974): what starts it, from which entry modules, and the deploy-file lines that say so. */
+  deploy?: {
+    command: string | null;
+    entries: string[];
+    evidence: Evidence[];
+    /** Components holding modules it reaches that another service or job reaches too. */
+    libraries: string[];
+    /** A job's loops: one per loop its entry starts. */
+    wings: { name: string; evidence: Evidence[] }[];
+  };
+  /** Storage: its tables, each with the line that defines it. */
+  tables?: { name: string; evidence: Evidence[] }[];
 }
 
-export interface Evidence { path: string; line: number; text: string }
 export interface Edge {
   from: string;
   to: string;
-  kind: 'import' | 'call' | 'dependency';
+  /** deploy: compose depends_on or a URL naming the store; data: a query or ORM call on a table; event: a table one service inserts into and another polls. */
+  kind: 'import' | 'call' | 'dependency' | 'deploy' | 'data' | 'event';
   confidence: 'observed' | 'inferred';
+  table?: string;
   evidence: Evidence[];
 }
 
@@ -59,6 +79,12 @@ interface SourceFacts {
   comment: string | null;
   /** The specifiers a pure re-export barrel forwards to, else null. */
   reexports: string[] | null;
+  /** Calls of `…Loop(` and `setInterval(` a job's entry makes. */
+  loops: { name: string; line: number; text: string }[];
+  /** Routes whose path holds `*`: the routes behind them cannot be listed statically. */
+  catchAll: { path: string; line: number; text: string }[];
+  /** Each extractor's facts, by extractor name. */
+  extracted: Record<string, SourceExtract>;
 }
 type Facts = SourceFacts | { text: string };
 
@@ -67,7 +93,7 @@ const testPattern = /\.(test|spec)\.[cm]?[jt]sx?$/;
 /** Directories that hold no product source: dependencies, build output, vendored code, fixtures and tests. */
 const skippedSegment = /^(\..+|node_modules|dist|build|out|coverage|vendor|third_party|fixtures|__fixtures__|__mocks__|__tests__|tests?|specs?|[\w.-]+-tests)$/;
 const builtins = new Set(builtinModules);
-const factsVersion = 1;
+const factsVersion = 2;
 
 export const defaultGit = (repo: string): Git => (args, input) => new Promise((resolve, reject) => {
   const child = execFile('git', ['-C', repo, ...args], { encoding: 'latin1', maxBuffer: 1 << 30 }, (error, stdout, stderr) => error ? reject(new Error(`git ${args[0]}: ${stderr.trim() || error.message}`)) : resolve(stdout));
@@ -80,7 +106,7 @@ const lineOf = (source: string, offset: number) => source.slice(0, offset).split
 const lineText = (source: string, line: number) => (source.split('\n')[line - 1] ?? '').trim();
 
 /** The facts one source module contributes, whatever component it lands in. */
-async function sourceFacts(source: string): Promise<SourceFacts> {
+async function sourceFacts(source: string, extractors: Extractor[]): Promise<SourceFacts> {
   const { preProcessFile } = await import('typescript');
   const lines = source.split('\n');
   const imports = preProcessFile(source, true, true).importedFiles.map(entry => {
@@ -100,13 +126,21 @@ async function sourceFacts(source: string): Promise<SourceFacts> {
       if (path.startsWith('/')) calls.push({ path: path.replace(/\$\{[^}]*\}/g, ':param'), inferred: match[3].includes('${'), line, text });
     } else calls.push({ path: match[6]!, inferred: true, line, text });
   }
+  const loops = [...source.matchAll(/(?<![\w$.]|function\s+)\b([A-Za-z_$][\w$]*Loop)\s*\(|\bsetInterval\(\s*([\w$.]+)/g)].map(match => {
+    const line = lineOf(source, match.index);
+    return { name: match[1] ?? match[2]!, line, text: (lines[line - 1] ?? '').trim() };
+  });
+  const catchAll = [...source.matchAll(/\.(?:get|post|put|patch|delete|all|use)\(\s*(['"`])([^'"`$]*\*[^'"`$]*)\1/g)].map(match => {
+    const line = lineOf(source, match.index);
+    return { path: match[2]!, line, text: (lines[line - 1] ?? '').trim() };
+  });
   const head = lines.slice(0, 5).join('\n');
   const generated = /@generated|DO NOT EDIT|auto-generated|autogenerated/i.test(head) || (source.length > 2000 && source.length / lines.length > 500);
   const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const reexport = /export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s+(['"])([^'"]+)\1\s*;?/g;
   const reexports = [...withoutComments.matchAll(reexport)].map(match => match[2]!);
   return {
-    imports, routes, calls, lines: lines.length, bytes: Buffer.byteLength(source), generated, comment: leadingComment(source),
+    imports, routes, calls, loops, catchAll, extracted: Object.fromEntries(extractors.filter(entry => entry.source).map(entry => [entry.name, entry.source!(source)])), lines: lines.length, bytes: Buffer.byteLength(source), generated, comment: leadingComment(source),
     reexports: reexports.length && !withoutComments.replace(reexport, '').trim() ? reexports : null,
   };
 }
@@ -129,7 +163,7 @@ function firstSentence(text: string): string | null {
 }
 
 /** The blobs `wanted` names (path → object id), from the cache when it holds their facts, else read in one `git cat-file --batch`. */
-async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string | undefined, maxReads = Infinity) {
+async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string | undefined, extractors: Extractor[], maxReads = Infinity) {
   const cacheFile = cacheDir ? join(cacheDir, 'blob-facts.json') : null;
   let cache: Record<string, Facts> = {};
   if (cacheFile) try {
@@ -137,7 +171,8 @@ async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string
     if (saved.version === factsVersion) cache = saved.facts;
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
   const shas = [...new Set(wanted.values())];
-  const unread = shas.filter(sha => !cache[sha]), missing = unread.slice(0, maxReads);
+  const stale = (facts: Facts | undefined) => !facts || ('extracted' in facts && extractors.some(entry => entry.source && !facts.extracted[entry.name]));
+  const unread = shas.filter(sha => stale(cache[sha])), missing = unread.slice(0, maxReads);
   if (missing.length) {
     const out = await git(['cat-file', '--batch'], `${missing.join('\n')}\n`);
     let at = 0;
@@ -147,7 +182,7 @@ async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string
       const [sha, , size] = out.slice(at, end).split(' ');
       const text = utf8(out.slice(end + 1, end + 1 + Number(size)));
       at = end + 2 + Number(size);
-      cache[sha!] = kindOf.get(sha!) ? await sourceFacts(text) : { text };
+      cache[sha!] = kindOf.get(sha!) ? await sourceFacts(text, extractors) : { text };
     }
     if (cacheFile) {
       await mkdir(cacheDir!, { recursive: true });
@@ -159,7 +194,7 @@ async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string
   return { facts: (path: string) => cache[wanted.get(path)!]!, remaining: unread.length - missing.length, stats: { blobs: shas.length, blobs_read: missing.length, blobs_cached: shas.length - unread.length } };
 }
 
-interface Override { name: string; paths?: string[]; kind?: Component['kind']; responsibility?: string }
+interface Override { name: string; paths?: string[]; kind?: Component['kind']; responsibility?: string; service?: string }
 /** The graphyard.json `architecture` block; each malformed part is a warning and is ignored. */
 function readOverrides(text: string | undefined, warnings: string[]): { components: Override[]; exclude: string[] } {
   const result = { components: [] as Override[], exclude: [] as string[] };
@@ -178,7 +213,8 @@ function readOverrides(text: string | undefined, warnings: string[]): { componen
       : typeof entry.name !== 'string' || !entry.name.trim() ? 'name must be a non-empty string'
       : entry.paths !== undefined && (!Array.isArray(entry.paths) || entry.paths.some((path: unknown) => typeof path !== 'string')) ? 'paths must be a list of paths'
       : entry.kind !== undefined && !['module', 'library'].includes(entry.kind) ? 'kind must be module or library'
-      : entry.responsibility !== undefined && typeof entry.responsibility !== 'string' ? 'responsibility must be a string' : null;
+      : entry.responsibility !== undefined && typeof entry.responsibility !== 'string' ? 'responsibility must be a string'
+      : entry.service !== undefined && typeof entry.service !== 'string' ? 'service must be a string' : null;
     if (problem) warnings.push(`graphyard.json architecture.components[${index}]: ${problem}; it is ignored`);
     else result.components.push({ ...entry, paths: entry.paths?.map((path: string) => path.replace(/\/+$/, '')) });
   });
@@ -211,13 +247,16 @@ export interface ExtractOptions {
   git?: Git;
   /** GY-4976: the most blobs one call reads; past it the call caches what it read and answers a partial extraction. */
   maxReads?: number;
+  /** Deploy and storage extractors; src/architecture/extractors/ by default. */
+  extractors?: Extractor[];
 }
 
 /** Directories that never hold a module the document reads. */
 const kept = (path: string) => !path.split('/').slice(0, -1).some(segment => skippedSegment.test(segment));
 /** GY-4976: whether a change to this path can change the document; a merge touching none of them maps to the previous revision's. */
 export const affectsArchitecture = (path: string) => kept(path) && (posix.basename(path) === 'package.json' || /(^|\/)readme\.md$/i.test(path)
-  || (sourcePattern.test(path) && !testPattern.test(path)) || path === 'graphyard.json' || path === 'pnpm-workspace.yaml');
+  || (sourcePattern.test(path) && !testPattern.test(path)) || path === 'graphyard.json' || path === 'pnpm-workspace.yaml'
+  || defaultExtractors.some(extractor => extractor.files?.(path)));
 
 export async function extractArchitecture(options: ExtractOptions & { maxReads: number }): Promise<ArchitectureDocument | PartialExtraction>;
 export async function extractArchitecture(options: ExtractOptions): Promise<ArchitectureDocument>;
@@ -233,8 +272,10 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   const manifests = [...paths].filter(path => posix.basename(path) === 'package.json' && kept(path));
   const sources = [...paths].filter(path => sourcePattern.test(path) && !testPattern.test(path) && kept(path));
   const readmes = [...paths].filter(path => /(^|\/)readme\.md$/i.test(path) && kept(path));
-  const wanted = new Map([...manifests, ...sources, ...readmes, 'graphyard.json', 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
-  const { facts, stats, remaining } = await readFacts(git, wanted, options.cacheDir, options.maxReads);
+  const extractors = options.extractors ?? defaultExtractors;
+  const deployFiles = new Map(extractors.map(extractor => [extractor, [...paths].filter(path => extractor.files?.(path) && kept(path) && !sourcePattern.test(path))]));
+  const wanted = new Map([...manifests, ...sources, ...readmes, ...[...deployFiles.values()].flat(), 'graphyard.json', 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
+  const { facts, stats, remaining } = await readFacts(git, wanted, options.cacheDir, extractors, options.maxReads);
   if (remaining) return { schema: 'mainworks.architecture/1', revision, partial: true, stats: { ...stats, blobs_remaining: remaining } };
   const text = (path: string) => tree.has(path) ? (facts(path) as { text: string }).text : undefined;
   const source = (path: string) => facts(path) as SourceFacts;
@@ -250,7 +291,7 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   const under = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
 
   // Partition: an override's paths, else the workspace package holding the module, else its source directory.
-  interface Draft { name: string; kind: Component['kind']; rule: string; paths: Set<string>; manifest: string | null; modules: string[]; dir: string | null }
+  interface Draft { name: string; kind: Component['kind']; rule: string; paths: Set<string>; manifest: string | null; modules: string[]; dir: string | null; deploy?: Component['deploy']; tables?: Component['tables']; responsibility?: Component['responsibility'] }
   const drafts = new Map<string, Draft>();
   const owner = new Map<string, Draft>();
   const nested = new Set(sources.filter(path => path.split('/').length >= 3).map(path => path.split('/')[0]!));
@@ -275,11 +316,11 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
 
   // Links: imports (relative through barrels, bare by manifest name, else an external package), HTTP calls to served routes, workspace: dependencies.
   const externals = new Map<string, Draft>();
-  const edges = new Map<string, { from: Draft; to: Draft; kind: Edge['kind']; confidence: Edge['confidence']; evidence: Evidence[] }>();
-  const link = (from: Draft, to: Draft, kind: Edge['kind'], confidence: Edge['confidence'], evidence: Evidence[]) => {
+  const edges = new Map<string, { from: Draft; to: Draft; kind: Edge['kind']; confidence: Edge['confidence']; table?: string; evidence: Evidence[] }>();
+  const link = (from: Draft, to: Draft, kind: Edge['kind'], confidence: Edge['confidence'], evidence: Evidence[], table?: string) => {
     if (from === to) return;
-    const key = `${from.name}\0${to.name}\0${kind}\0${confidence}`;
-    const edge = edges.get(key) ?? edges.set(key, { from, to, kind, confidence, evidence: [] }).get(key)!;
+    const key = `${from.kind}:${from.name}\0${to.kind}:${to.name}\0${kind}\0${confidence}\0${table ?? ''}`;
+    const edge = edges.get(key) ?? edges.set(key, { from, to, kind, confidence, ...(table ? { table } : {}), evidence: [] }).get(key)!;
     edge.evidence.push(...evidence);
   };
   const targets = (file: string, seen = new Set<string>()): Draft[] => {
@@ -328,6 +369,160 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     }
   }
 
+  // Deploy and storage (GY-4974): units from deploy files become services, jobs and storage; each owns the modules only its entries reach.
+  const unknown: ArchitectureDocument['unknown'] = [];
+  const units = extractors.flatMap(extractor => extractor.units?.({ files: deployFiles.get(extractor)!.map(path => ({ path, text: text(path)! })), paths }) ?? []);
+  const consumed = new Set<Unit>();
+  const resolved = units.filter(unit => !unit.provides).map(unit => {
+    const provider = unit.dockerfile && units.find(other => other.provides?.dockerfile === unit.dockerfile!.path && (unit.dockerfile!.target ? other.provides.stage === unit.dockerfile!.target : other.provides.final));
+    if (!provider) return unit;
+    consumed.add(provider);
+    return { ...unit, command: unit.command ?? provider.command, cwd: posix.join(unit.dockerfile!.context, provider.cwd ?? '.'), serves: unit.serves || provider.serves, evidence: [...unit.evidence, ...provider.evidence] };
+  });
+  for (const unit of units) if (unit.provides?.final && !consumed.has(unit)) resolved.push({ ...unit, cwd: posix.join(/^Dockerfile$/.test(posix.basename(unit.provides.dockerfile)) ? posix.dirname(unit.provides.dockerfile) : '.', unit.cwd ?? '.') });
+  const moduleOf = (file: string) => {
+    const stem = file.replace(/\.[cm]?[jt]sx?$/, '');
+    const stems = [stem, stem.replace(/(^|\/)(?:dist|build|out)\//, '$1src/'), stem.replace(/(^|\/)(?:dist|build|out)\//, '$1')];
+    return [file, ...stems.flatMap(base => ['ts', 'tsx', 'mts', 'cts', 'js', 'mjs', 'cjs'].flatMap(extension => [`${base}.${extension}`, `${base}/index.${extension}`]))].find(path => owner.has(path)) ?? null;
+  };
+  const flagsWithValue = new Set(['--import', '-r', '--require', '--loader', '--experimental-loader', '--env-file', '--tsconfig', '-C', '--conditions']);
+  // The entry modules a command starts; `ran` keeps the innermost command and `started` the package directories its scripts ran in.
+  let ran = '';
+  const started = new Set<string>();
+  const entriesOf = (command: string, cwd: string, depth = 0): string[] => {
+    let dir = cwd;
+    const found: string[] = [];
+    for (const segment of command.split(/&&|\|\||;/)) {
+      const parts = words(segment.trim());
+      while (parts[0] && (/^\w+=/.test(parts[0]) || ['exec', 'npx', 'pnpx', 'env'].includes(parts[0]))) parts.shift();
+      const tool = posix.basename(parts[0] ?? '');
+      if (tool === 'cd') { dir = posix.join(dir, parts[1] ?? '.'); continue; }
+      if (['npm', 'pnpm', 'yarn', 'bun'].includes(tool) && parts[1] !== 'exec' && !(tool === 'bun' && parts[1] && /\.[cm]?[jt]sx?$/.test(parts[1]))) {
+        let pkgDir = dir, script: string | null = null;
+        for (let index = 1; index < parts.length; index++) {
+          const word = parts[index]!;
+          const named = /^--(?:filter|workspace)=(.+)$/.exec(word)?.[1] ?? (['--filter', '-F', '--workspace', 'workspace'].includes(word) ? parts[++index] : undefined);
+          if (named !== undefined) pkgDir = byManifest.get(named)?.dir ?? pkgDir;
+          else if (['--prefix', '--dir', '-C'].includes(word)) pkgDir = posix.join(dir, parts[++index] ?? '.');
+          else if (!word.startsWith('-') && !['run', 'run-script'].includes(word) && script === null) script = word;
+        }
+        const body = (pkgDir === '.' ? rootManifest : packages.find(entry => entry.dir === pkgDir)?.manifest ?? json(`${pkgDir}/package.json`))?.scripts?.[script ?? 'start'];
+        started.add(pkgDir);
+        if (typeof body === 'string' && depth < 4) found.push(...entriesOf(body, pkgDir, depth + 1));
+        continue;
+      }
+      ran = dir === '.' ? segment.trim() : `${segment.trim()}\` in \`${dir}`;
+      const runner = ['node', 'tsx', 'ts-node', 'bun', 'deno', 'nodemon'].includes(tool);
+      for (let index = runner ? 1 : 0; index < parts.length; index++) {
+        const word = parts[index]!;
+        if (flagsWithValue.has(word)) { index++; continue; }
+        if (word.startsWith('-') || (runner && ['run', 'watch'].includes(word))) continue;
+        const file = moduleOf(posix.normalize(posix.join(dir, word)));
+        if (file) { found.push(file); break; }
+        if (runner) break;
+      }
+    }
+    return found;
+  };
+  // Reachability over imports: relative, and bare imports of workspace packages by manifest name.
+  const packageEntry = (pkg: typeof packages[number], subpath: string): string[] => {
+    if (subpath) return [resolveRelativeImport(`${pkg.dir}/package.json`, `./${subpath}`, paths) ?? moduleOf(`${pkg.dir}/${subpath}`)].filter((path): path is string => !!path && owner.has(path));
+    const exported = pkg.manifest.exports;
+    const declared = [typeof exported === 'string' ? exported : exported?.['.']?.import ?? exported?.['.']?.default ?? exported?.['.'], pkg.manifest.module, pkg.manifest.main, 'src/index', 'index']
+      .filter((value): value is string => typeof value === 'string').map(value => moduleOf(posix.join(pkg.dir, value))).find(Boolean);
+    return declared ? [declared] : drafts.get(pkg.manifest.name)?.modules ?? [];
+  };
+  const reach = (entries: string[]) => {
+    const seen = new Set<string>(), queue = [...entries];
+    while (queue.length) {
+      const path = queue.pop()!;
+      if (seen.has(path) || !owner.has(path)) continue;
+      seen.add(path);
+      for (const imported of source(path).imports) {
+        if (/^\.{1,2}\//.test(imported.specifier)) { const file = resolveRelativeImport(path, imported.specifier, paths); if (file) queue.push(file); continue; }
+        const name = packageName(imported.specifier), pkg = byManifest.get(name);
+        if (pkg) queue.push(...packageEntry(pkg, imported.specifier.slice(name.length + 1)));
+      }
+    }
+    return seen;
+  };
+  const runtimes = new Map<string, Draft>();
+  const unitDrafts = new Map<Unit, Draft>();
+  for (const unit of resolved) {
+    const rename = overrides.components.find(entry => entry.service === unit.name)?.name ?? unit.name;
+    ran = '';
+    const entries = unit.entries ?? (unit.command ? entriesOf(unit.command, unit.cwd ?? '.') : []);
+    const kind: Component['kind'] = unit.storage ? 'storage' : unit.kind ?? (unit.serves ? 'service' : 'job');
+    if (!unit.storage && !entries.length) {
+      unknown.push({ subject: rename, reason: unit.command ? `${unit.rule} runs \`${unit.command}\`${ran && ran !== unit.command ? ` (\`${ran}\`)` : ''}, which names no module of this repository` : `${unit.rule} names no command and its image none`, evidence: unit.evidence });
+      continue;
+    }
+    const name = unit.storage ?? rename;
+    const key = `${kind}:${name}`;
+    const draft = runtimes.get(key) ?? runtimes.set(key, { name, kind, rule: unit.rule, paths: new Set(), manifest: null, modules: [], dir: null, deploy: { command: unit.command ?? null, entries: [], evidence: [], libraries: [], wings: [] } }).get(key)!;
+    draft.deploy!.entries = [...new Set([...draft.deploy!.entries, ...entries])].sort();
+    draft.deploy!.evidence.push(...unit.evidence);
+    for (const evidence of unit.evidence) draft.paths.add(evidence.path);
+    unitDrafts.set(unit, draft);
+  }
+  for (const unit of resolved) for (const connection of unit.connects ?? []) {
+    const peer = resolved.find(other => other.name === connection.name && other.evidence[0]?.path === unit.evidence[0]?.path);
+    const from = unitDrafts.get(unit), to = peer && unitDrafts.get(peer);
+    if (from && to) link(from, to, 'deploy', 'observed', [connection.evidence]);
+  }
+  const reached = new Map<Draft, Set<string>>();
+  const reachedBy = new Map<string, Draft[]>();
+  for (const draft of runtimes.values()) {
+    if (draft.kind === 'storage') continue;
+    const modules = reach(draft.deploy!.entries);
+    reached.set(draft, modules);
+    for (const path of modules) reachedBy.set(path, [...reachedBy.get(path) ?? [], draft]);
+  }
+  for (const [draft, modules] of reached) {
+    draft.modules = [...modules].filter(path => reachedBy.get(path)!.length === 1);
+    draft.deploy!.libraries = [...new Set([...modules].filter(path => reachedBy.get(path)!.length > 1).map(path => owner.get(path)!.name))];
+    if (draft.kind === 'job') for (const entry of draft.deploy!.entries) for (const loop of source(entry).loops) {
+      draft.deploy!.wings.push({ name: loop.name, evidence: [{ path: entry, line: loop.line, text: loop.text }] });
+    }
+    draft.responsibility = { text: `Runs ${draft.deploy!.command ? `\`${draft.deploy!.command}\`` : draft.deploy!.entries.join(', ')} (${[...draft.paths].join(', ')}).`, rule: 'deploy-command' };
+  }
+  // Tables: CREATE TABLE and pgTable definitions; data edges from each component's queries, event edges from inserts to SKIP LOCKED polls.
+  const extracted = (path: string) => owner.has(path) ? Object.values(source(path).extracted) : extractors.filter(entry => entry.source && deployFiles.get(entry)!.includes(path)).map(entry => entry.source!(text(path)!));
+  const tables = new Map<string, Evidence[]>(), variables = new Map<string, string>();
+  for (const path of [...owner.keys(), ...new Set([...deployFiles.values()].flat())]) for (const facts of extracted(path)) for (const table of facts.tables ?? []) {
+    tables.set(table.name, [...tables.get(table.name) ?? [], { path, line: table.line, text: table.text }]);
+    if (table.variable) variables.set(table.variable, table.name);
+  }
+  let storage = [...runtimes.values()].find(draft => draft.kind === 'storage' && ['Postgres', 'MySQL'].includes(draft.name));
+  if (!storage && tables.size) runtimes.set('storage:Postgres', storage = { name: 'Postgres', kind: 'storage', rule: 'tables', paths: new Set(), manifest: null, modules: [], dir: null, deploy: { command: null, entries: [], evidence: [], libraries: [], wings: [] } });
+  if (storage) {
+    storage.tables = [...tables].map(([name, evidence]) => ({ name, evidence })).sort((a, b) => a.name.localeCompare(b.name));
+    for (const [path, draft] of owner) for (const facts of extracted(path)) for (const access of facts.access ?? []) {
+      const table = access.table ?? variables.get(access.variable!);
+      if (table && tables.has(table)) link(draft, storage, 'data', 'observed', [{ path, line: access.line, text: access.text }], table);
+    }
+    const uses = [...owner.keys()].flatMap(path => extracted(path).flatMap(facts => (facts.access ?? []).map(access => ({ ...access, path, table: access.table ?? variables.get(access.variable!) }))));
+    for (const poll of uses.filter(access => access.op === 'poll')) for (const insert of uses.filter(access => access.op === 'insert' && access.table === poll.table)) {
+      for (const consumer of reachedBy.get(poll.path) ?? []) for (const producer of reachedBy.get(insert.path) ?? []) {
+        if (producer !== consumer) link(producer, consumer, 'event', 'inferred', [{ path: insert.path, line: insert.line, text: insert.text }, { path: poll.path, line: poll.line, text: poll.text }], poll.table);
+      }
+    }
+  }
+  for (const draft of runtimes.values()) if (draft.kind === 'storage') draft.responsibility = { text: `${draft.name}${draft.tables ? ` with ${draft.tables.length} tables` : ''}.`, rule: 'tables' };
+  // Unknown: catch-all routes, and apps no deploy file, start script or bin starts.
+  const catchAlls = new Map<Draft, Evidence[]>();
+  for (const [path, draft] of owner) for (const route of source(path).catchAll) catchAlls.set(draft, [...catchAlls.get(draft) ?? [], { path, line: route.line, text: route.text }]);
+  for (const [draft, evidence] of catchAlls) {
+    const routes = [...new Set([...owner].filter(([, entry]) => entry === draft).flatMap(([path]) => source(path).catchAll.map(route => `\`${route.path}\``)))];
+    unknown.push({ subject: draft.name, reason: `serves a catch-all route ${routes.join(', ')}; the routes behind it cannot be listed statically`, evidence });
+  }
+  const entries = [...runtimes.values()].flatMap(draft => draft.deploy!.entries);
+  for (const pkg of packages) {
+    const name = pkg.manifest.name ?? pkg.dir;
+    if (!/(^|\/)apps\//.test(pkg.dir) || started.has(pkg.dir) || entries.some(entry => under(entry, pkg.dir)) || !drafts.get(name)?.modules.length) continue;
+    unknown.push({ subject: name, reason: 'no deploy file, start script or bin starts a module of this app', evidence: [{ path: `${pkg.dir}/package.json`, line: 1, text: (text(`${pkg.dir}/package.json`) ?? '').split('\n')[0]!.trim() }] });
+  }
+
   // Responsibility: override, manifest description, README, barrel or index comment, the most-imported module's comment, then the module names.
   const importedCount = new Map<string, number>();
   for (const [path] of owner) for (const imported of source(path).imports) {
@@ -340,6 +535,7 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   const responsibility = (draft: Draft): Component['responsibility'] => {
     const override = overrides.components.find(entry => entry.name === draft.name && entry.responsibility);
     if (override) return { text: override.responsibility!, rule: 'override' };
+    if (draft.responsibility) return draft.responsibility;
     const description = draft.dir && draft.rule === 'workspace-package' ? packages.find(entry => entry.dir === draft.dir)?.manifest.description : undefined;
     if (typeof description === 'string' && description.trim()) return { text: description.trim(), rule: 'manifest-description' };
     if (draft.kind === 'external') {
@@ -380,7 +576,7 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     }
     const followers = new Map<Draft, { id: string; name: string; count: number }[]>();
     for (const old of previous.components) {
-      if (old.kind === 'external' || !old.modules.length) continue;
+      if (['external', 'service', 'job', 'storage'].includes(old.kind) || !old.modules.length) continue;
       const counts = new Map<Draft, number>();
       for (const module of old.modules) {
         const next = owner.get(renamed.get(module) ?? module);
@@ -405,18 +601,21 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     used.add(id);
   }
 
-  const components: Component[] = all.map(draft => {
+  for (const draft of runtimes.values()) ids.set(draft, `${draft.kind}:${draft.name}`);
+  for (const draft of runtimes.values()) if (draft.deploy) draft.deploy.libraries = draft.deploy.libraries.map(name => ids.get(drafts.get(name)!)!).sort();
+  const components: Component[] = [...all, ...runtimes.values()].map(draft => {
     const counted = draft.modules.filter(path => !/\.d\.[cm]?ts$/.test(path) && !/\.min\.[cm]?js$/.test(path) && !source(path).generated);
     return {
       id: ids.get(draft)!, name: draft.name, kind: draft.kind, rule: draft.rule, paths: [...draft.paths].sort(), manifest: draft.manifest, responsibility: responsibility(draft),
       size: { modules: draft.modules.length, lines: counted.reduce((sum, path) => sum + source(path).lines, 0), bytes: counted.reduce((sum, path) => sum + source(path).bytes, 0), excluded: draft.modules.length - counted.length },
       modules: [...draft.modules].sort(),
+      ...(draft.deploy ? { deploy: draft.deploy } : {}), ...(draft.tables ? { tables: draft.tables } : {}),
     };
   });
   return {
     schema: 'mainworks.architecture/1', revision, previous_revision: previous?.revision ?? null, components,
-    edges: [...edges.values()].map(edge => ({ from: ids.get(edge.from)!, to: ids.get(edge.to)!, kind: edge.kind, confidence: edge.confidence, evidence: edge.evidence }))
-      .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to) || a.kind.localeCompare(b.kind) || a.confidence.localeCompare(b.confidence)),
-    retired, warnings, stats,
+    edges: [...edges.values()].map(edge => ({ from: ids.get(edge.from)!, to: ids.get(edge.to)!, kind: edge.kind, confidence: edge.confidence, ...(edge.table ? { table: edge.table } : {}), evidence: edge.evidence }))
+      .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to) || a.kind.localeCompare(b.kind) || a.confidence.localeCompare(b.confidence) || (a.table ?? '').localeCompare(b.table ?? '')),
+    retired, unknown: unknown.sort((a, b) => a.subject.localeCompare(b.subject)), warnings, stats,
   };
 }

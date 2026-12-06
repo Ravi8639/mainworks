@@ -47,7 +47,7 @@ const dayFailing = 'Failing checks (24h): tests/day.test.ts 2, last failed 5h ag
 test(`${proof} — the prompt gives each delivered item's and each failing check's age, the 24-hour flow beside the 6-hour one`, () => {
   const now = Date.parse('2026-11-27T14:30:00Z');
   const { work, six, day } = history(now);
-  const input = { brief: 'Keep the line fed.', flow6h: six, flow24h: day, slowestTrialFiles: [], openTitles: [], deliveredTitles: recentlyDeliveredTitles(work, now), now } as const;
+  const input = { brief: 'Keep the line fed.', flow6h: six, flow24h: day, openTitles: [], deliveredTitles: recentlyDeliveredTitles(work, now), now } as const;
   const prompt = plannerPrompt(input);
 
   assert.ok(prompt.includes(deliveredLine), `the delivered item says how long ago it merged:\n${prompt}`);

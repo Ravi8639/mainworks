@@ -231,12 +231,17 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   const git = async (...args: string[]) => String(await run('git', ['-C', input.worktree, ...args])).trim();
   const gitPath = (name: string) => git('rev-parse', '--path-format=absolute', '--git-path', name);
   const sha = await git('rev-parse', 'HEAD'), root = dirname(await git('rev-parse', '--path-format=absolute', '--git-common-dir'));
+  // The session takes main's warm image, which the batch gate already sent to build machines and disk cleanup keeps,
+  // not the newest one for its own head: that one is new to the host and can be removed while it is still being sent.
+  const baseTip = await git('rev-parse', '-q', '--verify', 'refs/remotes/origin/main').catch(() => '') || undefined;
   const transport = shardSshSession(run);
-  const shards = remoteShardSession({ root, sha, image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport });
+  const shards = remoteShardSession({ root, sha, ...(baseTip ? { baseTip } : {}), image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport });
   const scratch = await mkdtemp(join(tmpdir(), 'mainworks-session-'));
   let borrowed: Awaited<ReturnType<LoginHomeClient['lend']>> | null = null, borrowedReturned = false;
   let leaseRenewTimer: ReturnType<typeof setInterval> | null = null;
   try {
+    // Sending a new test image takes minutes and prints nothing; this line keeps the Lead's 5-minute silent-launch stop from ending the attempt mid-send.
+    errors.write(`Preparing ${input.target}: sending this commit and any test image it lacks\n`);
     let runName: string;
     try { runName = await shards.ready(input.target); }
     catch (error) { throw new SessionPreparationError(error instanceof Error ? error.message : String(error)); }

@@ -83,10 +83,8 @@ test(`${proof} — callers import owned exports from trial-environment / trial-l
   const orchExports = exportNames(modules.orchestration);
   const orchestrationSource = readFileSync(modules.orchestration, 'utf8');
 
-  // No barrel: trial.ts must not re-export the sibling modules' names.
-  assert.ok(!/export\s+\{[^}]*\}\s+from\s+['"]\.\/trial-environment\.js['"]/.test(orchestrationSource), 'trial.ts must not re-export trial-environment');
-  assert.ok(!/export\s+\{[^}]*\}\s+from\s+['"]\.\/trial-log\.js['"]/.test(orchestrationSource), 'trial.ts must not re-export trial-log');
-  assert.ok(!/export\s+\*\s+from\s+['"]\.\/trial-(?:environment|log)\.js['"]/.test(orchestrationSource), 'trial.ts must not star-re-export siblings');
+  // No re-export layer: trial.ts names only what it declares (GY-5079 dropped the trial-checkouts and trialShardLanes re-exports too).
+  assert.deepEqual(orchestrationSource.match(/^export\s*(?:\*|\{)[^;]*;/gm) ?? [], [], 'trial.ts must not re-export any module');
 
   for (const name of ['trialEnvironment', 'trialConfinement', 'keptBaseBuild', 'useKeptBaseBuild', 'trialTemporaryRoot', 'durableTemporaryRoot']) {
     assert.ok(envExports.has(name), `trial-environment owns ${name}`);

@@ -926,7 +926,7 @@ test('unit:trial-merge — a failed trial grounds a rework for the candidate and
   // must parse to usable preMerge declarations with a test selection. Imported dynamically — the
   // declarations exist only with this change, and this case must fail as a case against a tree
   // without it, never as a module crash.
-  const { declaredPreMerge } = await import('../src/merge-writer/trial.js');
+  const { declaredPreMerge } = await import('../src/merge-writer/trial-environment.js');
   const declared = declaredPreMerge(readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8'));
   if ('refusal' in declared) assert.fail(`Mainworks's own declarations are refused: ${declared.refusal}`);
   assert.ok(declared.preMerge?.some(check => check.selection), "Mainworks's own graphyard.json declares its test selection");
@@ -959,7 +959,7 @@ test('unit:trial-merge — a failed trial grounds a rework for the candidate and
 test('unit:trial-declared-policy-refusal — a head whose graphyard.json is malformed, fails the delivery schema, declares an empty selection command or a selection pattern that is no regular expression is refused naming graphyard.json, never retried as a host failure', async () => {
   // Imported here, not at the top: declaredPreMerge exists only with this change, and a static
   // import would fail the whole file against a tree without it — this case must fail as a case.
-  const { declaredPreMerge } = await import('../src/merge-writer/trial.js');
+  const { declaredPreMerge } = await import('../src/merge-writer/trial-environment.js');
   const policy = (check: Record<string, unknown>) => JSON.stringify({ delivery: { mergeGate: { preMerge: [{ check: 'test', command: 'npm test', source: 'script', reason: 'r', ...check }], perCandidate: [] } } });
   const refusal = (text: string) => { const declared = declaredPreMerge(text); return 'refusal' in declared ? declared.refusal : null; };
   assert.match(refusal('{ not json')!, /graphyard\.json is not valid JSON/);

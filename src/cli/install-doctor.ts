@@ -9,7 +9,7 @@ import { agentEnvironmentRoot } from '../master/environments.js';
 import { masterCredential, planeAnswers, planeRequest, setupFromZeroChecks, setupLine, setupNext } from '../setup-from-zero.js';
 import { readLandlockAbi } from '../landlock.js';
 import { trialTemporaryRootReport } from '../merge-writer/trial-environment.js';
-import { trialTestGateStatus } from '../merge-writer/trial.js';
+import { trialTestGateStatus } from '../merge-writer/trial-environment.js';
 import { browserToolStatus } from '../browser-tool.js';
 import { accountRuntimeChecks, gitRemoteCheck, herdrPluginCheck } from '../host-readiness.js';
 import { remoteFetchProbe } from '../master/worktrees.js';

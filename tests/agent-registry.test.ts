@@ -336,14 +336,16 @@ test('integration:registry-driven-selection — an executor\'s action runs on th
   const selectedEvent = (await ok('agent-registry/history', auditor)).find((entry: any) => entry.kind === 'selected');
   assert.equal(selectedEvent.actor, 'master'); assert.equal(selectedEvent.change.session.reason, session.reason);
 
-  // Under its limits: the account's session limit is passed over for the fleet's next usable account, which serves the launch (GY-3092); the role's concurrency limit is then refused, with its reason and recorded.
-  const failed = await dispatch(root, config, 'worker-b', probe);
-  assert.equal(failed.account!.environment, 'muse-a');
+  // Under its limits: the account's session limit is the role's own wait — a Builder never leaves its role for a fleet account (GY-5124) —
+  // so the launch is refused until the limit is raised; the role's concurrency limit is then refused, with its reason and recorded.
+  await assert.rejects(dispatch(root, config, 'worker-b', probe), /No healthy agent account for worker profile worker-b: no eligible account for worker: claude-off is disabled; claude-spent quota is exhausted.*claude-fresh is at its session limit \(1 of 1 live\)/);
   await ok('agent-registry/accounts', operator, { account: { name: 'claude-fresh', runtime: 'claude', model: 'opus', credential: { host: HOST, home: fresh }, maxSessions: 5 }, reason: 'Raise the limit' });
   // GY-3285: the worker role runs its accounts times its concurrency, so one account at concurrency 2 is full with the two live sessions.
   await ok('agent-registry/roles', operator, { role: { name: 'worker', accounts: ['claude-fresh'], concurrency: 2 }, reason: 'two workers at once' });
+  const second = await dispatch(root, config, 'worker-b', probe);
+  assert.equal(second.account!.environment, 'claude-fresh', 'the second launch runs on the role\'s own account once it has room');
   await assert.rejects(dispatch(root, config, 'worker-b', probe), /role worker is at its concurrency limit \(2 of 2 live/);
-  await assert.rejects(selectAccount(config, 'worker', config.workers[0], { ...probe, work: 'GY-777' }), /role worker is at its concurrency limit \(2 of 2 live: claude-fresh on GY-\d+, muse-a on GY-\d+\)/);
+  await assert.rejects(selectAccount(config, 'worker', config.workers[0], { ...probe, work: 'GY-777' }), /role worker is at its concurrency limit \(2 of 2 live: claude-fresh on GY-\d+, claude-fresh on GY-\d+\)/);
   const refused: FleetView = await ok(`agent-registry?host=${HOST}`, auditor);
   assert.match(refused.refusals.at(-1)!.reason, /concurrency limit/); assert.equal(refused.refusals.at(-1)!.work, 'GY-777');
   assert.equal(refused.roles.find(role => role.role === 'worker')!.live, 2); assert.match(refused.roles.find(role => role.role === 'worker')!.blocked!, /concurrency limit/);
@@ -475,7 +477,7 @@ test('integration:registry-live-capacity — capacity is a registry change with 
   assert.doesNotMatch(bytes, /claude-a|claude-b|codex-a/, 'and it never named an account');
 });
 
-test('e2e:single-account-exhaustion-keeps-pipeline-running — worker, reviewer, producer and master all on one exhausted account run on the second usable account with no registry change, and the first account leads again once its hold ends; a second role account\'s window resetting within the hour with quota unused is spent first', async () => {
+test('e2e:single-account-exhaustion-keeps-pipeline-running — reviewer, producer, master and caretaker on one exhausted account run on the second usable account with no registry change while the worker role waits on its own (GY-5124), and the first account leads again once its hold ends; a second role account\'s window resetting within the hour with quota unused is spent first', async () => {
   await reset();
   const homes = await temporaryDirectory('homes', scratch);
   const homeA = await login(homes, 'claude-one', 'claude'), homeB = await login(homes, 'claude-two', 'claude');
@@ -485,10 +487,13 @@ test('e2e:single-account-exhaustion-keeps-pipeline-running — worker, reviewer,
   const before: Registry = await ok('agent-registry/document', operator);
   const spent = network({ 'claude-one-oauth-token': { five: 10, seven: 100 }, 'claude-two-oauth-token': { five: 1, seven: 1 } });
 
-  // The worker launch runs on the second account; with what it observed folded in, the loop's gate reads every role launchable through the fleet.
-  const worker = await dispatch(root, config, 'worker-a', spent);
-  assert.equal(worker.account!.environment, 'claude-two'); assert.equal(worker.run!.env.CLAUDE_CONFIG_DIR, homeB);
-  for (const [role, health] of await Promise.all(fleetRoles.map(async role => [role, (await fleetRoleHealth(config, role, spent))!] as const))) {
+  // The worker role is a fence (GY-5124): its own account spent, the Builder waits for it rather than running on the second account, which no role names.
+  await assert.rejects(dispatch(root, config, 'worker-a', spent), /No healthy agent account for worker profile worker-a: no eligible account for worker: claude-one quota is exhausted until/);
+  const waiting = (await fleetRoleHealth(config, 'worker', spent))!;
+  assert.deepEqual([waiting.available, waiting.failover, waiting.accounts[0]!.healthy], [false, null, false], 'the loop\'s gate reads the worker role waiting on its own account');
+  assert.match(waiting.reason!, /claude-one quota is exhausted until/);
+  // With what the worker observed folded in, the loop's gate reads every other role launchable through the fleet.
+  for (const [role, health] of await Promise.all(fleetRoles.filter(role => role !== 'worker').map(async role => [role, (await fleetRoleHealth(config, role, spent))!] as const))) {
     assert.deepEqual([health.available, health.failover], [true, 'claude-two'], `${role}: the role is launchable through the fleet`);
   }
   for (const [role, work] of [['reviewer', 'GY-3201'], ['producer', 'GY-3202'], ['master', undefined], ['caretaker', undefined]] as const) {
@@ -498,7 +503,7 @@ test('e2e:single-account-exhaustion-keeps-pipeline-running — worker, reviewer,
     assert.match(chosen.account.fleet.reason, /failing over: none of the role's own 1 accounts can serve it;.*claude-one quota is exhausted/);
   }
   const history = (await ok('agent-registry/history', auditor)).filter((entry: any) => entry.kind === 'failover' && entry.change.failover.account === 'claude-two');
-  assert.deepEqual(history.map((entry: any) => [entry.change.failover.role, entry.change.failover.account]).sort(), fleetRoles.map(role => [role, 'claude-two']).sort());
+  assert.deepEqual(history.map((entry: any) => [entry.change.failover.role, entry.change.failover.account]).sort(), fleetRoles.filter(role => role !== 'worker').map(role => [role, 'claude-two']).sort());
   for (const entry of history) assert.match(entry.change.failover.reason, /claude-one quota is exhausted/);
 
   // No registry change was made for any of it: the roles still name only the first account.

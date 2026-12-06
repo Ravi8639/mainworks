@@ -63,6 +63,8 @@ export interface RuntimeAdapter {
   model?: (output: string) => string | null;
   /** GY-3687: the flag that names the model, when the stored runtime contract names none. */
   modelFlag?: string;
+  /** GY-5124: the runtime answers on another model than the one its check names (OpenCode, when the model is not its catalog's, GY-3592), so a passing check that names no model cannot vouch that the account's own model is served. */
+  substitutesModel?: boolean;
 }
 
 /** The usage-limit messages the provider APIs themselves return, in a runtime's error output. */
@@ -259,6 +261,8 @@ const builtInAdapters = {
     limitNotices: [...providerUsageErrors, zaiLimitExhausted], // OpenCode 1.18's `Weekly/Monthly Limit Exhausted` (GY-973)
     // Its Z.AI `provider.quota` error names `2026-11-20 12:49:15` with no zone, in Beijing time, as pi's does (GY-3495).
     zonelessBeijingResets: true,
+    // Asked for a model its catalog lacks, it answers on another and its json run names none (GY-3592, GY-5124).
+    substitutesModel: true,
     home: { variable: 'XDG_DATA_HOME', default: home => process.env.XDG_DATA_HOME ?? resolve(home, '.local/share') },
     usage: (environment, probe, { plan, now }) => opencodeAccount(environment, probe, { id: plan, now }),
     model: opencodeModel,

@@ -147,7 +147,7 @@ test('e2e:host-shared-account-limits — an exhaustion one install marks until a
   // The other install reads the hold beside the home: its selection is refused, its registry records
   // the exhaustion with its reset, and the holder is named.
   await assert.rejects(select(1), (error: Error) => {
-    assert.match(error.message, /Usage limit reached/);
+    assert.match(error.message, /the shared plan is spent/, 'the hold carries the notice the session ended on (GY-5124)');
     assert.match(error.message, /quota is exhausted/);
     return true;
   });

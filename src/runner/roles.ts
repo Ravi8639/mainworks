@@ -11,6 +11,7 @@ import { headlessConfinementWrapper, launcherCoordinatorRoot } from '../master/l
 import { bwrapOnPath, type CredentialMask } from '../master/confinement.js';
 import { acceptedFlags, accountHomeEnvironment, openCodeConfig, withModel, zaiLimitSentence } from '../master/runtimes.js';
 import type { FleetLaunchAccount } from '../fleet.js';
+import type { FleetAccount } from '../model/registry.js';
 import { loginHomeRunPrefix } from '../login-home.js';
 import { registryToolsArgs } from '../registry-tools.js';
 import { claimRunWatch, liveRun, runsDirectory, superviseRun, writeRunOwner, type Applied } from './registry.js';
@@ -90,10 +91,9 @@ const opencodeDataDirectory = (env: { XDG_DATA_HOME?: string; HOME?: string }) =
 
 /** The Z.AI key in an OpenCode data directory: its auth.json, or the opencode.db OpenCode 2.x keeps logins in (GY-3832). */
 function zaiKeyInOpencodeData(directory: string): string | null {
-  const text = (key: unknown) => typeof key === 'string' && key.trim() ? key.trim() : null;
   try {
     const parsed = JSON.parse(readFileSync(join(directory, 'auth.json'), 'utf8'));
-    const key = text(parsed?.['zai-coding-plan']?.key ?? parsed?.zai?.key ?? parsed?.['z.ai']?.key ?? parsed?.ZAI_API_KEY);
+    const key = keyValue(parsed?.['zai-coding-plan']?.key ?? parsed?.zai?.key ?? parsed?.['z.ai']?.key ?? parsed?.ZAI_API_KEY);
     if (key) return key;
   } catch { /* no auth.json; OpenCode 2.x may hold the login in its database */ }
   const file = join(directory, 'opencode.db');
@@ -104,10 +104,12 @@ function zaiKeyInOpencodeData(directory: string): string | null {
     const database = new DatabaseSync(file, { readOnly: true });
     try {
       const row = database.prepare("SELECT value FROM credential WHERE integration_id IN ('zai-coding-plan', 'zai', 'z.ai') ORDER BY active DESC, time_updated DESC LIMIT 1").get();
-      return text(JSON.parse(String(row?.value)).key);
+      return keyValue(JSON.parse(String(row?.value)).key);
     } finally { database.close(); }
   } catch { return null; }
 }
+/** A key as a login file holds it: its text trimmed, or null when the file names none. */
+const keyValue = (key: unknown) => typeof key === 'string' && key.trim() ? key.trim() : null;
 
 /** Extract the file path a `!` key command reads (skipping `/dev/*` redirections), or null. */
 function keyCommandPath(command: string): string | null {
@@ -141,6 +143,17 @@ function readZaiKeyFromOpencode(readPath: string): string | null {
   try { return readFileSync(join(home, 'zai.key'), 'utf8').trim() || null; } catch { return null; }
 }
 
+/** A Pi provider key that is a `!` command, run on the host as Pi runs it; empty when it answers nothing (the OpenCode file a Z.AI one reads included). */
+async function runKeyCommand(command: string, zai: boolean): Promise<string> {
+  let value: string;
+  try { value = (await defaultChildRun('/bin/sh', ['-c', command], { timeoutMs: 10_000 })).trim(); }
+  catch { value = ''; }
+  if (value === 'null') value = '';
+  const readPath = keyCommandPath(command);
+  if (!value && zai && readPath) value = readZaiKeyFromOpencode(readPath) ?? '';
+  return value;
+}
+
 /**
  * GY-3738, GY-3829: a Pi account's auth.json may name its provider key by a `!` command, and the
  * command may read another account's home (an OpenCode login's auth file), which a confined session
@@ -155,17 +168,35 @@ export async function piKeyEnvironment(home: string | null, modelId: string | nu
   try { key = JSON.parse(readFileSync(resolve(home, 'auth.json'), 'utf8'))?.[provider]?.key; } catch { return {}; }
   if (typeof key !== 'string' || !key.startsWith('!')) return {};
   const command = key.slice(1), readPath = keyCommandPath(command);
-  let value: string;
-  try { value = (await defaultChildRun('/bin/sh', ['-c', command], { timeoutMs: 10_000 })).trim(); }
-  catch { value = ''; }
-  if (value === 'null') value = '';
-  if (!value && provider === 'zai' && readPath) value = readZaiKeyFromOpencode(readPath) ?? '';
+  const value = await runKeyCommand(command, provider === 'zai');
   if (!value) {
     throw new Error(readPath
       ? `not logged in: ${readPath} gave no ${provider} key`
       : `not logged in: ${home}/auth.json ${provider} key command answered nothing`);
   }
   return { [`${provider.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`]: value };
+}
+
+/**
+ * GY-5124: the Z.AI key an account's credential resolves to on this host, or null when none reads —
+ * another provider's login, a missing home. The key file its registry entry names; OpenCode's login
+ * (auth.json, or the opencode.db of 2.x) under its home as XDG_DATA_HOME, as the `opencode` folder
+ * itself, or under HOME; Pi's, whose `!` command runs here as Pi runs it, so an account reading an
+ * OpenCode login's file resolves to that login's key. Callers compare digests of it; it is never recorded.
+ */
+export async function accountZaiKey(account: Pick<FleetAccount, 'name' | 'credential'>, kind: string, home: string | null): Promise<string | null> {
+  if (!home) return null;
+  if (account.credential.key) {
+    try { return Object.values(accountKeyEnvironment({ ...account, home }))[0] ?? null; }
+    catch { /* an unreadable key file: the login files below decide */ }
+  }
+  if (kind === 'opencode') return zaiKeyInOpencodeData(join(home, 'opencode')) ?? zaiKeyInOpencodeData(home) ?? zaiKeyInOpencodeData(join(home, '.local', 'share', 'opencode'));
+  if (kind !== 'pi') return null;
+  let auth: any;
+  try { auth = JSON.parse(readFileSync(resolve(home, 'auth.json'), 'utf8')); } catch { return null; }
+  const key = keyValue(auth?.zai?.key) ?? keyValue(auth?.['z.ai']?.key) ?? keyValue(auth?.['zai-coding-plan']?.key) ?? keyValue(auth?.ZAI_API_KEY);
+  if (!key) return null;
+  return key.startsWith('!') ? runKeyCommand(key.slice(1), true) || null : key;
 }
 
 /** A registry account's headless runner: every run reads the account's key afresh, into its own environment only, and every run is confined at its spawn (GY-888). Extra arguments after the account's own narrow the session further (the doctor's tool set). */

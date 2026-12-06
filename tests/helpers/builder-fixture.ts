@@ -23,6 +23,14 @@ export async function builderFixture(label: string, launch: { modelFlag?: string
   const coordinatorStatus = (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch;
   await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
   const master = await loadMasterConfig(root), hostId = master.hostId ?? 'unknown-host';
+  // Each account has its own login home with a Claude login, so a hold recorded beside one home never reads as the other's (GY-5124).
+  const homes = new Map<string, string>();
+  for (const name of ['claude-a', 'claude-b']) {
+    const home = join(holder, name);
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `access-${name}`, refreshToken: 'refresh', expiresAt: Date.now() + 86_400_000 } }), { mode: 0o600 });
+    homes.set(name, home);
+  }
   await mkdir(dirname(master.credentialFile), { recursive: true });
   const workerDirectory = join(holder, 'worker-credentials'), credentialFile = join(workerDirectory, 'worker.token');
   await mkdir(workerDirectory, { mode: 0o700 });
@@ -31,7 +39,7 @@ export async function builderFixture(label: string, launch: { modelFlag?: string
   const mem = memoryRegistry();
   mem.mutate('apply', { runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude').map(runtime => ({ ...runtime, launch: { ...runtime.launch, ...launch } })),
     models: [{ name: 'opus', id: 'claude-opus-5' }],
-    accounts: ['claude-a', 'claude-b'].map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: hostId, home: null } })),
+    accounts: ['claude-a', 'claude-b'].map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: hostId, home: homes.get(name)! } })),
     roles: [{ name: 'worker', accounts: ['claude-a', 'claude-b'], concurrency: 4 }], reason: 'fixture' });
   const { client } = mem;
   const runs: { runtime: string[]; request: string; cwd: string; account: string | null }[] = [];
@@ -48,8 +56,10 @@ export async function builderFixture(label: string, launch: { modelFlag?: string
     return '';
   };
   const disable = (name: string) => { const account = mem.current().accounts.find(entry => entry.name === name); if (account) account.enabled = false; };
+  /** The worker role's accounts, as an operator changes them (`master registry role set`). */
+  const role = (accounts: string[]) => { mem.mutate('role.set', { role: { name: 'worker', accounts, concurrency: 4 }, reason: 'fixture' }); };
   return {
-    root, profile, client, exec, runs, disable, hostId,
+    root, profile, client, exec, runs, disable, role, hostId, homes,
     printSessions: (next: (n: number) => string | null) => { session = next; },
     failWhen: (next: (runtime: string[]) => boolean) => { fail = next; },
     probe: () => ({ registry: client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true }), now: () => Date.now() }) as never,

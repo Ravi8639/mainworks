@@ -78,9 +78,11 @@ async function readSnapshot(directory) {
 
 /** Every ledger table from the install's database into the snapshot's, in one consistent read; then the sequences, so new rows in a served copy never collide with the copied ones. */
 async function copyLedger(fromUrl, toUrl) {
-  const from = new pg.Pool({ connectionString: fromUrl, max: 1 }), to = new pg.Pool({ connectionString: toUrl, max: 1 });
-  const source = await from.connect(), target = await to.connect();
+  // A connection the cluster ends while its pool is closing is no news (the warm template's pool listens the same way).
+  const pool = connectionString => new pg.Pool({ connectionString, max: 1 }).on('error', () => {});
+  const from = pool(fromUrl), to = pool(toUrl);
   try {
+    const source = await from.connect(), target = await to.connect();
     await source.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     for (const name of ledgerTables) {
       if (name === 'graphyard_schema') continue;
@@ -101,7 +103,8 @@ async function copyLedger(fromUrl, toUrl) {
       const state = (await source.query(`SELECT last_value, is_called FROM ${sequence}`)).rows[0];
       await target.query('SELECT setval($1, $2, $3)', [sequence, Math.max(Number(state.last_value), 1), state.is_called]);
     }
-  } finally { source.release(); target.release(); await from.end(); await to.end(); }
+    source.release(); target.release();
+  } finally { await from.end().catch(() => {}); await to.end().catch(() => {}); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -90,7 +90,10 @@ export const staticRoutes = defineRoutes('static', [
   {
     // GY-5107: a goal's reference design (docs/references/<goal>.html at the base tip), framed by the Goals page.
     method: '*', path: /^\/reference\/([a-z0-9][a-z0-9-]{0,119})\.html$/,
-    async handle(context, [slug]) { return serveGoalReference(context, slug!); },
+    async handle(context, [slug]) {
+      if (onPreviewHost(context.req, previewOrigin())) return plain(context.res, 404, 'This origin serves previews only');
+      return serveGoalReference(context, slug!);
+    },
   },
   {
     // The project's emblem (GY-3273) at the path the page's icon link and the top bar's <img>

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { gitRepo } from '../tests/helpers/git-repo';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 
@@ -19,6 +20,8 @@ const principals = [
 ] as const;
 
 const goal = 'Star base';
+/** The goal's items: its own item and seven more, so its list shows five and a count that expands. */
+const items = 8;
 const reference = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Star base</title>
 <style>body{margin:0;padding:24px;font:16px system-ui;background:#14232a;color:#ecf2e9}h1{margin:0 0 8px}</style></head>
 <body><h1>Star base</h1><p>The repository as a base seen from above.</p></body></html>`;
@@ -50,6 +53,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     try {
       const filed = await call('test-human-operator', 'work', { title: goal, goal, why: 'The owner sees the base they asked for', simplest: 'One goal item carrying the reference', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } });
       expect(filed.status, await filed.clone().text()).toBe(200);
+      for (let n = 2; n <= items; n++) {
+        const more = await call('test-human-operator', 'work', { title: `${goal} part ${n}`, goal, why: 'The owner sees the base they asked for', simplest: 'One more item in the goal', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } });
+        expect(more.status, await more.clone().text()).toBe(200);
+      }
 
       // ── Owner: the frame, the state and the two decisions. ──
       await signInWithLink(page, url, 'goals');
@@ -68,6 +75,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       mkdirSync(shots, { recursive: true });
       await page.screenshot({ path: `${shots}/goal-draft-${viewport.width}.png`, fullPage: true });
       await expect(history).toHaveCount(0);
+      // Under the new panel the goal's item list keeps its own rule: five rows, then a count that expands to all of them and folds again.
+      await checkBuilderList(page.getByRole('region', { name: 'Goal items' }), '.goal-row', items);
 
       await panel.getByLabel('Note').fill('The base as I want it');
       await panel.getByRole('button', { name: 'Approve', exact: true }).click();

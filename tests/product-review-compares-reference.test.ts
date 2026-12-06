@@ -5,9 +5,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { launchReview } from '../src/reviewer.js';
+import { approvedReferenceAt } from '../src/review-reference.js';
+import { loadMasterConfig } from '../src/master/config.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 import { apiOk } from './helpers/api.js';
+import { listen } from './helpers/http-server.js';
 import { now, productReviewCoordinatorToken, useProductReviewFixture } from './helpers/product-review-fixture.js';
 
 // GY-5107 AC-2: a product review of an item in a goal with an approved reference design receives a
@@ -131,4 +134,22 @@ test('unit:product-review-compares-reference — a change that looks like the go
   await fx.settled(thirdLaunch.review);
   assert.equal((await fx.stored(third.id)).productReview!.verdict, 'approved', 'with no approved reference the reviewer decides as before');
   assert.ok(!plain.prompt().includes('approved reference design'), 'a reference with changes requested is not handed to the review');
+});
+
+test('unit:product-review-compares-reference — a reference changed since its approval is not compared, and a control plane that cannot answer fails the review instead of skipping it', { timeout: 60_000 }, async () => {
+  fx.engine.gitRunner = gitRunnerFor(fx.root);
+  const config = await loadMasterConfig(fx.root);
+  assert.equal(await approvedReferenceAt({ config, goal: 'No such goal', run: runBuild, cwd: fx.root, sha: fx.base }), null, 'a goal without a reference has none');
+  await apiOk(fx.url, productReviewCoordinatorToken, 'goal-references', { body: { goal, decision: 'approved', note: 'The base as the owner wants it' } });
+  const approved = await approvedReferenceAt({ config, goal, run: runBuild, cwd: fx.root, sha: fx.base });
+  assert.equal(approved?.reference.state, 'approved');
+  assert.equal(approved?.html, reference, 'the approved reference is read from the tree being reviewed');
+  assert.equal(await approvedReferenceAt({ config, goal, run: async () => '<!doctype html><h1>another draft</h1>', cwd: fx.root, sha: fx.base }), null, 'a file that is not the content the owner approved is not handed to the review');
+
+  // The control plane refusing or failing: the review fails and is launched again, never run without the reference.
+  const failing = await listen((_request, response) => { response.writeHead(503); response.end('starting'); });
+  try {
+    await assert.rejects(approvedReferenceAt({ config: { ...config, url: failing.url }, goal, run: runBuild, cwd: fx.root, sha: fx.base }), /the control plane answered 503 for the reference of the goal "Strategy map"/);
+  } finally { await failing.close(); }
+  await assert.rejects(approvedReferenceAt({ config: { ...config, url: 'http://127.0.0.1:9' }, goal, run: runBuild, cwd: fx.root, sha: fx.base }));
 });

@@ -70,19 +70,24 @@ export async function compareReference(shots: { directory: string }, pages: Page
 }
 
 /**
- * The goal's approved reference for the tree `sha`, rendered at each captured width and compared
- * with the change's whole-page screenshots: null when the goal has none, or when its file there is
- * not the content the owner approved (it changed since). A control plane that cannot answer fails
- * the launch, as the launch's own registration does.
+ * The goal's approved reference as it stands in tree `sha`: null when the goal has none, or when
+ * its file there is not the content the owner approved (it changed since). A control plane that
+ * cannot answer throws, as the launch's own registration does.
  */
-export async function referenceCheckFor(input: { config: Pick<MasterConfig, 'url' | 'credentialFile'>; goal: string; run: ChildRun; cwd: string; sha: string; out: string; pages: PageShots }): Promise<ReferenceCheck | null> {
+export async function approvedReferenceAt(input: { config: Pick<MasterConfig, 'url' | 'credentialFile'>; goal: string; run: ChildRun; cwd: string; sha: string }): Promise<{ reference: GoalReference; html: string } | null> {
   const reference = await approvedReference(input.config, input.goal);
   if (!reference) return null;
   const html = String(await input.run('git', ['-C', input.cwd, 'show', `${input.sha}:${reference.path}`]));
-  if (createHash('sha256').update(html).digest('hex') !== reference.sha) return null;
-  const { directory, shots } = await referenceShotsFor({ run: input.run, cwd: input.cwd, html, out: input.out, widths: input.pages.widths });
+  return createHash('sha256').update(html).digest('hex') === reference.sha ? { reference, html } : null;
+}
+
+/** The goal's approved reference for the tree `sha`, rendered at each captured width and compared with the change's whole-page screenshots. */
+export async function referenceCheckFor(input: { config: Pick<MasterConfig, 'url' | 'credentialFile'>; goal: string; run: ChildRun; cwd: string; sha: string; out: string; pages: PageShots }): Promise<ReferenceCheck | null> {
+  const approved = await approvedReferenceAt(input);
+  if (!approved) return null;
+  const { directory, shots } = await referenceShotsFor({ run: input.run, cwd: input.cwd, html: approved.html, out: input.out, widths: input.pages.widths });
   const widths = await compareReference({ directory }, input.pages);
-  return { reference, directory, shots, widths, alike: widths.some(width => width.closest.difference.share <= referenceDifferenceLimit) };
+  return { reference: approved.reference, directory, shots, widths, alike: widths.some(width => width.closest.difference.share <= referenceDifferenceLimit) };
 }
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;

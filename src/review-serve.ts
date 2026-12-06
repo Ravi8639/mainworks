@@ -130,22 +130,26 @@ const discovering = new Map<string, Promise<unknown>>();
  * refused with ServeTurnTakenError — only when that head cannot serve on its own port.
  */
 export async function serveReviewHead(input: Parameters<typeof startReviewServe>[0] & { refuseTurn?: boolean }): Promise<{ url: string; directory: string; close(): Promise<void> }> {
-  if (input.serve.url.includes('{port}') || input.serve.command.includes('{port}')) {
-    // GY-5141: a port another process took before the command could bind it gives the command a fresh one.
+  // GY-5141: a port another process took before the command could bind it gives the command a fresh one.
+  const onFreshPort = async (launch: () => Promise<{ url: string; directory: string }>) => {
     for (let attempt = 1; ; attempt++) {
-      try { const served = await startReviewServe(input); return { ...served, close: () => stopReviewServe(served.directory) }; }
+      try { return await launch(); }
       catch (error) {
         if (attempt >= servePortAttempts || !(error instanceof ServeCommandError) || !error.portTaken) throw error;
         input.log?.('another process holds the port the review\'s serve command was given, so the command starts again on a fresh one');
       }
     }
+  };
+  if (input.serve.url.includes('{port}') || input.serve.command.includes('{port}')) {
+    const served = await onFreshPort(() => startReviewServe(input));
+    return { ...served, close: () => stopReviewServe(served.directory) };
   }
   const declared = input.serve.url;
-  const onOwnPort = async (probeDeclared: boolean) => {
+  const onOwnPort = (probeDeclared: boolean) => onFreshPort(async () => {
     const port = String(await freePort()), target = new URL(declared);
     target.port = port;
     return startReviewServe({ ...input, serve: { ...input.serve, url: target.href }, env: { ...input.env, PORT: port, MAINWORKS_SERVE_PORT: port, GRAPHYARD_E2E_SERVE_PORT: port }, ...(probeDeclared ? { declared } : {}) });
-  };
+  });
   const closing = (served: { url: string; directory: string }, release = () => {}) => ({ ...served, close: () => stopReviewServe(served.directory).finally(release) });
   for (;;) {
     while (discovering.has(declared)) await discovering.get(declared)!.catch(() => {});

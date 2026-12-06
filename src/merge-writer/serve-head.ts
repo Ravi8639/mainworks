@@ -9,7 +9,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { buildStaticSite, groupBuildShell, type StaticBuildShell } from '../release-project.js';
 import { composeBounds, composeProjectName, composeStack, dockerEnvironment, type ComposeBounds, type Docker } from '../compose-preview.js';
 import type { PreviewableApplication } from '../project-applications.js';
-import { freePort, installCommand } from '../serve-app.js';
+import { installCommand } from '../serve-app.js';
 import { portHeld, resolveServePort } from '../e2e/serve-port.js';
 import { trialContainerWaiting } from './trial-load.js';
 import type { E2eServe } from '../model/repository-policy.js';
@@ -126,9 +126,8 @@ export function serveHead(checkout: string, application: ServedApplication, opti
         if (!built.ok) throw new Error(`the node application's \`${command}\` failed: ${built.output.trim().split('\n').slice(-5).join(' | ').slice(0, 900)}`);
         options.signal?.throwIfAborted();
       }
-      const port = await freePort();
-      const served = await serveByCommand({ id: application.id, kind: 'command', command: application.start, url: `http://127.0.0.1:${port}`, readySeconds: nodeReadySeconds },
-        directory, { ...options.env, PORT: String(port) }, options.budgetMs, options.log ?? (() => {}), options.wrapper, options.outputFile);
+      const served = await serveByCommand({ id: application.id, kind: 'command', command: application.start, url: 'http://127.0.0.1:{port}', readySeconds: nodeReadySeconds },
+        directory, options.env, options.budgetMs, options.log ?? (() => {}), options.wrapper, options.outputFile);
       close = served.close; ended = served.ended;
       return served.origin;
     }

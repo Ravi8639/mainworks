@@ -8,6 +8,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 import { servingFixture } from './helpers/architecture-serve.js';
 import { extractArchitecture } from '../src/architecture/extract.js';
+import { knowledgeAt } from '../src/architecture/knowledge.js';
 import type { Principal } from '../src/model.js';
 
 // GY-4975 AC-2: the map shows the served revision's graph; while only an ancestor's is stored it shows
@@ -46,18 +47,18 @@ test('integration:architecture-served-revision — served B with only A stored s
 
   const waiting = await read();
   assert.deepEqual({ shown: waiting.shown, served: waiting.served, pending: waiting.pending, main: waiting.main }, { shown: a, served: b, pending: b, main: b });
-  assert.deepEqual(waiting.graph, docA);
+  assert.deepEqual(waiting.knowledge, knowledgeAt(docA, [], []));
 
   const docB = await extractArchitecture({ repo: root, revision: b, previous: docA });
   await post({ repository, revision: b, document: docB });
   const current = await read();
   assert.deepEqual({ shown: current.shown, served: current.served, pending: current.pending }, { shown: b, served: b, pending: null });
-  assert.deepEqual(current.graph, docB);
+  assert.deepEqual(current.knowledge, knowledgeAt(docB, [], []));
 
   const c = await commit('README.md', 'Nothing the map reads changed.\n');
   await post({ repository, revision: c, sameAs: a });
   await serve(c);
   const shared = await read();
   assert.deepEqual({ shown: shared.shown, served: shared.served, pending: shared.pending, sameAs: shared.sameAs }, { shown: c, served: c, pending: null, sameAs: a });
-  assert.deepEqual(shared.graph, docA, 'A\'s document answers under revision C');
+  assert.deepEqual(shared.knowledge, knowledgeAt(docA, [], []), 'A\'s knowledge base answers under revision C');
 });

@@ -7,9 +7,9 @@ import type { InvestigatorNote } from '../investigator.js';
  * env-var host, table queue) gets one read-only investigator ask with a fixed question; the verdict
  * is a ruling keyed by (repository, from, to, kind, evidence fingerprint) that stands while the
  * fingerprint holds, so a later revision with the same evidence keeps it and one with a new producer
- * or consumer file lapses it. This file is the pure part: the fingerprint, the question, the verdict
- * and the view a panel reads. The rows live in src/store/tables/architecture.ts and the routes in
- * src/server/architecture-rulings.ts.
+ * or consumer file lapses it. This file is the pure part: the fingerprint, the question and the
+ * verdict. The rows live in src/store/tables/architecture.ts and the routes in
+ * src/server/architecture-rulings.ts; the knowledge base applies them (./knowledge.ts).
  */
 
 /** One investigator ask on an inferred link, as the panel and /api/investigator-asks show it. */
@@ -55,25 +55,12 @@ export type Ruling = {
   ask: AskView;
 };
 
-export interface RuledEdge extends Omit<Edge, 'confidence'> {
-  confidence: Edge['confidence'] | 'confirmed';
-  /** The standing ruling on a confirmed edge. */
-  ruling?: Ruling;
-  /** The open ask on an edge that is still inferred. */
-  ask?: AskView;
-}
-
-/** The document as the panel shows it: confirmed edges turned confirmed with their ruling, denied edges under ruled_out. */
-export interface ArchitectureView extends Omit<ArchitectureDocument, 'edges'> {
-  edges: RuledEdge[];
-  ruled_out: (Edge & { ruling: Ruling })[];
-}
-
 /** The evidence's identity across revisions: the files and the statements in them, not their line numbers. */
 export const evidenceFingerprint = (evidence: readonly Evidence[]) =>
   createHash('sha256').update([...new Set(evidence.map(entry => `${entry.path}\n${entry.text}`))].sort().join('\n')).digest('hex');
 
-const sameKey = (left: { from: string; to: string; kind: string; fingerprint: string }, right: { from: string; to: string; kind: string; fingerprint: string }) =>
+/** Whether a ruling or ask speaks of the link `right` describes: both ends, the kind and the evidence's fingerprint. */
+export const sameKey = (left: { from: string; to: string; kind: string; fingerprint: string }, right: { from: string; to: string; kind: string; fingerprint: string }) =>
   left.from === right.from && left.to === right.to && left.kind === right.kind && left.fingerprint === right.fingerprint;
 export const isOpen = (ask: Pick<AskView, 'state'>) => ask.state === 'pending' || ask.state === 'running';
 
@@ -99,18 +86,4 @@ export function investigable(document: ArchitectureDocument, rulings: readonly R
   return document.edges.filter(edge => edge.confidence === 'inferred')
     .filter(edge => !rulings.some(ruling => sameKey(ruling, key(edge))))
     .filter(edge => !asks.some(ask => (isOpen(ask) || ask.revision === document.revision) && sameKey(ask, key(edge))));
-}
-
-/** The document with its rulings applied: a confirmed edge turns confirmed with its ask linked, a denied one leaves the edges for ruled out. */
-export function applyRulings(document: ArchitectureDocument, rulings: readonly Ruling[], asks: readonly AskView[]): ArchitectureView {
-  const ruled_out: ArchitectureView['ruled_out'] = [];
-  const edges = document.edges.flatMap((edge): RuledEdge[] => {
-    const key = { from: edge.from, to: edge.to, kind: edge.kind, fingerprint: evidenceFingerprint(edge.evidence) };
-    const ruling = edge.confidence === 'inferred' ? rulings.find(entry => sameKey(entry, key)) : undefined;
-    if (ruling?.ruling === 'denied') { ruled_out.push({ ...edge, ruling }); return []; }
-    if (ruling?.ruling === 'confirmed') return [{ ...edge, confidence: 'confirmed', ruling }];
-    const ask = edge.confidence === 'inferred' ? asks.find(entry => isOpen(entry) && sameKey(entry, key)) : undefined;
-    return [ask ? { ...edge, ask } : { ...edge }];
-  });
-  return { ...document, edges, ruled_out };
 }

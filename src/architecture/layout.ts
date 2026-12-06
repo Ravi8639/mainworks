@@ -1,4 +1,4 @@
-import type { ArchitectureDocument, Component } from './extract.js';
+import type { ArchitectureDocument, Component, Edge } from './extract.js';
 
 /**
  * Stable architecture layout engine (GY-4977): a pure function from (document, stored anchors) to
@@ -192,7 +192,8 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function districtOf(component: Component): string {
+/** The district a component stands in: `external` for a third-party package, else its first path's top-level directory (`root` for root modules). The knowledge base stamps it on every component. */
+export function districtOf(component: Pick<Component, 'kind' | 'paths'>): string {
   if (component.kind === 'external') return 'external';
   const firstPath = component.paths[0];
   if (!firstPath || firstPath === '.') return 'root';
@@ -269,8 +270,11 @@ const LEGEND: LegendEntry[] = [
   { kind: 'lot', label: 'Vacant lot', decorative: false, description: `Former component kept as a vacant lot for ${LOT_TTL_REVISIONS} revisions after removal or merge.` },
 ];
 
+/** What the layout reads of a revision: its components (in the districts the knowledge base gives them), its links and what a merge retired. A document or the knowledge base both fit. */
+export type LayoutDocument = Pick<ArchitectureDocument, 'revision' | 'components' | 'retired'> & { edges: readonly Pick<Edge, 'from' | 'to' | 'evidence'>[] };
+
 export function layoutArchitecture(
-  document: ArchitectureDocument,
+  document: LayoutDocument,
   previousAnchors?: ArchitectureAnchors | null,
   options: LayoutOptions = {},
 ): ArchitectureLayout {

@@ -17,7 +17,9 @@ engine.gitRunner = null;
 const owner: Principal = { id: 'owner', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'worker', role: 'worker' };
 let first = '';
-for (let n = 0; n < 4030; n++) {
+const doneCount = Math.max(0, Number(process.env.LEAD_VIEWPORT_DONE_COUNT ?? 4000));
+const total = 30 + doneCount;
+for (let n = 0; n < total; n++) {
   let work = await lifecycle(engine, owner, { type: 'chore', title: `Viewport task ${n + 1}`, criteria: [{ id: 'AC-1', text: 'Fixture delivery', proofs: ['e2e:fixture'] }] },
     n >= 30 ? { claim: worker, submit: {} } : n < 25 ? { claim: worker } : {});
   if (n === 0) first = work.id;
@@ -28,7 +30,7 @@ for (let n = 0; n < 4030; n++) {
     work = await mergeDelivered(engine, work);
     assert.equal(work.stage, 'done');
   }
-  if (n % 500 === 0) console.log(`viewport workload: ${n + 1}/4030`);
+  if (n % 500 === 0) console.log(`viewport workload: ${n + 1}/${total}`);
 }
 await engine.execute(owner, 'message', first, { text: 'I am repairing the release check now.' }, randomUUID());
 process.chdir(process.argv[2]!);

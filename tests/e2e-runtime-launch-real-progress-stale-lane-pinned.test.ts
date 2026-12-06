@@ -28,6 +28,8 @@ const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT
 /** The catalog lane's own run at `head`: its one case, and no affected test files. */
 const laneAt = (run: Pick<TrialRunRequest, 'head' | 'changedFiles' | 'e2eProofs'>, head: string) => run.head === head && !run.changedFiles.length && JSON.stringify(run.e2eProofs) === '["e2e:smoke"]';
 const affectedAt = (run: Pick<TrialRunRequest, 'head' | 'changedFiles'>, head: string) => run.head === head && run.changedFiles.length > 0;
+/** How long each wait on the loops may take: a loaded trial container starts its git processes slowly. */
+const waitMs = 60_000;
 const passing = () => mergeTrialRunFixture() as unknown as MergeTrialRun;
 /** The catalog lane's verdict on the earlier commit: its one case failed there. */
 const failing = () => mergeTrialRunFixture({ e2e: [{ proof: 'e2e:smoke', case: 'smoke', executed: 1, failed: 1, failingStep: 'step 1 smoke: the case failed on the earlier commit' }] }) as unknown as MergeTrialRun;
@@ -88,7 +90,7 @@ function world(checkout: string) {
     return { state: emptyDaemonState({ url: 'http://127.0.0.1:1', repository } as never), effects: { mergeWriter: reads(id) } as never, snapshot: { work: [], now: new Date().toISOString() } as never, performed: [], now: Date.now, log: () => {} };
   };
   /** The first run directory whose request `predicate` accepts. */
-  const launchedRun = (predicate: (run: TrialRunRequest) => boolean, what: string) => until(() => [...runs].find(([, run]) => predicate(run.request))?.[0], what);
+  const launchedRun = (predicate: (run: TrialRunRequest) => boolean, what: string) => until(() => [...runs].find(([, run]) => predicate(run.request))?.[0], what, waitMs);
   /** The run's own process ends with `verdict`: its verdict and exit are on disk for the next loop, and the loop still watching it collects it. */
   const end = (directory: string, verdict: MergeTrialRun) => {
     const run = runs.get(directory)!;
@@ -108,7 +110,7 @@ async function sweepToLane(line: Line, checkout: string, earlier: string) {
   await first!.gate;
   line.end(await line.launchedRun(run => affectedAt(run, earlier), 'the sweep launches its affected tests'), passing());
   const laneDirectory = await line.launchedRun(run => laneAt(run, earlier), 'the sweep launches the catalog lane');
-  await until(() => readGateRecord(gateRecordPath(checkout))!.diagnosticsTrials?.some(run => run.directory === laneDirectory), 'the lane rides the record');
+  await until(() => readGateRecord(gateRecordPath(checkout))!.diagnosticsTrials?.some(run => run.directory === laneDirectory), 'the lane rides the record', waitMs);
   return laneDirectory;
 }
 
@@ -135,7 +137,7 @@ test('unit:e2e-runtime-launch-real-progress-pinned — a sweep never adopts a ca
   const { newer, second } = await restart(line, checkout, async () => { line.end(failed, failing()); });
 
   // The lane's turn: it runs afresh on the newer commit; the run that failed on the earlier one is not adopted.
-  await until(() => line.adopted.includes(failed) || line.launched.some(run => laneAt(run, newer)), 'the newer sweep takes the catalog lane');
+  await until(() => line.adopted.includes(failed) || line.launched.some(run => laneAt(run, newer)), 'the newer sweep takes the catalog lane', waitMs);
   assert.equal(line.adopted.includes(failed), false, `the lane's run failed on ${earlier.slice(0, 12)}: that verdict is that commit's, and adopting it files the earlier commit's failure against the newer one`);
   assert.ok(line.launched.some(run => laneAt(run, newer)), 'the catalog lane runs afresh on the commit the sweep diagnoses');
   line.end(await line.launchedRun(run => laneAt(run, newer), 'the fresh catalog lane is launched'), passing());
@@ -153,7 +155,7 @@ test('unit:e2e-runtime-launch-real-progress-pinned — a catalog lane that alrea
 
   // The same restart, with the lane's run finishing on a pass.
   const { newer, second } = await restart(line, checkout, async () => { line.end(passed, passing()); });
-  await until(() => line.adopted.includes(passed) || line.launched.some(run => laneAt(run, newer)), 'the newer sweep takes the catalog lane');
+  await until(() => line.adopted.includes(passed) || line.launched.some(run => laneAt(run, newer)), 'the newer sweep takes the catalog lane', waitMs);
   // Should the sweep have run the lane again, let that run end, so the sweep finishes and the assertions alone decide.
   if (line.launched.some(run => laneAt(run, newer))) line.end((await line.launchedRun(run => laneAt(run, newer), 'the catalog lane run again')), passing());
   await second!.diagnostics;

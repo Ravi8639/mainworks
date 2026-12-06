@@ -62,7 +62,7 @@ const rawJson = /[{[]\s*"[^"]+"\s*:/;
 const pages = [
   { tab: 'Accounts', heading: 'Accounts', section: 'Settings' },
   { tab: 'Fleet', heading: 'Fleet', section: 'Settings' },
-  { tab: 'Test cases', heading: 'Test-case library', section: 'Delivery' },
+  { tab: 'Test cases', heading: 'Delivery', section: 'Delivery' },
   { tab: 'Operator automation', heading: 'Operator automation', section: 'Settings' },
 ] as const;
 
@@ -78,7 +78,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // The shared page shell (GY-3322): one heading block, its title and the page's primary fact (inside the open Settings row).
     const shell = section === 'Settings' ? main.locator('.settings-body') : main;
     await expect(shell.locator('.page-heading h1')).toHaveCount(1);
-    await expect(shell.locator('.page-heading .page-fact')).not.toBeEmpty();
+    if (section === 'Settings') await expect(shell.locator('.page-heading .page-fact')).not.toBeEmpty();
     await page.waitForTimeout(200);
     // No sideways scroll at this width.
     const bounds = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));

@@ -20,7 +20,7 @@ const plannerBackoffMs = (failures: number) => failures <= 1 ? plannerHoldMs : M
 /** GY-4601: asks for and keeps up to min(free builder slots + 2, 8) drafts when freeSlots is given, else 3. */
 export const plannerDraftLimit = (freeSlots?: number): number =>
   freeSlots === undefined || !Number.isFinite(freeSlots) ? maxPlannerDrafts : Math.min(Math.max(0, Math.floor(freeSlots)) + 2, maxSlotPlannerDrafts);
-export interface PlannerDraft { title: string; why: string; simplest: string; goal?: string; type?: 'feature' | 'bug' | 'chore'; priority?: number }
+export interface PlannerDraft { title: string; why: string; simplest: string; goal?: string; type?: 'feature' | 'bug' | 'chore'; priority?: number; dependencies?: string[] }
 export interface PlannerInput { brief: string | null; openTitles: string[]; deliveredTitles?: string[]; closedDrafts?: string[]; closedItems?: string[]; starvedShare6h?: number | null; starvedShare24h?: number | null; freeSlots?: number }
 export type PlannerOutcome = { skipped: string } | { interrupted: string } | { filed: string[]; result: string; failed?: boolean };
 export interface GrowingSourceFile { file: string; netLines: number }
@@ -140,6 +140,8 @@ export function plannerPrompt(context: PlannerPromptContext): string {
     '- "why": one sentence on how it helps users (max 300 chars)',
     '- "simplest": one sentence on why it is the simplest thing that works (max 300 chars)',
     '- optional "goal" (short string), "type" ("feature" | "bug" | "chore"), "priority" (0-4)',
+    '- optional "dependencies": an array of earlier draft titles in this same batch, copied exactly',
+    'Chain drafts whose code builds on another draft’s code using dependencies; draft independent work as parallel items without dependencies.',
     'Do NOT include criteria or release instructions; the Lead writes criteria and releases.',
     'For any deploy item, its criteria must prove the served SHA from the project\'s health or version route, not a merged config.',
     'For a shrink draft, name the duplicated blocks with their line counts (not file size); for a fixture-migration draft, state the number of multi-line literals and removable lines (not file counts); do not file drafts with under 30 removable lines.',
@@ -188,7 +190,11 @@ export function parsePlannerDrafts(output: string, options?: { freeSlots?: numbe
     if (!title || !why || !simplest || placeholderDraftPattern.test(title) || placeholderDraftPattern.test(why)) continue;
     const type = (['feature', 'bug', 'chore'] as const).find(kind => kind === entry.type);
     const priority = typeof entry.priority === 'number' && Number.isInteger(entry.priority) && entry.priority >= 0 && entry.priority <= 4 ? entry.priority : undefined;
-    drafts.push({ title, why, simplest, ...(goal ? { goal } : {}), ...(type ? { type } : {}), ...(priority !== undefined ? { priority } : {}) });
+    if (entry.dependencies !== undefined && (!Array.isArray(entry.dependencies) || entry.dependencies.some(dep => typeof dep !== 'string' || !dep.trim()))) {
+      throw new Error(`Draft "${title}" dependencies must be an array of earlier draft titles`);
+    }
+    const dependencies = (entry.dependencies as string[] | undefined)?.map(dep => cleanText(dep, 200));
+    drafts.push({ title, why, simplest, ...(dependencies?.length ? { dependencies } : {}), ...(goal ? { goal } : {}), ...(type ? { type } : {}), ...(priority !== undefined ? { priority } : {}) });
   }
   return drafts;
 }

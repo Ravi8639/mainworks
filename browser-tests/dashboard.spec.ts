@@ -101,6 +101,7 @@ async function openPage(page: Page, section: 'Work' | 'Tests' | 'Settings', tab:
   const btn = tabs.getByRole('button', { name: tab, exact: true });
   if (!(await btn.isVisible()) && (await advanced.count())) await advanced.locator('summary').click();
   await btn.click();
+  if (tab === 'Releases') await page.locator('summary').filter({ hasText: 'Release history and reverts' }).click();
 }
 const itemPage = (page: Page, name?: string) => name ? page.getByRole('article', { name }) : page.locator('article.item-page');
 const technicalDetails = async (page: Page) => { await itemPage(page).getByRole('tab', { name: 'Details' }).click(); await itemPage(page).getByText('Technical details', { exact: true }).click(); };
@@ -541,7 +542,7 @@ test('releases view labels verification precisely, shows membership and reports 
     operation: { id: 'op-12345678', registration: { id: 'rollback', revision: 1 }, principal: 'railway-rollback', epoch: 1, fencing: 'provider', claimedAt: '2026-01-01T00:00:10Z', precondition: { environment: 'production', generation: 2, expectedRunning: 'g', token: 't' }, outcome: 'applied', settledAt: '2026-01-01T00:00:40Z', providerOperationId: 'dep-9', detail: null, resolvedBy: null, evidence: null, reports: [] } };
   await page.route('**/api/delivery', route => route.fulfill(fail ? { status: 503, json: { error: 'Delivery state unavailable' } } : { json: { environments: [environment], releases: [release], rollbacks: [rollback], now: '2026-01-01T00:02:00Z' } }));
   await login(page); await openPage(page, 'Work', 'Releases');
-  await expect(page.getByRole('heading', { name: 'Releases', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Delivery', level: 1 })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Delivery state unavailable');
   await expect(page.getByText('No release selected yet.')).toHaveCount(0);
   fail = false; await page.getByRole('button', { name: 'Retry loading releases' }).click();

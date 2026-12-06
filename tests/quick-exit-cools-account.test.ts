@@ -14,6 +14,7 @@ import { loadMasterConfig } from '../src/master/config.js';
 import { workerRunHandle } from '../src/master/dispatch.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { earlyExitKey, itemFailures } from '../src/daemon/repeated-failure.js';
+import { masterCauses } from '../src/daemon/master-stalled-delivery.js';
 import { liveRun } from '../src/runner/registry.js';
 import { transcriptRun } from '../src/model/sessions.js';
 import { coordinationSnapshot, type CoordinationRounds } from '../src/server/work-view.js';
@@ -117,7 +118,12 @@ test('unit:quick-exit-cools-account — a quick exit 0 and a quick exit 1 with n
       // The loop's own dispatch step launches the account; one that exits inside the startup observation fails that dispatch.
       await cycle(workers, config, state, work.id, { startup, accounts: [account] });
       if (account.startsWith('quick')) { await writeFile(join(workers.homes.get(account)!, 'release'), ''); await settled(workers, work.id); }
-      if (account === 'at-once-one') assert.ok(state.launchCooldowns[`${account}@${workers.hostId}`], `the dispatch step itself cools ${account}: ${JSON.stringify(state.launchCooldowns)}`);
+      if (account === 'at-once-one') {
+        assert.ok(state.launchCooldowns[`${account}@${workers.hostId}`], `the dispatch step itself cools ${account}: ${JSON.stringify(state.launchCooldowns)}`);
+        const dispatch = Object.entries(state.actions).find(([key]) => key.startsWith(`dispatch:${work.id}:`))![1];
+        assert.equal(dispatch.state, 'done', 'a cooled account is not a failed dispatch: the Lead is not woken for it');
+        assert.match(dispatch.detail, /ended at once: .*with no commit and no Mainworks call.*; the account is cooled down on this host and the item is relaunched off it$/);
+      }
       // The next cycle judges the ending at session end and relaunches.
       const { excluded, account: ran } = await cycle(workers, config, state, work.id, { startup });
       const cooled = state.launchCooldowns[`${account}@${workers.hostId}`];
@@ -129,6 +135,7 @@ test('unit:quick-exit-cools-account — a quick exit 0 and a quick exit 1 with n
       const item = await workers.stored(work.id);
       assert.deepEqual(itemFailures(item, state.actions), [], 'the attempt ends without a strike');
       assert.deepEqual(state.launchBackoff, {}, 'the item is not backed off');
+      assert.deepEqual(masterCauses([item], state.actions, state.failureRuns, Date.now()).filter(cause => /ended \d+s after launch/.test(cause.detail)), [], 'nothing of it wakes the Lead');
       // AC-3: lead status names the cooled account and host, with its reason and end time.
       const line = launchCooldownAttention(state, Date.now()).find(entry => entry.subject === `account ${account} on ${workers.hostId}`);
       assert.ok(line, JSON.stringify(launchCooldownAttention(state, Date.now())));

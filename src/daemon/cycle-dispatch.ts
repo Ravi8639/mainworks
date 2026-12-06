@@ -215,15 +215,12 @@ async function dispatchScope(cycle: Cycle) {
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
           // GY-5105: a failed fetch of origin/main is the host's step; it backs off no runtime or account.
           if (error instanceof BaseFetchError) { sink.push(await entry('failed', `Dispatch of ${item.key} failed before launch: ${message(error)}; it is retried next cycle on any eligible account`)); return; }
-          // GY-5069: a worker that exited at once with no commit and no Mainworks call fails its account on this host, which cools down; the item keeps no strike and is relaunched elsewhere.
+          // GY-5069: a worker that exited at once with no commit and no Mainworks call fails its account on this host, which cools down; the item keeps no strike, wakes nobody and is relaunched elsewhere.
           const launchFailure = error instanceof HeadlessWorkerExit ? await launchObservationExit(cycle, item, error, profile.environment) : null;
-          if (!launchFailure) {
-            recordLaunchFailure(state, runtime, item, message(error), cycle.now());
-            if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });
-          }
-          sink.push(await entry('failed', launchFailure
-            ? `Dispatch of ${item.key} to ${profile.name} ended at once: ${launchFailure}; the item is relaunched off that account`
-            : `Dispatch of ${item.key} to ${profile.name} failed: ${message(error)}; it is retried next cycle`));
+          if (launchFailure) { sink.push(await entry('done', `Dispatch of ${item.key} to ${profile.name} ended at once: ${launchFailure}; the account is cooled down on this host and the item is relaunched off it`)); return; }
+          recordLaunchFailure(state, runtime, item, message(error), cycle.now());
+          if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });
+          sink.push(await entry('failed', `Dispatch of ${item.key} to ${profile.name} failed: ${message(error)}; it is retried next cycle`));
         }
       } finally { settled(); }
     });

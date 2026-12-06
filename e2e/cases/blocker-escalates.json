@@ -115,6 +115,13 @@
     },
     {
       "kind": "browser",
+      "name": "open the Lead page's Not moving fold",
+      "action": "click",
+      "text": "Not moving",
+      "exact": false
+    },
+    {
+      "kind": "browser",
       "name": "the fresh blocker still waits on the Lead",
       "action": "expectText",
       "text": "Fresh worker blocker",

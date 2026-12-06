@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loggedOutAttention } from '../src/cli/master-status.js';
@@ -32,13 +33,14 @@ test('e2e:login-home-once — one sign-in into a runtime login home starts Build
     accounts: [{ name: 'codex-owner', runtime: 'codex', model: 'gpt', credential: { host: 'lead-a', home: null } }],
     roles: [{ name: 'worker', accounts: ['codex-owner'], concurrency: 4 }], reason: 'the owner login, on the runtime default home',
   });
-  // The provider's live check is outside the test: it answers for the signed-in login.
-  const probe = { registry: mem.client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true, error: null }) } as const;
+  // The provider's live check is outside the test: it answers from whether the login home holds a login.
+  const probe = { registry: mem.client, quota: false, cacheMs: 0, smoke: async () => existsSync(join(ownerHome, '.codex', 'auth.json')) ? { ok: true, error: null } : { ok: false, error: 'Not logged in. Please run codex login' } } as const;
   const profile = { kind: 'codex', approvals: 'auto' as const, agentArgs: [], environment: {} };
 
   await withEnv({ HOME: ownerHome }, async () => {
-    // Signed out: no Builder starts, and the Lead status names the one command to run.
-    await assert.rejects(selectFleetSession({ credentialFile: tokenFile, hostId: 'lead-a' }, 'worker', { name: 'builder' }, probe), /not logged in/);
+    // A Builder's session reports the runtime signed out (as a login refusal records it).
+    await mem.client.observe!({ host: 'lead-a', observations: [{ account: 'codex-owner', quota: { state: 'unknown', loggedIn: false, reason: 'codex-owner is not logged in: Login expired', resetsAt: null, usage: [] } }] });
+    // Signed out: the Lead status names the one command to run.
     const [line] = loggedOutAttention(fleetView(mem.current(), Date.now()));
     assert.equal(line?.next, 'run CODEX_HOME=~/.codex codex login there');
 

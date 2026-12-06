@@ -2,6 +2,7 @@
 // runtime's sign-in lives in. Local and remote sessions both read that one home, accounts sharing it
 // share its sign-in state, and a signed-out home shows one line naming the one command to run.
 import type { AgentRegistry, FleetAccount } from './registry.js';
+import { proposedRuntimes } from './registry-proposal.js';
 
 /** The runtime default login home relative to the user home; mirrors each runtime adapter's home default (master/runtimes.ts). */
 const defaultHomes: Record<string, string> = { claude: '.claude', codex: '.codex', cursor: '.cursor', opencode: '.local/share' };
@@ -28,5 +29,8 @@ export function signedOutSibling(registry: Pick<AgentRegistry, 'runtimes' | 'acc
   return registry.accounts.find(other => other.name !== account.name && other.enabled && other.quota.loggedIn === false && sameHome(accountLoginHome(registry, other), home)) ?? null;
 }
 
-/** The one command that signs a runtime into its login home: the runtime's registered login with `{home}` filled in. */
-export const loginHomeCommand = (login: AccountLoginHome, registered?: string | null) => registered ? registered.replaceAll('{home}', login.home) : `${login.kind} login`;
+/** The one command that signs a runtime into its login home: its registered login (else its kind's proposed one) with `{home}` filled in. */
+export function loginHomeCommand(login: AccountLoginHome, registered?: string | null) {
+  const template = registered ?? proposedRuntimes.find(runtime => runtime.launch.kind === login.kind)?.launch.login;
+  return template ? template.replaceAll('{home}', login.home) : `${login.kind} login`;
+}

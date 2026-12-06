@@ -118,7 +118,7 @@ const localLoginHome = (account: FleetAccount, runtime: FleetRuntime) => {
 };
 /** Read builtin login/quota probes, a custom runtime’s login file, or unknown when no home is named. */
 async function readAccount(account: FleetAccount, runtime: FleetRuntime, probe: EnvironmentProbe = {}, allAccounts: readonly FleetAccount[] = [account], model = account.model): Promise<{ quota: QuotaObservation; health: EnvironmentHealth | null }> {
-  const home = localLoginHome(account, runtime), kind = builtinProbe(runtime);
+  const home = account.credential.home, kind = builtinProbe(runtime);
   const unknown = { quota: { loggedIn: null, state: 'unknown' as const, usage: [], resetsAt: null, reason: null }, health: null };
   if (!home) return unknown;
   if (kind) {

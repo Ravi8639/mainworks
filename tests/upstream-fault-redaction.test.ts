@@ -16,7 +16,7 @@ const reason = 'restart failed: hwd-team/hwd-backend GY-42: Fix customer invoice
 test('unit:upstream-fault-redaction — upstream filing removes second-install identities and retries a refused write; own-install reports stay unchanged', async t => {
   for (const repository of ['hwd-team/hwd-backend', 'cryptob1/graphyard']) {
     const root = await temporaryDirectory('upstream-fault-redaction');
-    const record = { commit: 'b'.repeat(40), verified: 'c'.repeat(40), failedStep: 'restart', failedReason: reason };
+    const record = { commit: 'b'.repeat(40), verified: 'c'.repeat(40), failedStep: 'restart', failedReason: reason, checkedAt: null, updatedAt: null, verifiedSeenAt: null, failedAt: null, at: new Date().toISOString() };
     await writeControlPlaneRecord(controlPlaneRecordPath(root), record);
     const sent: ReturnType<typeof controlPlaneUpgradeItem>[] = [];
     const { port } = await listen((request, response) => {

@@ -148,10 +148,10 @@ export function redactUpstreamFault(text: string, config: MasterConfig, work: re
     [config.hostId, '[host]'], ...hosts.flatMap(host => [[host.host, '[host]'], [host.login, '[account]']] as [string | undefined, string][]),
     [config.operatorLogin, '[account]'], [config.masterAgentName, '[account]'], [config.operatorAgent?.id, '[account]'],
     ...(config.environments ?? []).map(environment => [environment.name, '[account]'] as [string, string]),
-    ...profiles.flatMap(profile => [profile.principal, profile.agentName, ...(profile.accounts ?? [])].map(value => [value, '[account]'] as [string, string])),
+    ...profiles.flatMap(profile => [...('principal' in profile ? [profile.principal] : []), profile.agentName, ...(profile.accounts ?? [])].map(value => [value, '[account]'] as [string, string])),
   ];
   // Consume the whole private path, including worktrees outside a user's home.
-  let redacted = text.replace(/(?:\/(?:home|Users)\/|~\/)[^\s;,'"<>]+|\/[^\s;,'"<>]*worktrees\/[^\s;,'"<>]+/g, '[path]');
+  let redacted = text.replace(/(?:\/(?:home|Users)\/|~\/)[^\s:;,'"<>]+|\/[^\s:;,'"<>]*worktrees\/[^\s:;,'"<>]+/g, '[path]');
   const values = new Map(replacements.filter((entry): entry is [string, string] => Boolean(entry[0])));
   const names = [...values.keys()].sort((a, b) => b.length - a.length);
   if (names.length) {

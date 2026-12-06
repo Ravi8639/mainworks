@@ -14,14 +14,15 @@ test('unit:e2e-docs-shared-server-guide-pinned — the diagnostic accepts the re
     assert.equal(run.status, 0, `${step.name}\n${run.stdout}\n${run.stderr}`);
   }
   // Exercise the exact-file guard with a private index; never stage changes in the checkout.
-  const env = { ...process.env, GIT_INDEX_FILE: join(await temporaryDirectory('docs-contract-index'), 'index') };
+  const { NODE_TEST_CONTEXT: _context, ...inherited } = process.env;
+  const env = { ...inherited, GIT_INDEX_FILE: join(await temporaryDirectory('docs-contract-index'), 'index') };
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim();
   git('read-tree', 'HEAD');
   const unexpected = 'docs/design/factory-ui/unexpected.md';
   git('update-index', '--add', '--cacheinfo', `100644,${git('rev-parse', 'HEAD:README.md')},${unexpected}`);
   const contract = () => spawnSync(process.execPath, ['--import', 'tsx', '--test', 'tests/readme-and-walkthrough-only.test.ts'], { cwd: root, env, encoding: 'utf8', timeout: 30_000 });
   const rejected = contract();
-  assert.equal(rejected.status, 1);
+  assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
   assert.match(rejected.stdout + rejected.stderr, /unexpected\.md/);
   git('update-index', '--force-remove', unexpected);
   const restored = contract();

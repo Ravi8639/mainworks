@@ -18,6 +18,7 @@ import type { AskView, Ruling } from '../src/architecture/rulings';
 import type { ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { checkBuilderList } from './builder-ui-preflight';
 
 // e2e:map-knowledge-mainworks — GY-5109 AC-2. On this repository's served revision: the candidate
 // checkout's HEAD, cloned without a working tree so the checkout's own state stays untouched. The loop's
@@ -174,6 +175,13 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
 
     // Screenshots for the record: the district holding the merge writer, and its building's panel.
     const mergeWriter = knowledge.components.find(component => component.name === 'src/merge-writer')!;
+    // Its lists over five rows: five shown, a count that names every remaining row, and Show fewer restoring five.
+    await page.reload();
+    await expect(page.locator('[data-map-canvas]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await go(page, `map/building/${encodeURIComponent(mergeWriter.id)}`);
+    await expect(panel).toHaveAttribute('data-building', mergeWriter.id, { timeout: VERIFY_TIMEOUT_MS });
+    await checkBuilderList(panel.locator('section[aria-label="Source paths"]'), '[data-source-path]', mergeWriter.modules.length);
+    await checkBuilderList(panel.locator('section[aria-label="Links"]'), '[data-edge]', knowledge.edges.filter(link => link.from === mergeWriter.id || link.to === mergeWriter.id).length);
     await go(page, `map/district/${encodeURIComponent(mergeWriter.district)}`);
     await expect(page.locator(`[data-map-canvas] g[data-building="${mergeWriter.id}"]`)).toBeVisible();
     await shot('district-src-1280');

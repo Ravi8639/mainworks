@@ -375,7 +375,8 @@ export default function MapPage(dashboard: Dashboard) {
     onNavigate={go}
     onSource={openSource}
     onInvestigate={investigate}
-    onAsk={setOpenAsk}
+    // Ask opens an investigation's summary on its link, and Ask again closes it.
+    onAsk={ask => setOpenAsk(open => open?.id === ask.id ? null : ask)}
   />;
 }
 

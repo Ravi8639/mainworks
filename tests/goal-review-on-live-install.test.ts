@@ -194,6 +194,11 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   // The review and its screenshots are kept on the goal; the shortfall is an item under the goal with its screenshot.
   const reviewed = (await stored(anchor.id)).goalReview!;
   assert.deepEqual([reviewed.state, reviewed.goal, [...reviewed.screenshots].sort(), [...reviewed.items].sort()] as unknown[], ['shortfalls', goal, [...names].sort(), ['GY-1', 'GY-2']]);
+  // Through the real route: only an admin or the loop's coordinator records a verdict, and only on an item that exists.
+  const verdict = { goal, state: 'delivered', items: ['GY-1', 'GY-2'] };
+  const refusedReview = await api(url, operatorToken, `work/${anchor.id}/goal-review`, { body: verdict });
+  assert.deepEqual([refusedReview.status, refusedReview.body.error], [403, 'Route is not available to operator agents'], 'the operator agent that files shortfall items cannot deliver a goal');
+  assert.deepEqual([(await api(url, tokenOf(coordinator), 'work/no-such-item/goal-review', { body: verdict })).status, (await stored(anchor.id)).goalReview?.state], [404, 'shortfalls'], 'an item that does not exist is refused and the standing verdict is kept');
   for (const name of names) {
     const shot = await fetch(`${url}/api/work/${anchor.id}/product-review/screenshots/${name}`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}` } });
     assert.equal(shot.status, 200, `${name} is served on the goal`);

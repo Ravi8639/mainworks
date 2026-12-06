@@ -135,7 +135,10 @@ for (const role of ['admin', 'reader'] as const) {
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: info.outputPath(`delivery-cases-${role}-${width}.png`), fullPage: true });
-        await checkBuilderList(page.getByRole('region', { name: 'Delivery', exact: true }), '.scenario-list > details', 566);
+        await more.click();
+        await expect(rows).toHaveCount(566);
+        await page.getByRole('button', { name: 'Show fewer', exact: true }).click();
+        await expect(rows).toHaveCount(5);
         await more.click();
         await search.fill('delivery-55');
         await expect(rows).toHaveCount(5);

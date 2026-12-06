@@ -116,8 +116,10 @@ export async function architectureStep(cycle: Cycle) {
   catch (error) { failure = error; }
   if (next !== saved) await writeSaved(effects.cacheDir, file, next);
   if (effects.investigate && next.document && investigatedRevision.get(effects) !== next.document.revision && next.document.edges.some(edge => edge.confidence === 'inferred')) {
-    const result = await effects.investigate({ repository: effects.repository, revision: next.document.revision }) as { asks?: unknown[] } | undefined;
-    if (!result?.asks?.length) investigatedRevision.set(effects, next.document.revision);
+    try {
+      const result = await effects.investigate({ repository: effects.repository, revision: next.document.revision }) as { asks?: unknown[] } | undefined;
+      if (!result?.asks?.length) investigatedRevision.set(effects, next.document.revision);
+    } catch (error) { failure ??= error; }
   }
   await overlayPass(cycle, effects, next.document, gitFor);
   if (failure) throw failure;

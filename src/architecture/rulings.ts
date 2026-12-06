@@ -93,12 +93,12 @@ export function verdictOf(note: InvestigatorNote): Ruling['ruling'] | null {
   return /^\s*denied\b/i.test(note.summary) ? 'denied' : /^\s*confirmed\b/i.test(note.summary) ? 'confirmed' : null;
 }
 
-/** The inferred edges a pass may file an ask for: no standing ruling on their fingerprint and no open ask, in document order. */
+/** The inferred edges a pass may file an ask for: no standing ruling on their fingerprint, no open ask, and not already asked at this revision, in document order. */
 export function investigable(document: ArchitectureDocument, rulings: readonly Ruling[], asks: readonly AskView[]): Edge[] {
   const key = (edge: Edge) => ({ from: edge.from, to: edge.to, kind: edge.kind, fingerprint: evidenceFingerprint(edge.evidence) });
   return document.edges.filter(edge => edge.confidence === 'inferred')
     .filter(edge => !rulings.some(ruling => sameKey(ruling, key(edge))))
-    .filter(edge => !asks.some(ask => isOpen(ask) && sameKey(ask, key(edge))));
+    .filter(edge => !asks.some(ask => (isOpen(ask) || ask.revision === document.revision) && sameKey(ask, key(edge))));
 }
 
 /** The document with its rulings applied: a confirmed edge turns confirmed with its ask linked, a denied one leaves the edges for ruled out. */

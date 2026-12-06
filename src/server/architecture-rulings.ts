@@ -76,10 +76,14 @@ export async function listRulings(services: Services, actor: Principal, reposito
   return { rulings: (await readRulings(services, repository)).rulings };
 }
 
-/** GET /api/investigator-asks?repository: every ask on the map's inferred links with its question; a viewer may read them. */
-export async function listAsks(services: Services, actor: Principal, repository: string) {
+/** GET /api/investigator-asks?repository&id: asks on the map's inferred links (or one ask when id is given); a viewer may read them. */
+export async function listAsks(services: Services, actor: Principal, repository: string, askId?: string | null) {
   scoped(actor, repository);
-  return { asks: (await readRulings(services, repository)).asks };
+  const asks = (await readRulings(services, repository)).asks;
+  if (!askId) return { asks };
+  const ask = asks.find(entry => entry.id === askId);
+  demand(ask, 'Investigator ask not found', 404);
+  return { ask };
 }
 
 /**

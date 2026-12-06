@@ -59,7 +59,7 @@ export const workRoutes = defineRoutes('work', [
   } },
   // GY-4980: the asks on an architecture map's inferred links, each with its question; any reader of the map reads them.
   { method: 'GET', path: '/api/investigator-asks', async handle({ services, actor, url }) {
-    return listAsks(services, actor, url.searchParams.get('repository') ?? services.repository);
+    return listAsks(services, actor, url.searchParams.get('repository') ?? services.repository, url.searchParams.get('id'));
   } },
   { method: 'POST', path: '/api/investigator-asks/restart', async handle(context) {
     return restartInvestigatorAsks(context.services, context.actor, await parseJson(context));

@@ -173,7 +173,8 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.equal(queue(secondPass.view, 'outbox'), undefined, 'the denied outbox edge is never filed nor shown');
     assert.equal((await asks()).length, 8, 'every ask is on record');
 
-    // A failed investigator run records its failure and rules nothing; an answer without a verdict rules nothing: each leaves the edge to be asked again.
+    // A failed investigator run records its failure and rules nothing; an answer without a verdict rules nothing:
+    // neither is retried automatically on the same revision, and a later revision asks again.
     const settled = await settle();
     assert.deepEqual(settled.filter(ask => ask.table !== 'outbox').map(ask => ask.ruling), ['confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed'], 'the six queues are confirmed');
     assert.equal((await rulings()).length, 8);
@@ -188,15 +189,17 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.equal(failed.state, 'failed');
     assert.equal(failed.ruling, null);
     assert.match((failed.note as { failure: string }).failure, /^The investigator's answer could not be read: /);
-    assert.equal(queue((await pass(five)).view, 'receipts')!.confidence, 'inferred', 'a failed ask rules nothing');
-    await settle();
+    const sameRevAfterFail = await pass(five);
+    assert.deepEqual(sameRevAfterFail.asks, [], 'a failed ask is not retried automatically on the same revision');
+    assert.equal(queue(sameRevAfterFail.view, 'receipts')!.confidence, 'inferred', 'a failed ask rules nothing');
     const six_head = commit(repo, evasive, 'evasive', ['apps/api/src/unparseable.ts']);
     const six = await document(six_head);
-    assert.deepEqual((await pass(six)).asks.map(ask => ask.table), ['receipts'], 'a failed ask leaves the edge to be asked again');
+    assert.deepEqual((await pass(six)).asks.map(ask => ask.table), ['receipts'], 'a later revision asks again after a failed ask');
     await settle();
     const evasiveAsk = (await asks()).filter(ask => ask.table === 'receipts').at(-1)!;
     assert.equal(evasiveAsk.state, 'answered');
     assert.equal(evasiveAsk.ruling, null, 'an answer without CONFIRMED or DENIED rules nothing');
+    assert.deepEqual((await pass(six)).asks, [], 'a verdict-less answer is not retried automatically on the same revision');
     const seven_head = commit(repo, {}, 'plain', ['apps/api/src/evasive.ts']);
     const seven = await document(seven_head);
     assert.deepEqual((await pass(seven)).asks.map(ask => ask.table), ['receipts']);
@@ -206,7 +209,8 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     const final = queue((await pass(seven)).view, 'receipts')!;
     assert.equal(final.confidence, 'confirmed');
     assert.equal(final.ruling?.ask.id, last.id);
-    assert.equal((await asks()).length, 12);
+    assert.equal((await asks()).length, 11);
+    assert.deepEqual((await ok(`investigator-asks?repository=${repository}&id=${last.id}`, undefined, tokens.viewer)).ask.id, last.id, 'GET /api/investigator-asks?id returns the selected ask');
     assert.equal((await rulings()).length, 9, 'six queues, outbox twice and receipts once stand');
     assert.deepEqual((await rulings()).filter(entry => entry.table === 'receipts').map(entry => entry.fingerprint === evidenceFingerprint(receipts.evidence)), [false, true], 'the receipts ruling on the old evidence stays on record and the new evidence has its own');
   } finally {

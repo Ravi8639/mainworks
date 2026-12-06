@@ -270,7 +270,7 @@ export default function MapPage(dashboard: Dashboard) {
       {openAsk && <div className="map-source" data-ask-detail={openAsk.id}>
         <strong>{openAsk.from_name} → {openAsk.to_name} ({openAsk.ruling ?? openAsk.state})</strong>
         <p>{openAsk.note && 'summary' in openAsk.note ? openAsk.note.summary : openAsk.question}</p>
-        <a className="text-button" href={`/api/investigator-asks?repository=${encodeURIComponent(openAsk.repository)}`} target="_blank" rel="noreferrer">Open ask record</a>
+        <a className="text-button" href={`/api/investigator-asks?repository=${encodeURIComponent(openAsk.repository)}&id=${encodeURIComponent(openAsk.id)}`} target="_blank" rel="noreferrer">Open ask record</a>
       </div>}
     </aside>;
   })();

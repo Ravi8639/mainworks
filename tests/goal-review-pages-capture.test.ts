@@ -46,8 +46,10 @@ test('integration:goal-review-pages-capture — the capture opens the goal on th
     assert.ok(bytes.readUInt32BE(20) >= viewport.height && bytes.readUInt32BE(20) <= viewport.height * 3, `${name} is the whole page up to three screens tall`);
     assert.match(await readFile(join(out, name.replace(/\.png$/, '.txt')), 'utf8'), /Overview[\s\S]*Settings/, `${name} has the page's text beside it`);
   }
-  const goals = await readFile(join(out, 'goal-review-goals-1280.txt'), 'utf8');
-  assert.match(goals, new RegExp(target), 'the goal is opened on the Goals page');
-  assert.match(goals, /Goal review waits for the deploy/, 'a goal with no review yet says it waits for one');
+  for (const { width } of goalReviewViewports) {
+    const goals = await readFile(join(out, `goal-review-goals-${width}.txt`), 'utf8');
+    assert.match(goals, new RegExp(target), `the goal is opened on the Goals page at ${width} px`);
+    assert.match(goals, /Goal review waits for the deploy/, 'a goal with no review yet says it waits for one');
+  }
   assert.match(await readFile(join(out, 'goal-review-map-390.txt'), 'utf8'), /Map/, 'the page the outcome names is opened');
 });

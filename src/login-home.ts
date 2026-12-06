@@ -193,7 +193,7 @@ export interface LoginHomeReachability { host: string; reachable: boolean; error
 export interface LoginHomeClient {
   host: string;
   probe(): Promise<LoginHomeReachability>;
-  checkHome(home: string): Promise<void>;
+  checkHome(home: string, options?: { remote?: boolean; account?: string }): Promise<void>;
   lend(request: LendRequest): Promise<LendResponse>;
   renew(request: { account: string; leaseId: string; ttlMs?: number }): Promise<{ ok: boolean; expiresAt?: string }>;
   returnFiles(request: ReturnRequest): Promise<ReturnResponse>;
@@ -211,7 +211,7 @@ const runtimePrograms = () => programs ??= new Map(remoteRuntimes.flatMap(kind =
  */
 export function sessionsOutsideLease(home: string): number[] {
   const own = statSync(home, { throwIfNoEntry: false });
-  if (!own) return [];
+  if (!own || !existsSync('/proc')) return [];
   const pids: number[] = [];
   for (const entry of readdirSync('/proc')) {
     if (entry === String(process.pid) || !/^\d+$/.test(entry)) continue;
@@ -354,6 +354,13 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     return isAllowedHome(target, registered) ? null : [403, { error: `home ${home} is outside allowed login homes` }];
   };
 
+  // GY-5114: a session on this machine reading the home outside the lease refreshes on its own, so it would rotate the
+  // refresh token under a borrower on another host: while one runs, the login is not lent to another host.
+  const outsideLease = (remote: unknown, account: string, home: string): RouteResult | null => {
+    if (remote !== true) return null;
+    const outside = sessionsOutsideLease(onDisk(home));
+    return outside.length ? [409, { error: `${account} has a live session outside the lease on ${options.host} (pid ${outside.join(', ')}); its login is not lent to another host until that session ends` }] : null;
+  };
   const postRoutes: Record<string, (body: any, req: IncomingMessage, now: number) => Promise<RouteResult> | RouteResult> = {
     '/hosts/join': async (body, req) => {
       const publicKey = field(body.publicKey);
@@ -376,7 +383,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       if (!home) return [400, { error: 'home is required' }];
       const denied = await forbiddenHome(home);
       if (denied) return denied;
-      return [200, { ok: true, home }];
+      // GY-5114: a launch on another host asks before it claims an attempt, so a refusal there costs none.
+      return outsideLease(body.remote, field(body.account) || basename(onDisk(home)), home) ?? [200, { ok: true, home }];
     },
     '/lend': async (body, req, now) => {
       const account = field(body.account), home = field(body.home), sessionId = field(body.sessionId), holder = field(body.holder);
@@ -388,9 +396,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       const grant = !existing || existing.sessionId === sessionId
         ? { leaseId: existing?.leaseId ?? randomUUID(), account, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
         : null;
-      // GY-5114: a session here reading the home outside the lease would rotate the refresh token under the borrower, so the login is not lent to another host while one runs.
-      const outside = grant && body.remote === true ? sessionsOutsideLease(onDisk(home)) : [];
-      if (outside.length) return [409, { error: `${account} has a live session outside the lease on ${options.host} (pid ${outside.join(', ')}); its login is not lent to another host until that session ends` }];
+      const outside = grant ? outsideLease(body.remote, account, home) : null;
+      if (outside) return outside;
       if (grant) leases.set(account, grant);
       const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens, body.tokens === true ? tokenFiles : loginFiles);
       const conversation = typeof body.conversation === 'string' ? lendConversation(conversationHome(onDisk(home), body.conversation)) : {};
@@ -506,13 +513,13 @@ export function createLoginHomeClient(options: { url: string; token: string; hos
   return {
     host: options.host,
     probe: () => probeLoginHome(base, options.host, { token: options.token, fetch: fetcher, timeoutMs }),
-    checkHome: async (home: string) => {
+    checkHome: async (home: string, ask: { remote?: boolean; account?: string } = {}) => {
       let response: Response;
       try {
         response = await fetcher(`${base}/check`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${options.token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ home }),
+          body: JSON.stringify({ home, ...(ask.remote ? { remote: true } : {}), ...(ask.account ? { account: ask.account } : {}) }),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {

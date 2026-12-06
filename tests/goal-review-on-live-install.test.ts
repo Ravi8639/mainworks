@@ -245,6 +245,6 @@ test('unit:goal-review-on-live-install — a judge that answers no JSON fails it
   assert.throws(() => parseGoalReviewAnswer('{"shortfalls": [{"finding": "Cramped.", ', ['goal-review-goals-1280.png']), /the goal reviewer answered no \{"shortfalls": \[\.\.\.\]\} JSON object/);
   assert.deepEqual(parseGoalReviewAnswer('I read all four.\n{"shortfalls": [{"finding": " Cramped. ", "screenshot": "goal-review-map-390.png"}, {"finding": "Unreadable.", "screenshot": "never-taken.png"}]}\nDone.', ['goal-review-goals-1280.png', 'goal-review-map-390.png']),
     [{ text: 'Cramped.', screenshot: 'goal-review-map-390.png' }, { text: 'Unreadable.', screenshot: 'goal-review-goals-1280.png' }], 'the last answer counts, a blank finding is dropped, and a screenshot never taken falls back to the first');
-  assert.deepEqual(goalPages('Quiet deploys', 'Ship without noise', [{ key: 'GY-1', title: 'Ship it' }]), ['goals']);
-  assert.deepEqual(goalPages('Map and settings', null, [{ key: 'GY-1', title: 'Read the map' }]), ['goals', 'map', 'settings']);
+  assert.deepEqual(goalPages('Quiet deploys', 'Ship without noise', [{ title: 'Ship it' }]), ['goals']);
+  assert.deepEqual(goalPages('Map and settings', null, [{ title: 'Read the map' }]), ['goals', 'map', 'settings']);
 });

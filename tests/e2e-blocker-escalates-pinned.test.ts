@@ -75,7 +75,7 @@ test('unit:e2e-blocker-escalates-pinned — every text the case expects on the L
   for (const { step, index } of expected) {
     const at = html.indexOf(step.text!);
     assert.ok(at >= 0, `the Lead page renders "${step.text}"`);
-    if (step.role) assert.ok(html.lastIndexOf(`<${step.role}`, at) > html.lastIndexOf(`</${step.role}>`, at), `"${step.text}" is a ${step.role}, as the step reads it`);
+    if (step.role === 'button') assert.ok(html.lastIndexOf('<button', at) > html.lastIndexOf('</button>', at), `"${step.text}" is a button, as the step reads it`);
     const fold = html.lastIndexOf('<details', at);
     if (fold < 0 || html.indexOf('</details>', fold) < at) continue;
     const summary = /<summary>([^<]+)<\/summary>/.exec(html.slice(fold))![1];

@@ -131,24 +131,25 @@ test('unit:plain-status-copy — every stage and every gate reason reads as one 
   assert.equal(plainReason('Internal epoch lease candidate mismatch', 'merge', Date.now()).text, 'Waiting to merge');
 });
 
-test('integration:dashboard-navigation — six destinations (Overview, Work, Goals, Delivery, Lead, Settings); every other page sits under one; admin-only and unconfigured pages hidden', async () => {
+test('integration:dashboard-navigation — seven destinations (Overview, Work, Goals, Delivery, Map, Lead, Settings); every other page sits under one; admin-only and unconfigured pages hidden', async () => {
   // Each destination opens its first visible page; the top bar labels it with the destination.
   const labels = (d: Dashboard) => sections.filter(section => firstViewOfSection(d, section.id)).map(section => section.label);
   // GY-3600: Now and Shipped are filters of Work, not pages of their own.
-  assert.deepEqual(sections.map(section => section.label), ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
-  for (const role of ['admin', 'reader', 'worker', 'coordinator', 'operator-agent']) assert.equal(labels(dashboard({}, role)).length, 6, role);
-  assert.deepEqual(labels(dashboard()), ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
+  assert.deepEqual(sections.map(section => section.label), ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']);
+  for (const role of ['admin', 'reader', 'worker', 'coordinator', 'operator-agent']) assert.equal(labels(dashboard({}, role)).length, 7, role);
+  assert.deepEqual(labels(dashboard()), ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']);
   const sectionOf = Object.fromEntries(views.map(view => [view.label, view.section]));
   for (const page of ['Work', 'Needs you']) assert.equal(sectionOf[page], 'work', page);
   for (const page of ['Releases', 'Tests', 'Test cases']) assert.equal(sectionOf[page], 'delivery', page);
   assert.equal(sectionOf.Overview, 'overview');
   assert.equal(sectionOf.Goals, 'goals');
+  assert.equal(sectionOf.Map, 'map');
   for (const page of ['Lead', 'Product']) assert.equal(sectionOf[page], 'lead', page);
   // GY-4959: Settings is one page; each old Settings page's route is a row on it.
   for (const page of ['Settings', 'Provider accounts', 'Agent sessions', 'Fleet and hosts', 'Spend and usage', 'Slack', 'Release settings', 'Setup', 'Environments', 'Access for people', 'Help', 'Operator automation']) assert.equal(sectionOf[page], 'settings', page);
 
-  // The navigation renders exactly the six destinations, outside the header; a destination's pages are sub-page links above the content.
-  assert.equal(markup(createElement(MainNav, dashboard())).match(/class="nav-link( active)?"/g)?.length, 6);
+  // The navigation renders exactly the seven destinations, outside the header; a destination's pages are sub-page links above the content.
+  assert.equal(markup(createElement(MainNav, dashboard())).match(/class="nav-link( active)?"/g)?.length, 7);
   assert.doesNotMatch(markup(createElement(MainTopBar, dashboard())), /class="nav-link/);
   const tabs = (d: Dashboard, view: string) => [...markup(createElement(TopBar, { ...d, view })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
   assert.deepEqual(tabs(dashboard(), 'work'), [], 'Work alone draws no tab row');

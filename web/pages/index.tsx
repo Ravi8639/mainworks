@@ -7,10 +7,11 @@ import MasterPage from './master';
 import DeliveryPage from './delivery';
 import GoalsPage from './goals';
 import SettingsPage, { settingRows } from './settings';
+import MapPage from './map';
 import { requestedView } from '../../src/model/setup-checklist';
 
 /**
- * The six destinations (GY-4953, docs/design/factory-ui): Overview, Work, Goals, Delivery, Lead,
+ * The seven destinations (GY-4953 + GY-4978 Map): Overview, Work, Goals, Delivery, Map, Lead,
  * Settings. Every existing page lives under one of them; old hash routes redirect to their new place.
  */
 export const sections = [
@@ -18,6 +19,7 @@ export const sections = [
   { id: 'work', label: 'Work' },
   { id: 'goals', label: 'Goals' },
   { id: 'delivery', label: 'Delivery' },
+  { id: 'map', label: 'Map' },
   { id: 'lead', label: 'Lead' },
   { id: 'settings', label: 'Settings' },
 ] as const;
@@ -59,6 +61,8 @@ export const views: readonly View[] = [
   { id: 'releases', icon: '⇈', label: 'Releases', section: 'delivery', render: dashboard => <DeliveryPage {...dashboard}/> },
   { id: 'tests', icon: '⚗', label: 'Tests', section: 'delivery', visible: dashboard => role(dashboard) !== 'operator-agent', render: dashboard => <DeliveryPage {...dashboard}/> },
   { id: 'scenarios', icon: '✓', label: 'Test cases', section: 'delivery', visible: dashboard => role(dashboard) === 'admin' || configured(dashboard.features.scenarios), render: dashboard => <DeliveryPage {...dashboard}/> },
+  // GY-4978: Map — seventh destination, same role reach as Delivery (always in the shell nav).
+  { id: 'map', icon: '▣', label: 'Map', section: 'map', render: dashboard => <MapPage {...dashboard}/> },
   { id: 'lead', icon: '▶', label: 'Lead', section: 'lead', render: dashboard => <MasterPage {...dashboard}/> },
   // GY-4958: the old Product page is the Lead's Product tab; #product opens it there.
   { id: 'product', icon: '◎', label: 'Product', section: 'lead', inlineOnly: true, render: dashboard => <MasterPage {...dashboard}/> },

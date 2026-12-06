@@ -4,6 +4,7 @@ import { accessSync, constants, readFileSync } from 'node:fs';
 import { basename, delimiter, join } from 'node:path';
 import { hostname } from 'node:os';
 import type { DispatchCursor, DispatchFailure } from './cursor.js';
+import { herdrEnvironmentCause } from '../master/herdr.js';
 
 export interface HostCause { key: string; tool: string | null; fix: string }
 
@@ -16,6 +17,8 @@ export function hostCause(text: string): HostCause | null {
   if (denied) return { key: `permission denied on ${denied}`, tool: null, fix: `Give the loop's user on ${host} access to ${denied}, then run mainworks master host-causes clear` };
   const network = /(?:ENOTFOUND|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN)(?:\s+getaddrinfo)?\s+(\S+)/.exec(text)?.[1]?.replace(/[,)'";.]+$/, '');
   if (network) return { key: `network unreachable to ${network}`, tool: null, fix: `Restore ${host}'s network route to ${network}, then run mainworks master host-causes clear` };
+  const herdr = herdrEnvironmentCause(text);
+  if (herdr) return { key: herdr.key, tool: herdr.missing === 'herdr binary' ? 'herdr' : null, fix: herdr.fix };
   return null;
 }
 

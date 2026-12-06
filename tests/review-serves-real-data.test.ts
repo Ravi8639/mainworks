@@ -20,7 +20,8 @@ import { withEnv } from './helpers/env.js';
 // right on an empty database or a small fixture is seen for what it is. The head's own e2e.serve
 // command is this repository's scripts/e2e-serve.mjs, the real one; the install's database is the
 // test's own store, holding a marker item; the head's build is the real dashboard bundle (Vite
-// builds web/), so the Work page the capture reads is the real page.
+// builds web/), so the Work page the capture reads is the real page. A session host with room
+// changes nothing: the data is on this machine, so the review runs here too.
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;

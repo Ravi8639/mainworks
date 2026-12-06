@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { cpus, hostname, loadavg } from 'node:os';
 import { flakeBurstFiling, flakeBurstThreshold, type FlakeBurstMachine } from './model/flake-burst.js';
+import { machineName } from './model/machine-load.js';
 import { trialAssertionBound } from './model/merge-ledger.js';
 import { smokeProof } from './model/proof.js';
 import { dirname, join } from 'node:path';
@@ -76,7 +77,7 @@ interface GateLastOutcome {
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
 interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
 export interface CatalogShard { host: string; cases: number; ms?: number }
-interface DiagnosticFailure { commit: string; detail: string | null; at: string }
+interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */
 export interface CheckFailure { detail: string | null; output: string[] }
 /** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
@@ -150,15 +151,15 @@ export interface GatePorts {
   files(from: string, to: string): Promise<string[]>;
   catalog(commit: string): Promise<string[]>;
   core(commit: string): Promise<string[]>;
-  run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void): Promise<string[]>;
+  run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void, rerun?: boolean): Promise<string[]>;
   waiting?(): boolean;
   without?(commit: string, reverted: readonly ServeLanding[]): Promise<string | null>;
   /** `alreadyRevertedAt` (GY-5046): main's tip already reverts this landing; the gate records it and verifies that tip. */
   /** `knownRed` (GY-5058): which of the revert trial's failing checks also fail on the verified commit; only those never fail the revert, and it reports them beside it. */
   revert(landing: OwnedLanding, tip: string, check: string, prior?: readonly OwnedLanding[], onStep?: (step: string) => void,
     knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]>): Promise<{ revertSha: string; knownRed?: string[] } | { held: string } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
-  /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. */
-  seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure> };
+  /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. `loads` (GY-5101): each failing check's host and load reading from its last run. */
+  seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure>; loads?: Record<string, HostLoad> };
   /** `host`: the host cause a filing is for — the operator's fix and the sentence saying where it was hit — which the port routes as a Mainworks fault (GY-5085). */
   file(input: { title: string; description: string; key: string; refile?: string; host?: { fix: string; found: string } }): Promise<{ item: string | null } | void>;
   faultDedup?(key: string): boolean;
@@ -234,9 +235,15 @@ async function fileWithHostCauses(
 const sharedBuildStep = (detail: string | null | undefined): string | null =>
   /^(the (?:(?:build|install) step .+?|node application's `[^`]+`)) failed(?:\s*\([^)]*\))?:/i.exec(detail?.trim() ?? '')?.[1]?.trim() ?? null;
 const sharedBuildKey = (step: string) => `diagnostic:build:${createHash('sha256').update(step).digest('hex').slice(0, 12)}`;
-const sharedAssertionKey = (assertion: string) => `diagnostic:assertion:${createHash('sha256').update(assertion).digest('hex').slice(0, 12)}`;
-/** A host's 1-minute load average, read after each diagnostics run (GY-5101). */
-export interface HostLoad { host: string; cores: number; load: number }
+export const sharedAssertionKey = (assertion: string) => `diagnostic:assertion:${createHash('sha256').update(assertion).digest('hex').slice(0, 12)}`;
+
+/** Merges flakes of concurrent gate and diagnostics writers so neither drops the other's flakes (GY-5101). */
+export function mergeFlakes(latest: readonly ReleaseFlake[] | undefined, mine: readonly ReleaseFlake[] | undefined): ReleaseFlake[] | undefined {
+  if (!latest?.length && !mine?.length) return undefined;
+  const seen = new Set((latest ?? []).map(flake => `${flake.file}\0${flake.tip}\0${flake.at}`));
+  const added = (mine ?? []).filter(flake => !seen.has(`${flake.file}\0${flake.tip}\0${flake.at}`));
+  return pushBounded(latest, added, 200);
+}
 
 /** Merges filings of concurrent gate and diagnostics writers so neither resurrects the other's cleared notes. */
 export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null, mine: Pick<GateRecord, 'filed' | 'notes'>, writer: 'gate' | 'diagnostics' = 'gate'): Pick<GateRecord, 'filed' | 'notes'> {
@@ -586,28 +593,53 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   }
 }
 
+/** A host's 1-minute load average sampled when a diagnostics check fails (GY-5101). */
+export interface HostLoad { host: string; cores: number | null; load: number | null }
+
+/** The host's load from `machines`, or this machine's own reading when `host` is local/absent (GY-5101). */
+export function hostLoadFor(host: string | undefined, machines: readonly FlakeBurstMachine[] | undefined, fallback?: { cores?: number | null; load?: number | null }): HostLoad {
+  const local = !host || host === 'local';
+  const match = local
+    ? machines?.find(machine => machine.local)
+    : machines?.find(machine => machine.host === host || machineName(machine.host) === machineName(host));
+  if (match) return { host: machineName(match.host), cores: match.cores ?? (local ? cpus().length : null), load: match.busy ?? (local ? (loadavg()[0] ?? 0) : null) };
+  if (local) return { host: hostname(), cores: cpus().length, load: loadavg()[0] ?? 0 };
+  return { host: machineName(host), cores: fallback?.cores ?? null, load: fallback?.load ?? null };
+}
+
 /** `since`: a post-verify sweep, running the tests the change from that commit affects and the catalog; without it, the daily full run. */
-export type DiagnosePort = (commit: string, since?: string) => Promise<{ failed: string[]; catalogMs: number; shards?: CatalogShard[]; previewCases?: PreviewCaseRun[]; onboarding?: OnboardingRun; details?: Record<string, string>; outputs?: Record<string, string[]> }>;
+export type DiagnosePort = (commit: string, since?: string) => Promise<{ failed: string[]; catalogMs: number; shards?: CatalogShard[]; previewCases?: PreviewCaseRun[]; onboarding?: OnboardingRun; details?: Record<string, string>; outputs?: Record<string, string[]>; loads?: Record<string, HostLoad> }>;
 
 /** Runs the daily full run, else the post-verify sweep of a newly verified commit, and files failures without blocking the gate. */
-export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run'>> & { diagnose: DiagnosePort; hostLoad?: () => HostLoad }, record: GateRecord): Promise<string[] | null> {
+export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run' | 'machines' | 'seen'>> & { diagnose: DiagnosePort }, record: GateRecord): Promise<string[] | null> {
   const verified = record.verified;
   if (!verified) return null;
   const daily = !record.diagnosticsAt || ports.now() - Date.parse(record.diagnosticsAt) >= diagnosticsIntervalMs;
   const since = !daily && record.swept && record.swept !== verified ? record.swept : null;
   if (!daily && !since) return null;
   const started = ports.now();
-  const hostLoad = ports.hostLoad ?? (() => ({ host: hostname(), cores: cpus().length, load: loadavg()[0] ?? 0 }));
-  const { failed: firstFailed, catalogMs, shards, previewCases = [], onboarding, details: found = {}, outputs = {} } = await ports.diagnose(verified, ...since ? [since] : []);
-  const elapsed = ports.now() - started, at = iso(ports.now()), firstLoad = hostLoad();
-  // GY-5101: a failing test or case reruns once, as the batch gate's do; one that passes is a flake, and only a second failure is filed, with the host's load in both runs.
+  const { failed: firstFailed, catalogMs, shards, previewCases = [], onboarding, details: found = {}, outputs = {}, loads: firstLoads = {} } = await ports.diagnose(verified, ...since ? [since] : []);
+  const elapsed = ports.now() - started, at = iso(ports.now()), defaultFirstLoad = hostLoadFor(undefined, ports.machines?.());
+  // GY-5101: a failing test or case reruns once, as the batch gate's do; one that passes is a flake, and only a second failure is filed, with each case's host and load in both runs.
   const rerun = ports.run ? firstFailed.filter(check => /^(test|e2e):/.test(check)) : [];
-  const again = rerun.length ? await ports.run!(verified, rerun, [], gateLimitMs).catch(() => rerun) : [];
-  const rerunLoad = rerun.length ? hostLoad() : null;
+  let rerunCompleted = true;
+  if (ports.seen?.loads) for (const check of rerun) delete ports.seen.loads[check];
+  const again = rerun.length ? await ports.run!(verified, rerun, [], gateLimitMs, undefined, undefined, true).catch(() => { rerunCompleted = false; return rerun; }) : [];
+  const defaultRerunLoad = rerun.length && rerunCompleted ? hostLoadFor(undefined, ports.machines?.()) : null;
   const flaked = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !flaked.includes(check));
   record.flakes = pushBounded(record.flakes, flaked.map(check => ({ file: check.startsWith('test:') ? check.slice(5) : check, tip: verified, at, assertion: found[check]?.slice(0, trialAssertionBound) ?? null })), 200);
-  const loadLine = (hit: readonly string[]) => rerunLoad && hit.every(check => rerun.includes(check))
-    ? ` It failed on ${firstLoad.host} at load ${firstLoad.load.toFixed(1)} on ${firstLoad.cores} cores during the first run and ${rerunLoad.load.toFixed(1)} during the rerun.` : '';
+  const fmtLoad = (reading: HostLoad, withCores = true) =>
+    reading.load === null ? 'unknown' : `${reading.load.toFixed(1)}${withCores && reading.cores !== null ? ` on ${reading.cores} cores` : ''}`;
+  const loadFor = (check: string) => {
+    const first = firstLoads[check] ?? defaultFirstLoad;
+    if (!rerunCompleted) return ` It failed on ${first.host} at load ${fmtLoad(first)} during the first run; the rerun did not complete.`;
+    const second = ports.seen?.loads?.[check] ?? defaultRerunLoad!;
+    return first.host === second.host
+      ? ` It failed on ${first.host} at load ${fmtLoad(first)} during the first run and ${fmtLoad(second, false)} during the rerun.`
+      : ` It failed on ${first.host} at load ${fmtLoad(first)} during the first run and on ${second.host} at load ${fmtLoad(second)} during the rerun.`;
+  };
+  const loadLine = (hit: readonly string[]) => rerun.length && hit.every(check => rerun.includes(check))
+    ? [...new Set(hit.map(loadFor))].join('') : '';
   const slowOnboarding = onboarding && onboardingFailure(onboarding), details = slowOnboarding ? { ...found, [onboardingCheck]: slowOnboarding } : found;
   const failed = [...new Set([...checks, ...previewCases.filter(run => run.verdict !== 'passed').map(run => `e2e:${run.case}`), ...(slowOnboarding ? [onboardingCheck] : [])])];
   // A sweep adds its failures to the daily run's; the daily run replaces them all.
@@ -627,10 +659,14 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
       return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
           key: sharedBuildKey(step), title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
           description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
-        })), shared.map(({ value: assertion, checks: hit }) => ({
-          key: sharedAssertionKey(assertion), title: `Diagnostic failure on main: ${hit.length} cases fail one assertion`,
-          description: `${context} failed ${hit.length} cases on one assertion: ${hit.join(', ')}: ${assertion}. It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
-        })));
+        })), shared.map(({ value: assertion, checks: hit }) => {
+          const key = sharedAssertionKey(assertion);
+          for (const check of hit) if (record.diagnosticFailures?.[check]) record.diagnosticFailures[check]!.filedKey = key;
+          return {
+            key, title: `Diagnostic failure on main: ${hit.length} cases fail one assertion`,
+            description: `${context} failed ${hit.length} cases on one assertion: ${hit.join(', ')}: ${assertion}. It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
+          };
+        }));
     },
     hit => `${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''}${loadLine(hit)}${formatOutput(hit[0]!)}`,
   );

@@ -46,7 +46,7 @@ test('unit:first-item-minutes-in-status — a new repository lands its first rel
       (command, args, options) => isHerdrCommand(command) ? JSON.stringify({ agents: [] }) : defaultChildRun(command, args, options)) as any;
     const waiting = 'First item: no first item has merged yet';
     assert.equal((await report()).firstItem, waiting);
-    const create = (title: string) => execute(admin, 'create', null, { type: 'chore', title, why: 'Show the installed version.', simplest: 'One text file.', criteria: [{ id: 'AC-1', text: 'Version is shown', proofs: ['unit:version', 'e2e:fixture'] }] });
+    const create = (title: string) => execute(admin, 'create', null, { type: 'chore', title, why: 'Show the installed version.', simplest: 'One text file.', criteria: [{ id: 'AC-1', text: 'Version is shown', proofs: ['unit:version', `e2e:${title.toLowerCase().replaceAll(' ', '-')}`] }] });
     const draft = await create('An older unreleased draft');
     await call('first-run/issues', { issues: [{ number: 1, title: 'Show version', body: 'Show the version in a file.', labels: ['small'], url: 'https://github.com/owner/new-install/issues/1' }] });
     const offered = await call('first-run/issues');
@@ -96,7 +96,10 @@ test('unit:first-item-minutes-in-status — a new repository lands its first rel
     await execute(admin, 'ready', draft.id, {});
     assert.equal((await mergeOne(writer, await submit(draft, 'draft'))).outcome, 'merged');
     assert.equal((await report()).firstItem, line, 'later merges do not change the first release');
-    const failedRead = await report(async path => { if (path.startsWith('events?') && path.includes('kind=ready')) throw new Error('ledger unavailable'); return call(path); });
-    assert.equal(failedRead.firstItem, 'First item: timing unavailable; retry status');
+    for (const kind of ['ready', 'merge-writer.delivered']) {
+      const failedRead = await report(async path => { if (path.startsWith('events?') && path.includes(`kind=${kind}`)) throw new Error('ledger unavailable'); return call(path); });
+      assert.equal(failedRead.firstItem, 'First item: timing unavailable; retry status');
+    }
+    assert.equal((await report()).firstItem, line, 'a recovered history read shows the recorded timing again');
   } finally { setRepositoryPolicy(policy); }
 });

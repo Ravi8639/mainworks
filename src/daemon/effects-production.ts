@@ -20,6 +20,7 @@ import { fleetRequest } from '../fleet.js';
 import { growWorkerPool } from '../master/worker-pool.js';
 import { runCaretaker } from '../master/caretaker.js';
 import { runPlanner } from '../master/planner.js';
+import { goalReviewOnInstall } from '../master/goal-review.js';
 import { endRegistrySlot, endRegistrySessionById, liveMasterSessions } from '../master/registry-slot.js';
 import { dispatchEffects } from '../dispatch/effects.js';
 import { dispatchReadTimeoutMs, readDispatchCursor, type DispatchCursor } from '../dispatch/cursor.js';
@@ -294,6 +295,10 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
+    // GY-5104: the goal review of a goal a deploy just made live, on this install's own running dashboard;
+    // its shortfalls are filed as the master's operator-agent identity, its verdict as the coordinator.
+    goalReview: input => goalReviewOnInstall(root, current(), input, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, mutate,
+      createWork: async (body, key) => asOperatorAgent('work', body, key) as Promise<{ key: string }> }),
     // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.
     deployed: sha => commitServed(sha, readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip, [root, join(installDirectory(installIdFor(current().repository)), 'deploy', 'build')].map(gitRunnerFor)),
     // GY-3348: the host's CPU before every launch, and its hottest sensor (GY-3373); each null where unreadable.

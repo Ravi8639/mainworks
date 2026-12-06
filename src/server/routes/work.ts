@@ -13,6 +13,7 @@ import { judgeClosedQuestion } from '../closed-question.js';
 import { closeWork } from '../close.js';
 import { productScreenshotBodyLimit, readProductScreenshot, recordProductReviewByHand, recordReviewLaunch, recordReviewVerdict, renewReviewRequest } from '../review-verdict.js';
 import { readTrialScreenshot } from '../trial-screenshots.js';
+import { goalReviewBodyLimit, recordGoalReview } from '../goal-review.js';
 import { mergeRecordInput, recordMergeEvent } from '../merge-record.js';
 import { save } from '../../store.js';
 import { workIdByRef } from '../../store/locked-read.js';
@@ -139,6 +140,13 @@ export const workRoutes = defineRoutes('work', [
     async handle(context, [id]) {
       await refuseLead(context, id, 'product-review');
       return recordProductReviewByHand(context.services, context.actor, decodeURIComponent(id), await parseJson(context, productScreenshotBodyLimit), context.idempotencyKey());
+    },
+  },
+  // GY-5104: the goal review the loop ran on the install's live dashboard, kept on the goal's first item.
+  {
+    method: 'POST', path: /^\/api\/work\/([^/]+)\/goal-review$/,
+    async handle(context, [id]) {
+      return recordGoalReview(context.services, context.actor, decodeURIComponent(id), await parseJson(context, goalReviewBodyLimit), context.idempotencyKey());
     },
   },
   // A real-world check (GY-2986): the loop asks for it on Needs you and a person answers it with a note and any photo.

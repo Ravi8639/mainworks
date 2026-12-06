@@ -1,6 +1,6 @@
 import { caseLibrary, computeTestCoverage, defineScenario, recordCaseRun, scenarios, testRunScreenshotBodyLimit, trackedCases } from '../../scenarios.js';
 import { runHistory } from '../../test-runs.js';
-import { caseDirectory, casesAt } from '../../e2e/case.js';
+import { caseDirectory, casesAt, scenarioDefinition } from '../../e2e/case.js';
 import type { Engine } from '../../engine.js';
 import { gitRunnerFor } from '../../merge-writer/local-observation.js';
 import { defineRoutes, parseJson, Sent } from '../routes.js';
@@ -26,12 +26,26 @@ async function libraryCases(engine: Engine) {
   const tip = git ? await git(['rev-parse', '--verify', '-q', `refs/remotes/origin/${engine.baseBranch}^{commit}`]) : null;
   if (!git || !tip || tip.status !== 0) return { commit: null, files: { cases: [], invalid: [] } };
   const commit = tip.stdout.trim();
+  return repositoryCases(git, commit);
+}
+
+async function repositoryCases(git: NonNullable<Engine['gitRunner']>, commit: string) {
   if (cached?.commit !== commit) cached = { commit, files: await casesAt(async args => {
     const result = await git(args);
     if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr}`);
     return result.stdout;
   }, commit) };
   return cached;
+}
+
+/** Read run definitions outside the coordination transaction, using the library's file loader. */
+async function runCase(engine: Engine, commit: string, id: string) {
+  if (engine.gitRunner === undefined) engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd());
+  const git = engine.gitRunner;
+  if (!git || (await git(['cat-file', '-e', `${commit}^{commit}`])).status !== 0) return undefined;
+  const { files } = await repositoryCases(git, commit);
+  const file = files.cases.find(entry => entry.definition.id === id);
+  return file ? scenarioDefinition(file) : undefined;
 }
 
 /** The batch gate's record in the checkout the control plane serves (GY-3278 AC-3), when it gates this repository: the Main and Nightly columns. */
@@ -52,7 +66,7 @@ export const scenarioRoutes = defineRoutes('scenarios', [
   { method: 'GET', path: '/api/scenarios', handle: ({ services }) => scenarios(services.engine.store, services.repository) },
   { method: 'GET', path: '/api/scenarios/library', handle: async ({ services }) => { const { commit, files } = await libraryCases(services.engine); return caseLibrary(services.engine.store, services.repository, commit, files); } },
   { method: 'POST', path: '/api/scenarios', handle: async context => defineScenario(context.services.engine.store, context.actor, await parseJson(context), context.idempotencyKey(), context.services.engine.operatorAuthorizer) },
-  { method: 'POST', path: /^\/api\/scenarios\/([^/]+)\/runs$/, handle: async (context, [id]) => recordCaseRun(context.services.engine.store, context.actor, decodeURIComponent(id), await parseJson(context, testRunScreenshotBodyLimit), context.services.engine.operatorAuthorizer, context.services.repository) },
+  { method: 'POST', path: /^\/api\/scenarios\/([^/]+)\/runs$/, handle: async (context, [id]) => recordCaseRun(context.services.engine.store, context.actor, decodeURIComponent(id), await parseJson(context, testRunScreenshotBodyLimit), context.services.engine.operatorAuthorizer, context.services.repository, (sha, name) => runCase(context.services.engine, sha, name)) },
   { method: 'GET', path: '/api/tests', handle: async ({ services }) => {
     const root = setting('REPOSITORY_ROOT') ?? process.cwd();
     const gate = servedGate(services.repository);

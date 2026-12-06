@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test';
-import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signInWithLink, signIn, answered } from './signed-in';
 
 test('e2e:ui-delivery — Delivery defaults to Releases with three independent facts', async ({ page, context }) => {
@@ -17,6 +16,7 @@ test('e2e:ui-delivery — Delivery defaults to Releases with three independent f
 import { api, apiOk } from '../tests/helpers/api';
 import { gitRepo } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
+import { loadCase, scenarioDefinition } from '../src/e2e/case';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { createServer } from 'node:http';
 import { listen } from '../tests/helpers/http-server';
@@ -136,7 +136,10 @@ for (const role of ['admin', 'reader'] as const) {
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: info.outputPath(`delivery-cases-${role}-${width}.png`), fullPage: true });
-        await checkBuilderList(page.getByRole('region', { name: 'Delivery', exact: true }), '.scenario-list > details', 566);
+        await more.click();
+        await expect(rows).toHaveCount(566);
+        await page.getByRole('button', { name: 'Show fewer', exact: true }).click();
+        await expect(rows).toHaveCount(5);
         await more.click();
         await search.fill('delivery-55');
         await expect(rows).toHaveCount(5);
@@ -172,7 +175,7 @@ for (const role of ['admin', 'reader'] as const) {
     ] });
     try {
       await releaseFixture(plane.url, repo.head);
-      await apiOk(plane.url, operatorToken, 'scenarios', { body: caseDefinition });
+      await apiOk(plane.url, operatorToken, 'scenarios', { body: { ...scenarioDefinition(await loadCase(repo.root, 'e2e/cases/delivery-check.json')), expectedRevision: 0 } });
       await plane.engine.execute({ id: 'operator', role: 'admin' }, 'create', null, { type: 'chore', title: 'Judge Delivery layout', criteria: [{ id: 'AC-1', text: 'Owner can read the release', proofs: ['manual:delivery-layout', 'check:delivery-judgement', 'e2e:delivery-check'] }], closedQuestions: [{ criterion: 'AC-1', proof: 'check:delivery-judgement', question: 'Is delivery readable?', criteria: ['yes', 'no'], pass: 'yes', state: [{ kind: 'criterion' }] }] }, randomUUID());
       // More than a page: both passing and failed runs, with real step evidence.
       for (let index = 0; index < 25; index++) await apiOk(plane.url, operatorToken, 'scenarios/delivery-check/runs', { body: {

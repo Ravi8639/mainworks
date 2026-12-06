@@ -464,7 +464,7 @@ export function productTrialEvidence(work: Work, head: string): string {
 }
 /** A headless session's answer (in place of `review post`): one JSON object the launcher posts as this launch's verdict. */
 export function headlessReviewAnswer(_key: string, product = false, screenshots?: string) {
-  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots}; open the body by naming the head, then each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
+  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots} — open the body by naming the head, then each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
   return `Answer in one JSON object, the last thing you print: {"verdict": "APPROVE" or "BLOCKING"${product ? ' or "REJECT" or "COULD_NOT_RUN"' : ''}, "body": "THE REVIEW BODY", "findings": ["${product ? 'SCREEN OR FLOW' : 'PATH:LINE'} — FINDING", …]}. `
     + `Use findings only with BLOCKING (leave findings empty for APPROVE${product ? ', REJECT or COULD_NOT_RUN' : ''}). ${shot}`
     + `Mainworks posts that answer as your verdict, each finding on a BLOCKING: line, so run no review post. ${verdictGuardRule}Decide and act on your own: never ask a human or wait on input.`;

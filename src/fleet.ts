@@ -9,7 +9,7 @@ import { isMiseShim, onSearchPath, realRuntimeBinary } from './runtime-binary.js
 import { runtimeAdapter, runtimeAdapters, reportedModel, providerUsageErrors, cursorLoginFile, cursorLoggedIn, accountHomeEnvironment } from './master/runtimes.js';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { expandLoginHome, runtimeDefaultHome } from './model/login-homes.js';
+import { expandLoginHome, localLoginHome as accountHomeHere, runtimeDefaultHome } from './model/login-homes.js';
 import { NoHealthyAccountError, defaultQuotaCeilingPercent, agentEnvironmentRoot, checkAgentEnvironment, discoverAgentEnvironments, type AccountSkip, type AccountSkipCause, type EnvironmentHealth, type EnvironmentProbe } from './master/environments.js';
 import { environmentKinds, type AgentEnvironment, type EnvironmentKind, type MasterConfig } from './master/profiles.js';
 import { readCredentialFile } from './private-file.js';
@@ -112,10 +112,7 @@ const builtinProbe = (runtime: FleetRuntime): EnvironmentKind | null =>
   : (environmentKinds as readonly string[]).includes(runtime.launch.kind) ? runtime.launch.kind as EnvironmentKind
   : null;
 /** GY-5004: the one login home an account on this machine reads: its registered home, else its runtime's default under this user's home. */
-const localLoginHome = (account: FleetAccount, runtime: FleetRuntime) => {
-  const fallback = runtimeDefaultHome(runtime.launch.kind);
-  return account.credential.home ?? (fallback ? expandLoginHome(fallback, homedir()) : null);
-};
+const localLoginHome = (account: FleetAccount, runtime: FleetRuntime) => accountHomeHere(runtime.launch.kind, account.credential.home, homedir());
 /** Read builtin login/quota probes, a custom runtime’s login file, or unknown when no home is named. */
 async function readAccount(account: FleetAccount, runtime: FleetRuntime, probe: EnvironmentProbe = {}, allAccounts: readonly FleetAccount[] = [account], model = account.model): Promise<{ quota: QuotaObservation; health: EnvironmentHealth | null }> {
   const home = localLoginHome(account, runtime), kind = builtinProbe(runtime);

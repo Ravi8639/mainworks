@@ -21,6 +21,12 @@ export function accountLoginHome(registry: Pick<AgentRegistry, 'runtimes'>, acco
 /** Expand a `~/` login home against the home directory of the machine that reads it. */
 export const expandLoginHome = (home: string, userHome: string) => home === '~' ? userHome : home.startsWith('~/') ? `${userHome}/${home.slice(2)}` : home;
 
+/** The absolute login home a session on this machine reads: the registered home, else the runtime's default under `userHome`. */
+export function localLoginHome(kind: string, home: string | null | undefined, userHome: string) {
+  const fallback = runtimeDefaultHome(kind);
+  return home ?? (fallback ? expandLoginHome(fallback, userHome) : null);
+}
+
 const sameHome = (a: AccountLoginHome, b: AccountLoginHome) => a.host === b.host && a.kind === b.kind && a.home === b.home;
 
 /** Another enabled account on the same login home that a check found signed out, or null. */

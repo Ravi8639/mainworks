@@ -1,3 +1,4 @@
+import { readConfig } from '../model/repository-policy.js';
 // Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via graphyard-host-shim
 // (src/host-shim.ts). A host that drops or turns away a shard has it re-queued elsewhere: capacity, never a fault.
 import { createHash, randomUUID } from 'node:crypto';
@@ -562,7 +563,7 @@ export async function localOnlyTrialCaseReason(worktree: string, name: string, r
   try { def = read ? parseCase(`e2e/cases/${name}.json`, await readSource(`e2e/cases/${name}.json`)) : (await loadCase(worktree, `e2e/cases/${name}.json`)).definition; } catch { return 'case file could not be read or parsed'; }
   const reason = def.environment !== localEnvironment ? `targets host-provisioned environment "${def.environment}"` : def.tags.map(tag => localOnlyTagReasons[tag]).find(Boolean) ?? (def.secrets.length ? 'declares install secrets withheld from build machines' : null);
   if (reason) return reason;
-  const declared = read ? declaredServeFromText(await readSource('graphyard.json').catch(() => null)) : declaredServe(worktree);
+  const declared = read ? declaredServeFromText(await readConfig(readSource).catch(() => null)) : declaredServe(worktree);
   return servedApplication(declared, name)?.kind === 'compose' ? localOnlyTagReasons.compose! : null;
 }
 /** The application a case is served as when it binds none: its binding, else the only declared application when no serve is declared — as e2e-trial.ts `runTrialE2eCases` serves it. The daily catalog places cases by it too (GY-5086). */

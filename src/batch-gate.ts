@@ -99,7 +99,7 @@ export interface GateRecord {
   attempt: { recuts: number; timeouts: number };
   published?: string | null;
   releaseTagged?: string | null;
-  held: { tip: string; reason: string; at: string; serving?: string | null } | null;
+  held: { tip: string; reason: string; at: string } | null;
   results: Record<string, Record<string, boolean>>;
   merges: GateMerge[];
   reverts?: { item: string; at: string }[];
@@ -165,8 +165,7 @@ export interface GatePorts {
   flaky?(check: string): string | null;
   /** GY-4436: current machine load and reachability readings for flake-burst reporting. */
   machines?(): readonly FlakeBurstMachine[];
-  /** GY-4726: the Mainworks commit this loop runs; a master-fault hold records it (as `held.serving`) and reruns once it changes. */
-  servingCommit?(): string | null; runsSmoke?(): boolean; // GY-4960: `runsSmoke` is false while the owner's `lead config gateSmoke=off` stands
+  runsSmoke?(): boolean; // GY-4960: `runsSmoke` is false while the owner's `lead config gateSmoke=off` stands
   publish?(commit: string): Promise<void>;
   codeSize?(commit: string): Promise<{ source: number; tests: number } | null>;
   checkpoint?(): Promise<void>;

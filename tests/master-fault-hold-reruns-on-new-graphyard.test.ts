@@ -47,5 +47,4 @@ test('integration:master-fault-hold-reruns-on-new-graphyard — a feature-map ch
   await writeGateRecord(yard.file, { ...yard.bootstrap(), diagnosticsAt: iso(yard.now()) });
   await step();
   assert.match(yard.record().held!.reason, /no merged item in the batch is left to revert/);
-  assert.equal(yard.record().held!.serving, undefined, 'a project hold records no Mainworks commit');
 });

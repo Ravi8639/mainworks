@@ -8,6 +8,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import type { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
+import type { Store } from '../src/store.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
@@ -32,7 +33,7 @@ const builder: Principal = { id: 'builder', role: 'worker' };
 const credentials = [operator, coordinator, builder].map(principal => ({ ...principal, token: `timed-${principal.id}-${'x'.repeat(32)}` }));
 const token = (id: string) => credentials.find(credential => credential.id === id)!.token;
 const loopId = 'timed-hold-operator';
-let engine: Engine, close: (() => Promise<void>) | undefined, url: string, checkout: string, config: MasterConfig, agentToken: string;
+let engine: Engine, store: Store, close: (() => Promise<void>) | undefined, url: string, checkout: string, config: MasterConfig, agentToken: string;
 
 /** One control-plane request; the loop's own reads ask for the coordination view, as the loop does. */
 const call = (bearer: string, method: 'GET' | 'POST', path: string, body?: unknown) =>
@@ -47,7 +48,7 @@ const file = (title: string) => call(token(operator.id), 'POST', 'work', { why: 
 useTestStore('timed-hold-lifts', { leaseSeconds: 300, repository }, async ctx => {
   const root = await realpath(await temporaryDirectory('timed-hold-lifts'));
   ({ root: checkout } = await gitRepo({ root: join(root, 'checkout'), files: { 'README.md': '# Fixture\n' } }));
-  ({ engine } = ctx); engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
+  ({ store, engine } = ctx); engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
   const secrets = await realpath(await temporaryDirectory('timed-hold-secrets'));
   agentToken = `loop-agent-${randomUUID()}`; const credentialFile = join(secrets, 'operator.token');
   await mkdir(secrets, { recursive: true }); await writeFile(credentialFile, agentToken); await chmod(credentialFile, 0o600);
@@ -123,37 +124,43 @@ test('unit:timed-hold-lifts — the loop lifts a hold once its time has passed a
   assert.equal((await reload(waiting.id)).lease?.owner, builder.id);
 });
 
-test('unit:timed-hold-lifts — a hold with no condition older than 12 hours raises one attention line in lead status naming the item and its reason; a younger one, a conditioned one and a released one raise none', async () => {
+test('unit:timed-hold-lifts — a hold with no condition older than 12 hours raises one attention line in lead status naming the item and its reason; a younger one, a conditioned one and a released one raise none, and a hold that recorded no time of its own counts from its stage entry', async () => {
   const reason = 'An outage blocks every attempt';
   const plain = await file('Held by hand'), conditioned = await file('Waits for a deploy');
   await lead('release', plain.key, 'Ready to build'); await lead('release', conditioned.key, 'Ready to build');
   const plainHeld = await lead('hold', plain.key, reason);
   const dayAfter = new Date(Date.parse(plainHeld.heldAt!) + 86_400_000).toISOString();
-  const old = await lead('hold', conditioned.key, '--until', dayAfter, reason);
+  assert.deepEqual((await lead('hold', conditioned.key, '--until', dayAfter, reason)).holdUntil, { kind: 'time', at: dayAfter });
   const { heldAt } = plainHeld;
-  const lines = async (hours: number) => (await leadStatus(new Date(Date.parse(heldAt) + hours * 3_600_000))).attention
-    .filter(line => [plain.key, conditioned.key].includes(line.subject));
-  const isPlain = (line: { subject: string }) => line.subject === plain.key;
+  const hoursAfter = (at: string, hours: number) => new Date(Date.parse(at) + hours * 3_600_000);
+  const subjects = [plain.key, conditioned.key];
+  const lines = async (now: Date) => (await leadStatus(now)).attention.filter(line => subjects.includes(line.subject));
 
   // Under 12 hours, and at exactly 12 hours: no line.
-  assert.deepEqual(await lines(0), [], 'a fresh plain hold raises nothing');
-  assert.deepEqual(await lines(11), [], 'a plain hold under 12 hours raises nothing');
-  assert.deepEqual(await lines(12), [], 'a plain hold at exactly 12 hours raises nothing');
+  assert.deepEqual(await lines(hoursAfter(heldAt, 0)), [], 'a fresh plain hold raises nothing');
+  assert.deepEqual(await lines(hoursAfter(heldAt, 11)), [], 'a plain hold under 12 hours raises nothing');
+  assert.deepEqual(await lines(hoursAfter(heldAt, 12)), [], 'a plain hold at exactly 12 hours raises nothing');
 
-  // Past 12 hours: one line for the plain hold, naming the item, how long, and its reason.
-  const raised = await lines(13);
-  assert.equal(raised.filter(isPlain).length, 1, `one line for the plain hold: ${JSON.stringify(raised)}`);
-  const line = raised.find(isPlain)!;
-  assert.equal(line.subject, plain.key);
-  assert.match(line.text, new RegExp(`^${plain.key} has been held for 13h with no release condition: ${reason}$`));
-  assert.match(line.next, new RegExp(`mainworks lead release ${plain.key} REASON`));
-  assert.match(line.next, new RegExp(`mainworks lead hold ${plain.key} --until ISO REASON`));
-  // A hold with a condition raises nothing, however old: the loop lifts it.
-  assert.deepEqual(raised.filter(entry => !isPlain(entry)), [], `the conditioned hold raises nothing: ${JSON.stringify(raised)}`);
-  assert.deepEqual(old.holdUntil, { kind: 'time', at: dayAfter });
+  // Past 12 hours: exactly one line, naming the item, how long, and its reason. A hold with a
+  // condition raises nothing, however old: the loop lifts that one itself.
+  const raised = await lines(hoursAfter(heldAt, 13));
+  assert.deepEqual(raised.map(line => line.subject), [plain.key], `one line, for the plain hold alone: ${JSON.stringify(raised)}`);
+  assert.equal(raised[0]!.text, `${plain.key} has been held for 13h with no release condition: ${reason}`);
+  assert.equal(raised[0]!.next, `Resume it with mainworks lead release ${plain.key} REASON; to keep waiting, release it, then mainworks lead hold ${plain.key} --until ISO REASON so the loop lifts it at that instant`);
 
-  // Releasing it — the line's own next command — ends the line, at the same clock.
+  // Releasing it — the line's own next command — ends the line, at the same clock and later.
   await lead('release', plain.key, 'The outage is over');
-  assert.deepEqual((await lines(13)).filter(isPlain), [], 'a released hold raises nothing');
-  assert.deepEqual((await lines(14)).filter(isPlain), [], 'and stays gone');
+  assert.deepEqual(await lines(hoursAfter(heldAt, 13)), [], 'a released hold raises nothing');
+  assert.deepEqual(await lines(hoursAfter(heldAt, 14)), [], 'and stays gone');
+
+  // A hold placed before holds recorded their own time (GY-4917) carries none: its age counts from its stage entry.
+  const untimed = await file('Held before holds kept their time');
+  await lead('release', untimed.key, 'Ready to build'); await lead('hold', untimed.key, reason);
+  await store.pool.query(`UPDATE work_items SET document = document - 'heldAt' WHERE id = $1`, [untimed.id]);
+  const { stageEnteredAt: entered } = await reload(untimed.id);
+  assert.equal((await reload(untimed.id)).heldAt, undefined); assert.equal((await reload(untimed.id)).hold, true);
+  subjects.push(untimed.key);
+  assert.deepEqual(await lines(hoursAfter(entered, 12)), [], 'no line at 12 hours since its stage entry');
+  const aged = await lines(hoursAfter(entered, 13));
+  assert.deepEqual(aged.map(line => [line.subject, line.text]), [[untimed.key, `${untimed.key} has been held for 13h with no release condition: ${reason}`]]);
 });

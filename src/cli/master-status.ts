@@ -538,9 +538,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
 const staleHoldMs = 12 * 3_600_000;
 const staleHoldAttention = (open: readonly Work[], now: number) => open
   .filter(item => item.hold && !item.holdUntil && now - Date.parse(item.heldAt ?? item.stageEnteredAt) > staleHoldMs)
-  .map(item => ({ subject: item.key,
-    text: `${item.key} has been held for ${formatAge(item.heldAt ?? item.stageEnteredAt, now)} with no release condition: ${item.holdReason?.trim()}`,
-    next: `Resume it with mainworks lead release ${item.key} REASON; to keep waiting, release it, then mainworks lead hold ${item.key} --until ISO REASON so the loop lifts it at that instant` }));
+  .map(item => { const since = item.heldAt ?? item.stageEnteredAt, reason = item.holdReason?.trim(); return { subject: item.key,
+    text: `${item.key} has been held for ${formatAge(since, now)} with no release condition${reason ? `: ${reason}` : ''}`,
+    next: `Resume it with mainworks lead release ${item.key} REASON; to keep waiting, release it, then mainworks lead hold ${item.key} --until ISO REASON so the loop lifts it at that instant` }; });
 /** GY-4121: each host cause once, with how many items it blocks and the operator's one-line fix. */
 export const hostCauseAttention = (cursor: Pick<DispatchCursor, 'hostCauses' | 'failures'>) => standingHostCauses(cursor).map(cause => ({ subject: 'this host',
   text: `${cause.key[0]!.toUpperCase()}${cause.key.slice(1)} blocks ${cause.items.length} item${cause.items.length === 1 ? '' : 's'} (${cause.items.join(', ')}); their retries are paused`,

@@ -315,11 +315,10 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   const at = new Date(now).toISOString();
   const skipped: AccountSkip[] = chosen.skipped.map(entry => ({ at, role: role as AccountSkip['role'], profile: profile.name, environment: entry.account, reason: entry.reason, work: probe.work ?? null, cause: skipCause(entry.reason) }));
   if (!chosen.selected || !chosen.account || !chosen.runtime || !chosen.model || !chosen.session)
-    // GY-5082: a worker dispatch whose every account is at its session limit, spent until a known reset or already
-    // broken waits for a slot like a role at its concurrency limit — the loop retries itself and the master is not
-    // woken. A reviewer or producer role with no eligible account still refuses, so master status names it and
-    // the Lead relaunches it.
-    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && capacityWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
+    // GY-5082, GY-5125: a worker or review launch whose every account is at its session limit, spent until a known
+    // reset or already broken waits for a slot like a role at its concurrency limit, its wait naming each account and
+    // why — the loop retries itself and the master is not woken. A producer role with no eligible account still refuses.
+    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || ((role === 'worker' || role === 'reviewer') && capacityWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
   // GY-4086, GY-5056: every session (local Lead and build-machine alike) borrows and renews through the login home's one refresh lease per account.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;

@@ -138,6 +138,29 @@ export function upstreamFiler(upstream: NonNullable<MasterConfig['upstream']>, f
 
 type FaultCycle = Pick<Cycle, 'state' | 'effects' | 'clock' | 'log' | 'config'> & Partial<Pick<Cycle, 'snapshot'>>;
 
+/** Remove install identities from text before it crosses into the upstream install. */
+export function redactUpstreamFault(text: string, config: MasterConfig, work: readonly Pick<Work, 'key' | 'title'>[] = [], hosts: readonly { host: string; login?: string }[] = []): string {
+  if (config.repository.toLowerCase() === mainworksRepository) return text;
+  const profiles = [...config.workers, ...config.reviewers, ...config.producers];
+  const replacements: [string | undefined, string][] = [
+    [config.repository, '[repository]'], ...config.repository.split('/').map(value => [value, '[repository]'] as [string, string]),
+    ...work.flatMap(item => [[item.title, '[item title]'], [item.key, '[item]']] as [string, string][]),
+    [config.hostId, '[host]'], ...hosts.flatMap(host => [[host.host, '[host]'], [host.login, '[account]']] as [string | undefined, string][]),
+    [config.operatorLogin, '[account]'], [config.masterAgentName, '[account]'], [config.operatorAgent?.id, '[account]'],
+    ...(config.environments ?? []).map(environment => [environment.name, '[account]'] as [string, string]),
+    ...profiles.flatMap(profile => [profile.principal, profile.agentName, ...(profile.accounts ?? [])].map(value => [value, '[account]'] as [string, string])),
+  ];
+  // Consume the whole private path, including worktrees outside a user's home.
+  let redacted = text.replace(/(?:\/(?:home|Users)\/|~\/)[^\s;,'"<>]+|\/[^\s;,'"<>]*worktrees\/[^\s;,'"<>]+/g, '[path]');
+  const values = new Map(replacements.filter((entry): entry is [string, string] => Boolean(entry[0])));
+  const names = [...values.keys()].sort((a, b) => b.length - a.length);
+  if (names.length) {
+    const pattern = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    redacted = redacted.replace(new RegExp(`(?<![\\w-])(?:${pattern})(?![\\w-])`, 'g'), value => values.get(value)!);
+  }
+  return redacted.replace(/\bGY-\d+\b/g, '[item]');
+}
+
 /**
  * Reports one fault: filed upstream when one is configured, into this install (through
  * `fileLoopFault`, adding an observation note to any open or recently done item with the same
@@ -164,7 +187,8 @@ async function reportFault(cycle: FaultCycle, item: FaultItem, fault: string) {
   if (row && (row.state === 'done' || !upstream || cycle.clock - Date.parse(row.at) < upstreamRetryMs)) return;
   if (!upstream) return note('failed', `Mainworks fault: ${fault}. No upstream install is configured (upstream in master.json), so it is not filed; report it to Mainworks, never as work in ${cycle.config.repository}`);
   try {
-    const filed = await upstream(item, key);
+    const redact = (text: string) => redactUpstreamFault(text, cycle.config, cycle.snapshot?.work, cycle.state.hosts);
+    const filed = await upstream({ ...item, title: redact(item.title), description: redact(item.description), reason: redact(item.reason) }, key);
     note('done', `Filed ${filed?.key ?? 'an item'} to the upstream install: ${fault}`);
   } catch (error) { note('failed', `Mainworks fault: ${fault}. Could not file it to the upstream install: ${message(error)}`); }
 }

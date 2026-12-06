@@ -74,10 +74,12 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   }
   // GY-5069: a session that ended within two minutes of launch with no commit and no CLI call is a launch
   // failure of its account on this host: the account cools down there and the item relaunches with no strike.
+  // Only a session whose recorded head still is its worktree's made no commit; without a workspace here or a recorded head, nothing is judged.
   const space = item.workspaces.find(space => space.epoch === epoch && space.host === config.hostId);
   const reading = space && session.initialHead ? await Promise.resolve().then(() => effects.worktreeState?.(space)).catch(() => null) : null;
-  const run = exit && age >= 0 && age < quickExitMs && reading?.head === session.initialHead
-    ? await Promise.resolve().then(() => effects.workerRunRecord?.(session)).catch(() => null) : null;
+  const unchanged = !!session.initialHead && !!space && reading?.head === session.initialHead;
+  const run = exit && age >= 0 && age < quickExitMs && unchanged
+    ? await Promise.resolve().then(() => effects.workerRunRecord?.(session, space!.path)).catch(() => null) : null;
   const launchFailure = run ? await accountLaunchFailure(cycle, { account: run.account, calledCli: run.calledCli, runtime, attempt: `${item.key}:${epoch}`, age, exit: exit![1], said: lastSaid(screen, profile?.environment) }, clock) : null;
   if (launchFailure) {
     if (epoch === item.epoch) recovered();
@@ -146,7 +148,7 @@ export async function launchObservationExit(cycle: Cycle, item: Pick<Work, 'key'
   if (!launch) return null;
   const session = { pane: null, agentName: null, transcript: runTranscript(launch.run) };
   const [run, reading, screen] = await Promise.all([
-    Promise.resolve().then(() => cycle.effects.workerRunRecord?.(session)).catch(() => null),
+    Promise.resolve().then(() => cycle.effects.workerRunRecord?.(session, launch.path)).catch(() => null),
     Promise.resolve().then(() => cycle.effects.worktreeState?.({ path: launch.path, epoch: error.epoch })).catch(() => null),
     Promise.resolve().then(() => cycle.effects.sessionScreen?.(session)).catch(() => null),
   ]);

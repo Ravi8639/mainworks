@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
 import { git, gitRepo } from './helpers/git-repo.js';
@@ -19,7 +19,6 @@ import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { earlyExitKey, itemFailures } from '../src/daemon/repeated-failure.js';
 import { masterCauses } from '../src/daemon/master-stalled-delivery.js';
 import { liveRun } from '../src/runner/registry.js';
-import { transcriptRun } from '../src/model/sessions.js';
 import { coordinationSnapshot, type CoordinationRounds } from '../src/server/work-view.js';
 import { runCycle, type Cycle } from '../src/daemon/cycle.js';
 import type { DaemonState } from '../src/daemon/state.js';
@@ -228,9 +227,11 @@ test('unit:quick-exit-cools-account — the CLI-call mark is where Git ignores s
     await gitRepo({ root, files: { 'README.md': 'Fixture.\n', '.gitignore': `${name}/\n` } });
     mkdirSync(join(root, name), { recursive: true });
     const worktree = join(root, name, 'worktrees', 'GY-1-1');
-    git(root, 'worktree', 'add', '-q', worktree, 'main');
+    git(root, 'worktree', 'add', '-q', '--detach', worktree, 'main');
     const mark = cliCallMark(worktree, root, 1);
     assert.equal(mark, join(worktree, name, 'cli-called-1'), `${name}: the mark sits under the layout's own directory`);
+    // Written as the CLI's request helper writes it (src/cli/context.ts).
+    mkdirSync(dirname(mark), { recursive: true, mode: 0o700 });
     await writeFile(mark, '');
     git(worktree, 'check-ignore', '-q', mark);
     assert.equal(git(worktree, 'status', '--porcelain'), '', `${name}: Git does not show it`);
@@ -241,7 +242,7 @@ test('unit:quick-exit-cools-account — the CLI-call mark is where Git ignores s
     git(root, 'worktree', 'remove', worktree);
     // The other name is not ignored there: the mark must follow the layout, not one hard-coded name.
     const second = join(root, name, 'worktrees', 'GY-1-2');
-    git(root, 'worktree', 'add', '-q', second, 'main');
+    git(root, 'worktree', 'add', '-q', '--detach', second, 'main');
     mkdirSync(join(second, other), { recursive: true });
     await writeFile(join(second, other, 'cli-called-2'), '');
     assert.equal(git(second, 'status', '--porcelain'), `?? ${other}/`, `${name}: a mark under ${other} would be untracked`);

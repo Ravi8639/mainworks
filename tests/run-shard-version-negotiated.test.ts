@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { hostShimScript } from '../src/host-shim.js';
 import { linkNativeLibraries, readRemoteShardRuns, readShardHosts } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { fixtureShim, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 

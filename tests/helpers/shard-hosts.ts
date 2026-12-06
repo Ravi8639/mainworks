@@ -33,11 +33,11 @@ case "$cmd" in
     printf 'info\\n' >> "$STATE/every-call.log"
     printf 'fixture\\n'
     exit 0
-    ;;
+    ;
   ps)
     printf 'ps\\n' >> "$STATE/every-call.log"
     exit 0
-    ;;
+    ;
   image)
     if [ "$sub" != rm ] && [ -f "$STATE/images.tsv" ] && [ ! "$STATE/state.json" -nt "$STATE/images.tsv" ]; then
       printf 'image\\n' >> "$STATE/every-call.log"
@@ -50,7 +50,7 @@ case "$cmd" in
       printf 'Error: No such image: %s\\n' "$last" >&2
       exit 1
     fi
-    ;;
+    ;
   images)
     if [ -f "$STATE/images.tsv" ] && [ ! "$STATE/state.json" -nt "$STATE/images.tsv" ]; then
       printf 'images\\n' >> "$STATE/every-call.log"
@@ -59,7 +59,7 @@ case "$cmd" in
       awk -F'\\t' -v r="$repo" '{ a[NR] = $1 } END { for (i = NR; i >= 1; i--) { split(a[i], p, ":"); if (r == "" || p[1] == r) print a[i] } }' "$STATE/images.tsv"
       exit 0
     fi
-    ;;
+    ;
   run)
     for arg; do
       if [ "$arg" = --rm ]; then
@@ -68,14 +68,14 @@ case "$cmd" in
         exit 0
       fi
     done
-    ;;
+    ;
   start)
     for last; do :; done
     if [ -f "$STATE/containers/$last.sh" ]; then
       printf 'start\\n' >> "$STATE/every-call.log"
       exec /bin/sh "$STATE/containers/$last.sh"
     fi
-    ;;
+    ;
 esac
 exec /usr/bin/python3 -S /dev/fd/3 "$@" 3<<'DOCKER_PY'
 import fcntl, json, os, sys

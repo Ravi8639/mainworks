@@ -675,10 +675,10 @@ ${hostProbeScript.split('\n').map(line => `    ${line}`).join('\n')}
     echo "compose $(timeout 4 docker compose version --short 2>/dev/null)"
     case "$(id -un)@$(uname -n | cut -d. -f1)" in gy-compute@${Object.keys(shippedShares).join('|gy-compute@')}) run_verbs "$@" ;; esac
     [ ! -f "$HOME/.graphyard/shares.json" ] || run_verbs "$@"
-    ;;
+    ;
   receive-pack\\ *|receive-image\\ *|prepare-run\\ *|run-shard\\ *|run-e2e\\ *|run-check\\ *|fetch-records\\ *|clean\\ *|run-session\\ *|update-shim\\ *|share|unshare|share-key)
-    run_verbs "$@" ;;
-  *) refuse ;;
+    run_verbs "$@" ;
+  *) refuse ;
 esac
 `;
 /** GY-3476: this release's shim, named by the digest its probe prints; GY-3517: a host on another digest stays ready while it speaks every trial verb. */

@@ -22,7 +22,7 @@ case " $* " in
       echo "fatal: Unable to create '.git/packed-refs.lock': File exists." >&2
       exit 128
     fi
-    ;;
+    ;
 esac
 exec ${JSON.stringify(realGit)} "$@"
 `, { mode: 0o755 });

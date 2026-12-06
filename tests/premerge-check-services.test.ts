@@ -10,7 +10,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { gateCheckSchema } from '../src/model-boundary/delivery-policy.js';
-import { declaredPreMerge, repositoryTrialChecks, runTrial } from '../src/merge-writer/trial.js';
+import {declaredPreMerge, repositoryTrialChecks, runTrial} from '../src/merge-writer/trial.js';
 import { composeProjectPrefix, tcpAcceptProbe, type startCheckServices } from '../src/compose-preview.js';
 
 // GY-3209: a pre-merge check can declare Compose services the trial starts beside it.
@@ -149,8 +149,8 @@ test('e2e:premerge-check-services — a real trial runs a check beside its stubb
     writeFileSync(join(stub, 'docker'), `#!/bin/sh
 printf '%s\\n' "$*" >> '${log}'
 case "$*" in
-  *" config "*) printf '%s' '{"services":{"db":{"image":"postgres:16-alpine"}}}' ;;
-  "ps --quiet --filter"*) echo 0123456789ab ;;
+  *" config "*) printf '%s' '{"services":{"db":{"image":"postgres:16-alpine"}}}' ;
+  "ps --quiet --filter"*) echo 0123456789ab ;
 esac
 `, { mode: 0o755 });
     // The trial puts the running Node's directory first on PATH, where a host's real docker may also be: run as a Node in the stub's directory.

@@ -65,15 +65,15 @@ case "$FAKE_TS_MODE" in
   offline)
     printf '{"Self":{"Online":false,"DNSName":"target-box.tail-net.ts.net.","TailscaleIPs":[]}}\\n'
     exit 0
-    ;;
+    ;
   online)
     printf '{"Self":{"Online":true,"DNSName":"target-box.tail-net.ts.net.","TailscaleIPs":["100.64.0.9"]}}\\n'
     exit 0
-    ;;
+    ;
   *)
     echo "Tailscale is stopped." >&2
     exit 1
-    ;;
+    ;
 esac`;
   const writeTargetTailscale = () => writeFile(join(targetBin, 'tailscale'), `#!${sh}\n${tailscale}\n`, { mode: 0o755 });
   await standInTarget(targetBin, {

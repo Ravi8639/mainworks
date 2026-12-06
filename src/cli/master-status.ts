@@ -35,7 +35,7 @@ import { deployLines } from '../deploy-commands.js';
 import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, readGateRecord } from '../batch-gate.js';
 import { readLoopBehind } from '../daemon/host-diagnostics.js';
 import { thisWeekReport } from '../project-memory.js';
-import { trialTestGateStatus } from '../merge-writer/trial.js';
+import {trialTestGateStatus} from '../merge-writer/trial.js';
 import { benchedHostAttention, connectionResetAttention, heatFallbacksInLastHour, outdatedShimAttention, readHeatFallbacks, readRemoteShardRuns, remoteShardSummary, zeroRemoteShareAttention } from '../merge-writer/remote-shards.js';
 import { attemptLabel, readAttemptLaunch, type AttemptLaunch } from '../master/session-resume.js';
 import { plainStage, waitingReason } from '../model/plain-stage.js';

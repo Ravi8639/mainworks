@@ -152,9 +152,9 @@ host="\${target#*@}"; dir="${fixture.root}/hosts/$host"
 if [ ! -d "$dir" ] || [ -e "$dir.down" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
 cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" GRAPHYARD_HOST_FLOOR_GB=0 GRAPHYARD_PROBE_SAMPLE_SECONDS=0.01
 case "$host" in
-  modern) shim="${modernShim}" ;;
-  oldest) shim="${oldestShim}" ;;
-  *) shim="${fixture.shim}" ;;
+  modern) shim="${modernShim}" ;
+  oldest) shim="${oldestShim}" ;
+  *) shim="${fixture.shim}" ;
 esac
 SSH_ORIGINAL_COMMAND="$last" exec "$shim"
 `);

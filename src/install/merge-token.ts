@@ -8,8 +8,8 @@ export const MERGE_TOKEN_FILE = 'merge-writer.token';
 /** Git asks for a username, then a password: the first is a fixed name, the second is the token read from the file the environment names. */
 const askpass = `#!/bin/sh
 case "$1" in
-  Username*) echo x-access-token ;;
-  *) cat "$GRAPHYARD_MERGE_TOKEN_FILE" ;;
+  Username*) echo x-access-token ;
+  *) cat "$GRAPHYARD_MERGE_TOKEN_FILE" ;
 esac
 `;
 

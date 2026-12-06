@@ -81,26 +81,26 @@ cmd="$1"
 shift
 now=0
 case "$cmd" in
-  show-environment|daemon-reload) exit 0 ;;
-  start) for u in "$@"; do ${crashed}; ${add(running)}; done ;;
+  show-environment|daemon-reload) exit 0 ;
+  start) for u in "$@"; do ${crashed}; ${add(running)}; done ;
   is-active)
     if [ -f "${running}" ] && grep -qxF "$1" "${running}"; then echo active; exit 0; fi
     echo ${inactive}
-    exit 3 ;;
-  stop) for u in "$@"; do if [ -f "${running}" ]; then ${drop(running)}; fi; done ;;
+    exit 3 ;
+  stop) for u in "$@"; do if [ -f "${running}" ]; then ${drop(running)}; fi; done ;
   enable)
     for u in "$@"; do
       if [ "$u" = "--now" ]; then now=1; continue; fi
       ${add(enabled)}
       if [ "$now" = "1" ]; then ${crashed}; ${add(running)}; fi
-    done ;;
+    done ;
   disable)
     for u in "$@"; do
       if [ "$u" = "--now" ]; then now=1; continue; fi
       if [ -f "${enabled}" ]; then ${drop(enabled)}; fi
       if [ "$now" = "1" ] && [ -f "${running}" ]; then ${drop(running)}; fi
-    done ;;
-  *) exit 1 ;;
+    done ;
+  *) exit 1 ;
 esac
 exit 0`;
 }
@@ -114,13 +114,13 @@ if [ -n "$FAKE_HEALTH_COUNT" ]; then
   echo "$count" > "$FAKE_HEALTH_COUNT"
 fi
 case "$FAKE_HEALTH_MODE" in
-  never) echo "curl: (7) Failed to connect to 127.0.0.1: Connection refused" >&2; exit 7 ;;
-  healthy) printf '{"ok":true,"healthy":true,"commit":"%s"}\\n200\\n' "$FAKE_EXPECTED_COMMIT" ;;
-  wrong-commit) printf '{"ok":true,"healthy":true,"commit":"%s"}\\n200\\n' "$FAKE_WRONG_COMMIT" ;;
+  never) echo "curl: (7) Failed to connect to 127.0.0.1: Connection refused" >&2; exit 7 ;
+  healthy) printf '{"ok":true,"healthy":true,"commit":"%s"}\\n200\\n' "$FAKE_EXPECTED_COMMIT" ;
+  wrong-commit) printf '{"ok":true,"healthy":true,"commit":"%s"}\\n200\\n' "$FAKE_WRONG_COMMIT" ;
   second-try)
     if [ "$count" -lt 2 ]; then echo "curl: (7) Failed to connect to 127.0.0.1: Connection refused" >&2; exit 7; fi
-    printf '{"ok":true,"healthy":true,"commit":"%s"}\\n200\\n' "$FAKE_EXPECTED_COMMIT" ;;
-  *) exit 1 ;;
+    printf '{"ok":true,"healthy":true,"commit":"%s"}\\n200\\n' "$FAKE_EXPECTED_COMMIT" ;
+  *) exit 1 ;
 esac`;
 
 /** Collects the commands an injected `stop` was asked to run. */

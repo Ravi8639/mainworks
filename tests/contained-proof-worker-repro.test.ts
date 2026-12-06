@@ -68,15 +68,15 @@ case "$*" in
     echo "proof-bwrap:$0:$*" >> ${JSON.stringify(proofMarker)}
     echo "stand-in proof bwrap failure: sandbox refused write" >&2
     exit 1
-    ;;
+    ;
   *" claude "*|*"/claude "*)
     echo "worker-bwrap:$0:$*" >> ${JSON.stringify(workerMarker)}
     echo "stand-in worker bwrap failure: runtime exploded inside confinement" >&2
     exit 1
-    ;;
+    ;
   *)
     exit 0
-    ;;
+    ;
 esac
 `, 'utf8');
   await chmod(fakeBwrap, 0o755);

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { realFreeCores, remoteableTestFile, runShardsOnHosts, splitLocalOnlyTests, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';

@@ -72,13 +72,13 @@ fi
 for arg; do case "$arg" in -fNM|-O) exit 0;; esac; done
 for last; do :; done
 case "$last" in
-  prepare-run\\ *) echo "run trial-pinned1" ;;
+  prepare-run\\ *) echo "run trial-pinned1" ;
   run-session\\ *)
     IFS= read -r _req
     IFS= read -r _handover
     cat ${JSON.stringify(framePath)} >&2
-    ;;
-  clean\\ *) ;;
+    ;
+  clean\\ *) ;
 esac
 exit 0
 `);

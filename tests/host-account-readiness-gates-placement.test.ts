@@ -109,13 +109,13 @@ for arg; do
 ${probeLines(['launch-check claude-a fail claude login prompt waiting'])}
 EOF
       exit 0
-      ;;
+      ;
     *ready-host*)
       cat <<'EOF'
 ${probeLines(['launch-check claude-a pass'])}
 EOF
       exit 0
-      ;;
+      ;
   esac
 done
 exit 1

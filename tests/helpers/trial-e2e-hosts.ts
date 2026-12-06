@@ -9,7 +9,7 @@ import { defaultChildRun, type ChildRun } from '../../src/child-runner.js';
 import { hostProbeScript } from '../../src/host-shim.js';
 import { readRemoteShardRuns, readShardHosts } from '../../src/merge-writer/remote-shards.js';
 import { trialHarness } from '../../src/merge-writer/trial-container.js';
-import { runTrial } from '../../src/merge-writer/trial.js';
+import {runTrial} from '../../src/merge-writer/trial.js';
 import type { HostReading } from '../../src/merge-writer/remote-shards.js';
 import { patchEnv } from './env.js';
 import { temporaryDirectory } from './temp-dirs.js';
@@ -48,7 +48,7 @@ printf '%s\\t%s\\n' "$host" "$last" >> "${hosts.root}/ssh-commands.log"
 cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" GRAPHYARD_HOST_FLOOR_GB=0
 case "$host" in
 ${Object.entries(shims).map(([name, shim]) => `  ${name}) shim="${shim}" ;;`).join('\n')}
-  *) shim="${hosts.shim}" ;;
+  *) shim="${hosts.shim}" ;
 esac
 SSH_ORIGINAL_COMMAND="$last" exec "$shim"
 `);

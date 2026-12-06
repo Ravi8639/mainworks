@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runSecretScan, secretScanArgv, secretScanCacheDirectory } from '../src/merge-writer/secret-scan.js';
-import { runTrialAttempt } from '../src/merge-writer/trial.js';
+import {runTrialAttempt} from '../src/merge-writer/trial.js';
 import { trialFailureReason } from '../src/merge-writer/executor.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

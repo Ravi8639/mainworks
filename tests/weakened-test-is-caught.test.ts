@@ -12,7 +12,7 @@ import { evaluate } from '../src/model-boundary/gates.js';
 import { extractChangedAssertions, validateAssertionRulings } from '../src/model/changed-assertions.js';
 import { reviewPrompt } from '../src/reviewer.js';
 import { recordReviewLaunch, recordReviewVerdict, tokenHashOf } from '../src/server/review-verdict.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import type { Engine } from '../src/engine.js';
 import type { Store } from '../src/store.js';

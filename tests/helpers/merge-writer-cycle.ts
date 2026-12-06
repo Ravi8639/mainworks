@@ -10,7 +10,7 @@ import { mergeRecordKinds, type MergePorts, type MergeRecordEvent, type MergeTri
 import { trialContainerLaunch } from '../../src/merge-writer/trial-container.js';
 import { trialStartOrder, type TrialLoad } from '../../src/merge-writer/trial-load.js';
 import type { TrialRunRequest } from '../../src/merge-writer/trial-run.js';
-import { trialMerge, type RunTrialInput } from '../../src/merge-writer/trial.js';
+import {trialMerge, type RunTrialInput} from '../../src/merge-writer/trial.js';
 import { foldMergeLedger } from '../../src/model-boundary/merge-ledger.js';
 import type { GateCheck } from '../../src/model/delivery-policy.js';
 import type { Observation, Work } from '../../src/model/work.js';
@@ -195,8 +195,8 @@ export const stubDocker = (log: string) => `#!/bin/sh
 for name; do :; done
 pidfile=${JSON.stringify(log)}."$name"
 case "$3" in
-  start) echo $$ > "$pidfile.tmp" && mv "$pidfile.tmp" "$pidfile"; [ -e "$pidfile.rm" ] && exit 0; echo "$*" >> ${JSON.stringify(log)}; exec sleep 60 ;;
-  rm) echo "$*" >> ${JSON.stringify(log)}; : > "$pidfile.rm"; pid=$(cat "$pidfile" 2>/dev/null); [ -n "$pid" ] && kill "$pid" 2>/dev/null; exit 0 ;;
+  start) echo $$ > "$pidfile.tmp" && mv "$pidfile.tmp" "$pidfile"; [ -e "$pidfile.rm" ] && exit 0; echo "$*" >> ${JSON.stringify(log)}; exec sleep 60 ;
+  rm) echo "$*" >> ${JSON.stringify(log)}; : > "$pidfile.rm"; pid=$(cat "$pidfile" 2>/dev/null); [ -n "$pid" ] && kill "$pid" 2>/dev/null; exit 0 ;
 esac
 echo "$*" >> ${JSON.stringify(log)}
 exit 0

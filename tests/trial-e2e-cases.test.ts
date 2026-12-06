@@ -11,7 +11,7 @@ import type { Store } from '../src/store.js';
 import type { Engine } from '../src/engine.js';
 import { evaluateLandability } from '../src/model-boundary/landability.js';
 import { runMergeTrial, trialFailureReason } from '../src/merge-writer/executor.js';
-import { trialMerge } from '../src/merge-writer/trial.js';
+import {trialMerge} from '../src/merge-writer/trial.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { Principal } from '../src/model.js';

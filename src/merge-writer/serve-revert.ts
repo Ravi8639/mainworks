@@ -11,7 +11,7 @@
 // carrying the original criteria plus the failing case, linked to GY-N and the failing serve.
 import type { Work } from '../model.js';
 import { e2eProofsOf, failureIsBase, trialFailureReason, type MergeTrialRun } from './executor.js';
-import { trialAuthor } from './trial.js';
+import {trialAuthor} from './trial.js';
 import { loopAuthorEnvironment } from '../check-in-author.js';
 
 /** One git call in the coordinator's object store: the arguments after `git -C <root>` (and the environment, for the revert's author), the child's stdout. */

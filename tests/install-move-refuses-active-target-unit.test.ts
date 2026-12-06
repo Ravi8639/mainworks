@@ -31,7 +31,7 @@ fi
 if [ "$1" = "--user" ] && [ "$2" = "is-active" ]; then
   case "$3" in
 ${options.activeUnits.map(unit => `  "${unit}") echo "active"; exit 0 ;;`).join('\n')}
-    *) echo "inactive"; exit 3 ;;
+    *) echo "inactive"; exit 3 ;
   esac
 fi
 exit 1`,

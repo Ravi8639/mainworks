@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { hostPrepareScript } from '../src/hosts.js';
 import { remoteShardSession, type HostReading } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { trialAppArmorProfile, trialAppArmorProfilePath } from '../src/merge-writer/trial-apparmor.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { dockerCreates, git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';

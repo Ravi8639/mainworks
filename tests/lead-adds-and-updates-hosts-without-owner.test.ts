@@ -219,7 +219,7 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "load 0.25"
     echo "cpu 100 0 100 800 0 0 0 0 0 0"
     echo "runs 0"
-    ;;
+    ;
   update-shim\\ *)
     exec python3 -I -c "$(cat <<'PY'
 import hashlib, os, sys, tempfile
@@ -234,11 +234,11 @@ with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
     f.write(content.replace(b'/sys/class/hwmon', (own + '.hwmon').encode()))
 os.replace(f.name, own)
 PY
-)" ;;
+)" ;
   *)
     echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
     exit 1
-    ;;
+    ;
 esac
 `;
 
@@ -258,7 +258,7 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "load 0.25"
     echo "cpu 100 0 100 800 0 0 0 0 0 0"
     echo "runs 0"
-    ;;
+    ;
   update-shim\\ *)
     exec python3 -I -c "$(cat <<'PY'
 import hashlib, os, subprocess, sys, tempfile
@@ -279,11 +279,11 @@ with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
     f.write(content.replace(b'/sys/class/hwmon', (own + '.hwmon').encode()))
 os.replace(f.name, own)
 PY
-)" ;;
+)" ;
   *)
     echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
     exit 1
-    ;;
+    ;
 esac
 `);
 
@@ -301,7 +301,7 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "load 0.25"
     echo "cpu 100 0 100 800 0 0 0 0 0 0"
     echo "runs 0"
-    ;;
+    ;
   update-shim\\ *)
     exec python3 -I -c "$(cat <<'PY'
 import hashlib, os, subprocess, sys, tempfile
@@ -324,11 +324,11 @@ with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
     f.write(content.replace(b'/sys/class/hwmon', (own + '.hwmon').encode()))
 os.replace(f.name, own)
 PY
-)" ;;
+)" ;
   *)
     echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
     exit 1
-    ;;
+    ;
 esac
 `);
 

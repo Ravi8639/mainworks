@@ -15,7 +15,7 @@ import { bootstrapGate, gateSummary, runDiagnostics, type GatePorts } from '../s
 import { fileLoopFault, gateFiledItem, type FaultItem } from '../src/daemon/control-plane.js';
 import type { ChildRun } from '../src/child-runner.js';
 import { installArgv, packageManager } from '../src/package-manager.js';
-import { runTrialAttempt } from '../src/merge-writer/trial.js';
+import {runTrialAttempt} from '../src/merge-writer/trial.js';
 import type { TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
 import type { Work } from '../src/model.js';
 import { gitRepo } from './helpers/git-repo.js';

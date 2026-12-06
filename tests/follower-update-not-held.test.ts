@@ -6,7 +6,7 @@ import { controlPlaneRecordPath, deployRecordPath, readDeployRecord, watchMain, 
 import { installInFlight } from '../src/cli/upgrade.js';
 import { loopStateContext } from '../src/loop-state.js';
 import { acquireVerificationSlot, heldSlots, testMergeLabel } from '../src/master/verification-slots.js';
-import { declareTrialFiles } from '../src/merge-writer/trial.js';
+import {declareTrialFiles} from '../src/merge-writer/trial.js';
 import { mainworksRepository } from '../src/scenarios.js';
 import { deployPorts } from './helpers/deploy-ports.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

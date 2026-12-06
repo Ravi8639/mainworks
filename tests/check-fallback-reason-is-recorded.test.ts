@@ -8,7 +8,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import { slotsDirectoryVariable, writeMachines } from '../src/master/verification-slots.js';
 import type { ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { trialRunFiles, trialRunsDirectory } from '../src/merge-writer/trial-run.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';

@@ -177,9 +177,9 @@ set -e
 key=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -i) key="$2"; shift 2;;
-    -o) shift 2;;
-    *) break;;
+    -i) key="$2"; shift 2;
+    -o) shift 2;
+    *) break;
   esac
 done
 [ -r "$key" ] || { echo "Identity file $key not accessible" >&2; exit 255; }

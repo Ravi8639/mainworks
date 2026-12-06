@@ -6,7 +6,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import * as remoteShards from '../src/merge-writer/remote-shards.js';
 import { HostBusyError, HostDroppedError, isLoadTestFile, runShardsOnHosts, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
 import { takeHostSlot, writeMachines } from '../src/master/verification-slots.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';

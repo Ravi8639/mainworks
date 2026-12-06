@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { heldLocksVariable, imageLock } from '../src/host-lock.js';
 import { readRemoteShardRuns, readShardHosts } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { buildPreGy3914Shim, liveModernVerbs, liveOldestVerbs, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 
@@ -69,14 +69,14 @@ list=
 durations=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --files-from) list="$2"; shift 2 ;;
-    --durations) durations="$2"; shift 2 ;;
-    *) shift ;;
+    --files-from) list="$2"; shift 2 ;
+    --durations) durations="$2"; shift 2 ;
+    *) shift ;
   esac
 done
 case "$PWD" in
-  */hosts/${variant}/*) host=${variant} ;;
-  *) host=local ;;
+  */hosts/${variant}/*) host=${variant} ;
+  *) host=local ;
 esac
 while IFS= read -r file; do
   [ -n "$file" ] || continue

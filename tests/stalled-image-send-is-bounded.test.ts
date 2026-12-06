@@ -55,10 +55,10 @@ case " $* " in
   *" -fNM "*)
     sleep 1200 </dev/null >/dev/null 2>&1 &
     echo $! > "$root/masters/$name.pid"
-    exit 0;;
+    exit 0;
   *" -O exit "*)
     [ ! -f "$root/masters/$name.pid" ] || { kill "$(cat "$root/masters/$name.pid")" 2>/dev/null; rm -f "$root/masters/$name.pid"; }
-    exit 0;;
+    exit 0;
 esac
 for last; do :; done
 machine="\${target#*@}"
@@ -66,14 +66,14 @@ case "$last" in
   probe)
     echo "shim ${hostShimDigest}"
     echo "verbs ${hostShimVerbs.join(' ')}"
-    echo "cores 8"; echo "load 0"; echo "cpu  100 0 100 700 0 0 0 0 0 0"; echo "runs 0";;
-  "prepare-run "*) if [ -f "$root/sent-$machine" ]; then echo "run /runs/1"; else echo need-image; fi;;
+    echo "cores 8"; echo "load 0"; echo "cpu  100 0 100 700 0 0 0 0 0 0"; echo "runs 0";
+  "prepare-run "*) if [ -f "$root/sent-$machine" ]; then echo "run /runs/1"; else echo need-image; fi;
   receive-image*)
     : > "$root/receiving-$machine"
     if [ -e "$root/stall-$machine" ]; then exec sleep 1200; fi
-    cat > /dev/null; : > "$root/sent-$machine";;
-  clean*) exit 0;;
-  *) echo "no stand-in for: $last" >&2; exit 1;;
+    cat > /dev/null; : > "$root/sent-$machine";
+  clean*) exit 0;
+  *) echo "no stand-in for: $last" >&2; exit 1;
 esac
 `, { mode: 0o755 });
   const seen = { progress: false };

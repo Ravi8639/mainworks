@@ -9,9 +9,10 @@ import pg from 'pg';
 import type { Work } from '../src/model.js';
 import { launchReview, reviewPrompt } from '../src/reviewer.js';
 import { changesPages, touchesPageApi } from '../src/model/product-review.js';
-import { recentReviewSnapshot, reviewSnapshotDirectory } from '../src/review-snapshot.js';
+import { recentReviewSnapshot, reviewSnapshotDirectory } from '../scripts/review-snapshot.mjs';
 import type { HeadlessExec } from '../src/headless-session.js';
 import { now, useProductReviewFixture } from './helpers/product-review-fixture.js';
+import { withEnv } from './helpers/env.js';
 
 // GY-5103: a product review of a head that changes the dashboard serves the head on the install's
 // own data — its own repository checkout and a snapshot of its database taken within the last day —
@@ -75,10 +76,8 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
   assert.ok(installDatabase, 'the test store names its database');
   // The install's own database holds a marker item no fixture has.
   const marker = await fx.insert(fx.item('GY-7781', fx.commits.head, { title: 'Snapshot marker: served from the install\'s own database', stage: 'build' } as Partial<Work>));
-  const previous = process.env.DATABASE_URL;
-  process.env.DATABASE_URL = installDatabase;
   let prompt = '', seen: { marker: boolean; database: string; rows: pg.QueryResult | undefined; repository: string | undefined; snapshot: unknown } = { marker: false, database: '', rows: undefined, repository: undefined, snapshot: null };
-  try {
+  await withEnv({ DATABASE_URL: installDatabase }, async () => {
     const work = await fx.insert(fx.item('GY-9601', fx.commits.head));
     const fake = runtime(async child => {
       prompt = child.args.at(-1)!;
@@ -100,7 +99,7 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
     const launched = await launchReview(fx.root, work, 'product-claude', [], now(), { run: runBuild, headless: fake.exec, product: true });
     const record = await fx.settledRecord(launched.review, 120_000);
     assert.equal(record.verdict?.state, 'APPROVED', JSON.stringify(record));
-  } finally { process.env.DATABASE_URL = previous; }
+  });
 
   // AC-1: the served head's database is the snapshot — a copy holding the install's rows, never the install's own database — and its repository is the install's own checkout.
   assert.equal(seen.marker, true, 'the served head answers the reviewer with the install\'s own items');
@@ -132,9 +131,9 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
   const product = (plane: object) => reviewPrompt({ repository: 'owner/project', cliPath: '/opt/graphyard.mjs' }, { key: 'GY-9601', pr: 7, sha: head, baseSha: base, policyRevision: 1 }, undefined, undefined, [{ id: 'AC-1', text: 'The Work page lists items' }], undefined, undefined, undefined, undefined, undefined, { product: true, head, baseTip: base, ...plane });
   for (const plane of [{ noApp: true }, { servedUrl: 'http://127.0.0.1:4391', snapshotAt: now() }]) {
     const instructions = product(plane);
-    assert.match(instructions, /Refuse — REQUEST_CHANGES with a BLOCKING finding naming the page and the screenshot — a changed page that is not legible at default zoom, leaves most of the content area empty, or would not tell a first-time user what it shows, even when every criterion is met/);
+    assert.match(instructions, /Refuse a changed page that is not legible at default zoom, leaves most of the content area empty, or would not tell a first-time user what it shows, even when every criterion is met: REQUEST_CHANGES naming the page and screenshot\./, JSON.stringify(plane));
   }
-  assert.match(prompt, /Refuse — REQUEST_CHANGES with a BLOCKING finding naming the page and the screenshot/, 'the launched review carries the rule too');
+  assert.match(prompt, /Refuse a changed page that is not legible at default zoom[^.]*: REQUEST_CHANGES naming the page and screenshot\./, 'the launched review carries the rule too');
   // A page's API counts as a changed page; nothing else does. The day's snapshot is reused, not rebuilt.
   assert.ok(changesPages(['web/pages/map.tsx']) && changesPages(['src/server/routes/work.ts']) && changesPages(['src/server/routes.ts']) && !changesPages(['src/server/work.ts']) && !changesPages(['web.md']));
   assert.ok(touchesPageApi(['src/server/routes/architecture.ts']) && !touchesPageApi(['src/server/routes.ts.bak']) && !touchesPageApi(['src/server/routex/a.ts']));
@@ -143,9 +142,7 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
 });
 
 test('unit:review-serves-real-data — when the install\'s database cannot be read, no snapshot is served and the review could not run: never a verdict on an empty database, and nothing left behind', { timeout: 300_000 }, async () => {
-  const previous = process.env.DATABASE_URL;
-  process.env.DATABASE_URL = 'postgres://nobody:none@127.0.0.1:1/unreachable';
-  try {
+  await withEnv({ DATABASE_URL: 'postgres://nobody:none@127.0.0.1:1/unreachable' }, async () => {
     await rm(reviewSnapshotDirectory(fx.root), { recursive: true, force: true });
     const work = await fx.insert(fx.item('GY-9602', fx.commits.head));
     const fake = runtime(async () => { assert.fail('no reviewer session starts'); });
@@ -157,5 +154,5 @@ test('unit:review-serves-real-data — when the install\'s database cannot be re
     assert.equal(item.stage, 'review', 'the item stays in review');
     assert.ok(!existsSync(reviewSnapshotDirectory(fx.root)), 'no snapshot is left behind');
     assert.deepEqual((await readdir(fx.root, { recursive: true })).filter(name => name.includes('database-snapshot')), [], 'no staging directory is left behind either');
-  } finally { process.env.DATABASE_URL = previous; }
+  });
 });

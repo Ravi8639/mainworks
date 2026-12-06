@@ -5,6 +5,7 @@ import { headlessReviewAnswer, reviewPrompt, reviewRetryPrompt, reviewRoundSecti
 
 const sha = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 
+// GY-5103 re-recorded the five product digests: the page-refusal rule replaced the product questions' closing sentence, and the product-only walkthrough, head, evidence and screenshot lines were tightened to stay within the word budget.
 test('unit:reviewer-size — src/reviewer.ts keeps prompt text byte-identical (GY-4581)', () => {
   const binding = { key: 'GY-4581', pr: 12, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 3 };
   const cfg = { repository: 'acme/app', cliPath: '/opt/mainworks/bin/graphyard.mjs' };
@@ -35,11 +36,11 @@ test('unit:reviewer-size — src/reviewer.ts keeps prompt text byte-identical (G
     '15f004d13073e52866dc00c6336b02e713e0abf77afe08cc4215cc4cdf5b03f9',
     '8ff6dba3b0fc9564b51cfbefd2500a3a68b8a044062b7bf7467385c6abb77baf',
     '2876330b5d8ba87af3f5c484971ce0baffb10777cd7767d322188c37801288bf',
-    'eb4500ede5253135fbbaf4ca77ac3bfc2b8a36769ac93361dc08c7fd752776b1',
-    '8f8bace0b5d132182b0e1282d2d6b4233d2f4501f3cc1a1a9840ecbb5bbcc914',
-    '96fc5c06765413f384f225a5a57c1d1dbe98420f8fc6f2c1b698d31435c5ae0e',
-    '7224b2c609aa8266700e21faae4688bdfd11916aae762dbc727a3eccba9b24a2',
-    '11701b31b4e879f49ce1721333289cb97e67da640a6f3d8cf46bb8b4c575f43e',
+    '899aed59ddcbff6c37e8a56dac87a5c276ea374693b664d5778d060b143cd765',
+    '076d54238d8e982ece1daa7fab41f151e80c1f5b4a7d4978a8165bccd191884d',
+    'e8f3681199e7d34d0f7cf61cfed1a2e416f9a416589172db7e1c6bda7629295f',
+    'e6fdd268f69d1769dcec766472395c13372db7bc94b995026f6138a331b9115f',
+    '062db6439f09b0ed912ab690b8f3dc30e2d64344961d5d9f3bb1595a486b1671',
     'bb03b1467f881a7329cc9b05f1f026608a2b536f11fe43800b1501c248550e03',
     '15fa6ed3e130551dd2c3aa18e5a101f3c8e6de0c1881e8343d09eeb89fbd779b',
     '334a3f41516c3a4436ecd18113c8d757498b5d416ca1611cd208f71e3d563838',

@@ -61,9 +61,6 @@ import { freePort } from './serve-app.js';
 import { containedStepOf, type ContainedStepInput } from './model/contained-step.js';
 import { postContainedStepFailure, preparedContainedStepPayload } from './contained-failure-client.js';
 import { recentReviewSnapshot, type ReviewSnapshot } from './review-snapshot.js';
-import { installDatabaseUrl } from './install/database-url.js';
-import { installDirectory, readInstallRecord } from './install/secrets.js';
-import { installIdFor } from './install/types.js';
 
 const sha40 = z.string().regex(/^[0-9a-f]{40}$/i);
 /** Max BLOCKING lines of a post-merge verdict filed as individual follow-ups. */
@@ -387,13 +384,13 @@ const productVerdictChoices = 'Verdict choices: APPROVE (ship as is), REQUEST_CH
 const checkoutSection = (checkout: SessionCheckout | undefined, head: string, fetch: boolean) =>
   checkout ? `When judging the diff needs the surrounding code, read it from a detached checkout of the exact head, created only at the path Mainworks allocated for this session under its managed worktree root and never under a temporary directory: ${fetch ? `git fetch --no-write-fetch-head origin ${head} && ` : ''}git worktree add --detach ${checkout.worktree} ${head}. Read there and change nothing; Mainworks removes ${checkout.directory} when this session ends. ` : '';
 const screenshotRule = (lead: string, label: string, tail: string) =>
-  `${lead} (at most 5, .png or .jpg, each under 2 MiB) on its own "Screenshot: ${label}" line${tail}`;
+  `${lead} (at most 5, .png or .jpg, under 2 MiB) on its own "Screenshot: ${label}" line${tail}`;
 const controlPlanePostNote = (subject: string, tail: string) =>
   `review post sends ${subject} to the Mainworks control plane at GRAPHYARD_URL with this launch's one-time token from GH_CONFIG_DIR${tail}`;
 
 function productWalkSection(plane: ControlPlanePrompt) {
-  const unreachable = `If your own environment fails — GRAPHYARD_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never as a change request: no worker can fix it. `;
-  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl} and use the feature and the flows around it; also open the app as currently served (its address is the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served) and compare what a user sees there today. ${unreachable}`;
+  const unreachable = `If your own environment fails — GRAPHYARD_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never a change request. `;
+  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl}, use the feature and the flows around it, and compare what a user sees on the app as currently served (the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served). ${unreachable}`;
   if (plane.servedUrl) return `Walk it with agent-browser: this install serves no app of its own, so the head itself is served for this review at ${plane.servedUrl} — its own e2e.serve command running this exact head${plane.snapshotAt ? ` on the install's own repository checkout and a snapshot of its database taken at ${plane.snapshotAt}, so every page shows the install's own data` : ''}. Open it, use the feature and the flows around it, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
   if (plane.noApp) return `This install serves no app and declares no serve command, so no walkthrough is required and none is owed: judge the change from the head's diff (git diff ${plane.baseTip} ${plane.head}), the criteria and the trial evidence, and say in your findings that no app was there to walk — the absence of an app is never a reason to request changes. `;
   return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
@@ -416,15 +413,15 @@ export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<
   const intro = `You are the independent Mainworks ${plane?.product ? 'product ' : ''}reviewer for ${config.repository}. `;
   const standards = !plane || plane.product ? reviewStandards({ key: binding.key, criteria, scenarioRequirements }, head, plane ? undefined : files) : null;
   if (plane?.product) {
-    return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing: its head ${head} (judged against base ${plane.baseTip}, policy revision ${binding.policyRevision}) was observed by the control plane. `
+    return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing; the control plane observed its head ${head} (against base ${plane.baseTip}, policy revision ${binding.policyRevision}). `
       + (plane.mainSha ? `The app you walk is built from that head merged onto main ${plane.mainSha}, the merge Mainworks lands. ` : '')
-      + `Judge the change as a product, in the whole app's context — not only whether the diff is correct. ${standards!.criteria}${criteriaVerdictRule}`
-      + (plane.trialEvidence ?? `No trial evidence recorded for head ${head}. `) + read + productWalkSection(plane)
+      + `Judge it as a product in the whole app's context, not only as a correct diff. ${standards!.criteria}${criteriaVerdictRule}`
+      + (plane.trialEvidence ?? `No trial evidence for head ${head}. `) + read + productWalkSection(plane)
       + (plane.pageShots ? pageShotsSection(plane.pageShots) : '')
       + `Then judge: ${standards!.product}${standards!.ux}${standards!.pages}Request changes on any violation of this UX standard, with a screenshot of it. `
       + (plane.answer ? readOnlySession + plane.answer
-        : `Post exactly one verdict, only through Mainworks, with the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF (--event APPROVE, --event REQUEST_CHANGES, --event REJECT, or --event COULD_NOT_RUN). `
-          + screenshotRule('Open the body by naming the head you judged, and name each screenshot you captured', 'PATH', ': review post uploads each with your verdict. ')
+        : `Post exactly one verdict through Mainworks, the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF, EVENT a verdict choice above. `
+          + screenshotRule('Open the body by naming the head you judged; each screenshot you captured', 'PATH', ' and uploads with your verdict. ')
           + readOnlySession + controlPlanePostNote('it', '. ')
           + `Decide and act on your own: post your verdict without asking a human or waiting on input (record a blocker as a final line starting BLOCKED:). After posting, stop; Mainworks closes this session.`);
   }
@@ -467,7 +464,7 @@ export function productTrialEvidence(work: Work, head: string): string {
 }
 /** A headless session's answer (in place of `review post`): one JSON object the launcher posts as this launch's verdict. */
 export function headlessReviewAnswer(_key: string, product = false, screenshots?: string) {
-  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots} — open the body by naming the head you judged, then name each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
+  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots}; open the body by naming the head, then each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
   return `Answer in one JSON object, the last thing you print: {"verdict": "APPROVE" or "BLOCKING"${product ? ' or "REJECT" or "COULD_NOT_RUN"' : ''}, "body": "THE REVIEW BODY", "findings": ["${product ? 'SCREEN OR FLOW' : 'PATH:LINE'} — FINDING", …]}. `
     + `Use findings only with BLOCKING (leave findings empty for APPROVE${product ? ', REJECT or COULD_NOT_RUN' : ''}). ${shot}`
     + `Mainworks posts that answer as your verdict, each finding on a BLOCKING: line, so run no review post. ${verdictGuardRule}Decide and act on your own: never ask a human or wait on input.`;
@@ -796,9 +793,8 @@ export async function launchReview(root: string, work: Work, profileName: string
             else {
               const prepareLocalServe = async () => {
                 const { env } = await buildHead();
-                const directory = installDirectory(installIdFor(config.repository));
                 // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
-                const snapshot = realData ? await recentReviewSnapshot(root, await installDatabaseUrl(directory, await readInstallRecord(directory), dependencies.run), now)
+                const snapshot = realData ? await recentReviewSnapshot(root, config.repository, run)
                   .catch(async error => { await couldNotRun(`the snapshot of the install's database for ${binding.key}'s review could not be taken: ${errorMessage(error)}`); throw error; }) : null;
                 const served = await serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, refuseTurn: dependencies.refuseServeTurn,
                   env: snapshot ? { ...env, GRAPHYARD_E2E_SNAPSHOT: snapshot.directory, GRAPHYARD_E2E_REPOSITORY_ROOT: root } : env });

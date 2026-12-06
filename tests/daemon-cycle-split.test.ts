@@ -29,7 +29,7 @@ test('unit:daemon-cycle-split — cycle.ts keeps only the pass ordering under 50
   }
   // The pass ordering stays: the close and dispatch steps are called from the cycle, and nothing of their bodies or the Lead session's remains there.
   assert.match(cycle, /await step\('close', \(\) => closeStep\(cycle\)\)/);
-  assert.match(cycle, /await step\('dispatch', async \(\) => \{\s+await dispatchStep\(cycle\);/);
+  assert.match(cycle, /await step\('dispatch', \(\) => dispatchStep\(cycle\)\)/);
   assert.doesNotMatch(cycle, /\bfunction\s+(?:closeStep|dispatchStep|masterSession)\b/, 'no step body is declared in cycle.ts');
   assert.doesNotMatch(cycle, /masterSession/, 'the Lead session runs inside the dispatch step, not from the cycle');
   // Zero unmigrated helpers and call sites across the whole scope: every helper the three steps own, and every effect only a step calls, is gone from cycle.ts.
@@ -57,7 +57,7 @@ test('unit:daemon-cycle-split — one cycle closes the ended session, dispatches
   const config = loopConfig({ cliPath: '/bin/graphyard', workers: [worker] });
   const work: Work[] = [item({ key: 'GY-1', title: 'Claimable' }), delivered()];
   const closed: string[] = [], dispatched: string[] = [], recorded: { key: string; id: string; state: string | undefined }[] = [], handovers: string[] = [], wakes: { target: string; text: string }[] = [], lines: string[] = [];
-  let visible: { name: string; pane_id: string; agent_status: string }[] = [], launchError: Error | null = null, now = start;
+  let visible: { name: string; pane_id: string; agent_status: string }[] = [], launchError: Error | null = null, now = start, persisted: DaemonState | null = null;
   const effects = loopEffects({
     snapshot: async () => ({ work, now: iso(now) }),
     herdr: () => ({ agents: visible, available: true }),
@@ -69,7 +69,7 @@ test('unit:daemon-cycle-split — one cycle closes the ended session, dispatches
       launch: async handover => { handovers.push(handover); if (launchError) throw launchError; return { agentName: config.masterAgentName, pane: 'pm', runtime: 'claude', account: null, session: null }; },
       wake: async (target, text) => { wakes.push({ target, text }); },
     },
-    persist: async () => {},
+    persist: async state => { persisted = structuredClone(state); },
   });
   const state = loopState(config);
 
@@ -102,6 +102,10 @@ test('unit:daemon-cycle-split — one cycle closes the ended session, dispatches
   assert.equal(handovers.length, 1, 'the visible Lead is not relaunched');
   assert.deepEqual(closed, ['p3']);
   assert.deepEqual(dispatched, ['GY-1:w1']);
+  const cursor = persisted as DaemonState | null;
+  assert.equal(cursor?.cycle, 2, 'the cursor is persisted after each cycle');
+  assert.equal(cursor?.master.lastWake?.heartbeat, true, 'the persisted cursor carries the wake');
+  assert.equal(cursor?.actions['master:launch']?.state, 'done');
 
   // Cycle 3: the Lead pane is gone again and its launch fails: the failure is one recorded action, and the cycle still completes.
   visible = [];
@@ -117,7 +121,7 @@ test('unit:daemon-cycle-split — one cycle closes the ended session, dispatches
   launchError = null;
   now = start + 8 * 3_600_000;
   await runCycle(config, state, effects, () => now);
-  assert.equal(handovers.length, 2, 'the next cycle tries the launch again');
+  assert.equal(handovers.length, 3, 'the failed launch and its retry each reach the launch effect');
   assert.equal(state.actions['master:launch']?.state, 'done');
   assert.equal(state.master.pane, 'pm');
   assert.deepEqual(lines.filter(line => /step failed/.test(line)), [], 'no step failed in any cycle');

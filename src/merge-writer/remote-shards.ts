@@ -1,6 +1,6 @@
+import { readConfig } from '../model/repository-policy.js';
 // Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via graphyard-host-shim
 // (src/host-shim.ts). A host that drops or turns away a shard has it re-queued elsewhere: capacity, never a fault.
-import { readConfig } from '../model/repository-policy.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -564,9 +564,11 @@ export async function localOnlyTrialCaseReason(worktree: string, name: string, r
   const reason = def.environment !== localEnvironment ? `targets host-provisioned environment "${def.environment}"` : def.tags.map(tag => localOnlyTagReasons[tag]).find(Boolean) ?? (def.secrets.length ? 'declares install secrets withheld from build machines' : null);
   if (reason) return reason;
   const declared = read ? declaredServeFromText(await readConfig(readSource).catch(() => null)) : declaredServe(worktree);
-  const application = declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
-  return application?.kind === 'compose' ? localOnlyTagReasons.compose! : null;
+  return servedApplication(declared, name)?.kind === 'compose' ? localOnlyTagReasons.compose! : null;
 }
+/** The application a case is served as when it binds none: its binding, else the only declared application when no serve is declared — as e2e-trial.ts `runTrialE2eCases` serves it. The daily catalog places cases by it too (GY-5086). */
+export const servedApplication = (declared: ReturnType<typeof declaredServeFromText>, name: string) =>
+  declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
 export const hostableTrialCase = async (worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> => (await localOnlyTrialCaseReason(worktree, name, read)) === null;
 
 /** Run hostable e2e proofs spread round-robin over the ready catalog hosts (most free cores first); host faults come back in `here` to run on this machine. */

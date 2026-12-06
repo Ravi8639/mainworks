@@ -237,9 +237,11 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   if (!account || !runtime) throw new Error(`Cannot check unregistered account ${environment}`);
   const recentPass = account.quota.state === 'available' && account.quota.since && now - Date.parse(account.quota.since) < accountCheckIntervalMs;
   const model = document?.models.find(model => model.name === account.model)?.id;
-  // A live master pane is read every cycle; an ended worker/reviewer is checked once per run.
-  const quota = observed.role === 'master'
-    ? (await observeAccount(recentPass ? account : { ...account, quota: { ...account.quota, state: 'exhausted' } }, runtime, { smoke: report?.smoke, now: () => now, quota: false, opencodeAuth: null, opencodeModels: null }, document!.accounts, model ?? undefined)).quota
+  // A live master pane is read every cycle: reuse a recent pass, else run a fresh request. An ended
+  // worker/reviewer is always checked once. observeAccount's host-check cache of a prior failure
+  // must not skip that request — a pane that only quotes a limit still needs its own pass (GY-5091).
+  const quota = observed.role === 'master' && recentPass
+    ? (await observeAccount(account, runtime, { smoke: report?.smoke, now: () => now, quota: false, opencodeAuth: null, opencodeModels: null }, document!.accounts, model ?? undefined)).quota
     : await checkAccountLive(account, runtime, { smoke: report?.smoke, now: () => now }, model);
   await registry.observe({ host: config.hostId, observations: [{ account: environment, quota }] });
   // GY-3561: a live check that can only guess a reset never erases the one the notice itself named —

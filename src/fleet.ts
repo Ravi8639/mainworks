@@ -45,6 +45,29 @@ const roleAtCapacity = (reason: string) => /^role \S+ (?:is at its concurrency l
 /** The refusal's reason when `error` is a launch refused for its role's capacity, else null. */
 export const capacityRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { roleAtCapacity?: unknown }).roleAtCapacity : null; return typeof tag === 'string' ? tag : null; };
 
+/**
+ * GY-5082: a skip that is only queueing — at its session limit, exhausted until a known reset, or broken on the
+ * registry's record (its live check raised it, and checks again within 30 minutes). A logged-out, smoke-failed or
+ * unconfigured account is a fault the master can act on now, and still wakes it.
+ */
+export const accountCapacityWait = (reason: string) =>
+  /^\S+ is at its (?:\S+ )?session limit \(/.test(reason)
+  || /^\S+ quota is exhausted until \d{4}-\d{2}-\d{2}T/.test(reason)
+  || /^\S+ quota is exhausted: .+ back \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(reason)
+  || /^\S+ is broken: /.test(reason);
+/** GY-5082: every account the registry passed over is only waiting for capacity, so the launch waits for a slot instead of failing. */
+export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason));
+/** GY-5082: the earliest free slot or reset a capacity wait's reason names, for the loop's record and lead status. */
+export function capacityWaitHint(reason: string): string {
+  const resets = [...reason.matchAll(/until (\d{4}-\d{2}-\d{2}T[\d:.]+Z)|back (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC/g)]
+    .map(match => Date.parse(match[1] ?? `${match[2]!.replace(' ', 'T')}:00Z`)).filter(Number.isFinite);
+  return [
+    .../session limit|concurrency limit|already reserved for/.test(reason) ? ['free when a live session ends'] : [],
+    ...resets.length ? [`earliest reset ${new Date(Math.min(...resets)).toISOString()}`] : [],
+    .../ is broken: /.test(reason) ? ['broken accounts are checked again within 30 minutes'] : [],
+  ].join('; ') || 'when a slot frees';
+}
+
 const skipCause = (reason: string): AccountSkipCause =>
   /is not logged in/.test(reason) ? 'logged-out' : /quota is exhausted/.test(reason) ? 'exhausted' : 'unconfigured';
 
@@ -292,7 +315,11 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   const at = new Date(now).toISOString();
   const skipped: AccountSkip[] = chosen.skipped.map(entry => ({ at, role: role as AccountSkip['role'], profile: profile.name, environment: entry.account, reason: entry.reason, work: probe.work ?? null, cause: skipCause(entry.reason) }));
   if (!chosen.selected || !chosen.account || !chosen.runtime || !chosen.model || !chosen.session)
-    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) ? { roleAtCapacity: chosen.reason } : {});
+    // GY-5082: a worker dispatch whose every account is at its session limit, spent until a known reset or already
+    // broken waits for a slot like a role at its concurrency limit — the loop retries itself and the master is not
+    // woken. A reviewer or producer role with no eligible account still refuses, so master status names it and
+    // the Lead relaunches it.
+    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && capacityWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
   // GY-4086, GY-5056: every session (local Lead and build-machine alike) borrows and renews through the login home's one refresh lease per account.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;

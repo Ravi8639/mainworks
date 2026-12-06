@@ -39,7 +39,7 @@ import { gateLimitMs } from '../batch-gate.js';
 import { smokeProof } from '../model/proof.js';
 import { readConfig } from '../model/repository-policy.js';
 import { runMergeTrial, trialFailureReason } from '../merge-writer/executor.js';
-import { trialHiddenPaths } from '../merge-writer/trial.js';
+import { trialHiddenPaths } from '../merge-writer/trial-environment.js';
 import { defaultWorktreeRoot } from '../install/worktree-root.js';
 
 export type UpgradeStepId = 'checks' | 'checkout' | 'npm-ci' | 'backup' | 'redeploy' | 'restart' | 'refresh' | 'health';

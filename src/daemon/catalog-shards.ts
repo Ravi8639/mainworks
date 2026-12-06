@@ -2,8 +2,8 @@
 // ready test machines and lanes on this machine, each shard's failures read back as gate checks.
 import { readConfig } from '../model/repository-policy.js';
 import type { CatalogShard } from '../batch-gate.js';
-import type { TrialE2eCase } from '../merge-writer/e2e-trial.js';
-import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, type HostReading } from '../merge-writer/remote-shards.js';
+import { declaredServeFromText, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
+import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, servedApplication, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import { message } from './state.js';
 
@@ -78,7 +78,8 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     const ready = [...remote?.hosts ?? []].sort((a, b) => realFreeCores(b) - realFreeCores(a));
     const lanes = ready.flatMap(host => Array<typeof host>(hostLanes(host)).fill(host));
     const here: string[] = [], roaming: string[] = [], sandboxed: string[] = [], provisioned = new Set<string>(), weighs: Record<string, number> = {};
-    // A case bound to a Compose application needs Docker, which only this machine gives it.
+    // A case served as a Compose application — bound to one, or falling back to the only declared application, as the merge trial
+    // serves it (`servedApplication`) — needs Docker, which only this machine gives it: a compute host's shard has none (GY-5086).
     let compose = new Set<string>();
     // GY-3542's timing baseline: a case weighs its start and the recorded time of the tests it names, as a trial's shards weigh their files.
     let durations: Record<string, number> = {};
@@ -87,11 +88,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       reads.git(['show', `${commit}:tests/helpers/timing-baseline.json`]).catch(() => ''),
       reads.git(['ls-tree', '-r', '--name-only', commit, '--', 'e2e/cases/']).catch(() => ''),
     ]);
-    try {
-      const delivery = JSON.parse(configRaw).delivery ?? {};
-      const kinds = new Map<string, string>((delivery.applications ?? []).map((application: { id: string; kind: string }) => [application.id, application.kind]));
-      compose = new Set(Object.entries<string>(delivery.cases ?? {}).filter(([, app]) => kinds.get(app) === 'compose').map(([id]) => `e2e:${id}`));
-    } catch { /* no graphyard.json binds a case */ }
+    compose = new Set(cases.filter(proof => servedApplication(declaredServeFromText(configRaw), proof.slice(4))?.kind === 'compose'));
     try { durations = JSON.parse(baselineRaw).files ?? {}; } catch { /* no baseline: every case weighs its start */ }
     const extrasByCase = new Map<string, string[]>();
     for (const file of lines(treeRaw)) {
@@ -140,15 +137,15 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     const local = dealCases(here, Math.min(lanesHere, Math.max(1, Math.ceil(here.length / laneCases))), weighs, provisioned).filter(group => group.length);
     const shards = dealCases(roaming, lanes.length, weighs);
     if (sandboxLanes.length) dealCases(sandboxed, sandboxLanes.length, weighs).forEach((group, index) => shards[sandboxLanes[index]!]!.push(...group));
-    const dropped = new Map<string, string>(), started = reads.now();
+    const dropped = new Set<string>(), started = reads.now();
     const shard = (host: string, group: readonly string[], run: CatalogRun) => ({ host, cases: group.length, ms: reads.now() - started, ...run });
     const failure = (detail: string): CatalogRun => ({ failed: ['e2e-catalog'], details: { 'e2e-catalog': detail }, outputs: {} });
     const onHost = async (index: number) => {
-      const group = shards[index]!, reasons: string[] = [];
+      const group = shards[index]!;
       const sandbox = group.some(proof => sandboxed.includes(proof));
       for (const host of [lanes[index]!, ...ready.filter(other => other !== lanes[index] && (other.sandbox || !sandbox))]) {
-        // A host a sibling shard dropped keeps the reason it was dropped for.
-        if (dropped.has(host.name)) { reasons.push(dropped.get(host.name)!); continue; }
+        // A host a sibling shard dropped is not tried again.
+        if (dropped.has(host.name)) continue;
         try {
           // A case the trial leaves out (a Compose preview or the fixture's own application) returns no
           // result, here as on this machine; the daily served run proves it.
@@ -156,13 +153,11 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
           return shard(host.name, group, { failed: failing.map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing) });
         } catch (error) {
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
-          dropped.set(host.name, error.message);
-          reasons.push(error.message);
+          dropped.add(host.name);
         }
       }
-      // GY-4160: when every remote host dropped the shard for a missing-image / pull-denied fault, run it locally in the same gate instead of failing the gate.
-      if (reasons.length && reasons.every(reason => /\bmissing image \S/.test(reason))) return shard('local', group, await runHere(group));
-      return shard('none', group, failure(`no test machine took shard ${index + 1} of ${group.length} cases: ${reasons.join('; ')}`));
+      // GY-4160 / GY-5090: a host fault is not a case failure, so a shard every test machine dropped runs on this machine in the same gate.
+      return shard('local', group, await runHere(group));
     };
     const ran = await Promise.all([
       ...shards.map((group, index) => group.length ? onHost(index) : shard('none', group, { failed: [], details: {}, outputs: {} })),

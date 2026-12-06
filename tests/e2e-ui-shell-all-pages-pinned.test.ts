@@ -11,7 +11,8 @@ const dir = join(process.cwd(), 'browser-tests');
 
 test('unit:e2e-ui-shell-all-pages-pinned — every spec that walks all dashboard pages and fails on console errors serves xterm.js locally', () => {
   const specs = readdirSync(dir).filter(name => name.endsWith('.spec.ts')).map(name => ({ name, spec: readFileSync(join(dir, name), 'utf8') }))
-    .filter(({ spec }) => spec.includes('web/pages/index.tsx') && spec.includes("'no console errors'"));
+    // A spec walks the router when it reads web/pages/index.tsx itself or through browser-tests/routes.ts.
+    .filter(({ spec }) => (spec.includes('web/pages/index.tsx') || spec.includes("from './routes'")) && spec.includes("'no console errors'"));
   assert.ok(specs.some(({ name }) => name === 'ui-shell-all-pages.spec.ts'), 'ui-shell-all-pages is among the specs that walk the router');
   for (const { name, spec } of specs) {
     const served = spec.indexOf('serveXterm(');

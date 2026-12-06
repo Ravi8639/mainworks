@@ -9,6 +9,8 @@ import { api } from './helpers/api.js';
 import type { Principal } from '../src/model.js';
 import { loadCase, syncCases } from '../src/e2e/case.js';
 import { recordGateE2eRuns } from '../src/daemon/catalog-shards.js';
+import type { Engine } from '../src/engine.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { mainworksRepository } from '../src/scenarios.js';
 
 // GY-5024: the batch gate recorded none of its case runs on a registry no `e2e sync` had filled:
@@ -18,8 +20,8 @@ import { mainworksRepository } from '../src/scenarios.js';
 const operator: Principal = { id: 'operator', role: 'admin' };
 const coordinator: Principal = { id: 'coordinator', role: 'coordinator' };
 const tokens = new Map([[operator.id, `operator-${'a'.repeat(32)}`], [coordinator.id, `coordinator-${'b'.repeat(32)}`]]);
-let url: string;
-useTestStore('batch-gate-records-case-runs', { repository: mainworksRepository, credentials: [...tokens].map(([id, token]) => ({ ...(id === operator.id ? operator : coordinator), token })) }, ctx => { ({ url } = ctx); });
+let url: string, engine: Engine;
+useTestStore('batch-gate-records-case-runs', { repository: mainworksRepository, credentials: [...tokens].map(([id, token]) => ({ ...(id === operator.id ? operator : coordinator), token })) }, ctx => { ({ url, engine } = ctx); });
 
 const gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com' };
 const git = (cwd: string, args: string[]) => new Promise<string>((resolve, reject) =>
@@ -37,6 +39,7 @@ test('unit:batch-gate-records-case-runs — a gate run of a shipped case is reco
   await git(repo, ['commit', '-q', '-m', 'gate commit']);
   const commit = (await git(repo, ['rev-parse', 'HEAD'])).trim();
 
+  engine.gitRunner = gitRunnerFor(repo);
   const before = await call(operator, 'scenarios');
   assert.ok(!before.body.some((scenario: { id: string }) => scenario.id === 'smoke'), 'the registry starts without the smoke case');
 

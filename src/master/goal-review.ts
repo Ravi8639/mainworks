@@ -10,6 +10,7 @@ import type { HeadlessExec } from '../headless-session.js';
 import { runtimeReport } from '../model/token-costs.js';
 import type { Work } from '../model/work.js';
 import { runGoalReview, type GoalReviewInput } from '../goal-review.js';
+import { goalReviewViewports, goalShotName } from '../model/goal-review.js';
 import { selectAccount } from './environments.js';
 import { headlessRun } from './planner.js';
 import type { MasterConfig } from './profiles.js';
@@ -29,8 +30,11 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
     return await runGoalReview({ ...input, anchor: { ...input.anchor, why: full.why, description: full.description } }, {
       url: config.url,
       capture: async ({ goal, pages }) => {
-        const stdout = String(await deps.run(process.execPath, [goalShotsTool, '--url', config.url, '--token-file', config.credentialFile, '--goal', goal, '--pages', pages.join(','), '--out', out], { cwd: root, timeoutMs: 10 * 60_000 }));
+        const viewports = goalReviewViewports.map(({ width, height }) => `${width}x${height}`).join(',');
+        const stdout = String(await deps.run(process.execPath, [goalShotsTool, '--url', config.url, '--token-file', config.credentialFile, '--goal', goal, '--pages', pages.join(','), '--viewports', viewports, '--out', out], { cwd: root, timeoutMs: 10 * 60_000 }));
         const shots = (JSON.parse(stdout.trim().split('\n').at(-1) || '{}') as { shots?: string[] }).shots ?? [];
+        const missing = pages.flatMap(page => goalReviewViewports.map(({ width }) => goalShotName(page, width))).filter(name => !shots.includes(name));
+        if (missing.length) throw new Error(`the running dashboard was not captured: ${missing.join(', ')} missing`);
         return shots.map(name => ({ name, path: join(out, name) }));
       },
       judge: async prompt => {

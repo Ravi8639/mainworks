@@ -92,7 +92,7 @@ test('unit:review-launch-skips-exhausted — code and product review launches go
   launched.length = 0;
   const cursor = emptyDispatchCursor(config);
   const second = await runDispatchTick(config, cursor, effects, Date.now);
-  assert.deepEqual(launched, [], 'no review launches on an ineligible account');
+  assert.equal(launched.length, 0, 'no review launches on an ineligible account');
   assert.deepEqual(second.refused, [], 'no eligible account is a wait, not a refusal');
   assert.deepEqual(cursor.failures, {}, 'the wait is not counted against either request');
   const waits = second.waiting.filter(entry => entry.kind === 'review');

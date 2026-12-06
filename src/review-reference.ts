@@ -13,7 +13,7 @@ import type { GoalReference } from './model/goal-reference.js';
 import type { MasterConfig } from './master/profiles.js';
 import { readCredentialFile } from './private-file.js';
 import { cellDifference, decodePng, type CellDifference } from './reference-diff.js';
-import { pageShotName, pageShotWidths, type PageShots } from './review-page-shots.js';
+import { pageShotName, type PageShots } from './review-page-shots.js';
 
 /** The capture tool, beside this code: scripts/reference-shot.mjs. */
 export const referenceShotTool = fileURLToPath(new URL('../scripts/reference-shot.mjs', import.meta.url));
@@ -53,15 +53,14 @@ export async function referenceShotsFor(input: { run: ChildRun; cwd: string; htm
   await writeFile(join(input.out, 'reference.html'), input.html);
   const stdout = String(await input.run(process.execPath, [referenceShotTool, '--file', join(input.out, 'reference.html'), '--out', input.out, '--widths', input.widths.join(',')], { cwd: input.cwd, timeoutMs: 5 * 60_000 }));
   const last = stdout.trim().split('\n').at(-1) ?? '';
-  const report = z.object({ shots: z.array(z.string()) }).safeParse(last ? JSON.parse(last) : {});
+  const report = z.object({ shots: z.array(z.string()) }).safeParse((() => { try { return JSON.parse(last); } catch { return null; } })());
   const shots = input.widths.map(width => `reference-${width}.png`);
   if (!report.success || shots.some(name => !report.data.shots.includes(name))) throw new Error(`the reference design was not captured at every width: ${last || 'no report'}`);
   return { directory: input.out, shots };
 }
 
-/** Each captured page's difference from the reference at each width, with the closest page; nothing when no page was captured. */
-export async function compareReference(shots: { directory: string }, pages: PageShots | null): Promise<ReferenceCheck['widths']> {
-  if (!pages) return [];
+/** Each captured page's difference from the reference at each width, with the closest page. */
+export async function compareReference(shots: { directory: string }, pages: PageShots): Promise<ReferenceCheck['widths']> {
   return Promise.all(pages.widths.map(async width => {
     const reference = decodePng(await readFile(join(shots.directory, `reference-${width}.png`)));
     const compared = [];
@@ -71,20 +70,19 @@ export async function compareReference(shots: { directory: string }, pages: Page
 }
 
 /**
- * The goal's approved reference for the tree `sha`, ready for the review: null when the goal has
- * none, or when its file there is not the content the owner approved (it changed since). A control
- * plane that cannot answer fails the launch, as the launch's own registration does. `pages` are the
- * change's whole-page screenshots, when it was captured.
+ * The goal's approved reference for the tree `sha`, rendered at each captured width and compared
+ * with the change's whole-page screenshots: null when the goal has none, or when its file there is
+ * not the content the owner approved (it changed since). A control plane that cannot answer fails
+ * the launch, as the launch's own registration does.
  */
-export async function referenceCheckFor(input: { config: Pick<MasterConfig, 'url' | 'credentialFile'>; goal: string; run: ChildRun; cwd: string; sha: string; out: string; pages: PageShots | null }): Promise<ReferenceCheck | null> {
+export async function referenceCheckFor(input: { config: Pick<MasterConfig, 'url' | 'credentialFile'>; goal: string; run: ChildRun; cwd: string; sha: string; out: string; pages: PageShots }): Promise<ReferenceCheck | null> {
   const reference = await approvedReference(input.config, input.goal);
   if (!reference) return null;
   const html = String(await input.run('git', ['-C', input.cwd, 'show', `${input.sha}:${reference.path}`]));
   if (createHash('sha256').update(html).digest('hex') !== reference.sha) return null;
-  const widths = input.pages?.widths ?? pageShotWidths;
-  const { directory, shots } = await referenceShotsFor({ run: input.run, cwd: input.cwd, html, out: input.out, widths });
-  const compared = await compareReference({ directory }, input.pages);
-  return { reference, directory, shots, widths: compared, alike: compared.some(width => width.closest.difference.share <= referenceDifferenceLimit) };
+  const { directory, shots } = await referenceShotsFor({ run: input.run, cwd: input.cwd, html, out: input.out, widths: input.pages.widths });
+  const widths = await compareReference({ directory }, input.pages);
+  return { reference, directory, shots, widths, alike: widths.some(width => width.closest.difference.share <= referenceDifferenceLimit) };
 }
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
@@ -93,8 +91,7 @@ const differing = (page: { page: string; difference: CellDifference }) => `the c
 /** The measured comparison, worded for a verdict: what was approved and how far the change is from it. */
 export function referenceFindings(check: ReferenceCheck): string {
   const latest = check.reference.history.at(-1)!;
-  const measured = check.widths.length ? ` Measured against this change's whole-page screenshots: ${check.widths.map(width => `at ${width.width} px ${differing(width.closest)}`).join('; ')}.` : '';
-  return `Reference check: the owner approved ${check.reference.path} for the goal "${check.reference.goal}" (${latest.at.slice(0, 10)}, by ${latest.by}); its screenshots are ${check.shots.join(', ')}.${measured}`;
+  return `Reference check: the owner approved ${check.reference.path} for the goal "${check.reference.goal}" (${latest.at.slice(0, 10)}, by ${latest.by}); its screenshots are ${check.shots.join(', ')}. Measured against this change's whole-page screenshots: ${check.widths.map(width => `at ${width.width} px ${differing(width.closest)}`).join('; ')}.`;
 }
 
 /** The refusal of a change that is clearly not the reference, the differences named. */
@@ -103,18 +100,16 @@ export const referenceRefusal = (check: ReferenceCheck) => `This change does not
 /** The request's reference section: the picture beside the candidate's, and what the verdict must say of it. */
 export function referenceSection(check: ReferenceCheck): string {
   const latest = check.reference.history.at(-1)!;
-  const compare = check.widths.length
-    ? `Compare each with the after screenshots above of the same width; measured, ${check.widths.map(width => `at ${width.width} px ${differing(width.closest)}`).join('; ')}. `
-    : 'Open the page it depicts in the app, capture it with agent-browser, and compare the two. ';
-  return `This item's goal has an approved reference design, ${check.reference.path}, which the owner approved on ${latest.at.slice(0, 10)} (${latest.note ? `note: "${latest.note}"` : 'no note'}). Its screenshots, full page at ${check.shots.map(shot => `${shot.replace(/\D/g, '')} px`).join(' and ')} (visible text beside each as .txt): ${check.shots.map(shot => join(check.directory, shot)).join(', ')}. ${compare}`
+  return `This item's goal has an approved reference design, ${check.reference.path}, which the owner approved on ${latest.at.slice(0, 10)}${latest.note ? ` (note: "${latest.note}")` : ''}. Its screenshots, full page at ${check.shots.map(shot => `${shot.replace(/\D/g, '')} px`).join(' and ')} (visible text beside each as .txt): ${check.shots.map(shot => join(check.directory, shot)).join(', ')}. `
+    + `Compare each with the after screenshots above of the same width; measured, ${check.widths.map(width => `at ${width.width} px ${differing(width.closest)}`).join('; ')}. `
     + 'State in the verdict body how the change differs from the reference, even when approving. A candidate that meets every criterion but does not look like the reference is refused (REQUEST_CHANGES or REJECT) with the differences named. ';
 }
 
 /** The reference and the closest candidate page at each width, uploaded with a refusal so the item's panel shows them side by side; one over the route's limit is left out. */
-export async function referenceScreenshots(check: ReferenceCheck, pages: PageShots | null): Promise<{ name: string; mediaType: 'image/png'; bytes: string }[]> {
+export async function referenceScreenshots(check: ReferenceCheck, pages: PageShots): Promise<{ name: string; mediaType: 'image/png'; bytes: string }[]> {
   const wanted = check.widths.flatMap(width => [
     { directory: check.directory, name: `reference-${width.width}.png` },
-    { directory: pages!.directory, name: pageShotName('after', width.closest.page, width.width) },
+    { directory: pages.directory, name: pageShotName('after', width.closest.page, width.width) },
   ]);
   const uploaded = await Promise.all(wanted.map(async ({ directory, name }) => {
     const bytes = await readFile(join(directory, name));

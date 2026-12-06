@@ -820,12 +820,13 @@ export async function launchReview(root: string, work: Work, profileName: string
             throw new Error(reason);
           } finally { await removeSessionCheckout(root, dirname(base.directory), base.directory, run).catch(() => {}); }
         }
-        // GY-5107: a goal with an approved reference design is judged against it. The reference is
-        // rendered beside the change's screenshots and compared cell by cell; a change that is
-        // clearly not the reference at every width is refused here, the differences named, and no
-        // reviewer session is spent on it. A nearer one goes to the reviewer with the picture.
+        // GY-5107: a change captured on a page, in a goal with an approved reference design, is
+        // judged against it. The reference is rendered beside the change's screenshots and compared
+        // cell by cell; a change that is clearly not the reference at every width is refused here,
+        // the differences named, and no reviewer session is spent on it. A nearer one goes to the
+        // reviewer with the picture.
         let reference: ReferenceCheck | null = null;
-        if (product && work.goal) {
+        if (product && pageShots && work.goal) {
           try { reference = await referenceCheckFor({ config, goal: work.goal, run, cwd: root, sha: reviewedSha, out: join(headlessContext.screenshots!, 'reference'), pages: pageShots }); }
           catch (error) {
             const reason = `the approved reference design of the goal "${work.goal}" could not be read or compared: ${errorMessage(error)}`;

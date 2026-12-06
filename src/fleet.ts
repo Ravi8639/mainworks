@@ -20,7 +20,7 @@ import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
 import type { SmokeResult } from './runner/pi.js';
 import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
 import { hostAccountCheck, hostAccountUsage, readMachineLogins, recordHostAccountCheck, recordHostAccountUsage, withHostAccountUsageLock, clearEndedHostAccountSessions, clearHostAccountSession, hostAccountSessions, registerHostAccountSession } from './host-accounts.js';
-import { defaultLoginHomeTokenFile, probeLoginHome, type LoginHomeReachability } from './login-home.js';
+import { defaultLoginHomeTokenFile, defaultLoginHomeUrl, LoginUnavailableError, probeLoginHome, type LoginHomeReachability } from './login-home.js';
 import { setting } from './setting.js';
 
 /** Executor-side agent registry client (GY-91): reads the registry, probes local logins, and asks the control plane to select a session. */
@@ -293,18 +293,24 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   const skipped: AccountSkip[] = chosen.skipped.map(entry => ({ at, role: role as AccountSkip['role'], profile: profile.name, environment: entry.account, reason: entry.reason, work: probe.work ?? null, cause: skipCause(entry.reason) }));
   if (!chosen.selected || !chosen.account || !chosen.runtime || !chosen.model || !chosen.session)
     throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) ? { roleAtCapacity: chosen.reason } : {});
-  // GY-4086: hand remote login-home coordinates to the session so it borrows and renews in memory.
+  // GY-4086, GY-5056: every session (local Lead and build-machine alike) borrows and renews through the login home's one refresh lease per account.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;
   // GY-5004: an account naming no home reads its runtime's one default login home, locally and remotely alike.
   const loginHomePath = chosen.account.credential.home ?? runtimeDefaultHome(chosen.runtime.launch.kind), home = localLoginHome(chosen.account, chosen.runtime);
-  if (isRemoteLoginHome && loginHomePath) {
-    const lhUrl = config.loginHome?.url ?? registry.loginHome!.target;
+  if (loginHomePath) {
+    const lhHost = isRemoteLoginHome ? registry.loginHome!.host : host;
+    const lhUrl = config.loginHome?.url
+      ?? (registry.loginHome?.host === lhHost ? registry.loginHome.target : null)
+      ?? (!isRemoteLoginHome ? (setting('LOGIN_HOME_URL') ?? defaultLoginHomeUrl) : null);
     const lhTokenFile = config.loginHome?.tokenFile ?? setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();
-    const fail = async (reason: string, error = reason) => { await client.end(chosen.session!.id, reason).catch(() => {}); throw new Error(error); };
-    if (!lhUrl) await fail(`login home ${registry.loginHome!.host} has no target URL configured`);
-    if (!existsSync(lhTokenFile)) await fail(`login home token file ${lhTokenFile} is missing`, `login home token file ${lhTokenFile} is missing; copy ~/.config/mainworks/login-home.token (mode 0600) from ${registry.loginHome!.host}`);
-    loginHomeInfo = { url: lhUrl!, host: registry.loginHome!.host, account: chosen.account.name, home: loginHomePath, tokenFile: lhTokenFile, sessionId: chosen.session.id, holder: host, factory: install, homeVariable: chosen.runtime.launch.homeVariable ?? null };
+    const fail = async (reason: string, error = reason) => { await client.end(chosen.session!.id, reason).catch(() => {}); throw new LoginUnavailableError(error); };
+    if (isRemoteLoginHome && !lhUrl) await fail(`login home ${registry.loginHome!.host} has no target URL configured`);
+    if (isRemoteLoginHome && !existsSync(lhTokenFile)) await fail(`login home token file ${lhTokenFile} is missing`, `login home token file ${lhTokenFile} is missing; copy ~/.config/mainworks/login-home.token (mode 0600) from ${registry.loginHome!.host}`);
+    const localLeaseActive = !isRemoteLoginHome && (Boolean(config.loginHome?.url || config.loginHome?.tokenFile || setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE')) || registry.loginHome?.host === host || existsSync(lhTokenFile));
+    if (lhUrl && (isRemoteLoginHome || localLeaseActive)) {
+      loginHomeInfo = { url: lhUrl, host: lhHost, account: chosen.account.name, home: loginHomePath, tokenFile: lhTokenFile, sessionId: chosen.session.id, holder: host, factory: install, homeVariable: chosen.runtime.launch.homeVariable ?? null };
+    }
   }
   // GY-3333: register this install's session beside the login home (local accounts only).
   const record = !isRemoteLoginHome && home

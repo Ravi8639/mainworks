@@ -18,6 +18,7 @@ import { checkoutTrustLine } from '../harness.js';
 import { detectPaneLoggedOut, detectRuntimeExhaustion } from '../master/runtime-prompt.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
 import { capacityRefusal } from '../fleet.js';
+import { isLoginUnavailableError } from '../login-home.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { masterCauses, masterCausePrompt, messageCauses, notMovingWakeRepeatMs, unclaimedAttention, type MasterCause } from './master-stalled-delivery.js';
 import { accountNames, advanceFailureRuns, diagnosisSection, failureHeld, normalizeFailureReason, repeatingItems } from './repeated-failure.js';
@@ -775,6 +776,7 @@ async function dispatchStep(cycle: Cycle) {
           await settle(null);
           const full = capacityRefusal(error);
           if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot, retried on the first cycle one frees: ${full}`)); return; }
+          if (isLoginUnavailableError(error)) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a usable login, retried next cycle: ${message(error)}`)); return; }
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
           recordLaunchFailure(state, runtime, item, message(error), cycle.now());
           if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });

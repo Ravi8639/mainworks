@@ -11,6 +11,7 @@ import { headlessConfinementWrapper, launcherCoordinatorRoot } from '../master/l
 import { bwrapOnPath, type CredentialMask } from '../master/confinement.js';
 import { acceptedFlags, accountHomeEnvironment, openCodeConfig, withModel, zaiLimitSentence } from '../master/runtimes.js';
 import type { FleetLaunchAccount } from '../fleet.js';
+import { loginHomeRunPrefix } from '../login-home.js';
 import { registryToolsArgs } from '../registry-tools.js';
 import { claimRunWatch, liveRun, runsDirectory, superviseRun, writeRunOwner, type Applied } from './registry.js';
 import { evidencePayloadSchema, mainworksTools, piRuntimeSchema, type EvidencePayload } from './payloads.js';
@@ -168,9 +169,12 @@ export async function piKeyEnvironment(home: string | null, modelId: string | nu
 }
 
 /** A registry account's headless runner: every run reads the account's key afresh, into its own environment only, and every run is confined at its spawn (GY-888). Extra arguments after the account's own narrow the session further (the doctor's tool set). */
-export function registryRunner(account: FleetLaunchAccount, extraArgs: string[] = [], credentialMask?: CredentialMask, coordinatorRoot?: string): Runner {
+export function registryRunner(account: FleetLaunchAccount, extraArgs: string[] = [], credentialMask?: CredentialMask, coordinatorRoot?: string, cliPath?: string): Runner {
   const launch = registryHeadlessLaunch(account);
-  return { name: 'pi', start: (prompt, options) => piRunner({ command: launch.command, model: launch.model, args: [...launch.args, ...extraArgs], environment: { ...launch.environment, ...accountKeyEnvironment(account) }, confine: runConfinement({ credentialMask, coordinatorRoot }) }).start(prompt, options) };
+  const baseConfine = runConfinement({ credentialMask, coordinatorRoot });
+  const prefix = account.loginHome && cliPath ? loginHomeRunPrefix({ ...account.loginHome, cliPath }) : [];
+  const confine = prefix.length ? (cwd: string | undefined, env: NodeJS.ProcessEnv) => [...prefix, ...(baseConfine?.(cwd, env) ?? [])] : baseConfine;
+  return { name: 'pi', start: (prompt, options) => piRunner({ command: launch.command, model: launch.model, args: [...launch.args, ...extraArgs], environment: { ...launch.environment, ...accountKeyEnvironment(account) }, confine }).start(prompt, options) };
 }
 /** The JSON events in a print-mode run's output that report a failure. */
 const failureEvents = (output: string) => output.split('\n').flatMap(line => {

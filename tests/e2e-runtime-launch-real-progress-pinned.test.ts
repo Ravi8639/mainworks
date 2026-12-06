@@ -11,7 +11,9 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // and the next selection — the same run's second dispatch, or the next run in the same home, as the batch
 // gate's sweep of b4e2b07 met — read that record and passed opencode-a over. The suite's runner gives each
 // file its own records; the e2e case command runs bare, so a record outlives its run. A run of the file
-// must pass, and leave nothing behind that holds the next run.
+// must pass, and leave nothing behind that holds the next run. Stripped of the fixture's homes and live
+// check (workerRegistry in tests/runtime-screens.test.ts), the first run already fails: its second
+// dispatch finds opencode-a held, as the sweep's run did.
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 test('unit:e2e-runtime-launch-real-progress-pinned — the start-failure fallback tests pass, and pass again in a home that holds what the first run left', async () => {

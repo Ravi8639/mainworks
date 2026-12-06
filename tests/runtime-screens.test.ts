@@ -150,14 +150,14 @@ async function installed() {
  * of the account. The live check is the fixture's own: it passes, as the one-prompt request can while
  * the worker's own run refuses.
  */
-function workerRegistry(host: string, homes: Record<string, string>): FleetProbe {
+function workerRegistry(host: string, homes: Record<string, string>): FleetProbe & { registry: FleetClient } {
   const mem = memoryRegistry(undefined, { now: () => clock, actor: 'master' });
   mem.mutate('apply', { runtimes: proposedRuntimes.filter(runtime => ['opencode', 'claude'].includes(runtime.name))
     .map(runtime => runtime.name === 'claude' ? { ...runtime, launch: { ...runtime.launch, args: [...runtime.launch.args, '--setting-sources', 'user'] } } : runtime),
     models: [{ name: 'glm', id: 'zai-coding-plan/glm-5' }, { name: 'opus', id: 'claude-opus-5' }],
     accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host, home: homes['opencode-a'] } }, { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host, home: homes['claude-b'] } }],
     roles: [{ name: 'worker', accounts: ['opencode-a', 'claude-b'], concurrency: 4 }], reason: 'fixture' });
-  return { registry: mem.client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true, output: 'OK' }) };
+  return { registry: mem.client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true, error: null, output: 'OK' }) };
 }
 
 test('unit:start-failure-fallback-visible — a launch whose preferred account\'s run exits at once falls back to the profile\'s next account and the dispatch record and master status name both; three consecutive failures raise one attention item naming the account and runtime', async () => {

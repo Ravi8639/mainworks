@@ -46,13 +46,23 @@ const webChangeLesson = 'Your diff changes web/, which is judged on the page as 
 const criterionBoundaryLesson = 'Before complete, check each criterion on its empty, absent and failed-call states (0 items/accounts, missing lookup, unprefixed/unmatched input, throwing or refused call on a second cycle) through the real endpoint—not only the nominal fixture or schema parse.';
 
 /**
+ * GY-5073: what `review self` adds beside the boundary lesson when the item has criteria. Of the
+ * five 'criterion unmet' code-review refusals in the 6 h before filing (GY-5056, GY-5062, GY-5053,
+ * GY-5046, GY-5047), each claimed the criterion met after fixing only the primary path while a
+ * sibling caller, fallback, inverse/abort path, or the fixed test a new pin should exercise stayed
+ * unmet. complete refuses a new bound pin that still passes on the base tip (GY-5053); this sentence
+ * reaches every Builder checking criteria before complete for the other sibling-path shapes.
+ */
+const criterionSiblingLesson = 'Before complete, for each criterion make every sibling caller, fallback and inverse/abort path of what you changed match the path you fixed (or commit PATH — out of scope: WHY), and confirm each new bound *-pinned.test.ts fails on the base tip.';
+
+/**
  * `review self` (GY-1987): the worker judges its own diff by the standard the independent reviewer
  * will apply, before it submits. It reads the item through the worker's connection, as `status`
  * does (criteria, documentation obligation, base branch), takes head as this
  * worktree's HEAD and base as the merge-base with origin/BASE, and prints reviewStandard for that
- * diff, followed by the criterion-boundary lesson (GY-4893) when the item carries criteria and
- * the web/ lesson (GY-4837) when the diff changes web/. It runs no model, posts nothing and
- * records nothing: both reads are GETs, and the command always exits 0.
+ * diff, followed by the criterion-boundary lesson (GY-4893) and sibling-path lesson (GY-5073) when
+ * the item carries criteria and the web/ lesson (GY-4837) when the diff changes web/. It runs no
+ * model, posts nothing and records nothing: both reads are GETs, and the command always exits 0.
  */
 async function reviewSelf({ api, args }: CliContext) {
   const [{ defaultChildRun }, { reviewStandard }, { extractChangedAssertions }, { readVerificationMaps }, { resolveWork }] = await Promise.all([
@@ -70,7 +80,10 @@ async function reviewSelf({ api, args }: CliContext) {
   const standard = reviewStandard({ key: work.key, head, base }, work.criteria, null, { maps, paths: files }, { changedAssertions });
   console.log('Judge your own diff exactly as the independent reviewer will; fix every finding you would mark BLOCKING before you run complete.');
   console.log(standard);
-  if (work.criteria?.length) console.log(criterionBoundaryLesson);
+  if (work.criteria?.length) {
+    console.log(criterionBoundaryLesson);
+    console.log(criterionSiblingLesson);
+  }
   if (files.some(file => file.startsWith('web/'))) console.log(webChangeLesson);
 }
 

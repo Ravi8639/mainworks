@@ -73,9 +73,9 @@ useTestStore('silent-launch-relaunched', { leaseSeconds: 7200, credentials: [{ .
 
 const api = (method: 'GET' | 'POST', path: string, body?: unknown) => apiOk(url, token(coordinator), path, { method, body });
 
-test('unit:silent-launch-relaunched — a silent Builder session is ended as a failed launch after 5 minutes and redispatched, while a session that logged a line is unaffected', { timeout: 120_000 }, async t => {
+test('integration:silent-launch-relaunched — a silent Builder session is ended as a failed launch after 5 minutes and redispatched, while a session that logged a line is unaffected', { timeout: 120_000 }, async t => {
   t.after(async () => { clearRuns(); await until(() => liveRuns().length === 0, 'runs cleared', 5_000, 25).catch(() => {}); });
-  const work = workFixture({ id: randomUUID(), key: 'GY-9919', title: 'Silent launch item', description: 'Test silent launch.', type: 'bug', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:silent-launch-relaunched'] }] });
+  const work = workFixture({ id: randomUUID(), key: 'GY-9919', title: 'Silent launch item', description: 'Test silent launch.', type: 'bug', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:silent-launch-relaunched'] }] });
   await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
 
   let now = Date.now();

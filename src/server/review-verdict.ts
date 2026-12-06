@@ -85,7 +85,7 @@ const linked = (name: string) => /^https?:\/\//i.test(name);
  * http(s) URL. A line naming a local file not uploaded is dropped — nobody could open it.
  */
 async function keepProductScreenshots(db: pg.PoolClient, workId: string, uploads: ScreenshotUpload[], named: string[]): Promise<string[]> {
-  await db.query("DELETE FROM product_review_screenshots WHERE work_id=$1 AND name NOT LIKE 'human-check-%'", [workId]);
+  await db.query("DELETE FROM product_review_screenshots WHERE work_id=$1 AND name NOT LIKE 'human-check-%' AND name NOT LIKE 'goal-review-%'", [workId]);
   for (const upload of uploads) {
     const bytes = Buffer.from(upload.bytes, 'base64');
     demand(bytes.length > 0 && bytes.length <= productScreenshotBytesMax && bytes.toString('base64') === upload.bytes, `Screenshot ${upload.name} must be canonical base64 of at most ${productScreenshotBytesMax} bytes`, 400);

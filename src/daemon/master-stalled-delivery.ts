@@ -121,8 +121,17 @@ export function masterCauses(work: readonly Work[], actions: DaemonState['action
   for (const { item, action, detail } of unclaimedAttention(open, now))
     causes.push(quiet(item, cause(subject('attention', action.id), `${item.key} attention ${action.id.slice(0, 8)} has waited unclaimed since ${action.requestedAt}: ${detail}`)));
   for (const [key, action] of Object.entries(actions)) {
-    // GY-3122: a disk shortage the loop could not reclaim names no item, and holds every trial and worker.
-    if (key === 'disk-headroom') { if (action.state === 'failed') causes.push(cause('disk-headroom', action.detail)); continue; }
+    // GY-3122, GY-5070: a disk shortage the loop could not reclaim holds every trial and worker. It wakes the master
+    // once per episode (its subject drops when room returns), and once more for each item whose next step it holds.
+    if (key === 'disk-headroom') {
+      if (action.state !== 'failed') continue;
+      causes.push({ ...cause(key, action.detail), digest: 'episode' });
+      for (const item of open) {
+        const step = item.hold || item.blocker ? null : item.stage === 'ready' && item.ready || item.stage === 'build' ? 'build' : item.stage === 'test' ? 'trial' : item.stage === 'merge' ? 'merge' : null;
+        if (step) causes.push({ ...cause(`disk-headroom:${item.id}`, `${item.key}'s ${step} waits on the disk floor`), digest: 'waiting' });
+      }
+      continue;
+    }
     // GY-3778, GY-4783: wake the Lead on empty-board, zero-merge throughput stall, and looping P0 repair alarms (at most once per 30 minutes).
     if (key === stallAlarmKey) {
       if (isEmptyBoardAlarm(action.detail)) {

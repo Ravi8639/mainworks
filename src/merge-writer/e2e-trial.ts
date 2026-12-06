@@ -1,7 +1,8 @@
+import { configPath } from '../model/repository-policy.js';
 import { featureMapCaseId, featureMapCase, readAppOnboarding } from '../app-feature-check.js';
 // Concern: GY-2965 — the merge trial serves the head and runs its bound E2E cases (AC-2).
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { declaredEnvironments, localEnvironment, type AppEnvironment } from '../app-environments.js';
 import { join } from 'node:path';
@@ -88,7 +89,7 @@ export function declaredServeFromText(text: string | null): { serve: CommandAppl
 /** The checkout's own declarations, read from its graphyard.json and never from the process's: its `e2e.serve` read as a command application (its migration source). */
 export function declaredServe(worktree: string): { serve: CommandApplication | null; applications: PreviewableApplication[]; bindings: Record<string, string>; environments: Record<string, AppEnvironment> } {
   let serve: CommandApplication | null = null, text: string | null = null;
-  try { text = readFileSync(join(worktree, 'graphyard.json'), 'utf8'); } catch { /* no declaration */ }
+  try { text = readFileSync(configPath({ existsSync }, { join }, worktree), 'utf8'); } catch { /* no declaration */ }
   const environments = declaredEnvironments(text);
   try { const declared = checkoutRepositoryPolicy(worktree).e2e.serve; serve = declared ? commandApplication(declared) : null; } catch { /* a policy the head broke: no serve, the case run names it */ }
   try {

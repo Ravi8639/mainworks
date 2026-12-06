@@ -5,6 +5,7 @@
 // into this install only when it manages Mainworks itself (adding an observation note to any open
 // or recently done item with the same faultKey instead of filing a duplicate), and otherwise raised
 // as one attention line — never filed again per cycle. Once a day it reports the staleness the record shows.
+import { readConfig } from '../model/repository-policy.js';
 import { randomUUID } from 'node:crypto';
 import { controlPlaneRecordPath, controlPlaneStaleLines, readControlPlaneRecord, type ControlPlaneRecord } from '../deploy-watch.js';
 import type { Work } from '../model.js';
@@ -284,7 +285,7 @@ export async function readProjectCapabilities(git: (args: string[]) => Promise<s
   const resolved = (await git(['rev-parse', '--verify', ref]).catch(() => git(['rev-parse', '--verify', 'HEAD']).catch(() => ''))).trim();
   const target = resolved || ref;
   const [projectConfigJson, packageJson, pytestOut] = await Promise.all([
-    git(['show', `${target}:graphyard.json`]).catch(() => null),
+    readConfig(file => git(['show', `${target}:${file}`])).catch(() => null),
     git(['show', `${target}:package.json`]).catch(() => null),
     git(['grep', '-l', '-F', '-e', 'def test_', target, '--', '*.py']).catch(() => ''),
   ]);

@@ -1,3 +1,4 @@
+import { configFile, configFiles, configPath, readConfig } from '../model/repository-policy.js';
 import { trialCpuLines, trialCpuMonitor, trialOverloadFault, type TrialCpuReading } from './trial-cpu.js';
 // Concern: the merge writer's trial merge — the exact merge commit of a head onto main, and its build and affected tests in a credential-free checkout.
 import { randomUUID } from 'node:crypto';
@@ -609,7 +610,7 @@ export function repositoryTrialChecks(input: { preMerge?: readonly TrialCheckDec
 }
 export function trialTestGateStatus(root: string): { configured: true; via: 'checks'; checks: string[] } | { configured: false; detail: typeof noTestCheckConfigured } {
   let preMerge: TrialCheckDeclaration[] | null = null, scripts: Record<string, unknown> | null = null;
-  try { preMerge = (JSON.parse(readFileSync(join(root, 'graphyard.json'), 'utf8')) as { delivery?: { mergeGate?: { preMerge?: TrialCheckDeclaration[] } } }).delivery?.mergeGate?.preMerge ?? null; } catch { /* absent */ }
+  try { preMerge = (JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8')) as { delivery?: { mergeGate?: { preMerge?: TrialCheckDeclaration[] } } }).delivery?.mergeGate?.preMerge ?? null; } catch { /* absent */ }
   try { scripts = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? null; } catch { /* absent */ }
   const checks = repositoryTrialChecks({ preMerge, scripts });
   return checks.length ? { configured: true, via: 'checks', checks: checks.map(entry => entry.check) } : { configured: false, detail: noTestCheckConfigured };
@@ -1324,7 +1325,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     }
     if (!wantBuild || (!remote && localBuilt)) return;
     if (nodePackage && (remote || !reused)) {
-      const declaredBuild = declaredBuildArgvFromText(await readCheckoutFile('graphyard.json', remote).catch(() => null), manager);
+      const declaredBuild = declaredBuildArgvFromText(await readConfig(file => readCheckoutFile(file, remote)).catch(() => null), manager);
       const argv = declaredBuild ?? buildArgv(manager, !remote && kept ? null : affected);
       if (argv && (declaredBuild || packageScripts === undefined || packageScripts?.build || (manager.name === 'pnpm' && manager.workspace))) {
         if (!keepStep) { enter('build'); enterStep(stepLabelFor('build', !remote)); }
@@ -1799,11 +1800,12 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
-    if (await holds('graphyard.json')) {
-      const declared = declaredPreMerge(await readCheckoutFile('graphyard.json', remoteTrial !== null));
+    const declaration = await holds(configFiles[0]) ? configFiles[0] : await holds(configFile) ? configFile : null;
+    if (declaration) {
+      const declared = declaredPreMerge(await readCheckoutFile(declaration, remoteTrial !== null));
       if ('refusal' in declared) {
         log.push(declared.refusal);
-        return finish('pass', { passed: 0, failed: ['graphyard.json'], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
+        return finish('pass', { passed: 0, failed: [declaration], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
       }
       preMerge = declared.preMerge;
     }

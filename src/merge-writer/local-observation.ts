@@ -1,4 +1,5 @@
 // Concern: the merge writer's local observation (GY-1523) — a submitted head read from the coordinator's own object store, never from GitHub.
+import { configFiles } from '../model/repository-policy.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { demand, type Observation } from '../model.js';
@@ -101,8 +102,7 @@ export async function observeHead(git: GitRunner, input: HeadObservationInput): 
       if (file.previousPath) file.previousBaseSha = blobs.get(file.previousPath) ?? null;
     }
   }
-  const configFile = scopeFiles.find(file => file.path === 'graphyard.json' || file.previousPath === 'graphyard.json');
-  if (configFile) {
+  for (const configFile of scopeFiles.filter(file => [file.path, file.previousPath].some(path => (configFiles as readonly (string | undefined)[]).includes(path)))) {
     const show = async (rev: string, path: string) => {
       const res = await git(['show', `${rev}:${path}`]);
       return res.status === 0 ? res.stdout : null;

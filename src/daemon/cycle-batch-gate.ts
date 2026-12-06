@@ -1,3 +1,4 @@
+import { readConfig } from '../model/repository-policy.js';
 import { featureMapCaseId } from '../app-feature-check.js';
 // One main gate and scheduled diagnostics beside the cycle, using the merge writer's trial runner and git.
 import type { Work } from '../model.js';
@@ -137,7 +138,7 @@ async function gateEnvironments(reads: MergeWriterReads, commit: string, cases: 
     if (name !== localEnvironment) wanted.set(name, [...wanted.get(name) ?? [], `e2e:${path.slice('e2e/cases/'.length, -'.json'.length)}`]);
   }
   if (!wanted.size) return none;
-  const show = (at: string) => git(['show', `${at}:graphyard.json`]).catch(() => null);
+  const show = (at: string) => readConfig(file => git(['show', `${at}:${file}`])).catch(() => null);
   const definitions = base ? declaredEnvironments(await show(base)) : {};
   const atCommit = declaredEnvironments(await show(commit));
   const result = { ...none, named: new Map<string, string[]>(), definitions };
@@ -240,7 +241,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     catalog,
     core: async commit => {
       try {
-        const config = JSON.parse(await git(['show', `${commit}:graphyard.json`]));
+        const config = JSON.parse(await readConfig(file => git(['show', `${commit}:${file}`])));
         return [...new Set([...(config.e2e?.serve || config.featureMap ? [featureMapCaseId] : []), ...(config.gate?.core ?? [])])];
       } catch { return []; }
     },

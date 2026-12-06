@@ -77,8 +77,15 @@ export const globSurface = (pattern: string) => {
 
 /** The deployment variable the control plane reads the policy from, as compact JSON of graphyard.json's `risk`, `e2e` and `release`. */
 export const repositoryPolicyVariable = 'GRAPHYARD_REPOSITORY_POLICY' as const;
-/** The committed file the policy is read from when the variable is unset. */
+/** The committed file the policy is read from when the variable is unset (mainworks.json first, GY-5075). */
 export const configFile = 'graphyard.json';
+/** GY-5075: the committed declaration files in reading order; the first a repository has is its declaration. */
+export const configFiles = ['mainworks.json', configFile] as const;
+/** The path of `root`'s declaration file: mainworks.json when present, else graphyard.json (present or not). */
+export const configPath = (fs: any, path: any, root: string): string =>
+  path.join(root, configFiles.find(name => fs.existsSync(path.join(root, name))) ?? configFile);
+/** The declaration text `read` returns for mainworks.json, else for graphyard.json; rejects when neither reads. */
+export const readConfig = <T>(read: (file: string) => T | Promise<T>): Promise<T> => Promise.resolve().then(() => read(configFiles[0])).catch(() => read(configFile));
 
 export type Source = 'environment' | 'graphyard.json' | 'default';
 

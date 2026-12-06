@@ -170,11 +170,12 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     const unused = !!parsed && planModelUnused(parsed.reason, model);
     const reason = parsed ? unused ? `${account.name}'s plan model ${model} was not used: OpenCode answered on another model` : parsed.reason : null;
     // The answer to a one-word prompt is the provider's alone, never an agent's prose, so any runtime's limit notice reads as one.
-    const limited = !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
+    const limited = !shell && !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
     const reset = limited ? parsed.resetsAt : null;
     const since = new Date(now).toISOString();
     // GY-3788: a failure from the check's own environment leaves the account's quota mark unchanged and records the fault.
-    const fault = !result.ok && !limited && !unused ? checkEnvironmentFault(reason) : null;
+    // GY-5055: a shell check tests the runtime's own sandbox, so failures keep the shell-broken mark with a fresh since.
+    const fault = !result.ok && !limited && !unused && !shell ? checkEnvironmentFault(reason) : null;
     if (fault) {
       const { source: _source, observedAt: _at, observedBy: _by, ...previous } = account.quota;
       const quota: QuotaObservation = { ...previous, usage: usage.length ? usage : previous.usage, fault, ...(ownKey ? { key: ownKey } : {}) };
@@ -183,7 +184,7 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     }
     // A refusal that names no reset is held for one check interval, shown as reset unknown.
     const quota: QuotaObservation = { loggedIn: result.ok || !detectLoggedOut(reason ?? ''), state: result.ok ? 'available' : limited ? 'exhausted' : 'broken', usage, since,
-      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shell && !result.ok && !limited ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
+      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shell && !result.ok ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
     if (home) recordHostAccountCheck(home, { key: account.credential.key ?? null, at: since, nextCheck: new Date(nextLiveCheck(quota)).toISOString(), quota });
     return quota;
   })().finally(() => checksInFlight.delete(key));

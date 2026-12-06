@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
-import { brokenShellAttention } from '../src/cli/master-status.js';
-import { checkAccountLive, observeAccount } from '../src/fleet.js';
+import { brokenShellAttention, checkFaultAttention } from '../src/cli/master-status.js';
+import { checkAccountLive, nextLiveCheck, observeAccount } from '../src/fleet.js';
 import { hostAccountCheck } from '../src/host-accounts.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import { loadMasterConfig } from '../src/master/config.js';
@@ -108,9 +108,9 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
     // A live check whose agent never runs a shell command keeps the runtime broken; one that runs it restores it.
     const doc = await workers.registry.document(coordinator);
     const runtime = doc.runtimes.find(entry => entry.name === 'muse')!;
-    const live = async () => {
+    const live = async (probe: Parameters<typeof checkAccountLive>[2] = {}) => {
       const account = (await workers.registry.document(coordinator)).accounts.find(entry => entry.name === 'muse')!;
-      const quota = await checkAccountLive(account, runtime);
+      const quota = await checkAccountLive(account, runtime, probe);
       await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: account.name, quota }] }, randomUUID());
       return quota;
     };
@@ -118,10 +118,29 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
     assert.equal(failed.state, 'broken');
     assert.match(failed.reason ?? '', /^shell failed before running commands: /);
     assert.equal(brokenShellAttention(await workers.registry.snapshot(workers.hostId)).length, 1, 'still named while its shell is down');
+
+    // A bwrap failure during the live shell check advances since instead of recording a check environment fault.
+    const later = Date.parse(failed.since!) + 31 * 60_000;
+    const bwrapFailed = await live({ now: () => later, smoke: async (_target, options) => { assert.equal(options?.shell, true); return { ok: false, error: 'bwrap: Failed to make / slave: Operation not permitted' }; } });
+    assert.equal(bwrapFailed.state, 'broken');
+    assert.equal(bwrapFailed.fault ?? null, null, 'a bwrap error during a shell check is not a check environment fault');
+    assert.equal(bwrapFailed.since, new Date(later).toISOString(), 'bwrap failure advances since so the next check waits 30 minutes');
+    assert.match(bwrapFailed.reason ?? '', /^shell failed before running commands: .*bwrap:/i);
+    assert.ok(nextLiveCheck(bwrapFailed) > later);
+    const afterBwrap = await workers.registry.snapshot(workers.hostId);
+    assert.deepEqual(checkFaultAttention(afterBwrap), [], 'no contradictory checkFaultAttention line');
+    assert.equal(brokenShellAttention(afterBwrap).length, 1);
+
+    // A provider rate limit during the live shell check keeps the shell-broken mark so the next check still requires a shell command.
+    const rateLimitedAt = later + 31 * 60_000;
+    const rateLimited = await live({ now: () => rateLimitedAt, smoke: async (_target, options) => { assert.equal(options?.shell, true); return { ok: false, error: "You've hit your usage limit. Try again in 5 minutes." }; } });
+    assert.equal(rateLimited.state, 'broken', 'rate limit during shell check does not drop the broken-shell hold');
+    assert.match(rateLimited.reason ?? '', /^shell failed before running commands: /);
+
     const executable = join(museHome, 'bin/muse');
     await writeFile(executable, (await readFile(executable, 'utf8')).replace("if (args.includes('Reply with the single word OK.'))",
       "if (args.some(arg => arg.includes('MAINWORKS_SHELL_CHECK'))) { console.log(execFileSync('/bin/sh', ['-c', 'echo \"$MAINWORKS_SHELL_CHECK\"'], { encoding: 'utf8' }).trim()); process.exit(0); }\nif (args.includes('Reply with the single word OK.'))"));
-    const passed = await live();
+    const passed = await live({ now: () => rateLimitedAt + 31 * 60_000 });
     assert.equal(passed.state, 'available', 'a live check that ran a shell command restores the runtime');
     const restored = await workers.registry.snapshot(workers.hostId);
     assert.equal(restored.accounts.find(entry => entry.name === 'muse')!.quota, 'available');

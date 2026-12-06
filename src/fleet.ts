@@ -280,7 +280,8 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   clearEndedHostAccountSessions(install, new Set(liveSessions(registry).map(session => session.id)));
   const hostSessions: { account: string; install: string; at: string }[] = [];
   for (const observation of observations) {
-    const home = registry.accounts.find(account => account.name === observation.account)?.credential.home;
+    const account = registry.accounts.find(entry => entry.name === observation.account), runtime = registry.runtimes.find(entry => entry.name === account?.runtime);
+    const home = account && runtime ? localLoginHome(account, runtime) : null;
     if (!home) continue;
     try {
       for (const session of await hostAccountSessions(home)) if (session.install !== install) hostSessions.push({ account: observation.account, install: session.install, at: session.at });

@@ -20,7 +20,7 @@ const rows: Record<Tab, { label: string; owner?: boolean }[]> = {
   Costs: [{ label: 'Spend and usage' }],
   Accounts: [{ label: 'Provider accounts' }],
   Delivery: [{ label: 'Release settings', owner: true }, { label: 'Environments' }],
-  More: [{ label: 'Setup', owner: true }, { label: 'Access for people' }, { label: 'Slack', owner: true }, { label: 'Operator automation', owner: true }, { label: 'Help' }, { label: 'Pause team' }, { label: 'Theme and sign out' }],
+  More: [{ label: 'Setup', owner: true }, { label: 'Access for people' }, { label: 'Slack', owner: true }, { label: 'Operator automation', owner: true }, { label: 'Help' }, { label: 'SRE actions', owner: true }, { label: 'Pause team' }, { label: 'Theme and sign out' }],
 };
 
 /** Every route the replaced pages served (inventoried in the GY-4959 commit), the tab it opens and the row it unfolds. */
@@ -30,7 +30,7 @@ const routes: [hash: string, tab: Tab, row: string | null][] = [
   ['#costs', 'Costs', 'Spend and usage'],
   ['#agents', 'Accounts', 'Provider accounts'],
   ['#release', 'Delivery', 'Release settings'], ['#environments', 'Delivery', 'Environments'],
-  ['#setup', 'More', 'Setup'], ['#access', 'More', 'Access for people'], ['#slack', 'More', 'Slack'], ['#automation', 'More', 'Operator automation'], ['#guide', 'More', 'Help'],
+  ['#setup', 'More', 'Setup'], ['#access', 'More', 'Access for people'], ['#slack', 'More', 'Slack'], ['#automation', 'More', 'Operator automation'], ['#guide', 'More', 'Help'], ['#sre', 'More', 'SRE actions'],
 ];
 
 const shots = 'test-results/screenshots/ui-settings';

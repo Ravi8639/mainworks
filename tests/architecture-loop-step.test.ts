@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { runCycle, standingStepFailures } from '../src/daemon/cycle.js';
 import { mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { defaultGit } from '../src/architecture/extract.js';
-import { architectureIdle, architectureWaitMs, type ArchitectureEffects, type GraphPost } from '../src/daemon/architecture-step.js';
+import { architectureWaitMs, type ArchitectureEffects, type GraphPost } from '../src/daemon/architecture-step.js';
 import type { WorkerProfile } from '../src/master/profiles.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -57,10 +57,9 @@ async function architecture(root: string, overrides: Partial<ArchitectureEffects
   return { effects, posts, catFiles, answers };
 }
 
-const cycle = async (effects: ArchitectureEffects, state = loopState(loopConfig()), wait = true) => {
+const cycle = async (effects: ArchitectureEffects, state = loopState(loopConfig())) => {
   const lines: string[] = [];
   const result = await runCycle(loopConfig(), state, loopEffects({ snapshot: async () => ({ work: [], now: iso(start) }), architecture: effects }), () => start, undefined, line => lines.push(line));
-  if (wait) await architectureIdle(state);
   return { result, lines, state };
 };
 
@@ -201,7 +200,7 @@ test('unit:loop-step-bounded — a slow architecture upload does not hold the cy
   const state = loopState(loopConfig());
   let finished = false;
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const running = cycle(effects, state, false).then(result => { finished = true; return result; });
+  const running = cycle(effects, state).then(result => { finished = true; return result; });
   await uploading;
   t.mock.timers.tick(architectureWaitMs);
   const settle = async () => { for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve)); };
@@ -212,13 +211,13 @@ test('unit:loop-step-bounded — a slow architecture upload does not hold the cy
     assert.ok(first.result.metrics.steps?.includes('persist'));
     assert.equal(first.state.stepFailures.architecture, undefined);
     assert.equal(first.state.actions['step-running:architecture'], undefined, 'the architecture step settled; it is not left running beside the cycle');
-    await cycle(effects, state, false);
+    await cycle(effects, state);
     assert.equal(attempts, 1, 'a pending pass is not duplicated');
     assert.equal(standingStepFailures(state).length, 0, 'a normal slow pass does not raise a standing step-running alert');
     assert.equal(state.actions['loop-step-stall:architecture'], undefined, 'a pass finishing beside the cycle is not a loop-step stall');
     fail = true;
     release();
-    await architectureIdle(state);
+    await settle();
     const failed = await cycle(effects, state);
     assert.ok(failed.lines.some(line => line.includes('architecture upload refused')), failed.lines.join('\n'));
     assert.equal(posts.length, 0, 'a refused upload is never recorded as posted');

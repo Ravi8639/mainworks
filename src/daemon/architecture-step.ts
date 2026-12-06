@@ -122,7 +122,6 @@ async function architecturePass(cycle: Cycle) {
 export const architectureWaitMs = 10_000;
 interface Pass { done: Promise<void>; settled: boolean; error?: unknown }
 const passes = new WeakMap<DaemonState, Pass>();
-export async function architectureIdle(state: DaemonState) { await passes.get(state)?.done; }
 
 export async function architectureStep(cycle: Cycle) {
   if (!cycle.effects.architecture) return;

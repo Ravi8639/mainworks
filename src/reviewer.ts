@@ -625,7 +625,7 @@ export async function launchReview(root: string, work: Work, profileName: string
   const onMain = mainSha ? await trialMerge(async (args, env) => String(await run('git', ['-C', root, ...args], env ? { env: { ...process.env, ...env } } : undefined)),
     { head: binding.sha, baseTip: mainSha, subject: mergeSubject(work), ref: null }) : null;
   if (onMain && 'conflict' in onMain) {
-    const reason = `Head ${binding.sha.slice(0, 12)} conflicts with main ${mainSha!.slice(0, 12)} in ${onMain.conflict.join(', ')}. Run mainworks sync ${work.key}, resolve them and push.`;
+    const reason = `Head ${binding.sha.slice(0, 12)} conflicts with main ${mainSha!.slice(0, 12)} in ${onMain.conflict.join(', ')}; merge main into the head and resolve them.`;
     await recordProductVerdict(config, work, { reviewer: reviewerIdentity, sha: binding.sha, baseSha: binding.baseSha, mainSha: mainSha!, verdict: 'changes-requested', reason });
     throw new Error(`The product review of ${work.key} sent it back: ${reason}`);
   }

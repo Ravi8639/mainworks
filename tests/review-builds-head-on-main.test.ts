@@ -107,5 +107,5 @@ test('unit:review-builds-head-on-main — a head that conflicts with main is sen
   assert.equal(sessions, 0, 'no reviewer session starts on a conflicting head');
   const reviewed = (await fx.stored(work.id)).productReview!;
   assert.deepEqual([reviewed.verdict, reviewed.sha, reviewed.mainSha], ['changes-requested', conflicting, fixed]);
-  assert.match(reviewed.findings, /in build\.mjs\. Run mainworks sync GY-9681/);
+  assert.match(reviewed.findings, /in build\.mjs; merge main into the head/);
 });

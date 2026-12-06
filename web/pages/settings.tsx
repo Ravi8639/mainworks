@@ -24,6 +24,8 @@ export interface SettingRow {
   /** Who may see it, as the old page allowed; unset is everyone. */
   visible?(dashboard: Dashboard): boolean;
   status?(dashboard: Dashboard): string;
+  /** Unfolds a part with no page heading of its own, so the Settings page keeps its fact above it. */
+  bare?: boolean;
   render(dashboard: Dashboard): ReactNode;
 }
 
@@ -65,15 +67,15 @@ export const settingRows: readonly SettingRow[] = [
     render: d => <><DeliveryDefaults status={d.status}/><WhereItRuns status={d.status} now={now(d)}/></> },
   { id: 'setup', label: 'Setup', tab: 'More', visible: owner, render: d => <SetupPage status={d.status} api={d.api} setView={d.setView}/> },
   // Who commits are authored by (GY-3850); only the owner changes it.
-  { id: 'access', label: 'Access for people', tab: 'More', visible: readsFleet, render: d => <CheckInOwner api={d.api} status={d.status}/> },
+  { id: 'access', label: 'Access for people', tab: 'More', visible: readsFleet, bare: true, render: d => <CheckInOwner api={d.api} status={d.status}/> },
   // GY-4073: connect the factory's Slack app, step by step.
   { id: 'slack', label: 'Slack', tab: 'More', visible: owner, render: d => <SlackPage api={d.api} observedAt={d.observedAt}/> },
   { id: 'automation', label: 'Operator automation', tab: 'More', visible: d => owner(d) && d.features.automation !== false,
     render: d => <AutomationPage operatorAgents={d.operatorAgents} operatorAgentsError={d.operatorAgentsError}/> },
   // Help (GY-3295) can bring back the day-one checklist (GY-4066), so it opens Home itself.
   { id: 'guide', label: 'Help', tab: 'More', render: d => <GuidePage setView={d.setView}/> },
-  { id: 'pause', label: 'Pause team', tab: 'More', status: d => teamPause(d.status).paused ? 'Paused' : 'Running', render: d => <div className="panel"><PauseTeamButton {...d}/></div> },
-  { id: 'look', label: 'Theme and sign out', tab: 'More', render: d => <div className="panel settings-actions"><ThemeButton/><button type="button" className="text-button" onClick={d.signOut}>{d.token ? 'Sign out' : 'Sign in'}</button></div> },
+  { id: 'pause', label: 'Pause team', tab: 'More', bare: true, status: d => teamPause(d.status).paused ? 'Paused' : 'Running', render: d => <div className="panel"><PauseTeamButton {...d}/></div> },
+  { id: 'look', label: 'Theme and sign out', tab: 'More', bare: true, render: d => <div className="panel settings-actions"><ThemeButton/><button type="button" className="text-button" onClick={d.signOut}>{d.token ? 'Sign out' : 'Sign in'}</button></div> },
 ];
 
 /** Show ADDRESS in the location bar without a page load. */
@@ -93,7 +95,8 @@ export default function SettingsPage(dashboard: Dashboard) {
   const show = (id: string) => { setView(id); address(id); };
   const shown = rows.filter(entry => entry.tab === tab);
   return <section className="settings-page" aria-label="Settings">
-    <h1 className="settings-title">Settings</h1>
+    {/* The shared heading; an unfolded page brings its own fact, so Settings states one only when none is open. */}
+    <div className="page-heading"><div><h1>Settings</h1>{(!opened || opened.bare) && <p className="page-fact">{`${rows.length} settings in ${settingTabs.length} tabs`}</p>}</div></div>
     <div className="tabs settings-tabs" role="tablist" aria-label="Settings view">
       {settingTabs.map(name => <button key={name} type="button" role="tab" aria-selected={name === tab} className={name === tab ? 'tab active' : 'tab'}
         onClick={() => { setTab(name); if (opened && opened.tab !== name) show('settings'); }}>{name}</button>)}

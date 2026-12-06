@@ -111,7 +111,7 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:a70da1a854075abf65e39df62da04947c0555dbfe5d08632e34b56663e0ae944',
   // GY-4732: PNG screenshots captured for completed E2E test runs (test_run_screenshots).
   'sha256:8855c660366ebbc8c46c50d07ce2c87e41ff2c5a05070da462062ed28fff5f6c',
-  // GY-4975: architecture snapshots keyed by repository and revision.
+  // GY-4975: architecture graph store tables keyed by repository and revision.
   'sha256:5ea0213b457df966c9c4861744bac5078dbe8a76ccacbda237a3ffc4285b436a',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */

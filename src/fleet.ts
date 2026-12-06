@@ -15,7 +15,7 @@ import { environmentKinds, type AgentEnvironment, type EnvironmentKind, type Mas
 import { readCredentialFile } from './private-file.js';
 import { masterConfinementVariable } from './master/confinement.js';
 import { planModelUnused, smokeRegistryAccount } from './runner/roles.js';
-import { checkEnvironmentFault, parseProbeFailure, wrongModel } from './model/account-quota.js';
+import { checkEnvironmentFault, parseProbeFailure, shellBroken, shellFailurePrefix, wrongModel } from './model/account-quota.js';
 import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
 import type { SmokeResult } from './runner/pi.js';
 import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
@@ -25,7 +25,7 @@ import { setting } from './setting.js';
 
 /** Executor-side agent registry client (GY-91): reads the registry, probes local logins, and asks the control plane to select a session. */
 export type FleetConfig = Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId' | 'run' | 'repository' | 'loginHome'>>;
-export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]> }
+export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount, options?: { shell?: boolean }) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]> }
 interface RuntimeInventory { agents: { name?: string | null }[]; available: boolean }
 export interface FleetClient {
   document(): Promise<AgentRegistry>;
@@ -157,7 +157,9 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     const target: FleetLaunchAccount = { name: account.name, kind: runtime.launch.kind, home, key: account.credential.key,
       fleet: { runtime: runtime.name, contract: runtime.launch, model: account.model, modelId: model, session: 'smoke', reason: 'live account check' } };
     let result: SmokeResult;
-    try { result = await (probe.smoke ?? (target => smokeRegistryAccount(target, { timeoutMs: probe.smokeTimeoutMs })))(target); }
+    // GY-5055: a runtime whose shell failed returns only once a check on this host runs a shell command.
+    const shell = shellBroken(account.quota);
+    try { result = await (probe.smoke ?? ((target, options) => smokeRegistryAccount(target, { timeoutMs: probe.smokeTimeoutMs, ...options })))(target, shell ? { shell } : undefined); }
     catch (error) { result = { ok: false, error: String(error) }; }
     // A request that reported a model other than the account's own is broken, naming both, passing or
     // failing (GY-3596): a failing OpenCode smoke reports the banner as its error (`build · big-pickle`, GY-3592).
@@ -168,11 +170,12 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     const unused = !!parsed && planModelUnused(parsed.reason, model);
     const reason = parsed ? unused ? `${account.name}'s plan model ${model} was not used: OpenCode answered on another model` : parsed.reason : null;
     // The answer to a one-word prompt is the provider's alone, never an agent's prose, so any runtime's limit notice reads as one.
-    const limited = !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
+    const limited = !shell && !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
     const reset = limited ? parsed.resetsAt : null;
     const since = new Date(now).toISOString();
     // GY-3788: a failure from the check's own environment leaves the account's quota mark unchanged and records the fault.
-    const fault = !result.ok && !limited && !unused ? checkEnvironmentFault(reason) : null;
+    // GY-5055: a shell check tests the runtime's own sandbox, so failures keep the shell-broken mark with a fresh since.
+    const fault = !result.ok && !limited && !unused && !shell ? checkEnvironmentFault(reason) : null;
     if (fault) {
       const { source: _source, observedAt: _at, observedBy: _by, ...previous } = account.quota;
       const quota: QuotaObservation = { ...previous, usage: usage.length ? usage : previous.usage, fault, ...(ownKey ? { key: ownKey } : {}) };
@@ -181,7 +184,7 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     }
     // A refusal that names no reset is held for one check interval, shown as reset unknown.
     const quota: QuotaObservation = { loggedIn: result.ok || !detectLoggedOut(reason ?? ''), state: result.ok ? 'available' : limited ? 'exhausted' : 'broken', usage, since,
-      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
+      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shell && !result.ok ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
     if (home) recordHostAccountCheck(home, { key: account.credential.key ?? null, at: since, nextCheck: new Date(nextLiveCheck(quota)).toISOString(), quota });
     return quota;
   })().finally(() => checksInFlight.delete(key));

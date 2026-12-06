@@ -22,7 +22,7 @@ import { snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
 import { heavyJobLimit, heavyJobsDirectory, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
-import { earlyExitKey } from './worker-launch-health.js';
+import { earlyExitKey, launchObservationExit } from './worker-launch-health.js';
 import { cpuWaiting } from './cpu-pressure.js';
 import { clearedHolds } from './hold-release.js';
 import { plannerStep } from './planner.js';
@@ -198,8 +198,8 @@ async function dispatchScope(cycle: Cycle) {
           const onRun = async (run: WorkerRun) => effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, run));
           const launched = await effects.dispatch(item, profile, herdr.agents, snapshot, { diagnosis: diagnosisSection(state.failureRuns[item.id]), canaries, exclude, onRuntime: kind => { runtime = kind; }, onRun }) as { run?: string; epoch?: number; runtime?: string | null; initialHead?: string | null; runtimeStartedAt?: string | null; canary?: { runtime: string; failed: string | null } | null; account?: { environment: string } | null } | undefined;
           await settle(launched?.canary, launched?.epoch, launched?.runtimeStartedAt);
-          if (launched?.run && launched.epoch) await effects.recordSession?.(item, { ...workerRunHandle(item, profile, config.hostId, { epoch: launched.epoch, run: launched.run, runtime: launched.runtime ?? profile.kind ?? profile.mode, account: null, outcome: null }),
-            ...(launched.runtimeStartedAt ? { runtimeStartedAt: launched.runtimeStartedAt } : {}), ...(launched.initialHead ? { initialHead: launched.initialHead } : {}) })?.catch(() => undefined);
+          if (launched?.run && launched.epoch) await effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, { epoch: launched.epoch, run: launched.run, runtime: launched.runtime ?? profile.kind ?? profile.mode, account: null, outcome: null,
+            initialHead: launched.initialHead, runtimeStartedAt: launched.runtimeStartedAt }))?.catch(() => undefined);
           const builder = launched?.account ? `${launched.account.environment} (${launched.runtime ?? 'unknown runtime'})` : profile.name;
           sink.push(await entry('done', `Dispatched ${item.key} to ${builder}; the worker launcher claimed under ${profile.principal}`));
         } catch (error) {
@@ -208,9 +208,15 @@ async function dispatchScope(cycle: Cycle) {
           if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot, retried on the first cycle one frees: ${full}`)); return; }
           if (isLoginUnavailableError(error)) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a usable login, retried next cycle: ${message(error)}`)); return; }
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
-          recordLaunchFailure(state, runtime, item, message(error), cycle.now());
-          if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });
-          sink.push(await entry('failed', `Dispatch of ${item.key} to ${profile.name} failed: ${message(error)}; it is retried next cycle`));
+          // GY-5069: a worker that exited at once with no commit and no Mainworks call fails its account on this host, which cools down; the item keeps no strike and is relaunched elsewhere.
+          const launchFailure = error instanceof HeadlessWorkerExit ? await launchObservationExit(cycle, item, error, profile.environment) : null;
+          if (!launchFailure) {
+            recordLaunchFailure(state, runtime, item, message(error), cycle.now());
+            if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });
+          }
+          sink.push(await entry('failed', launchFailure
+            ? `Dispatch of ${item.key} to ${profile.name} ended at once: ${launchFailure}; the item is relaunched off that account`
+            : `Dispatch of ${item.key} to ${profile.name} failed: ${message(error)}; it is retried next cycle`));
         }
       } finally { settled(); }
     });

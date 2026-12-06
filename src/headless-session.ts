@@ -321,7 +321,7 @@ export function remoteSessionWords(host: string, cli: string, launch: Pick<Headl
 export const headlessRunsDirectory = (root: string) => resolve(stateDirectory(root), 'headless-runs');
 export const workerRunsDirectory = (root: string) => resolve(stateDirectory(root), 'worker-runs');
 const sessionFile = 'session.json';
-const runLogName = 'log.jsonl';
+export const runLogName = 'log.jsonl';
 export type HeadlessRoute = 'review';
 const headlessReviewRetention = 50;
 const sessionRecordSchema = z.object({ id: z.string().optional(), name: z.string().min(1).max(200), work: z.string().min(1).max(200), subject: z.string().min(1).max(200), kind: z.string().min(1).max(40),

@@ -57,7 +57,8 @@ import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
-import { cancelWorkerRun, readWorkerRecord, workerRunsDirectory, runHasLog, runLogTail } from '../headless-session.js';
+import { cancelWorkerRun, readWorkerRecord, runHasLog, runLogName, runLogTail, workerRunsDirectory } from '../headless-session.js';
+import { cliCallMark } from '../session-watch.js';
 import { transcriptRun } from '../model/sessions.js';
 import { refusedBodyDetail, type DaemonEffects } from './effects.js';
 import { composeServer } from './compose-recovery.js';
@@ -160,6 +161,11 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null);
   const askInvestigator = investigatorAskPump(root, () => current().hostId, mutate);
   let cursor: DispatchCursor | null = null, ticking: Promise<unknown> | null = null;
+  /** A headless run's durable record (GY-5069): the account it names and whether its session's Mainworks CLI calls left their mark; null for a session this installation holds no run of. */
+  const workerRunRecord: NonNullable<DaemonEffects['workerRunRecord']> = session => {
+    const id = transcriptRun(session.transcript), record = id && readWorkerRecord(join(workerRunsDirectory(root), id));
+    return record ? { account: record.account, calledCli: existsSync(cliCallMark(join(workerRunsDirectory(root), id, runLogName))) } : null;
+  };
   return Object.defineProperties({
     snapshot: async () => {
       const snapshot = await deps.snapshot();
@@ -181,15 +187,13 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // A headless worker's screen is the tail of its run log (GY-3259).
     sessionScreen: session => transcriptRun(session.transcript) ? runLogTail(root, transcriptRun(session.transcript)!) : session.pane || session.agentName ? readSessionScreen(session.pane ?? session.agentName!, run) : null,
     holdSignedOutWorker: async (session, reason, endedAt) => {
-      const id = transcriptRun(session.transcript);
-      const account = id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account;
+      const account = (await workerRunRecord(session))?.account;
       if (account) await recordLoggedOut(current(), account, reason, undefined, endedAt);
     },
-    sessionAccount: session => { const id = transcriptRun(session.transcript); return (id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account) || null; },
-    markAccountBroken: (account, reason, at) => recordBrokenAccount(current(), account, reason, at),
+    workerRunRecord,
+    markAccountBroken: (account, reason, at) => recordBrokenAccount(current(), account, reason, undefined, at),
     holdBrokenRuntime: async (session, line, endedAt) => {
-      const id = transcriptRun(session.transcript);
-      const account = id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account;
+      const account = (await workerRunRecord(session))?.account;
       if (account) await recordRuntimeBroken(current(), account, line, undefined, endedAt);
     },
     // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.

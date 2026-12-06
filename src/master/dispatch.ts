@@ -275,6 +275,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   catch (error) { await keepAlive?.stop(); throw error; }
   keep(prepared.epoch);
   let limitCheck: ReturnType<typeof checkStoppedLimit> | undefined;
+  // GY-5069: the launch's own facts, read before the runtime starts and recorded with its session, so the loop can judge how the session ended.
+  let initialHead: string | null = null, runtimeStartedAt = '';
   try {
     const confinementCredential = { ownGitHubCredential: false, secretsBus: null };
     const credentialMask = launch.credentialMask;
@@ -294,7 +296,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         const confinement = await sessionConfinement(launch.kind!, [...args, ...sessionHarness.args], { directory: prepared.path, cwd: prepared.path, environment: withVerificationPath(sessionHarness.environment, launch.environment), ...confinementCredential, credentialMask, ...(maskProbe ? { maskProbe } : {}) }, coordinatorRoot);
         if (sandboxProbe) sandbox = verifyWorkerSandbox({ ...launch, args, ...(confinement?.wrapper.length ? { confinement: confinement.wrapper } : {}) }, prepared.path, writable, sandboxProbe === 'host' ? undefined : sandboxProbe);
       }
-      const initialHead = await Promise.resolve().then(() => defaultChildRun('git', ['-C', prepared.path, 'rev-parse', 'HEAD'])).then(value => /^[0-9a-f]{40,64}$/.test(String(value).trim()) ? String(value).trim() : null, () => null);
+      initialHead = await Promise.resolve().then(() => defaultChildRun('git', ['-C', prepared.path, 'rev-parse', 'HEAD'])).then(value => /^[0-9a-f]{40,64}$/.test(String(value).trim()) ? String(value).trim() : null, () => null);
       const sameTree = !!continuing && resolve(continuing.path) === resolve(prepared.path);
       let resume = continuing && rework && sameTree && continuable(launch.kind, launch.contract) ? continuing : null;
       let fresh = continuing && !resume ? (sameTree ? `the ${launch.kind} launch contract has no continue form` : `the worktree moved from ${continuing.path} to ${prepared.path}`) : null;
@@ -312,16 +314,17 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         kind: launch.kind!, args: [...args, ...sessionHarness.args], contract: launch.contract, credentialMask, role: sessionHarness.role, directory: prepared.path, prompt: session ? continuedPrompt(config, work, prepared.epoch, rework!) : prompt, session, freshPrompt: prompt, root, exec: headless, coordinatorRoot,
         environment, supervisor: [process.execPath, config.cliPath, 'watch', work.key, String(prepared.epoch), '--'], timeoutMs: attemptCeilingMs(config.run), startupMs,
         settle: outcome => settleHeadless(outcome, undefined, host) });
+      runtimeStartedAt = new Date().toISOString();
       let started = await start(resume?.session ?? null);
       if (resume && started.ended && !started.ended.ok && !detectHeadlessExhaustion(started.ended.output, launch.kind!, Date.now(), false) && !detectLoggedOut(started.ended.output) && !(host && classifyRemoteLaunchFault(started.ended.output))) {
         fresh = `the continue launch failed: ${started.ended.output.trim().slice(-300) || 'no output'}`;
         resume = null;
         started = await start(null);
       }
-      const run: WorkerRun = { epoch: prepared.epoch, run: started.id, runtime: launch.kind!, account: launch.account ?? null, outcome: null };
+      const run: WorkerRun = { epoch: prepared.epoch, run: started.id, runtime: launch.kind!, account: launch.account ?? null, outcome: null, initialHead, runtimeStartedAt };
       await onRun?.(run).catch(() => {});
       if (started.ended) await settleHeadless(started.ended, { id: started.id, host, onError: async error => { await onRun?.({ ...run, outcome: failureText(error) }).catch(() => {}); } });
-      return { resumedFrom: resume?.epoch ?? null, fresh, path: prepared.path, harness, dependencies: prepared.dependencies ?? null, sandbox, run: started.id, initialHead, runtimeStartedAt: new Date().toISOString(), epoch: prepared.epoch, reclaimed: prepared.reclaimed ?? [], mergeWriter, pushCredential: 'none' as const };
+      return { resumedFrom: resume?.epoch ?? null, fresh, path: prepared.path, harness, dependencies: prepared.dependencies ?? null, sandbox, run: started.id, initialHead, runtimeStartedAt, epoch: prepared.epoch, reclaimed: prepared.reclaimed ?? [], mergeWriter, pushCredential: 'none' as const };
     } catch (error) {
       await keepAlive?.stop();
       await releaseOrWrap(prepared.epoch, error, () => release(root, work.key, prepared.epoch, profile.name, error instanceof CredentialMaskError ? error.message : error instanceof WorkerSandboxError ? environmentBlocker('sandbox write probe', error.runtime, error) : undefined, undefined, `Worker launch failed: ${failureText(error)}`));
@@ -367,7 +370,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     try {
       if (loginUnavailable) throw new LoginUnavailableError(output.trim().slice(-300) || 'no usable login available');
       const exit = (detail: string, moveOn: boolean) => {
-        const error = new HeadlessWorkerExit(`the ${launch.kind} worker ${detail}`, moveOn, prepared.epoch);
+        // GY-5069: the launch facts ride along, so a plain exit at once is judged as the session end it is.
+        const error = new HeadlessWorkerExit(`the ${launch.kind} worker ${detail}`, moveOn, prepared.epoch, { run: early.id, path: prepared.path, initialHead, runtimeStartedAt, runtime: launch.kind!, exit: `the ${launch.kind} worker exited at once` });
         return containedStep && !signedOut ? attachContainedStep(error, { ...containedStep, step: 'worker', error: error.message }) : error;
       };
       const notice = await check();
@@ -396,11 +400,14 @@ export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'>, work: Pic
   return `${rework.reason}\n\nYour change was sent back for rework for the reason above. Fix it in this worktree: run node ${config.cliPath} sync ${work.key}, `
     + `then submit with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; this is attempt ${epoch}, and the earlier attempt's number no longer holds the lease.`;
 }
-export interface WorkerRun { epoch: number; run: string; runtime: string; account: string | null; outcome: string | null }
+/** One run the loop records on its item as it starts; `initialHead` and `runtimeStartedAt` (the launch's own) let the loop judge how it ended. */
+export interface WorkerRun { epoch: number; run: string; runtime: string; account: string | null; outcome: string | null; initialHead?: string | null; runtimeStartedAt?: string | null }
 export const workerRunHandle = (item: Pick<Work, 'key' | 'title'>, profile: Pick<WorkerProfile, 'principal' | 'agentName'>, host: string, run: WorkerRun) => ({
   id: `${profile.principal}:${run.epoch}`, kind: 'implementation' as const, principal: profile.principal, runtime: run.runtime, host, agentName: profile.agentName, transcript: runTranscript(run.run),
-  subject: `${item.key}: ${item.title}`.slice(0, 300), state: run.outcome ? 'finished' as const : 'running' as const, ...(run.outcome ? { outcome: run.outcome.slice(0, 500) } : {}) });
-export class HeadlessWorkerExit extends Error { constructor(message: string, readonly moveOn: boolean, readonly epoch: number) { super(message); } }
+  subject: `${item.key}: ${item.title}`.slice(0, 300), state: run.outcome ? 'finished' as const : 'running' as const, ...(run.outcome ? { outcome: run.outcome.slice(0, 500) } : {}),
+  ...(run.initialHead ? { initialHead: run.initialHead } : {}), ...(run.runtimeStartedAt ? { runtimeStartedAt: run.runtimeStartedAt } : {}) });
+/** A worker that exited inside its startup observation. `launch` carries what the loop needs to judge that ending (GY-5069). */
+export class HeadlessWorkerExit extends Error { constructor(message: string, readonly moveOn: boolean, readonly epoch: number, readonly launch?: { run: string; path: string; initialHead: string | null; runtimeStartedAt: string; runtime: string; exit: string }) { super(message); } }
 export type RemoteLaunchFaultStep = 'ssh' | 'transfer' | 'container-boot';
 const remoteLaunchStepLabels: Record<RemoteLaunchFaultStep, string> = {
   ssh: 'SSH',

@@ -1,15 +1,14 @@
 // Concern: a runtime that started but failed before doing useful work is a failed launch.
 import type { Work } from '../model.js';
-import type { SessionHandle } from '../model/sessions.js';
+import { runTranscript, type SessionHandle } from '../model/sessions.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { resumeExitWindowMs } from '../master/session-resume.js';
 import { launchStartMs } from '../master/launch.js';
+import type { HeadlessWorkerExit } from '../master/dispatch.js';
 import { redactString } from '../redaction.js';
 import type { Cycle } from './cycle.js';
 import { record } from './effects.js';
-import { brokenAfterLaunchFailures, clearLaunchFailures, quickExitMs, recordLaunchCooldown, recordLaunchFailure } from './sessions.js';
-import { existsSync } from 'node:fs';
-import { cliCallMark } from '../session-watch.js';
+import { brokenAfterLaunchFailures, clearLaunchFailures, quickExitEnding, quickExitMs, recordLaunchCooldown, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 import { detectLoggedOut, detectPaneLoggedOut, detectShellFailure } from '../master/runtime-prompt.js';
@@ -37,6 +36,8 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   if (item.capacity?.exhaustions.some(entry => entry.role === 'worker' && entry.epoch === epoch && detectLoggedOut(entry.reason))) return epoch === item.epoch ? recovered() : null;
   const previous = state.actions[key];
   if (previous?.epoch != null && previous.epoch >= epoch) return previous.epoch === epoch ? previous.detail : null;
+  // GY-5069: a session the loop already closed on a launch failure of its account is judged; once its close action is pruned it is neither counted again nor charged.
+  if (session.outcome?.includes(quickExitEnding)) return null;
   const leaseMissing = !item.lease || item.lease.epoch !== epoch || Date.parse(item.lease.expiresAt) <= clock;
   const exited = ended || session.state === 'finished' || session.observed === 'ended';
   if (!exited) {
@@ -72,16 +73,12 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   // failure of its account on this host: the account cools down there and the item relaunches with no strike.
   const space = item.workspaces.find(space => space.epoch === epoch && space.host === config.hostId);
   const reading = space && session.initialHead ? await Promise.resolve().then(() => effects.worktreeState?.(space)).catch(() => null) : null;
-  const account = exit && age >= 0 && age < quickExitMs && reading?.head === session.initialHead && !existsSync(cliCallMark(space!.path, epoch))
-    ? await Promise.resolve().then(() => effects.sessionAccount?.(session)).catch(() => null) : null;
-  if (account) {
-    const said = maskedTail(screen, profile?.environment, 3).split('\n').map(line => line.trim()).filter(Boolean).join(' / ');
-    const reason = `the ${runtime ?? 'Builder'} session on ${account} ended ${Math.round(age / 1000)}s after launch (${exit![1]}) with no commit and no Mainworks call${said ? `; it last said: ${said}` : ''}`.slice(0, 500);
-    const failures = recordLaunchCooldown(state, { account, host: config.hostId, attempt: `${item.key}:${epoch}`, reason }, clock);
-    if (failures >= brokenAfterLaunchFailures) await effects.markAccountBroken?.(account, said || reason, clock);
-    await effects.persist(state);
+  const run = exit && age >= 0 && age < quickExitMs && reading?.head === session.initialHead
+    ? await Promise.resolve().then(() => effects.workerRunRecord?.(session)).catch(() => null) : null;
+  const launchFailure = run ? await accountLaunchFailure(cycle, { account: run.account, calledCli: run.calledCli, runtime, attempt: `${item.key}:${epoch}`, age, exit: exit![1], said: lastSaid(screen, profile?.environment) }, clock) : null;
+  if (launchFailure) {
     if (epoch === item.epoch) recovered();
-    return `${item.key} epoch ${epoch}: ${reason}`;
+    return `${item.key} epoch ${epoch}: ${launchFailure}`;
   }
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.
@@ -103,7 +100,7 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   // Muse Builders ending their one task mid-change). Record what it last said as the ending and keep its
   // runtime off this item, so the next attempt runs elsewhere instead of relaunching the same stop.
   if (cleanExit) {
-    const said = maskedTail(screen, profile?.environment, 3).split('\n').map(line => line.trim()).filter(Boolean).join(' / ');
+    const said = lastSaid(screen, profile?.environment);
     const reason = `${item.key} epoch ${epoch}: the ${runtime ?? 'Builder'} session stopped (code 0) without submitting${said ? `; it last said: ${said}` : ''}`.slice(0, 500);
     recordLaunchFailure(state, runtime, item, reason, clock);
     await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
@@ -122,6 +119,39 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   return reason;
 }
 
+/**
+ * GY-5069: a Builder session that ended within two minutes of launch with no commit and no Mainworks call is a launch
+ * failure of its account on this host, not of the item: the account cools down there for 15 minutes, is broken from its
+ * third within an hour, and the item is charged nothing. Returns the reason, or null when the ending is not one.
+ */
+export async function accountLaunchFailure(cycle: Cycle, ending: { account: string | null; calledCli: boolean; runtime: string | null; attempt: string; age: number; exit: string; said: string }, now: number): Promise<string | null> {
+  if (!ending.account || ending.calledCli || ending.age < 0 || ending.age >= quickExitMs) return null;
+  const reason = `the ${ending.runtime ?? 'Builder'} session on ${ending.account} ended ${Math.round(ending.age / 1000)}s after launch (${ending.exit}) ${quickExitEnding}${ending.said ? `; it last said: ${ending.said}` : ''}`.slice(0, 500);
+  const failures = recordLaunchCooldown(cycle.state, { account: ending.account, host: cycle.config.hostId, attempt: ending.attempt, reason }, now);
+  if (failures >= brokenAfterLaunchFailures) await cycle.effects.markAccountBroken?.(ending.account, ending.said || reason, now);
+  await cycle.effects.persist(cycle.state);
+  return reason;
+}
+
+/**
+ * GY-5069: a worker that exited inside dispatch's startup observation ended its session at once, and dispatch fails on
+ * it. The same rule as at session end applies there and then: with no commit and no Mainworks call the ending is a launch
+ * failure of its account on this host and the reason comes back; null keeps the item's failed launch.
+ */
+export async function launchObservationExit(cycle: Cycle, item: Pick<Work, 'key'>, error: HeadlessWorkerExit, environment: Record<string, string> | undefined): Promise<string | null> {
+  const launch = error.launch;
+  if (!launch) return null;
+  const session = { pane: null, agentName: null, transcript: runTranscript(launch.run) };
+  const [run, reading, screen] = await Promise.all([
+    Promise.resolve().then(() => cycle.effects.workerRunRecord?.(session)).catch(() => null),
+    Promise.resolve().then(() => cycle.effects.worktreeState?.({ path: launch.path, epoch: error.epoch })).catch(() => null),
+    Promise.resolve().then(() => cycle.effects.sessionScreen?.(session)).catch(() => null),
+  ]);
+  if (!run || !launch.initialHead || reading?.head !== launch.initialHead) return null;
+  return accountLaunchFailure(cycle, { account: run.account, calledCli: run.calledCli, runtime: launch.runtime, attempt: `${item.key}:${error.epoch}`,
+    age: cycle.now() - Date.parse(launch.runtimeStartedAt), exit: launch.exit, said: lastSaid(screen ?? '', environment) }, cycle.now());
+}
+
 /** The last LINES lines of a session's screen, credentials masked. */
 function maskedTail(screen: string, environment: Record<string, string> | undefined, lines: number) {
   // Mask full values before taking a tail or bounding it: cutting a secret first can leak a prefix.
@@ -131,3 +161,5 @@ function maskedTail(screen: string, environment: Record<string, string> | undefi
   }
   return redactString(safe.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').filter(line => line.trim()).slice(-lines).join('\n')).trim();
 }
+/** What a session last said, its last three lines on one line. */
+const lastSaid = (screen: string, environment: Record<string, string> | undefined) => maskedTail(screen, environment, 3).split('\n').map(line => line.trim()).filter(Boolean).join(' / ');

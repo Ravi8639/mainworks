@@ -61,8 +61,8 @@ export interface DaemonEffects {
   sessionScreen?: (session: Pick<SessionHandle, 'pane' | 'agentName'> & { transcript?: string | null }) => string | null | Promise<string | null>;
   /** Holds the account named by an ended Builder's durable run record, including adopted runs. */
   holdSignedOutWorker?: (session: SessionHandle, reason: string, endedAt: number) => Promise<void>;
-  /** The account an ended Builder's durable run record names, or null (GY-5069). */
-  sessionAccount?: (session: SessionHandle) => string | null | Promise<string | null>;
+  /** The ended Builder's durable run record (GY-5069): the account it names, and whether the session's Mainworks CLI calls left their mark beside it; null without a record. */
+  workerRunRecord?: (session: Pick<SessionHandle, 'transcript'>) => { account: string | null; calledCli: boolean } | null | Promise<{ account: string | null; calledCli: boolean } | null>;
   /** Marks `account` broken with `reason` until its live check passes (GY-5069: its third quick launch failure in an hour). */
   markAccountBroken?: (account: string, reason: string, at: number) => Promise<void>;
   /** GY-5055: marks the ended Builder's runtime broken on its host, with the shell failure line as the reason. */

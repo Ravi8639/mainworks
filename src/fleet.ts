@@ -330,7 +330,14 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
     } catch { /* an unreadable record holds nothing */ }
   }
   const loginHomeReachable = await probeRemoteLoginHome(registry, config, host, install, probe);
-  const chosen = await client.select({ role, host, work: probe.work ?? null, group: probe.group ?? null, principal: probe.principal ?? profile.principal ?? null, ...probe.prefer ? { prefer: probe.prefer } : {}, ...probe.exclude?.length || probe.only ? { exclude: [...probe.exclude ?? [], ...probe.only ? registry.accounts.filter(account => account.enabled && (account.credential.host === host || registry.loginHome?.host === account.credential.host)).map(account => account.name).filter(name => name !== probe.only) : []] } : {}, ...(loginHomeReachable ? { loginHomeReachable } : {}), ...(registry.loginHome ? { factory: install } : {}), hostSessions, observations: observations.map(({ account, quota, smoke }) => ({ account, quota, ...(quota.since && quota.state === 'available' && registry.accounts.find(entry => entry.name === account)?.smoke?.result !== 'pass' ? { smoke: { result: 'pass' as const, reason: null } } : smoke ? { smoke } : {}) })) });
+  // A live request that passed is a passing smoke test too. GY-5133: not one from before a session's login refusal — the registry's own rule for the quota it reports — because any passing smoke lifts the hold the refusal placed.
+  const reported = observations.map(({ account, quota, smoke }) => {
+    const held = registry.accounts.find(entry => entry.name === account);
+    const passed = !!quota.since && quota.state === 'available' && held?.smoke?.result !== 'pass'
+      && !(held?.quota.session === 'login' && held.quota.loggedIn === false && Date.parse(quota.since) <= Date.parse(held.quota.since ?? held.quota.observedAt ?? ''));
+    return { account, quota, ...(passed ? { smoke: { result: 'pass' as const, reason: null } } : smoke ? { smoke } : {}) };
+  });
+  const chosen = await client.select({ role, host, work: probe.work ?? null, group: probe.group ?? null, principal: probe.principal ?? profile.principal ?? null, ...probe.prefer ? { prefer: probe.prefer } : {}, ...probe.exclude?.length || probe.only ? { exclude: [...probe.exclude ?? [], ...probe.only ? registry.accounts.filter(account => account.enabled && (account.credential.host === host || registry.loginHome?.host === account.credential.host)).map(account => account.name).filter(name => name !== probe.only) : []] } : {}, ...(loginHomeReachable ? { loginHomeReachable } : {}), ...(registry.loginHome ? { factory: install } : {}), hostSessions, observations: reported });
   const at = new Date(now).toISOString();
   const skipped: AccountSkip[] = chosen.skipped.map(entry => ({ at, role: role as AccountSkip['role'], profile: profile.name, environment: entry.account, reason: entry.reason, work: probe.work ?? null, cause: skipCause(entry.reason) }));
   if (!chosen.selected || !chosen.account || !chosen.runtime || !chosen.model || !chosen.session)

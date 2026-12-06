@@ -28,6 +28,7 @@ import { pinnedNodePath } from './node-pin.js';
 import { defaultChildRun } from './child-runner.js';
 import { herdrSync } from './herdr-host.js';
 import { stateDirectory, defaultConfigHome } from './install/layout.js';
+import { senderFrame } from './trusted-sender.js';
 export { readLoopCode, type LoopCodeReading } from './loop-code.js';
 
 export const hostIdSchema = z.string().trim().min(1).max(200);
@@ -226,6 +227,8 @@ export function handoff(work: any, status: any, hostId: string, cliPath: string)
   const cli = `node ${shellQuote(cliPath)}`;
   return { work: work.key, epoch: lease.epoch, owner: lease.owner, workspace: workspace ?? null,
     commands: workspace ? [`cd ${shellQuote(workspace.path)}`, `${cli} watch ${shellQuote(work.key)} ${lease.epoch} -- YOUR_AGENT_COMMAND`] : [`${cli} worktree ${shellQuote(work.key)} ${lease.epoch}`, `${cli} handoff ${shellQuote(work.key)}`],
+    // GY-5106: framed with its sender, the install's Lead, whose assignment this hands over.
+    sender: senderFrame('Lead', status.repository),
     note: `${!workspace ? 'Run worktree from the managed repository checkout; its origin is verified before reservation. ' : ''}Handoff does not start a worker or renew ownership. Keep the lease alive while preparing, then start the supervisor.` };
 }
 

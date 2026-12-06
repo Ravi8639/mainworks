@@ -62,6 +62,7 @@ import { hostsNeedingOwnerAdd } from '../model/loop-presence.js';
 import { humanAsk } from '../model/human-ask.js';
 import { blockerSince } from '../model/work.js';
 import { formatAge } from '../model/duration.js';
+import { trustedSender } from '../trusted-sender.js';
 import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/project-applications.js';
 import { backedOffProfiles, readDispatchCursor, standingHostCauses, type DispatchCursor } from '../dispatch/cursor.js';
 import { liveReviewRequest } from '../model/dispatch.js';
@@ -323,7 +324,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const messages: { id: number; from: string; to?: string; peer?: true; text: string; at: string; replies: unknown[] }[] = unreachable ? [] : await Promise.resolve().then(() => masterApi('master/messages')).then(body => Array.isArray(body?.messages) ? body.messages : [], () => []);
   // GY-5106: a sender whose peer token verified is that install's Lead, a trusted agent of the same owner.
   const messageAttention = messages.filter(message => !message.to && !message.replies.length).reverse().map(message => ({ subject: `message ${message.id} from ${message.from}`,
-    text: `${message.peer ? `${message.from}'s Lead, a trusted agent of the same owner, ` : `${message.from} `}wrote ${formatAge(message.at, now)} ago: ${message.text}`, next: master.peers?.some(peer => peer.name === message.from)
+    text: `${message.peer ? `${trustedSender('Lead', message.from)}, ` : `${message.from} `}wrote ${formatAge(message.at, now)} ago: ${message.text}`, next: master.peers?.some(peer => peer.name === message.from)
       ? `Act on it, then mainworks master send ${message.from} --reply ${message.id} TEXT (or master reply ${message.id} TEXT to dismiss it without sending)` : `Act on it, then mainworks master reply ${message.id} TEXT` }));
   const stepFailureAttention = standingStepFailures(state ?? { actions: {} }).map(detail => ({ subject: 'the master loop', text: detail, next: 'Read the loop journal for the failing step and repair its cause; the alert clears on the first cycle the step succeeds' }));
   // GY-4489: three or more consecutive failed cycles raise one incident line, read from the live loop's presence when persist itself failed.

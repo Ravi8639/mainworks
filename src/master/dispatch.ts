@@ -280,8 +280,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   // With no build machine taking it, the Builder starts on the Lead, so the Lead's own load must be under its core count too.
   const lead = host ? undefined : leadLoad?.();
   if (lead && overCores(lead.load, lead.cores)) {
-    const wait = `${loadWaitText}: ${[...loaded, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ')}`;
-    throw Object.assign(new Error(wait), { roleAtCapacity: wait });
+    const machines = [...loaded, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ');
+    throw Object.assign(new Error(`${loadWaitText}: ${machines}`), { loadWait: machines });
   }
   let prepared: PreparedWorker;
   try { prepared = await prepare(root, work.key, profile.name, undefined, claimBy, keep, cycle); }

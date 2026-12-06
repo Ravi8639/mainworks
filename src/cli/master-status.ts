@@ -67,7 +67,7 @@ import { backedOffProfiles, readDispatchCursor, standingHostCauses, type Dispatc
 import { liveReviewRequest } from '../model/dispatch.js';
 import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
 import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
-import { builderSessionCounts, loadWaitText } from '../remote-session.js';
+import { builderSessionCounts, loadWaitPhrase } from '../remote-session.js';
 import { readReviewLedger, staleReviewReason, type ReviewRecord } from '../reviewer.js';
 import { allowanceSentence, allowanceWarning } from '../model/allowance.js';
 import { benchResultsPath, benchStatus, readBenchResults } from '../bench.js';
@@ -111,7 +111,8 @@ export function itemLine(item: Work, now: number, launched: AttemptLaunch | null
   const lease = item.lease && Date.parse(item.lease.expiresAt) > now ? item.lease : null;
   const stage = plainStage(item, now);
   const failures = activeContainedFailures(item);
-  const slotWait = dispatch?.state === 'waiting' && isSlotWait(dispatch.detail) ? slotWaitLine(dispatch.detail) : null;
+  const loadWait = dispatch?.state === 'waiting' && dispatch.detail.includes(loadWaitPhrase) ? dispatch.detail.slice(dispatch.detail.indexOf(loadWaitPhrase)) : null;
+  const slotWait = loadWait ?? (dispatch?.state === 'waiting' && isSlotWait(dispatch.detail) ? slotWaitLine(dispatch.detail) : null);
   return { key: item.key, title: item.title, stage, ...(item.horizon && item.horizon !== 'now' ? { horizon: item.horizon } : {}), ...(slotWait ? { waiting: slotWait } : stage === 'Waiting' ? { waiting: waitingReason(item) } : {}), attempt: attemptLabel(item.epoch, launched), owner: lease?.owner ?? null, humanOwner: item.owner ?? null, head: short(item.candidate?.sha),
     blocker: item.blocker ?? (item.humanRequest && !item.humanRequest.answer ? `waits on a human: ${item.humanRequest.needed}` : null),
     ...(failures.length ? { containedFailures: failures } : {}) };
@@ -353,8 +354,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // GY-3850: one line while no owner is named; commits are then authored 'Mainworks'.
   const ownerAttention = unreachable ? [] : await Promise.resolve().then(() => masterApi('owner')).then(body => body && 'owner' in body && !body.owner ? [{ subject: 'commit author', text: ownerAttentionLine, next: 'It clears once the owner is named' }] : [], () => []);
   // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load.
-  const loadWait = Object.values(state?.actions ?? {}).filter(action => action.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitText)).sort((a, b) => b.at.localeCompare(a.at))[0];
-  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: loadWait.detail.slice(loadWait.detail.indexOf(loadWaitText)).replace(/^./, c => c.toUpperCase()), next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
+  const loadWait = Object.values(state?.actions ?? {}).filter(action => action.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitPhrase)).sort((a, b) => b.at.localeCompare(a.at))[0];
+  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWait.detail.slice(loadWait.detail.indexOf(loadWaitPhrase) + loadWaitPhrase.length + 2)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
   const overloadAttention = overloaded(state?.sessions ?? [], now).map(session => ({ subject: session.name ?? session.unit, text: `Overload: ${overloadAlarm(session, now)}`, next: 'The session is only held to its share, not stopped; see what it runs on the Workers page' }));
   // GY-3757: the slowest database query of the last 10 minutes, by name, when it ran past 3 s.
   // GY-4490: with the server's last reconciliation tick duration, flagged when over 10 s.

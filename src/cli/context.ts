@@ -1,8 +1,9 @@
 import { realpath, stat } from 'node:fs/promises';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConnection, hostIdSchema } from '../repository-setup.js';
@@ -148,6 +149,9 @@ export async function createContext(command: string, id: string | undefined, arg
     return resolvedToken;
   };
   const api = async (path: string, data?: unknown, requestId = setting('REQUEST_ID') ?? randomUUID()) => {
+    // GY-5069: a worker session's call is marked, so the loop never reads its quick exit as a failed launch.
+    const mark = setting('CLI_MARK');
+    if (mark) try { mkdirSync(dirname(mark), { recursive: true }); writeFileSync(mark, ''); } catch { /* an unwritable mark only loses the distinction */ }
     await checkRelease();
     const token = await individualToken();
     if (!token) throw new Error('Set GRAPHYARD_TOKEN to your individual credential');

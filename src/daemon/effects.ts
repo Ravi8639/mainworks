@@ -61,6 +61,10 @@ export interface DaemonEffects {
   sessionScreen?: (session: Pick<SessionHandle, 'pane' | 'agentName'> & { transcript?: string | null }) => string | null | Promise<string | null>;
   /** Holds the account named by an ended Builder's durable run record, including adopted runs. */
   holdSignedOutWorker?: (session: SessionHandle, reason: string, endedAt: number) => Promise<void>;
+  /** The account an ended Builder's durable run record names, or null (GY-5069). */
+  sessionAccount?: (session: SessionHandle) => string | null | Promise<string | null>;
+  /** Marks `account` broken with `reason` until its live check passes (GY-5069: its third quick launch failure in an hour). */
+  markAccountBroken?: (account: string, reason: string, at: number) => Promise<void>;
   /** Whether a launched headless worker session has written at least one run log line; null when not a local headless run (GY-4719). */
   sessionHasLog?: (session: Pick<SessionHandle, 'agentName' | 'transcript'>) => boolean | null | Promise<boolean | null>;
   /** Ends a silent Builder launch: cancels its live run and releases its lease on the control plane (GY-4719). */

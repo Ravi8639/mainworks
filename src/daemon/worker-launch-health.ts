@@ -7,7 +7,9 @@ import { launchStartMs } from '../master/launch.js';
 import { redactString } from '../redaction.js';
 import type { Cycle } from './cycle.js';
 import { record } from './effects.js';
-import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
+import { brokenAfterLaunchFailures, clearLaunchFailures, quickExitMs, recordLaunchCooldown, recordLaunchFailure } from './sessions.js';
+import { existsSync } from 'node:fs';
+import { cliCallMark } from '../session-watch.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 import { detectLoggedOut, detectPaneLoggedOut } from '../master/runtime-prompt.js';
@@ -59,6 +61,21 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     // Close also records this for an already-finished handle, so later cycles do not report it again.
     return `The ${runtime ?? 'Builder'} account is signed out: ${login}`;
   }
+  // GY-5069: a session that ended within two minutes of launch with no commit and no CLI call is a launch
+  // failure of its account on this host: the account cools down there and the item relaunches with no strike.
+  const space = item.workspaces.find(space => space.epoch === epoch && space.host === config.hostId);
+  const reading = space && session.initialHead ? await Promise.resolve().then(() => effects.worktreeState?.(space)).catch(() => null) : null;
+  const account = exit && age >= 0 && age < quickExitMs && reading?.head === session.initialHead && !existsSync(cliCallMark(space!.path, epoch))
+    ? await Promise.resolve().then(() => effects.sessionAccount?.(session)).catch(() => null) : null;
+  if (account) {
+    const said = maskedTail(screen, profile?.environment, 3).split('\n').map(line => line.trim()).filter(Boolean).join(' / ');
+    const reason = `the ${runtime ?? 'Builder'} session on ${account} ended ${Math.round(age / 1000)}s after launch (${exit![1]}) with no commit and no Mainworks call${said ? `; it last said: ${said}` : ''}`.slice(0, 500);
+    const failures = recordLaunchCooldown(state, { account, host: config.hostId, attempt: `${item.key}:${epoch}`, reason }, clock);
+    if (failures >= brokenAfterLaunchFailures) await effects.markAccountBroken?.(account, said || reason, clock);
+    await effects.persist(state);
+    if (epoch === item.epoch) recovered();
+    return `${item.key} epoch ${epoch}: ${reason}`;
+  }
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.
   // GY-3586: a run that ended inside its launch window was ended by its own dispatch, which read why
@@ -87,8 +104,6 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     return reason;
   }
   if (age >= resumeExitWindowMs) return recovered();
-  const space = item.workspaces.find(space => space.epoch === epoch && space.host === config.hostId);
-  const reading = space && session.initialHead ? await Promise.resolve().then(() => effects.worktreeState?.(space)).catch(() => null) : null;
   if (reading?.head && reading.head !== session.initialHead) return recovered();
   // A release, blocker, lease expiry, successful exit or unreadable inventory is not proof of a crash.
   if (!ended || age < 0 || !exit) return recovered();

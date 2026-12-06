@@ -252,6 +252,13 @@ export async function recordLoggedOut(config: Pick<MasterConfig, 'credentialFile
   await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: reason.slice(0, 500), session: 'login', since: new Date(now).toISOString() } }] });
 }
 
+/** GY-5069: an account whose Builder sessions keep failing at launch is broken until its live check passes. */
+export async function recordBrokenAccount(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, account: string, reason: string, now = Date.now(), registry?: Pick<FleetClient, 'observe'>) {
+  const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
+  if (!client?.observe || !config.hostId) throw new Error('Marking an account broken requires the control-plane registry');
+  await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: true, state: 'broken', usage: [], resetsAt: null, reason: reason.slice(0, 500), since: new Date(now).toISOString() } }] });
+}
+
 /** Current exhaustion is read from the registry, never from the executor's environment log. */
 export async function observedExhaustions(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, now = Date.now(), registry?: Pick<FleetClient, 'document'>): Promise<Record<string, ObservedExhaustion>> {
   const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);

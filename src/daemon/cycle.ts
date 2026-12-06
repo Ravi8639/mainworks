@@ -179,10 +179,12 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
     if (state.actions[herdrSnapshotKey]) { delete state.actions[herdrSnapshotKey]; persistQuietly(); }
   } else if (read.herdr.error) {
     const cause = herdrEnvironmentCause(read.herdr.error);
-    const detail = (cause ? `Herdr snapshot failed (${cause.missing} missing): ${read.herdr.error}` : `Herdr snapshot failed: ${read.herdr.error}`).slice(0, actionDetailMax);
-    const at = iso(clock);
-    if (state.actions[herdrSnapshotKey]?.state === 'failed' && state.actions[herdrSnapshotKey].detail === detail) touchStanding(state, herdrSnapshotKey, at);
-    else { log(actionLine(state.cycle, storeStepAttention(herdrSnapshotKey, detail, at))); persistQuietly(); }
+    if (cause || /^herdr\b/.test(read.herdr.error)) {
+      const detail = (cause ? `Herdr snapshot failed (${cause.missing} missing): ${read.herdr.error}` : `Herdr snapshot failed: ${read.herdr.error}`).slice(0, actionDetailMax);
+      const at = iso(clock);
+      if (state.actions[herdrSnapshotKey]?.state === 'failed' && state.actions[herdrSnapshotKey].detail === detail) touchStanding(state, herdrSnapshotKey, at);
+      else { log(actionLine(state.cycle, storeStepAttention(herdrSnapshotKey, detail, at))); persistQuietly(); }
+    }
   }
   const performed: DaemonAction[] = launches.drain();
   // A launch still in flight settles its own `started` entry; any other one is a restart's leftover, reconciled against the snapshot.

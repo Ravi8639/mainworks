@@ -195,7 +195,7 @@ export function herdrEnvironmentCause(text: string): { key: string; missing: str
     return {
       key: 'missing tool herdr',
       missing: 'herdr binary',
-      fix: 'Install herdr (or set MAINWORKS_HERDR_BIN) and rerun mainworks master init --token-stdin so the loop unit carries its path, then restart the loop unit',
+      fix: 'Install herdr on the host (or set MAINWORKS_HERDR_BIN in the loop unit) and restart the loop unit',
     };
   }
   const envVar = /\b(HERDR_SOCKET_PATH|XDG_RUNTIME_DIR)\b/.exec(text)?.[1];
@@ -203,14 +203,14 @@ export function herdrEnvironmentCause(text: string): { key: string; missing: str
     return {
       key: `missing ${envVar}`,
       missing: envVar,
-      fix: `Set ${envVar} in the loop unit environment (rerun mainworks master init --token-stdin from an interactive shell) and restart the loop unit`,
+      fix: `Provide ${envVar} in the loop unit environment and restart the loop unit`,
     };
   }
   if (/herdr\.sock|cannot connect to herdr|socket.*(?:ENOENT|ECONNREFUSED|not found|No such file|missing|unset)|(?:ENOENT|ECONNREFUSED|No such file).*socket/i.test(text)) {
     return {
       key: 'herdr socket unavailable',
       missing: 'Herdr socket',
-      fix: 'Start the Herdr server and ensure HERDR_SOCKET_PATH or XDG_RUNTIME_DIR is set in the loop unit (rerun mainworks master init --token-stdin), then restart the loop unit',
+      fix: 'Start the Herdr server and ensure HERDR_SOCKET_PATH or XDG_RUNTIME_DIR is set in the loop unit, then restart the loop unit',
     };
   }
   return null;

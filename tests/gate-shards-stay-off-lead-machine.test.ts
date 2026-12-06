@@ -7,7 +7,7 @@ import { readRemoteShardRuns, remoteShardSummary, type HostReading } from '../sr
 import { runTrial } from '../src/merge-writer/trial.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
+import { gateShardRunner, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { withEnv } from './helpers/env.js';
 
 // GY-4964: the release check timed out running shards on the Lead machine, the slowest place to test.
@@ -23,15 +23,8 @@ const reading = (name: string, cores: number, extra: Partial<HostReading> = {}):
 test(`${proof} — with one build machine ready a 20-shard gate runs every shard there, longest recorded first; with none ready the Lead machine runs them and status says so; a whole-remote trial starts longest-first too`, { timeout: 300_000 }, async () => {
   const hosts = await shardHosts('gate-off-lead', ['box'], { [image]: `sha256:${'4964'.repeat(16)}` });
   const answers = join(hosts.root, 'answers.jsonl');
-  const runner = `import { readFileSync, appendFileSync } from 'node:fs';
-const at = name => process.argv[process.argv.indexOf(name) + 1];
-const where = process.cwd().includes('/.graphyard/runs/') ? 'box' : 'here';
-for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
-  appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, where }) + '\\n');
-  appendFileSync(at('--durations'), JSON.stringify({ file, passed: true, durationMs: 1 }) + '\\n');
-}
-`;
   const durations = Object.fromEntries(files.map(file => [file, file === longest ? 90_000 : 1_000]));
+  const runner = gateShardRunner(answers, durations);
   const { root, sha } = await shardRepository('gate-off-lead-repo', files, { 'scripts/tests.mjs': runner,
     // A whole-remote trial runs the selection on the build machine, so the script itself names the files.
     'scripts/select.mjs': `console.log(${JSON.stringify(files.join('\n'))});\n`, 'durations.json': JSON.stringify({ files: durations }),

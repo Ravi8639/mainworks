@@ -13,6 +13,7 @@ import GuidePage from './guide';
 import { DeliveryDefaults } from '../components/delivery-slices';
 import { WhereItRuns } from '../components/where-it-runs';
 import { CheckInOwner } from '../components/check-in-owner';
+import { SreActionSwitch } from '../components/sre-actions';
 import { PauseTeamButton, ThemeButton, teamPause } from '../components/top-bar';
 import { workersView } from '../workers-view';
 
@@ -75,6 +76,8 @@ export const settingRows: readonly SettingRow[] = [
     render: d => <AutomationPage operatorAgents={d.operatorAgents} operatorAgentsError={d.operatorAgentsError}/> },
   // Help (GY-3295) can bring back the day-one checklist (GY-4066), so it opens Home itself.
   { id: 'guide', label: 'Help', tab: 'More', render: d => <GuidePage setView={d.setView}/> },
+  // GY-5034: the owner's off switch for SRE actions.
+  { id: 'sre', label: 'SRE actions', tab: 'More', visible: owner, bare: true, render: d => <SreActionSwitch api={d.api}/> },
   { id: 'pause', label: 'Pause team', tab: 'More', bare: true, status: d => teamPause(d.status).paused ? 'Paused' : 'Running', render: d => <div className="panel"><PauseTeamButton {...d}/></div> },
   { id: 'look', label: 'Theme and sign out', tab: 'More', bare: true, render: d => <div className="panel settings-actions"><ThemeButton/><button type="button" className="text-button" onClick={d.signOut}>{d.token ? 'Sign out' : 'Sign in'}</button></div> },
 ];

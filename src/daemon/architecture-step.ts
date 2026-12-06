@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { affectsArchitecture, defaultGit, extractArchitecture, type ArchitectureDocument, type Git } from '../architecture/extract.js';
 import type { Cycle } from './cycle.js';
+import type { DaemonState } from './state.js';
 
 /** GY-4976: the most blobs one cycle's extraction reads; a larger first extraction completes over the following cycles. */
 export const architecturePassReads = 4_000;
@@ -21,6 +22,8 @@ export interface ArchitectureEffects {
   postGraph: (body: GraphPost) => Promise<unknown>;
   /** POST the changed paths of this host's live attempt worktrees. */
   postOverlays: (body: OverlayPost) => Promise<unknown>;
+  /** GY-4980: file at most five investigator asks per pass for inferred links without a standing ruling. */
+  investigate?: (body: { repository: string; revision: string }) => Promise<unknown>;
 }
 
 export type GraphPost = { repository: string; revision: string }
@@ -31,6 +34,7 @@ export interface OverlayPost { repository: string; host: string; overlays: Overl
 /** The step's record: the last revision posted, and the document it maps to. */
 interface Saved { posted: string | null; document: ArchitectureDocument | null }
 const lastOverlays = new WeakMap<ArchitectureEffects, string>();
+const investigatedRevision = new WeakMap<ArchitectureEffects, string>();
 
 async function readSaved(file: string): Promise<Saved> {
   try { return JSON.parse(await readFile(file, 'utf8')) as Saved; }
@@ -103,7 +107,7 @@ async function overlayPass(cycle: Cycle, effects: ArchitectureEffects, document:
 }
 
 /** GY-4976: one bounded pass beside the merge writer: the base tip's graph, then the changed paths of this host's live worktrees. */
-export async function architectureStep(cycle: Cycle) {
+async function architecturePass(cycle: Cycle) {
   const effects = cycle.effects.architecture;
   if (!effects) return;
   const gitFor = effects.git ?? defaultGit, file = join(effects.cacheDir, 'posted.json');
@@ -112,6 +116,41 @@ export async function architectureStep(cycle: Cycle) {
   try { next = await graphPass(effects, saved, gitFor(effects.repo)); }
   catch (error) { failure = error; }
   if (next !== saved) await writeSaved(effects.cacheDir, file, next);
+  if (effects.investigate && next.document && investigatedRevision.get(effects) !== next.document.revision && next.document.edges.some(edge => edge.confidence === 'inferred')) {
+    try {
+      const result = await effects.investigate({ repository: effects.repository, revision: next.document.revision }) as { asks?: unknown[] } | undefined;
+      if (!result?.asks?.length) investigatedRevision.set(effects, next.document.revision);
+    } catch (error) { failure ??= error; }
+  }
   await overlayPass(cycle, effects, next.document, gitFor);
   if (failure) throw failure;
+}
+
+/** The graph upload and all live-worktree scans can together outlast the cycle. Finish one pass
+ * beside it, retaining its outcome for the next cycle's normal failure reporting and retry. */
+export const architectureWaitMs = 10_000;
+interface Pass { done: Promise<void>; settled: boolean; error?: unknown }
+const passes = new WeakMap<DaemonState, Pass>();
+
+export async function architectureStep(cycle: Cycle) {
+  if (!cycle.effects.architecture) return;
+  let pass = passes.get(cycle.state);
+  if (pass?.settled) {
+    passes.delete(cycle.state);
+    if (pass.error !== undefined) throw pass.error;
+    pass = undefined;
+  }
+  if (!pass) {
+    pass = { done: Promise.resolve(), settled: false };
+    const started = pass;
+    started.done = architecturePass(cycle).catch(error => { started.error = error; }).finally(() => { started.settled = true; });
+    passes.set(cycle.state, started);
+    let timer: NodeJS.Timeout | undefined;
+    try { await Promise.race([started.done, new Promise<void>(resolve => { timer = setTimeout(resolve, architectureWaitMs); })]); }
+    finally { clearTimeout(timer); }
+  }
+  if (pass.settled) {
+    passes.delete(cycle.state);
+    if (pass.error !== undefined) throw pass.error;
+  }
 }

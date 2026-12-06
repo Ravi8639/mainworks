@@ -212,8 +212,9 @@ test('unit:e2e-runner-results — e2e run runs passing and failing cases against
   const unsynced: CaseFile = { file: 'e2e/cases/unsynced.json', definition: parseCase('e2e/cases/unsynced.json', JSON.stringify(http200('unsynced'))) };
   const local = await runCases([unsynced], { url, token: tokens.get(operator.id)! });
   await recordRuns(apiAs(operator), [unsynced], local);
-  assert.deepEqual(local.cases[0].recorded, { error: 'no registered revision matches e2e/cases/unsynced.json; run mainworks e2e sync' });
-  assert.match(summarize(local), /not recorded: no registered revision/);
+  assert.deepEqual(local.cases[0].recorded, { error: `Case unsynced is unavailable at ${local.sha ?? 'an unknown commit'}; record the run with its case commit` });
+  assert.match(summarize(local), /not recorded: Case unsynced is unavailable/);
+  assert.doesNotMatch(summarize(local), /e2e sync/);
 });
 
 test('unit:e2e-runner-results — browser steps open, fill, click and expect text on one page, and a page that never shows the text fails that step', async () => {

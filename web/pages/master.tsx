@@ -10,6 +10,8 @@ import { idempotencyKey } from '../idempotency-key';
 import LiveTerminal, { type TerminalHandle } from '../components/live-terminal';
 import { MoreDetails, PageHeader } from '../components/page-layout';
 import ProductPage from './product';
+import { SreActionList } from '../components/sre-actions';
+import type { SreActionsView } from '../../src/server/routes/sre-actions';
 import { deliveredEntries, queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
 import { goalOrder, leadFeed, ledgerKinds, type FeedDecision, type FeedRepair, type LeadEntry, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
 
@@ -108,6 +110,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [registry, setRegistry] = useState<RegistryRow[]>([]);
   const [notMoving, setNotMoving] = useState<NotMovingRow[]>([]);
   const [heldFromApi, setHeldFromApi] = useState<HeldRow[]>([]);
+  const [sre, setSre] = useState<SreActionsView | null>(null);
   const [tab, setTab] = useState<MasterTab>(() => masterTabFromHash(typeof location === 'undefined' ? '' : location.hash));
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
@@ -129,6 +132,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     refreshTyped();
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
     void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => setLedger(Array.isArray(body) ? body : []), () => {});
+    void api('sre-actions').then(body => setSre(Array.isArray(body?.actions) ? body : null), () => {});
     void api('agent-registry/history?limit=60').then(body => setRegistry(Array.isArray(body) ? body : []), () => setRegistry([]));
     void api('not-moving').then(body => {
       setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : []);
@@ -377,6 +381,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails className="lead-summary" summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
       </section>}
       {/* GY-4958: what the Lead did to recover, newest first, one short line each; what was typed into it below. */}
+      {/* GY-5034: each SRE action, newest first, and whether the owner turned them off. */}
+      {activeTab === 'history' && <SreActionList view={sre} now={now}/>}
       {activeTab === 'history' && <section className="panel lead-history" aria-label="History">
         <h2>Recovery events <span className="count">{recovery.length}</span></h2>
         {recovery.length > 0

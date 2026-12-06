@@ -21,6 +21,7 @@ import { applyPreviewRecord, previewRecordBodySchema, previewSiteByteLimit, prev
 import type { Services } from '../routes.js';
 import { recordInvestigatorNote } from '../investigator-note.js';
 import { dispatchInvestigatorAsk, finishInvestigatorAsk, restartInvestigatorAsks, takeInvestigatorAsks } from '../investigator-ask-queue.js';
+import { listAsks } from '../architecture-rulings.js';
 import { clearContainedFailureRecord, recordContainedFailure } from '../contained-failure.js';
 
 import { hostRunLog } from '../terminal.js';
@@ -56,6 +57,10 @@ export const workRoutes = defineRoutes('work', [
   { method: 'POST', path: '/api/worker-verifications/progress', async handle(context) {
     return progressWorkerVerification(context.services, context.actor, await parseJson(context));
   } },
+  // GY-4980: the asks on an architecture map's inferred links, each with its question; any reader of the map reads them.
+  { method: 'GET', path: '/api/investigator-asks', async handle({ services, actor, url }) {
+    return listAsks(services, actor, url.searchParams.get('repository') ?? services.repository, url.searchParams.get('id'));
+  } },
   { method: 'POST', path: '/api/investigator-asks/restart', async handle(context) {
     return restartInvestigatorAsks(context.services, context.actor, await parseJson(context));
   } },
@@ -65,8 +70,9 @@ export const workRoutes = defineRoutes('work', [
   { method: 'POST', path: '/api/investigator-asks/finish', async handle(context) {
     return finishInvestigatorAsk(context.services, context.actor, await parseJson(context));
   } },
-  // GY-3332: what the host's launcher has said so far about this item's verification, for `complete` to print while it waits.
-  { method: 'GET', path: /^\/api\/work\/([^/]+)\/worker-verification$/, handle: async ({ actor, services }, [id]) => ({ lines: workerVerificationLines(services, actor, decodeURIComponent(id!)) }) },
+  // GY-3332: what the host's launcher has said so far about this item's verification, for `complete` to print while it waits;
+  // GY-5029: and what is still pending, so the session's watch keeps a session waiting on it.
+  { method: 'GET', path: /^\/api\/work\/([^/]+)\/worker-verification$/, handle: async ({ actor, services }, [id]) => workerVerificationLines(services, actor, decodeURIComponent(id!)) },
   {
     method: 'POST', path: /^\/api\/work\/([^/]+)\/worker-verification$/,
     async handle(context, [id]) {

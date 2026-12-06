@@ -112,13 +112,15 @@ export const mergeSubject = (item: { key: string; title?: string | null }) => `M
  * no remote and no checkout is touched. A conflicting merge gives the conflicted paths and writes
  * no commit. Retention: one ref per tried head, overwritten by that head's next trial and never
  * pruned here, so a recorded verdict's mergeSha keeps resolving, and nothing deletes them.
+ * `ref: null` writes no ref: product review (GY-5068) builds the same commit without touching the trial's.
  */
-export async function trialMerge(git: TrialGit, input: { head: string; baseTip: string; subject?: string }): Promise<TrialMergeResult> {
+export async function trialMerge(git: TrialGit, input: { head: string; baseTip: string; subject?: string; ref?: null }): Promise<TrialMergeResult> {
   const head = input.head.toLowerCase(), baseTip = input.baseTip.toLowerCase();
+  const record = (sha: string) => input.ref === null ? Promise.resolve('') : git(['update-ref', trialRef(head), sha]);
   if (!fullSha.test(head) || !fullSha.test(baseTip)) throw new Error('A trial merge names the head and the base tip by their full 40-hex shas');
   if (await firstParentHolds(args => git(args), head, baseTip)) {
     const tree = (await git(['rev-parse', `${head}^{tree}`])).trim().toLowerCase();
-    await git(['update-ref', trialRef(head), head]);
+    await record(head);
     return { mergeSha: head, tree };
   }
   let out: string;
@@ -140,7 +142,7 @@ export async function trialMerge(git: TrialGit, input: { head: string; baseTip: 
   // author is the owner's 'NAME (Mainworks)'; the committer stays the merge writer, which gates read.
   const mergeSha = (await git(['commit-tree', tree, '-p', baseTip, '-p', head, '-m', input.subject ?? `Merge ${head.slice(0, 12)}`],
     { ...loopAuthorEnvironment(), GIT_COMMITTER_NAME: trialAuthor, GIT_COMMITTER_EMAIL: email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date })).trim().toLowerCase();
-  await git(['update-ref', trialRef(head), mergeSha]);
+  await record(mergeSha);
   return { mergeSha, tree };
 }
 

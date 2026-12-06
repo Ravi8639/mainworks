@@ -22,6 +22,7 @@ export function investigatorAskPump(
         try {
           note = await run({
             work: job.work,
+            repository: job.repository,
             head: job.head,
             question: job.question,
             candidates: job.candidates,

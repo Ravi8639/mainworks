@@ -193,9 +193,15 @@ export async function runPlanner(
       return match ? [{ key: match[1]!, text: match[2]! }] : [];
     });
     const filed: string[] = [];
+    const draftKeys = new Map<string, string>();
     let dropped = 0;
     for (const [index, draft] of drafts.entries()) {
-      const dependencies = overlappingSweepDependencies(draft, earlierSweeps);
+      const explicit = (draft.dependencies ?? []).map(title => {
+        const key = draftKeys.get(title);
+        if (!key) throw new Error(`Draft "${draft.title}" depends on "${title}"; name an earlier draft filed in this batch`);
+        return key;
+      });
+      const dependencies = [...new Set([...explicit, ...overlappingSweepDependencies(draft, earlierSweeps)])];
       const created = await deps.createWork(
         {
           title: draft.title,
@@ -217,6 +223,7 @@ export async function runPlanner(
       });
       if (created?.key) {
         filed.push(created.key);
+        draftKeys.set(draft.title, created.key);
         earlierSweeps.push({ key: created.key, text: `${draft.title}\n${draft.simplest}` });
       }
     }

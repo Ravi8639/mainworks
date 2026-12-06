@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,12 +16,13 @@ import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { imageLock, withHostLock } from '../src/host-lock.js';
 import { startCluster, type LocalPaths } from '../src/install/local-runtime.js';
-import { parseCase } from '../src/e2e/case.js';
-import { runCases } from '../src/e2e/runner.js';
+import { parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
+import { answerLaneRequest, laneRequest, relayLane, runCases, type LaneAnswer } from '../src/e2e/runner.js';
 import { runProcess } from '../src/e2e/steps.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
+import { listen } from './helpers/http-server.js';
 
 const file = fileURLToPath(new URL('./two-installs-deploy-builds-take-turns.test.ts', import.meta.url));
 
@@ -153,4 +154,27 @@ test('unit:e2e-smoke-pinned — a command step names the test file that failed w
   assert.equal(smoke.outcome, 'fail');
   assert.ok(reason.includes(`${named}: test file failed`), `the reason names the file that failed: ${reason}`);
   assert.equal(smoke.attemptResults[0]!.steps![0]!.output[0], `${named}: test file failed`, 'the named file leads the kept output');
+});
+
+// GY-5035: e2e:smoke's image-lock step failed "step 4 did not finish within 31000 ms" on 00e98a577ea2 and passed on its
+// re-run; its tests take under a second. A step relayed to a build machine waits there (a host slot, the trial container
+// starting) before its command runs, and the build machine kills the command at the step's timeout itself. The runner's own
+// bound (timeout + 1 s) counted that wait, so it gave up on a step that passed. The injected condition: the build machine
+// starts each relayed step only once the runner's bound is past, then answers within the step's timeout.
+const relayedStep = (name: string): E2eStep => ({ kind: 'command', name, run: `echo ${name}`, timeoutSeconds: 1 });
+const relayedCase: CaseFile = { file: 'e2e/cases/fixture.json', definition: parseCase('e2e/cases/fixture.json', JSON.stringify({ id: 'fixture', title: 'Fixture', tags: ['api'], target: 'any', steps: [relayedStep('a'), relayedStep('b')] })) };
+
+test('unit:e2e-smoke-pinned — a step relayed to a build machine that queues it past the runner\'s own step bound passes with the machine\'s answer', async () => {
+  const directory = await temporaryDirectory('smoke-pinned-relay'), lanes = join(directory, 'lanes');
+  await mkdir(lanes, { recursive: true });
+  const target = await listen((_request, response) => { response.setHeader('Content-Type', 'application/json'); response.end('{"ok":true}'); });
+  const queuedOnBuildMachine = (command: string, timeoutMs: number) => new Promise<LaneAnswer>(done =>
+    setTimeout(() => done({ code: 0, output: `${command}\n`, timedOut: false }), timeoutMs + 1_000 + 250));
+  const build = relayLane(lanes, 'build', 2, line => { const request = laneRequest.exec(line); assert.ok(request, line); void answerLaneRequest(lanes, request[2]!, queuedOnBuildMachine); }, 20);
+  try {
+    const report = await runCases([relayedCase], { url: target.url, token: 't', root: directory, artifactsDirectory: join(directory, 'artifacts'), hostEnvironment: { PATH: process.env.PATH ?? '' }, lanes: [build] });
+    const outcome = report.cases[0]!;
+    assert.equal(outcome.verdict, 'passed', JSON.stringify(outcome.failingStep));
+    assert.equal(outcome.executed, 2);
+  } finally { await target.close(); }
 });

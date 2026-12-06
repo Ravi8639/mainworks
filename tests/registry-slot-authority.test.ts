@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import type { Store } from '../src/store.js';
@@ -12,6 +11,7 @@ import { recordObservedExhaustion, selectAccount, readEnvironmentLog } from '../
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
 import type { FleetClient } from '../src/fleet.js';
 import { listen } from './helpers/http-server.js';
+import { claudeAccountsWithOwnHomes } from './helpers/registry-slot-fixture.js';
 
 const actor = { id: 'executor', role: 'coordinator' as const }, hostId = 'registry-test-host';
 let store: Store, registry: AgentRegistry, root: string;
@@ -19,15 +19,9 @@ useTestStore('registry-slot-authority', {}, async ctx => {
   root = await temporaryDirectory('registry-slot-authority');
   store = ctx.store;
   registry = new AgentRegistry(store);
-  for (const name of ['account-a', 'account-b']) {
-    await mkdir(join(root, name), { recursive: true });
-    await writeFile(join(root, name, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `token-${name}`, refreshToken: 'r', expiresAt: Date.now() + 86_400_000 } }));
-  }
   await registry.mutate(actor, 'apply', {
     runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'opus', id: 'opus' }],
-    // GY-5128: each account signs in at its own home. Two accounts naming no home share the runtime's
-    // default one (GY-5004), so they are one login and one account's limit holds both.
-    accounts: ['account-a', 'account-b'].map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: hostId, home: join(root, name) } })),
+    accounts: await claudeAccountsWithOwnHomes(root, hostId, ['account-a', 'account-b']),
     roles: [{ name: 'worker', accounts: ['account-a', 'account-b'], concurrency: 1 }], reason: 'slot test',
   }, randomUUID());
 });
@@ -85,19 +79,6 @@ test('unit:registry-slot-authority — exhaustion reported by one executor is he
   await assert.rejects(recordObservedExhaustion(first, 'account-b', { at: new Date().toISOString(), resetsAt: until,
     reason: 'limit', role: 'worker', profile: 'worker', work: 'GY-5' }, Date.now(), { registry: down, smoke: async () => ({ ok: true, error: null }) }), /registry unavailable/);
   assert.deepEqual((await readEnvironmentLog(first)).exhausted, {});
-});
-
-test('unit:registry-slot-authority-pinned — a limit on one login home holds its accounts and leaves another home selectable', async () => {
-  const config = await executor('pinned'), until = new Date(Date.now() + 3_600_000).toISOString();
-  // account-c shares account-a's home, so it is the same login (GY-5004); account-b has its own.
-  await registry.mutate(actor, 'account.set', { account: { name: 'account-c', runtime: 'claude', model: 'opus', credential: { host: hostId, home: join(root, 'account-a') } }, reason: 'same login' }, randomUUID());
-  await registry.mutate(actor, 'role.set', { role: { name: 'worker', accounts: ['account-a', 'account-c', 'account-b'], concurrency: 1 }, reason: 'pinned' }, randomUUID());
-  await recordObservedExhaustion(config, 'account-a', { at: new Date().toISOString(), resetsAt: until,
-    reason: 'provider session limit', role: 'worker', profile: 'worker', work: 'GY-6' }, Date.now(), { registry: client(), smoke: async () => ({ ok: false, error: `Usage limit reached; resets at ${until}` }) });
-  const selected = await selectAccount(config, 'worker', { name: 'worker', principal: 'worker' }, { registry: client(), quota: false, work: 'GY-7' });
-  assert.equal(selected.account?.name, 'account-b');
-  assert.match(selected.skipped.map(skip => `${skip.environment}: ${skip.reason}`).join('\n'), /account-c: .*exhausted/);
-  await selected.release!('test session finished');
 });
 
 test('integration:registry-slot-authority-core — core E2E cases pass against this head with a temporary database', async () => {

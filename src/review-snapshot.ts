@@ -34,20 +34,24 @@ export async function recentReviewSnapshot(root: string, databaseUrl: string | n
   if (!databaseUrl) return null;
   const staging = `${directory}.${process.pid}.tmp`;
   await rm(staging, { recursive: true, force: true });
-  const paths = localPaths(staging), port = await freePort();
-  await mkdir(paths.postgres, { recursive: true, mode: 0o700 });
-  await copyTemplateCluster(paths.data, port);
-  const cluster = await startCluster(paths, port);
   try {
-    await ensureDatabase(warmPassword, port, templateDatabase);
-    await copyLedger(databaseUrl, localDatabaseUrl(warmPassword, port));
-  } finally { await cluster.stop(); }
-  const takenAt = now().toISOString();
-  await writeFile(join(staging, 'snapshot.json'), JSON.stringify({ takenAt }), { mode: 0o600 });
-  await mkdir(dirname(directory), { recursive: true });
-  await rm(directory, { recursive: true, force: true });
-  await rename(staging, directory);
-  return { directory, takenAt };
+    // The snapshot holds the install's ledger, as private as the database: its directory 0700, like the cluster's.
+    const paths = localPaths(staging), port = await freePort();
+    await mkdir(staging, { recursive: true, mode: 0o700 });
+    await mkdir(paths.postgres, { recursive: true, mode: 0o700 });
+    await copyTemplateCluster(paths.data, port);
+    const cluster = await startCluster(paths, port);
+    try {
+      await ensureDatabase(warmPassword, port, templateDatabase);
+      await copyLedger(databaseUrl, localDatabaseUrl(warmPassword, port));
+    } finally { await cluster.stop(); }
+    const takenAt = now().toISOString();
+    await writeFile(join(staging, 'snapshot.json'), JSON.stringify({ takenAt }), { mode: 0o600 });
+    await mkdir(dirname(directory), { recursive: true });
+    await rm(directory, { recursive: true, force: true });
+    await rename(staging, directory);
+    return { directory, takenAt };
+  } catch (error) { await rm(staging, { recursive: true, force: true }); throw error; }
 }
 
 async function readSnapshot(directory: string): Promise<ReviewSnapshot | null> {

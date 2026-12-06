@@ -797,7 +797,9 @@ export async function launchReview(root: string, work: Work, profileName: string
               const prepareLocalServe = async () => {
                 const { env } = await buildHead();
                 const directory = installDirectory(installIdFor(config.repository));
-                const snapshot = realData ? await recentReviewSnapshot(root, await installDatabaseUrl(directory, await readInstallRecord(directory), dependencies.run), now) : null;
+                // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
+                const snapshot = realData ? await recentReviewSnapshot(root, await installDatabaseUrl(directory, await readInstallRecord(directory), dependencies.run), now)
+                  .catch(async error => { await couldNotRun(`the snapshot of the install's database for ${binding.key}'s review could not be taken: ${errorMessage(error)}`); throw error; }) : null;
                 const served = await serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, refuseTurn: dependencies.refuseServeTurn,
                   env: snapshot ? { ...env, GRAPHYARD_E2E_SNAPSHOT: snapshot.directory, GRAPHYARD_E2E_REPOSITORY_ROOT: root } : env });
                 return { ...served, snapshot };

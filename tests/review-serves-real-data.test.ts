@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import type { Work } from '../src/model.js';
 import { launchReview, reviewPrompt } from '../src/reviewer.js';
+import { changesPages, touchesPageApi } from '../src/model/product-review.js';
+import { recentReviewSnapshot, reviewSnapshotDirectory } from '../src/review-snapshot.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 import { now, useProductReviewFixture } from './helpers/product-review-fixture.js';
 
@@ -133,4 +135,27 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
     assert.match(instructions, /Refuse — REQUEST_CHANGES with a BLOCKING finding naming the page and the screenshot — a changed page that is not legible at default zoom, leaves most of the content area empty, or would not tell a first-time user what it shows, even when every criterion is met/);
   }
   assert.match(prompt, /Refuse — REQUEST_CHANGES with a BLOCKING finding naming the page and the screenshot/, 'the launched review carries the rule too');
+  // A page's API counts as a changed page; nothing else does. The day's snapshot is reused, not rebuilt.
+  assert.ok(changesPages(['web/pages/map.tsx']) && changesPages(['src/server/routes/work.ts']) && changesPages(['src/server/routes.ts']) && !changesPages(['src/server/work.ts']) && !changesPages(['web.md']));
+  assert.ok(touchesPageApi(['src/server/routes/architecture.ts']) && !touchesPageApi(['src/server/routes.ts.bak']) && !touchesPageApi(['src/server/routex/a.ts']));
+  const kept = await recentReviewSnapshot(fx.root, 'postgres://nobody:none@127.0.0.1:1/never-read');
+  assert.deepEqual(kept, { directory: reviewSnapshotDirectory(fx.root), takenAt: (seen.snapshot as { takenAt: string }).takenAt }, 'a snapshot taken within the last day stands');
+});
+
+test('unit:review-serves-real-data — when the install\'s database cannot be read, no snapshot is served and the review could not run: never a verdict on an empty database, and nothing left behind', { timeout: 300_000 }, async () => {
+  const previous = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = 'postgres://nobody:none@127.0.0.1:1/unreachable';
+  try {
+    await rm(reviewSnapshotDirectory(fx.root), { recursive: true, force: true });
+    const work = await fx.insert(fx.item('GY-9602', fx.commits.head));
+    const fake = runtime(async () => { assert.fail('no reviewer session starts'); });
+    await assert.rejects(launchReview(fx.root, work, 'product-claude', [], now(), { run: runBuild, headless: fake.exec, product: true }), /ECONNREFUSED 127\.0\.0\.1:1/, 'the launch fails naming the database it could not read');
+    assert.equal(fake.runs.length, 0, 'no reviewer session started');
+    const item = await fx.stored(work.id);
+    assert.equal(item.productReview?.verdict, 'could-not-run', 'the review could not run, as when the browser tool is missing');
+    assert.match(item.productReview!.findings, /snapshot of the install's database for GY-9602's review could not be taken/);
+    assert.equal(item.stage, 'review', 'the item stays in review');
+    assert.ok(!existsSync(reviewSnapshotDirectory(fx.root)), 'no snapshot is left behind');
+    assert.deepEqual((await readdir(fx.root, { recursive: true })).filter(name => name.includes('database-snapshot')), [], 'no staging directory is left behind either');
+  } finally { process.env.DATABASE_URL = previous; }
 });

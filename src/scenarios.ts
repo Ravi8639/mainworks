@@ -11,7 +11,7 @@ import { keepTestRunScreenshots } from './server/trial-screenshots.js';
 import { judgedProofs, testSummary, withdrawnEvidence, type CaseSummary, type JudgedProof } from './test-runs.js';
 import { caseCategory, filedItems, gateCells, placedRuns, type CaseMatrix, type MatrixColumn } from './test-matrix.js';
 import type { GateRecord } from './batch-gate.js';
-import { caseDirectory, caseRunner, caseSchema, contractSchema, parseCase, registeredRevision, scenarioDefinition, type CaseFile, type E2eCase, type E2eStep } from './e2e/case.js';
+import { caseDirectory, caseRunner, caseSchema, contractSchema, parseCase, registeredRevision, scenarioDefinition, type CaseFile, type CaseScenario, type E2eCase, type E2eStep } from './e2e/case.js';
 import type { Store } from './store.js';
 
 /**
@@ -250,8 +250,6 @@ const caseRunSchema = z.object({
   failingStep: z.object({ index: z.number().int().min(0).max(499), name: z.string().min(1).max(500), reason: z.string().min(1).max(2500) }).strict().nullable(),
   steps: z.array(runStepEvidenceSchema).max(50).optional(),
   screenshots: z.array(runScreenshotInputSchema).max(runScreenshotsMax).optional(),
-  /** GY-5024: the case as the coordinator's run read it, registered as revision 1 when the registry lacks the case. */
-  scenario: scenarioSchema.omit({ expectedRevision: true }).optional(),
 }).strict().refine(run => (run.outcome === 'fail') === (run.failingStep !== null), 'A failed run names its failing step, and a passing run names none');
 
 /** The detail an E2E case run adds to a scenario run: where it ran, how long it took, the step that failed. */
@@ -336,12 +334,12 @@ export async function caseLibrary(store: Store, repository: string | null | unde
  * the case. The run is bound to the revision it measured, the base URL and the commit that URL
  * served; a retried report of the same run is the same row.
  */
-export async function recordCaseRun(store: Store, actor: Principal, id: string, input: unknown, authorize?: OperatorAuthorizer, repository: string | null | undefined = mainworksRepository): Promise<CaseRun> {
+export async function recordCaseRun(store: Store, actor: Principal, id: string, input: unknown, authorize?: OperatorAuthorizer, repository: string | null | undefined = mainworksRepository, caseAtCommit?: (sha: string, id: string) => Promise<CaseScenario | undefined>): Promise<CaseRun> {
   const recorder = caseRecorder(actor);
   const coordinator = actor.role === 'coordinator';
   if (!recorder && !coordinator) admin(actor);
   const data = caseRunSchema.parse(input);
-  if (!coordinator) demand(data.revision !== undefined, 'revision is required', 400);
+  const definition = data.sha && caseAtCommit ? await caseAtCommit(data.sha, id) : undefined;
   return store.transaction(async (db, now) => {
     if (recorder) await revalidateRecorder(db, now, actor, authorize);
     // GY-1708: a shipped revision must be a real row before lookup, so a fresh install can record
@@ -351,14 +349,19 @@ export async function recordCaseRun(store: Store, actor: Principal, id: string, 
     let scenario: Scenario | undefined = data.revision !== undefined
       ? (await db.query('SELECT document FROM scenarios WHERE id=$1 AND revision=$2', [id, data.revision])).rows[0]?.document
       : (await db.query('SELECT document FROM scenarios WHERE id=$1 ORDER BY revision DESC LIMIT 1', [id])).rows[0]?.document;
-    // GY-5024: the batch gate runs the cases its commit holds; one no e2e sync registered yet is registered as that commit defines it.
-    if (!scenario && coordinator && data.scenario?.id === id) {
-      scenario = { ...data.scenario, revision: 1, hash: createHash('sha256').update(JSON.stringify(data.scenario)).digest('hex'), createdAt: now.toISOString(), createdBy: actor.id };
-      const inserted = (await db.query('INSERT INTO scenarios(id,revision,document) VALUES($1,$2,$3) ON CONFLICT (id,revision) DO NOTHING RETURNING id', [id, 1, JSON.stringify(scenario)])).rows[0];
-      if (inserted) await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.defined', JSON.stringify({ scenario })]);
+    if (definition) {
+      const versions: Scenario[] = (await db.query('SELECT document FROM scenarios WHERE id=$1 ORDER BY revision DESC', [id])).rows.map(row => row.document);
+      if (recorder && versions[0]) repositoryCase(versions[0].runner);
+      const revision = registeredRevision(versions, definition);
+      scenario = versions.find(version => version.revision === revision);
+      if (!scenario) {
+        scenario = { ...definition, revision: (versions[0]?.revision ?? 0) + 1, hash: createHash('sha256').update(JSON.stringify(definition)).digest('hex'), createdAt: now.toISOString(), createdBy: actor.id };
+        await db.query('INSERT INTO scenarios(id,revision,document) VALUES($1,$2,$3)', [id, scenario.revision, JSON.stringify(scenario)]);
+        await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.defined', JSON.stringify({ scenario })]);
+      }
     }
     if (recorder && scenario) repositoryCase(scenario.runner);
-    demand(scenario, data.revision !== undefined ? `Scenario ${id} has no revision ${data.revision}; run mainworks e2e sync first` : `Scenario ${id} is not registered; run mainworks e2e sync first`, 404);
+    demand(scenario, data.revision !== undefined ? `Scenario ${id} has no revision ${data.revision} or case file at ${data.sha ?? "an unknown commit"}` : `Case ${id} is unavailable at ${data.sha ?? "an unknown commit"}; record the run with its case commit`, 404);
     const screenshots = await keepTestRunScreenshots(db, data.runId, data.screenshots ?? []);
     const run: Omit<CaseRun, 'seq'> = { scenarioId: id, proof: `e2e:${id}`, result: data.outcome, scenarioRevision: scenario.revision, environment: data.environment,
       executed: data.executed, skipped: 0, sha: data.sha ?? 'unknown', baseSha: '', policyRevision: 0, workId: '', workKey: '', pr: null,

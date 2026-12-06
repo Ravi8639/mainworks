@@ -566,6 +566,8 @@ else:
         sys.stdout.flush()
         proc = subprocess.Popen([sys.executable, '-I', '-S', '-c', LAUNCHER, json.dumps(spec), '/bin/sh', '-c', prelude, 'sh'] + command, **options,
                                 env={'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': '/tmp', 'CI': '1', **variables,
+                                     'GIT_AUTHOR_NAME': 'Mainworks', 'GIT_AUTHOR_EMAIL': 'mainworks@localhost',
+                                     'GIT_COMMITTER_NAME': 'Mainworks', 'GIT_COMMITTER_EMAIL': 'mainworks@localhost',
                                      'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'safe.directory', 'GIT_CONFIG_VALUE_0': os.getcwd()})
         yielded, prev = [False], signal.getsignal(signal.SIGTERM)
         def on_term(number, frame):

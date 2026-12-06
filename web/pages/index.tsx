@@ -8,12 +8,12 @@ import ScenarioLibrary from '../scenarios';
 import ReleasesView from '../releases';
 import TestsPage from './tests';
 import GoalsPage from './goals';
-import ArchitecturePage from './architecture';
 import SettingsPage, { settingRows } from './settings';
+import MapPage from './map';
 import { requestedView } from '../../src/model/setup-checklist';
 
 /**
- * The six destinations (GY-4953, docs/design/factory-ui): Overview, Work, Goals, Delivery, Lead,
+ * The seven destinations (GY-4953 + GY-4978 Map): Overview, Work, Goals, Delivery, Map, Lead,
  * Settings. Every existing page lives under one of them; old hash routes redirect to their new place.
  */
 export const sections = [
@@ -21,6 +21,7 @@ export const sections = [
   { id: 'work', label: 'Work' },
   { id: 'goals', label: 'Goals' },
   { id: 'delivery', label: 'Delivery' },
+  { id: 'map', label: 'Map' },
   { id: 'lead', label: 'Lead' },
   { id: 'settings', label: 'Settings' },
 ] as const;
@@ -62,8 +63,8 @@ export const views: readonly View[] = [
   { id: 'tests', icon: '⚗', label: 'Tests', section: 'delivery', visible: dashboard => role(dashboard) !== 'operator-agent', render: dashboard => <TestsPage api={dashboard.api} token={dashboard.token} canEdit={role(dashboard) === 'admin'} setView={dashboard.setView} openItem={dashboard.setSelected}/> },
   { id: 'releases', icon: '⇈', label: 'Releases', section: 'delivery', visible: dashboard => configured(dashboard.features.releases), render: dashboard => <ReleasesView api={dashboard.api} work={dashboard.work}/> },
   { id: 'scenarios', icon: '✓', label: 'Test cases', section: 'delivery', visible: dashboard => role(dashboard) === 'admin' || configured(dashboard.features.scenarios), render: dashboard => <ScenarioLibrary api={dashboard.api} canEdit={role(dashboard) === 'admin'}/> },
-  // GY-4979: who is changing which component, on the map of the served revision.
-  { id: 'architecture', icon: '⌗', label: 'Architecture', section: 'delivery', render: dashboard => <ArchitecturePage api={dashboard.api} observedAt={dashboard.observedAt}/> },
+  // GY-4978: Map — seventh destination, same role reach as Delivery (always in the shell nav).
+  { id: 'map', icon: '▣', label: 'Map', section: 'map', render: dashboard => <MapPage {...dashboard}/> },
   { id: 'lead', icon: '▶', label: 'Lead', section: 'lead', render: dashboard => <MasterPage {...dashboard}/> },
   // GY-4958: the old Product page is the Lead's Product tab; #product opens it there.
   { id: 'product', icon: '◎', label: 'Product', section: 'lead', inlineOnly: true, render: dashboard => <MasterPage {...dashboard}/> },
@@ -91,15 +92,6 @@ export function firstViewOfSection(dashboard: Dashboard, section: Section): View
     ?? views[1];
 }
 
-/** The primary entry a page stands for: its place, when it is the first visible page of that place. */
-export function primaryEntry(dashboard: Dashboard, view: View) {
-  if (!view.section) return null;
-  const first = visibleViews(dashboard).find(page => page.section === view.section && !page.inlineOnly);
-  return first === view ? { ...sections.find(section => section.id === view.section)!, view } : null;
-}
-
-/** The six destinations this session may open, in order. */
-export const primaryEntries = (dashboard: Dashboard) => sections.map(section => ({ ...section, view: firstViewOfSection(dashboard, section.id) }));
 
 /** The page for a view id; old aliases resolve to their new place, unknown ids fall back to work. */
 export const viewFor = (id: string) => views.find(view => view.id === (oldRouteRedirects[id] ?? id)) ?? views.find(view => view.id === 'work')!;

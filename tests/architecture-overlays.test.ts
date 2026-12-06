@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { apiOk } from './helpers/api.js';
 import { pointRepositoryRoot } from './helpers/repository-root.js';
-import { adminToken, pipelineWorld, type World } from './helpers/pipeline-world.js';
+import { adminToken, git, pipelineWorld, type World } from './helpers/pipeline-world.js';
+import { extractArchitecture } from '../src/architecture/extract.js';
 import type { Figure, Overlays } from '../src/architecture/overlays.js';
 import type { Principal, Work } from '../src/model.js';
 
 // GY-4979: GET /api/architecture/overlays places every agent at work on the map of the served
-// revision. A real plane over a real checkout: each item is a real commit submitted and observed from
+// revision (the graph the loop posted, which the Map draws). A real plane over a real checkout: each item is a real commit submitted and observed from
 // the checkout's object store, reworked and claimed by a named account, and the loop's sessions are
 // recorded through the session command, as the loop records them.
 
@@ -42,13 +43,16 @@ test(`${proof} — a Builder stands at the one building its observed files lie i
   const world = await pipelineWorld('architecture-overlays', files);
   const restore = pointRepositoryRoot(world.checkout);
   try {
+    // The loop posts main's graph, as it does after a release; the Map and the overlays both read it.
+    const revision = git(world.checkout, 'rev-parse', 'main');
+    await apiOk(world.url, adminToken, 'architecture/graphs', { body: { repository: world.config.repository, revision, document: await extractArchitecture({ repo: world.checkout, revision }) } });
     const one = await reworkedBy(world, await world.submit('Merge writer retries a push', { 'src/merge-writer/a.ts': source('retry') }), ada);
     const three = await reworkedBy(world, await world.submit('Store, server and merge writer share a lease reader', { 'src/store/b.ts': source('lease'), 'src/store/c.ts': source('lease'), 'src/server/b.ts': source('lease'), 'src/merge-writer/b.ts': source('lease') }), grace);
     const same = await reworkedBy(world, await world.submit('Store reads leases in one query', { 'src/store/b.ts': source('query') }), linus);
     // Claimed, with nothing observed or planned: no head, no worktree diff, no planned files.
     let empty = await world.engine.execute(operator, 'create', null, { type: 'chore', title: 'Rename the lease reader', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:declared', 'e2e:fixture'] }] }, randomUUID());
     empty = await run(world, operator, 'ready', empty, {});
-    await run(world, edsger, 'claim', empty, {});
+    empty = await run(world, edsger, 'claim', empty, {});
     // Submitted and under review: the reviewer's session is bound to the submitted head.
     const reviewed = await world.submit('Server answers the lease page', { 'src/server/a.ts': source('page') });
     await run(world, coordinator, 'session', reviewed, { id: `review-${reviewed.key}`, kind: 'review', principal: 'reviewer', runtime: 'codex', host: 'fixture', head: reviewed.candidate!.sha, subject: `Review ${reviewed.key}`, observed: 'working', observedAt: new Date().toISOString() });
@@ -73,8 +77,9 @@ test(`${proof} — a Builder stands at the one building its observed files lie i
     assert.deepEqual(figuresOf(map, one.key)[0].contested, [], 'a file only one item touches is not contested');
 
     // AC-2: the lobby names the item and why it has no building.
-    assert.deepEqual(map.lobby, [{ key: empty.key, title: 'Rename the lease reader', role: 'Builder', name: 'Edsger Dijkstra', reason: 'No observed or planned files yet' }]);
+    assert.deepEqual(map.lobby, [{ key: empty.key, title: 'Rename the lease reader', role: 'Builder', name: 'Edsger Dijkstra', reason: 'No files observed: it has not registered a worktree yet' }]);
     assert.equal(figuresOf(map, empty.key).length, 0);
+    assert.equal(map.revision, revision, 'figures stand on the graph the map shows');
     // AC-2: the reviewer of a submitted head stands at the head's building; the item has no Builder.
     assert.deepEqual(figuresOf(map, reviewed.key).map(({ role, name, at }: Figure) => ({ role, name, at })), [{ role: 'Reviewer', name: 'reviewer', at: server }]);
 
@@ -85,5 +90,14 @@ test(`${proof} — a Builder stands at the one building its observed files lie i
     const after = await overlays(world);
     assert.deepEqual(after.buildings, before, 'buildings, their order and size are untouched by figures coming and going');
     assert.equal(figuresOf(after, reviewed.key).length, 0, 'the reviewer left once the head went back for rework');
+
+    // The loop reads the lobby item's worktree (GY-4976): an uncommitted edit under src/server places it there; an empty reading sends it back with the reason.
+    const reading = (paths: string[]) => apiOk(world.url, adminToken, 'architecture/overlays', { body: { repository: world.config.repository, host: 'fixture', overlays: [{ work: empty.id, key: empty.key, host: 'fixture', paths, components: [] }] } });
+    await reading(['src/server/c.ts']);
+    const placed = await overlays(world);
+    assert.deepEqual(figuresOf(placed, empty.key).map(({ name, at, source: from }) => ({ name, at, from })), [{ name: 'Edsger Dijkstra', at: server, from: 'worktree' }]);
+    assert.ok(!placed.lobby.some(entry => entry.key === empty.key));
+    await reading([]);
+    assert.deepEqual((await overlays(world)).lobby.find(entry => entry.key === empty.key)?.reason, 'Its worktree has no changes yet');
   } finally { restore(); await world.close(); }
 });

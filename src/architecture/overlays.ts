@@ -7,7 +7,8 @@ import type { ArchitectureDocument, Component } from './extract.js';
  * Who is changing which component (GY-4979): the agents working on in-flight items, each drawn at the
  * buildings its item's files fall in. Read from what the control plane already holds: the lease and
  * its assignment (the Builder), the live review and proof sessions (Reviewer, Producer), and the files
- * — the observed head's, else the planned ones — mapped to components by longest root. Figures sit on
+ * — the observed head's, else the paths the loop read from its worktree (GY-4976), else the planned
+ * ones — mapped to components by longest root. Figures sit on
  * top of the map; they never move a building.
  */
 export interface Building { id: string; name: string; paths: string[]; modules: number }
@@ -22,7 +23,7 @@ export interface Figure {
   counts: { building: string; files: number }[];
   /** Its files another figure's item also touches. */
   contested: string[];
-  source: 'observed' | 'planned';
+  source: 'observed' | 'worktree' | 'planned';
 }
 export interface LobbyEntry { key: string; title: string; role: Role; name: string; reason: string }
 export interface Changed { key: string; title: string; buildings: string[] }
@@ -50,8 +51,9 @@ export function buildingOf(buildings: readonly Pick<Component, 'id' | 'paths' | 
   return best?.id ?? null;
 }
 
-const itemFiles = (work: Pick<Work, 'observation' | 'plannedFiles'>) =>
+const itemFiles = (work: Pick<Work, 'observation' | 'plannedFiles'>, worktree?: readonly string[]) =>
   work.observation?.files?.length ? { files: work.observation.files, source: 'observed' as const }
+    : worktree?.length ? { files: worktree, source: 'worktree' as const }
     : work.plannedFiles?.length ? { files: work.plannedFiles, source: 'planned' as const } : null;
 
 export function architectureOverlays(input: {
@@ -61,6 +63,8 @@ export function architectureOverlays(input: {
   merged: readonly Pick<Work, 'key' | 'title' | 'observation' | 'plannedFiles'>[];
   /** An account's display name, by principal id. */
   nameOf: (principal: string) => string;
+  /** The paths the loop last read from the item's worktree, and why it has none (GY-4976), by item id. */
+  worktree?: (id: string) => { paths: readonly string[]; lobby: string | null } | undefined;
   now: Date;
 }): Overlays {
   const { document, nameOf, now } = input;
@@ -85,7 +89,7 @@ export function architectureOverlays(input: {
     for (const handle of work.sessions ?? [])
       if ((handle.kind === 'review' || handle.kind === 'proof') && sessionView(handle, now).live)
         people.push({ role: handle.kind === 'review' ? 'Reviewer' : 'Producer', name: nameOf(handle.principal), previous: null });
-    return { work, people, files: itemFiles(work) };
+    return { work, people, files: itemFiles(work, input.worktree?.(work.id)?.paths) };
   }).filter(entry => entry.people.length);
 
   const holders = new Map<string, Set<string>>();
@@ -94,7 +98,7 @@ export function architectureOverlays(input: {
   const figures: Figure[] = [], lobby: LobbyEntry[] = [];
   for (const { work, people, files } of working) {
     const counts = files ? touched(files.files) : [];
-    const reason = !files ? 'No observed or planned files yet' : !counts.length ? `Its ${files.files.length === 1 ? 'file lies' : `${files.files.length} files lie`} outside every component` : null;
+    const reason = !files ? input.worktree?.(work.id)?.lobby ?? 'No observed or planned files yet' : !counts.length ? `Its ${files.files.length === 1 ? 'file lies' : `${files.files.length} files lie`} outside every component` : null;
     for (const person of people) {
       if (reason) { lobby.push({ key: work.key, title: work.title, role: person.role, name: person.name, reason }); continue; }
       figures.push({ key: work.key, title: work.title, ...person, at: counts[0].building, counts,

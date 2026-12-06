@@ -32,13 +32,13 @@ async function assertTopBar(page: Page, expectedActive: 'Overview' | 'Work' | 'G
   await expect(header.locator('.brand-name')).toContainText(/mainworks/i);
   // Pause team button.
   await expect(header.getByRole('button', { name: /Pause team|Resume team/i })).toBeVisible();
-  // Exactly six destinations (GY-4953) with the current one marked.
+  // Exactly seven destinations (GY-4953, Map from GY-4978) with the current one marked.
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav).toHaveCount(1);
   const links = nav.getByRole('link');
-  await expect(links).toHaveCount(6);
+  await expect(links).toHaveCount(7);
   const labels = (await links.allTextContents()).map(t => t.replace(/\s+\d+$/, '').trim());
-  expect(labels).toEqual(['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
+  expect(labels).toEqual(['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']);
   await expect(nav.getByRole('link', { name: new RegExp(`^${expectedActive}(\\s+\\d+)?$`) })).toHaveAttribute('aria-current', 'page');
 
   // No horizontal scroll.
@@ -102,6 +102,8 @@ for (const width of [1280, 390]) {
       await nav.getByRole('link', { name: /^Delivery(\s+\d+)?$/ }).click();
       const sectionTabs = page.getByRole('navigation', { name: 'Pages in this section' });
       await sectionTabs.getByRole('button', { name: 'Test cases', exact: true }).click();
+      // The library also lists every case file on the served main; the search narrows it to this one, opened.
+      await page.getByRole('searchbox', { name: 'Search test cases' }).fill('dashboard-plain-human-request-choices-and-stall-alarm-recovery');
       await expect(page.locator('.scenario-card')).toHaveCount(1, { timeout: 15_000 });
       // Its text wraps inside the card rather than running past the right edge.
       expect(await page.locator('.scenario-card').evaluate(card => card.scrollWidth - card.clientWidth), 'the test case fits its card').toBeLessThanOrEqual(0);

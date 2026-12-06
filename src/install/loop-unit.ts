@@ -272,6 +272,8 @@ RestartSec=${loopRestartSeconds}
 WatchdogSec=${loopWatchdogSeconds(input.intervalSeconds)}
 NotifyAccess=all
 TimeoutStopSec=${loopStopTimeoutSeconds}
+# GY-5027: signal only the loop's main process so detached watch supervisors and headless runs survive restarts and are adopted.
+KillMode=process
 KillSignal=SIGTERM
 StandardOutput=journal
 StandardError=journal

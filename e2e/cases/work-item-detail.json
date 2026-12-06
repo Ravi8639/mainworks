@@ -109,16 +109,9 @@
     },
     {
       "kind": "browser",
-      "name": "open Details, where an item's description and criteria are (GY-3599)",
+      "name": "open Details, where an item's requirements read unfolded (GY-3599, GY-4955)",
       "action": "click",
       "text": "Details",
-      "exact": true
-    },
-    {
-      "kind": "browser",
-      "name": "unfold the description and criteria, folded inside Details (GY-2011)",
-      "action": "click",
-      "text": "Description and criteria",
       "exact": true
     },
     {

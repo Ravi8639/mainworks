@@ -43,7 +43,9 @@ try {
       for (const width of widths) {
         for (const page of pages) {
           const tab = await demoPage(browser, root, { width, height }, { signedIn: true });
+          const snapshot = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok());
           await tab.goto(`${origin}/#${page}`);
+          await (await snapshot).finished();
           await settle(tab);
           const over = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           if (over > 0) sideways.push(`${side}-${page} at ${width} px scrolls ${over} px sideways`);

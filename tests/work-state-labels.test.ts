@@ -59,9 +59,9 @@ function stateScenario(): Work[] {
     gates: refusing({ ready: ['External API key is missing'], build: ['Worker has not submitted implementation for this attempt'] }),
   });
 
-  // 2. Blocked: held out of dispatch
+  // 2. Not blocked: the Lead held it until another item merges, a deliberate wait
   const withHold = make(502, 'Task on hold', {
-    stage: 'ready', stageEnteredAt: at(-15 * minute), hold: true, holdReason: 'Paused for migration', heldBy: 'operator',
+    stage: 'ready', stageEnteredAt: at(-15 * minute), hold: true, holdReason: 'Paused for migration', heldBy: 'operator', heldAt: at(-15 * minute), holdUntil: { kind: 'item', key: 'GY-501' },
     gates: refusing({ build: ['Worker has not submitted implementation for this attempt'] }),
   });
 
@@ -143,7 +143,7 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
 
   // AC-1: exact state labels in Work table
   assert.equal(stateOf(page, 'GY-501'), 'Blocked', 'recorded blocker -> Blocked');
-  assert.equal(stateOf(page, 'GY-502'), 'Blocked', 'hold -> Blocked');
+  assert.equal(stateOf(page, 'GY-502'), 'Waiting for GY-501', 'a hold until an item -> Waiting for that item, not Blocked');
   assert.equal(stateOf(page, 'GY-503'), 'Blocked', 'refused head with no Builder -> Blocked');
   assert.equal(stateOf(page, 'GY-504'), 'Building', 'refused head with active Builder -> Building, not Blocked');
   assert.equal(stateOf(page, 'GY-505'), 'Waiting for review', 'waiting for reviewer -> Waiting for review');
@@ -153,8 +153,8 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   assert.equal(stateOf(page, 'GY-509'), 'In review', 'stall card without blocker/hold/refused head -> In review, not Blocked');
 
   // AC-1: Now column and data-stuck reflect only real blocked items, never non-blocked board.groups.blocked items
-  for (const key of ['GY-501', 'GY-502', 'GY-503']) assert.equal(stuckOf(page, key), 'true', `${key} is tinted as blocked`);
-  for (const key of ['GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']) {
+  for (const key of ['GY-501', 'GY-503']) assert.equal(stuckOf(page, key), 'true', `${key} is tinted as blocked`);
+  for (const key of ['GY-502', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']) {
     assert.equal(stuckOf(page, key), 'false', `${key} is not tinted as blocked`);
     assert.doesNotMatch(nowOf(page, key) ?? '', /^Blocked\b/, `${key} Now column never says Blocked`);
     assert.doesNotMatch(nowOf(page, key) ?? '', /Clear what blocks it/, `${key} Now column never shows agent-only blocked instruction`);
@@ -186,8 +186,13 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   const homeBoard = buildBoard(homeWork, NOW);
   const homeWithBoard = visibleText(renderToStaticMarkup(createElement(HomePage, dashboard({ work: homeWork, board: homeBoard }))));
   const homeFallback = visibleText(renderToStaticMarkup(createElement(HomePage, dashboard({ work: homeWork, board: null }))));
-  assert.match(homeWithBoard, /6 are moving\. 3 are blocked\./, 'Home header blocked count matches Work Blocked filter (board)');
-  assert.match(homeFallback, /6 are moving\. 3 are blocked\./, 'Home header blocked count matches Work Blocked filter (fallback)');
+  assert.match(homeWithBoard, /3 Held/, 'Home header blocked count matches Work Blocked filter (board)');
+  assert.match(homeFallback, /3 Held/, 'Home header blocked count matches Work Blocked filter (fallback)');
+  for (const overview of [homeWithBoard, homeFallback]) {
+    assert.match(overview, /1 Building/);
+    assert.match(overview, /2 In review/);
+    assert.match(overview, /3 Queued/);
+  }
 
   // AC-1: the word 'Stuck' no longer appears on Work or any Task page
   assert.doesNotMatch(visibleText(page), /\bStuck\b/, 'Work page never shows Stuck');
@@ -197,15 +202,15 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
 
   // AC-2: Blocked filter replaces Stuck filter and lists only blocked items; waiting items appear under In flight
   assert.deepEqual([...workFilters], ['in-flight', 'blocked', 'up-next', 'shipped-today']);
-  assert.match(page, /data-filter="blocked">Blocked <span class="count">3<\/span>/);
-  assert.equal(filterCount(page, 'blocked'), 3);
-  assert.equal(filterCount(page, 'in-flight'), 9);
+  assert.match(page, /data-filter="blocked">Blocked <span class="count">2<\/span>/);
+  assert.equal(filterCount(page, 'blocked'), 2);
+  assert.equal(filterCount(page, 'in-flight'), 8, 'the held item waits under Up next');
 
   const blockedOnly = renderWork('blocked');
-  assert.deepEqual(rowsIn(blockedOnly), ['GY-501', 'GY-502', 'GY-503']);
+  assert.deepEqual(rowsIn(blockedOnly), ['GY-501', 'GY-503']);
 
   const inFlight = renderWork('in-flight');
-  assert.deepEqual(rowsIn(inFlight), ['GY-501', 'GY-502', 'GY-503', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']);
+  assert.deepEqual(rowsIn(inFlight), ['GY-501', 'GY-503', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']);
   assert.equal(stateOf(inFlight, 'GY-505'), 'Waiting for review');
   assert.equal(stateOf(inFlight, 'GY-506'), 'Queued for testing');
   assert.equal(stateOf(inFlight, 'GY-507'), 'Queued for testing');
@@ -224,6 +229,28 @@ test('unit:work-state-labels — guide and checklist text use Blocked and the wa
   assert.match(checklist, /Blocked filter/, 'Checklist names Blocked filter');
 });
 
+test('unit:work-state-labels — a Lead hold reads as a plain wait with no overdue age; a real blocker on a held item stays Blocked', () => {
+  const [blocked, held] = stateScenario();
+  const later = new Date(NOW + 90 * minute), time = later.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  const timed = { ...held, id: '00000000-0000-4000-8000-000000000510', key: 'GY-510', stage: 'build' as const, lease: { owner: 'worker-1', epoch: 2, expiresAt: at(30 * minute) }, stageEnteredAt: at(-10 * 3_600_000), heldAt: at(-10 * 3_600_000), holdUntil: { kind: 'time' as const, at: later.toISOString() } };
+  const both = { ...held, id: '00000000-0000-4000-8000-000000000511', key: 'GY-511', blocker: 'External API key is missing' };
+  const work = [blocked, held, timed, both], page = renderToStaticMarkup(createElement(WorkPage, dashboard({ work, board: buildBoard(work, NOW) })));
+  assert.equal(stateOf(page, 'GY-502'), 'Waiting for GY-501');
+  assert.ok(stateOf(page, 'GY-510')?.startsWith('Held until ') && stateOf(page, 'GY-510')!.endsWith(time), stateOf(page, 'GY-510'));
+  assert.equal(nowOf(page, 'GY-510'), '10h', 'the age runs from the hold');
+  assert.match(rowOf(page, 'GY-510'), /group-(moving|blocked)/, 'a held Building item sits in a timed group, where an old step would read overdue');
+  for (const key of ['GY-502', 'GY-510']) {
+    assert.equal(stuckOf(page, key), 'false', `${key} is not tinted as blocked`);
+    assert.doesNotMatch(rowOf(page, key), /overdue/, `${key} carries no overdue alert`);
+  }
+  assert.equal(stateOf(page, 'GY-511'), 'Blocked', 'a recorded blocker wins over the hold');
+  assert.equal(stuckOf(page, 'GY-511'), 'true');
+
+  // Overview: holds alone raise no banner; a real blocker does, aged by the oldest blocker.
+  const overview = (list: Work[]) => renderToStaticMarkup(createElement(HomePage, dashboard({ work: list, board: buildBoard(list, NOW) })));
+  assert.doesNotMatch(visibleText(overview([held, timed])), /Work (blocked|held)/);
+  assert.match(visibleText(overview([blocked, held, timed])), /Work blocked · 20m Lead · 1 affected/);
+});
 
 test('unit:work-state-labels — a submitted Builder session does not hide a refused head awaiting rework', () => {
   const item = stateScenario().find(item => item.key === 'GY-503')!;

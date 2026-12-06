@@ -121,7 +121,7 @@ export function waitDueAt(work: Work, wait: ActionWait, all: Work[], now: Date):
     const rows = (other.actionQueue?.actions ?? []).map(row => rowDueAt(row, now)).sort();
     return rows[0] ?? now.toISOString();
   }
-  // GY-3695: a head queued for the merge writer is overdue only once it has waited over 2 hours for its trial; the queue ages it ahead before then.
+  // GY-3695: a head queued for the merge writer is overdue only once it has waited over 2 hours to land; the queue ages it ahead before then.
   // A draft is not queued work: no producer may prove it, so it keeps the ordinary bound.
   if (wait.kind === 'session' && wait.on === 'merge-writer' && !work.observation?.draft) return iso(submittedAtOf(work) + mergeWriterWaitBoundMs);
   if (wait.kind === 'human') return iso(Date.parse(heldSince(work)) + 24 * 60 * 60_000);

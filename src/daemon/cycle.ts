@@ -43,6 +43,7 @@ import { backedOffAccounts, canaryOffer, canaryVerdict, profileHealth, recordLau
 import { pinnedInstall, repinRuntime, type CanaryOffer } from '../model/registry.js';
 import { type DaemonEffects, record } from './effects.js';
 import { mergeWriterStep, quietedBaseFailures, snapshotLedger } from './cycle-merge-writer.js';
+import { architectureStep } from './architecture-step.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
 import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
@@ -71,7 +72,8 @@ import { reworkWorktreePath } from '../cli/workspace-worktree.js';
 export const defaultLaunchConcurrency = 3;
 /** The cycle's steps, in order: the cycle record names exactly these. */
 export const cycleSteps = ['snapshot', 'close', 'dispatch', 'merge writer', 'persist'] as const;
-export type CycleStep = typeof cycleSteps[number];
+/** GY-4976: the architecture step runs beside the merge writer where the loop maps its base checkout. */
+export type CycleStep = typeof cycleSteps[number] | 'architecture';
 /** GY-3293: consecutive equal step failures before raising a standing operator attention line. */
 export const stepFailureThreshold = 10;
 /** The cursor key of one step's standing repeated-failure line. */
@@ -255,6 +257,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
   });
   // GY-3119, GY-3634: batch gate and trial benchmark start beside the cycle once the merge writer's step ran.
   if (!config.forPerson) await step('merge writer', () => mergeWriterStep(cycle).then(() => batchGateStep(cycle)).then(() => { benchStep(cycle); }));
+  if (!config.forPerson && effects.architecture) await step('architecture', () => architectureStep(cycle));
   if (own) { await launches.idle(); performed.push(...launches.drain()); }
   await step('persist', async () => {
     if (effects.recordedMasterMemory) state.projectMemory = reconcileMasterMemory(state.projectMemory, await effects.recordedMasterMemory());
@@ -822,7 +825,13 @@ const dispatchWriting = new WeakMap<DaemonState['actions'], Set<string>>();
 async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: string; role: 'operator-agent' } | undefined) {
   const { config, state, effects, snapshot, clock } = cycle;
   // GY-4917: release each typed hold whose condition now holds.
-  if (effects.release) for (const { item, reason } of await clearedHolds(snapshot.work, clock, effects.deployed)) {
+  const holds = effects.release ? await clearedHolds(snapshot.work, clock, effects.deployed) : { cleared: [], failed: [] };
+  // GY-5021: a check that cannot answer is noted once per item and revision; the hold stays.
+  for (const { item, error } of holds.failed) {
+    const key = `hold-check:${item.id}:${item.revision}`;
+    if (!state.actions[key]) await note(cycle, key, 'judgement', item.key, 'failed', `Could not check ${item.key}'s hold: ${error}`.slice(0, 1900), config.operatorAgent?.id ?? null);
+  }
+  for (const { item, reason } of holds.cleared) {
     await tryNote(cycle, `hold-release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
       const released = await effects.release!(item, reason) as Work | undefined;
       const index = snapshot.work.findIndex(entry => entry.id === item.id);

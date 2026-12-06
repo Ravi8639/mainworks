@@ -41,14 +41,15 @@ interface ProcessResult { code: number | null; output: string; timedOut: boolean
 export class E2eHostError extends Error {}
 const started = (result: ProcessResult, failure: string) => { if (result.notStarted) throw new E2eHostError(`${failure}: ${result.output}`); return result; };
 /** `signal` cancels the process (GY-1718: a merge preview past its budget), killing it as its timeout does. */
-export type ProcessRunner = (command: string, args: string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number; shell: boolean; signal?: AbortSignal }) => Promise<ProcessResult>;
+/** `onOutput` hears the output as it comes, so a step that never settles still shows what it printed. */
+export type ProcessRunner = (command: string, args: string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number; shell: boolean; signal?: AbortSignal; onOutput?: (text: string) => void }) => Promise<ProcessResult>;
 
 /** Run one process, both streams interleaved, its process group killed outright at its timeout or on `signal`; only the last ~4 MB of output is kept. */
 export const runProcess: ProcessRunner = (command, args, options) => new Promise(resolve => {
   const child = spawn(command, args, { cwd: options.cwd, env: options.env, shell: options.shell, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const chunks: Buffer[] = [];
   let timedOut = false, size = 0;
-  const keep = (chunk: Buffer) => { chunks.push(chunk); size += chunk.length; while (size - chunks[0].length >= 4_000_000) size -= chunks.shift()!.length; };
+  const keep = (chunk: Buffer) => { options.onOutput?.(chunk.toString('utf8')); chunks.push(chunk); size += chunk.length; while (size - chunks[0].length >= 4_000_000) size -= chunks.shift()!.length; };
   child.stdout.on('data', keep); child.stderr.on('data', keep);
   const kill = () => { try { process.kill(-child.pid!, 'SIGKILL'); } catch { child.kill('SIGKILL'); } };
   const timer = setTimeout(() => { timedOut = true; kill(); }, options.timeoutMs);
@@ -204,7 +205,7 @@ export interface CompareVerdict { verdict: 'SAME' | 'BETTER' | 'WORSE'; reason: 
 /** The one judge call a compare step makes (GY-2985). */
 export type CompareJudge = (input: CompareInput) => Promise<CompareVerdict>;
 
-export interface GeneralStepContext { url: string; root: string; env: Record<string, string>; secrets: Record<string, string>; run: ProcessRunner; artifacts: string; session: string; signal?: AbortSignal;
+export interface GeneralStepContext { url: string; root: string; env: Record<string, string>; secrets: Record<string, string>; run: ProcessRunner; artifacts: string; session: string; signal?: AbortSignal; onOutput?: (text: string) => void;
   /** GY-2985: how a compare step's one judge call answers; the agent-browser judge when unnamed. */
   judge?: CompareJudge }
 
@@ -213,9 +214,17 @@ export async function runCommandStep(step: Extract<E2eStep, { kind: 'command' }>
   // GY-3267: a command that drives a browser leaves its screenshots in E2E_SCREENSHOTS_DIR (the Playwright config
   // captures each test's last page there); the newest is the step's screenshot, kept for the item page.
   const shots = join(context.artifacts, `${context.session}-shots`);
-  const result = started(await context.run(step.run, [], { cwd: context.root, env: { ...context.env, [screenshotsDirectoryVariable]: shots }, timeoutMs: step.timeoutSeconds * 1000, shell: true, signal: context.signal }), 'the step\'s command could not start');
-  const screenshot = await newestPng(shots);
-  const sanitized = redact(result.output, context.secrets);
+  const result = started(await context.run(step.run, [], { cwd: context.root, env: { ...context.env, [screenshotsDirectoryVariable]: shots }, timeoutMs: step.timeoutSeconds * 1000, shell: true, signal: context.signal, onOutput: context.onOutput }), 'the step\'s command could not start');
+  return commandRecord(step, result, context.secrets, await newestPng(shots));
+}
+
+/** A command step that never answered by the runner's bound, recorded from what it printed till then like one its own timeout killed. */
+export const unansweredCommandStep = (step: Extract<E2eStep, { kind: 'command' }>, printed: string, secrets: Record<string, string>) =>
+  commandRecord(step, { code: null, output: printed, timedOut: true }, secrets);
+
+/** A command step's record from its process result. */
+function commandRecord(step: Extract<E2eStep, { kind: 'command' }>, result: ProcessResult, secrets: Record<string, string>, screenshot?: string): { record: Omit<StepRecord, 'index' | 'name'>; reason: string | null } {
+  const sanitized = redact(result.output, secrets);
   const clean = sanitized.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n?/g, '\n');
   const lines = clean.split('\n');
   const failed = result.code !== 0 || result.timedOut;
@@ -234,8 +243,20 @@ export async function runCommandStep(step: Extract<E2eStep, { kind: 'command' }>
   const output = [...retained, ...tail.slice(-(keptOutputLines - retained.length))];
   // GY-4733: include the last 2 KB of redacted stdout/stderr when a command times out so the stalling phase is visible.
   const timeoutTail = result.timedOut ? clean.slice(-2048).trim() : '';
-  const reason = result.timedOut ? `the command did not finish within ${step.timeoutSeconds} s${timeoutTail ? `\n${timeoutTail}` : ''}` : result.code === 0 ? null : `the command exited ${result.code ?? 'by signal'}${diagnostic ? `: ${diagnostic}` : ''}`;
+  const running = result.timedOut ? runningTestFiles(clean) : [];
+  const stillRunning = running.length ? `\nstill running: ${running.join(', ')}` : '';
+  const reason = result.timedOut ? `the command did not finish within ${step.timeoutSeconds} s${stillRunning}${timeoutTail ? `\n${timeoutTail}` : ''}` : result.code === 0 ? null : `the command exited ${result.code ?? 'by signal'}${diagnostic ? `: ${diagnostic}` : ''}`;
   return { record: { kind: 'command', outcome: reason ? 'fail' : 'pass', output, ...(screenshot ? { screenshots: [screenshot] } : {}) }, reason };
+}
+
+/** The test files tests/helpers/bounded-tests.mjs shows started and not ended (as runningFiles in src/merge-writer/trial.ts). */
+function runningTestFiles(output: string): string[] {
+  const running = new Set<string>();
+  for (const line of output.split('\n')) {
+    const mark = /^mainworks: test file (started|ended): (.+)$/.exec(line.trim());
+    if (mark?.[1] === 'started') running.add(mark[2]!); else if (mark) running.delete(mark[2]!);
+  }
+  return [...running];
 }
 
 /** GY-3267: where a command step's browser leaves its screenshots (the Playwright config reads it). */

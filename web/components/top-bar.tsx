@@ -280,8 +280,8 @@ function goTo(dashboard: Dashboard, section: Section) {
 }
 
 /**
- * GY-4953: the six destinations (Overview, Work, Goals, Delivery, Lead, Settings), the current one
- * marked. CSS lays it out as a left sidebar on desktop and a fixed bottom bar under 575 px.
+ * GY-4953 + GY-4978: the seven destinations (Overview, Work, Goals, Delivery, Map, Lead, Settings),
+ * the current one marked. CSS lays it out as a left sidebar on desktop and a fixed bottom bar under 575 px.
  */
 export function MainNav(dashboard: Dashboard) {
   const now = Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;
@@ -343,7 +343,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     </a>
     <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
-    <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setCreating(true)}>＋ Delegate goal</button>
+    <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setDelegating(true)}>＋ Delegate goal</button>
     <details className="account-menu">
       <summary aria-label="Account menu">☰</summary>
       <div className="account-menu-panel">

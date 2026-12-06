@@ -119,6 +119,17 @@ export function briefSection(markdown: string, heading: string): string | null {
   return (next < 0 ? rest : rest.slice(0, next)).trim();
 }
 
+const openQuestion = /^open\s+question\s+\d+\s*[/:.–—-]\s*/i;
+
+/**
+ * The goal a stored goal name counts under: the planner's "Open Question N /" and "Bet N:" prefixes dropped, so
+ * "Open Question 1 / Bet 3: Cut rework at the source" is "Cut rework at the source". A bare "Bet N" stays as written.
+ */
+export function goalName(goal: string): string {
+  const bare = goal.trim().replace(openQuestion, '');
+  return /^bet\s+\d+\s*[:.–—-]\s*(\S.*)$/is.exec(bare)?.[1]!.trim() ?? bare;
+}
+
 /**
  * The plain title of the brief entry a goal names (GY-4828): `Bet N` or `Bet N: Title` is the Nth entry of
  * Current bets, titled before its first colon, so drafts for one entry carry one goal however the planner
@@ -126,8 +137,8 @@ export function briefSection(markdown: string, heading: string): string | null {
  * stands as written. The startup migration renames stored goals by the same rule (store/tables/product-brief.ts).
  */
 export function plainGoal(goal: string, brief: string | null | undefined): string {
-  const bet = /^bet\s+(\d+)[\s:.–—-]*(.*)$/is.exec(goal.trim());
-  if (!bet) return goal.trim().slice(0, 120);
+  const bet = /^bet\s+(\d+)[\s:.–—-]*(.*)$/is.exec(goal.trim().replace(openQuestion, ''));
+  if (!bet) return goalName(goal).slice(0, 120);
   const titles = (briefSection(brief ?? '', 'Current bets') ?? '').split('\n')
     .filter(line => /^\s*(?:[-*+]|\d+[.)])\s*\S/i.test(line))
     .map(line => line.replace(/^\s*(?:[-*+]|\d+[.)])\s*(?:bet\s+\S+\s*[:.–—-]\s*)?/i, '').split(':')[0]!.trim());

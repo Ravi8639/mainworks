@@ -40,7 +40,7 @@ async function open(page: Page, id: string) {
     await page.evaluate(() => { location.hash = 'work'; });
     await page.getByRole('link', { name: /Cut the documentation to a short set/ }).first().click();
   } else await page.evaluate(hash => { location.hash = hash; }, id);
-  const fact = page.locator('main .page-fact').first();
+  const fact = id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
   await expect(fact, `${id} shows its primary fact`).toBeVisible({ timeout: 15_000 });
   await expect(fact, `${id} finishes reading`).not.toHaveText(/…$/, { timeout: 15_000 });
 }

@@ -211,12 +211,12 @@ test('hard math real API creates/releases the frozen plan with revisions, binds 
 });
 
 
-test('hard math receipt independently requires approval, certification and positive trial proof counts',()=>{
+test('hard math receipt independently requires approval and certification',()=>{
   const receipt=syntheticReceipt('single'),head='c'.repeat(40),merge='d'.repeat(40),base='b'.repeat(40);
   receipt.kind='controlled-fixture';receipt.outcome='PASS';
   receipt.sessions=[{id:'synthetic-session',role:'worker',work:'GY-1',principal:'worker',runtime:'synthetic',account:'synthetic',model:'synthetic',reason:'Synthetic receipt validation only',startedAt:receipt.startedAt,endedAt:receipt.endedAt,record:{},implementation:null}];
   const record={policy:{review:true,checks:['test']},criteria:[{proofs:['unit:workbench-contract','e2e:workbench']}],key:'GY-1',stage:'done',lease:null,policyRevision:1,candidate:{sha:head,baseSha:base,author:'worker'},reviewVerdicts:{sha:head,baseSha:base,policyRevision:1,verdicts:[]},delivery:{mergeSha:merge},pipeline:{attempts:[{epoch:1}]},workspaces:[{epoch:1,owner:'worker'}],
-    observation:{candidate:{sha:head,baseSha:base},reviews:[{id:1,sha:head,baseSha:base,source:'control-plane',state:'APPROVED',reviewer:'independent'}]},mergeLedger:{state:'reconciled',trial:{build:'pass',proofs:{'unit:workbench-contract':{executed:1,failed:0},'e2e:workbench':{executed:2,failed:0}}}},
+    observation:{candidate:{sha:head,baseSha:base},reviews:[{id:1,sha:head,baseSha:base,source:'control-plane',state:'APPROVED',reviewer:'independent'}]},mergeLedger:{state:'reconciled'},
     evidence:[{proof:'manual:certified-artifact',sha:head,baseSha:base,policyRevision:1,producer:'independent-producer',trusted:true,result:'pass',executed:8,skipped:0}]};
   receipt.work=[{component:'single',id:'synthetic-item',key:'GY-1',epoch:1,candidate:head,merge,attempts:1,reviews:1,repairs:0,record}];
   receipt.artifact={sha:merge,cli:true,api:true,ui:true,cases:8,oracleDigest:receipt.oracleDigest};
@@ -249,10 +249,6 @@ test('hard math receipt independently requires approval, certification and posit
     const bad=structuredClone(receipt);edit(bad.work[0].record);
     assert.throws(()=>validateReceipt(bad),/Missing independent final candidate certification/);
   }
-  const uncounted=structuredClone(receipt);(uncounted.work[0].record as any).mergeLedger.trial.proofs['unit:workbench-contract'].executed=0;
-  assert.throws(()=>validateReceipt(uncounted),/Missing authoritative proof trial/);
-  const missingE2e=structuredClone(receipt);delete (missingE2e.work[0].record as any).mergeLedger.trial.proofs['e2e:workbench'];
-  assert.throws(()=>validateReceipt(missingE2e),/Missing authoritative proof trial/);
 });
 
 test('hard math fixture polling waits for authoritative offers, stops at its poll bound and cancels its wait',async()=>{

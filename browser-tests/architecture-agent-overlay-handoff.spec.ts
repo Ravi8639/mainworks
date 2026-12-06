@@ -4,7 +4,7 @@ import { deployPass, worldLoop, cycleUntil } from '../tests/helpers/pipeline-wor
 import { account, architectureWorld, source } from './architecture-world';
 
 // e2e:architecture-agent-overlay-handoff — GY-4979. A real plane over a real checkout, the dashboard in
-// a real browser on Delivery → Architecture at 1280x800:
+// a real browser on Map at 1280x800, zoomed into the district that holds the three buildings:
 // AC-1: a Builder whose observed files lie in one component stands at that building under the
 // account's display name; one touching three stands at the largest with markers at the other two, and
 // the building's panel lists all three with counts; two items on one file both carry the shared-file
@@ -15,8 +15,9 @@ import { account, architectureWorld, source } from './architecture-world';
 // a deploy serves the merge.
 
 const ada = account('worker-ada', 'Ada Lovelace'), grace = account('worker-grace', 'Grace Hopper'), linus = account('worker-linus', 'Linus Torvalds'), edsger = account('worker-edsger', 'Edsger Dijkstra');
-const onePoll = { timeout: 7_000 };
-const tile = (page: Page, name: string) => page.locator(`.building[data-building="${name}"]`);
+/** One 5 s map poll, plus a read that began before the change landed. */
+const onePoll = { timeout: 10_000 };
+const tile = (page: Page, name: string) => page.locator(`[data-map-canvas] [data-name="${name}"]`);
 const shots = process.env.UI_REVIEW_SHOTS ? new URL('../verification/ui-review/after/', import.meta.url) : null;
 
 test('e2e:architecture-agent-overlay-handoff — figures at their buildings, markers, counts and the shared-file badge; a hand-off shows the new name and previously; a merge moves the item under changed since served until it is served', async ({ page, context }) => {
@@ -37,7 +38,9 @@ test('e2e:architecture-agent-overlay-handoff — figures at their buildings, mar
     const same = await map.reworkedBy(await world.submit('Store reads leases in one query', { 'src/store/b.ts': source('query') }), linus);
 
     await map.signIn(page);
-    await expect(page.getByRole('heading', { name: 'Architecture', level: 1 })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Map', level: 1 })).toBeVisible({ timeout: 15_000 });
+    await map.open(page, 'src/store');
+    const panel = page.locator('[data-map-panel="building"]');
     // AC-1: one component: one Builder figure there, under the display name.
     await expect(tile(page, 'src/merge-writer').locator(`[data-figure="${one.key}"]`)).toContainText('Builder Ada Lovelace', { timeout: 15_000 });
     await expect(page.locator(`[data-figure="${one.key}"]`)).toHaveCount(1);
@@ -49,8 +52,6 @@ test('e2e:architecture-agent-overlay-handoff — figures at their buildings, mar
     for (const key of [three.key, same.key]) await expect(page.locator(`[data-figure="${key}"] .contested`)).toHaveText('Shared file: src/store/b.ts');
     await expect(page.locator(`[data-figure="${one.key}"] .contested`)).toHaveCount(0);
     // AC-1: the panel lists all three with counts.
-    await tile(page, 'src/store').click();
-    const panel = page.getByRole('region', { name: 'Component' });
     await expect(panel.locator(`[data-working="${three.key}"]`)).toContainText('src/store 2 · src/server 1 · src/merge-writer 1');
     await expect(panel.locator(`[data-working="${same.key}"]`)).toContainText('Shared file: src/store/b.ts');
     if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: new URL('architecture-overlays-1280.jpg', shots).pathname, fullPage: true, quality: 70 }); }
@@ -66,7 +67,7 @@ test('e2e:architecture-agent-overlay-handoff — figures at their buildings, mar
     const submitted = await map.submittedBy(handed, edsger, { 'src/merge-writer/a.ts': source('retried') });
     await map.reviewing(submitted);
     await expect(figure).toContainText('Reviewer reviewer', onePoll);
-    await tile(page, 'src/merge-writer').click();
+    await map.open(page, 'src/merge-writer');
     await cycleUntil(loop, `${one.key} merges`, async () => (await world.work()).find(item => item.id === one.id)?.stage === 'done');
     await expect(page.locator(`[data-figure="${one.key}"]`)).toHaveCount(0, onePoll);
     await expect(panel.locator(`[data-changed="${one.key}"]`)).toContainText('Merge writer retries a push');

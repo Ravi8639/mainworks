@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { boardFromStatus } from '../src/model/board';
 import { openHumanOnly } from '../src/model/human-request';
 import { fixture, now, parked, request } from './human-decisions-fixture';
-import { installApiFixture } from './signed-in';
+import { firstDashboardLoad, installApiFixture } from './signed-in';
 
 // GY-738: the operator opens the one-time sign-in link, lands in a human session without a token,
 // and answers a money request with one click, at desktop width and at 375 px.
@@ -10,7 +10,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 812 
   test(`the operator signs in from the link and answers a money request with one click at ${viewport.width} px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     const posted = await fixture(page);
+    // GY-4906: the Human requests row waits for the dashboard's first load to be answered, not for one 5 s locator window.
+    const loaded = firstDashboardLoad(page);
     await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
+    await loaded;
     // Signed in without typing a token; the code leaves the address bar at once.
     await expect(page.getByRole('button', { name: /^Human requests/ })).toBeVisible();
     expect(posted[0]).toEqual({ path: '/api/sign-in', body: { code: 'one-time-code-from-mainworks-login' } });
@@ -49,7 +52,9 @@ test('the local viewer sees the dashboard without a login wall and is offered Si
     status: { actor: { id: 'local-viewer', role: 'reader', displayName: 'Local viewer' }, humanOnly: openHumanOnly([{ work: parked as never }], Date.parse(now)) },
     onRoute: (route, _path, _url, fallback) => route.request().method() !== 'GET' ? route.fulfill({ status: 401, json: { error: 'A valid Mainworks bearer token is required' } }) : fallback(),
   });
+  const loaded = firstDashboardLoad(page);
   await page.goto('/#work');
+  await loaded;
   await expect(page.getByRole('button', { name: /^Human requests/ })).toBeVisible();
   await expect(page.getByLabel('Access token')).toHaveCount(0);
   await page.getByRole('button', { name: /^Human requests/ }).click();
@@ -60,7 +65,9 @@ test('the local viewer sees the dashboard without a login wall and is offered Si
 test('a refused answer keeps everything the operator typed: the card clears only after the answer succeeds', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const posted = await fixture(page, { refuseAnswers: true });
+  const loaded = firstDashboardLoad(page);
   await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
+  await loaded;
   await page.getByRole('button', { name: /^Human requests/ }).click();
   const card = page.locator('.human-request');
   // The choice that asks for words: typed, submitted, refused.
@@ -84,7 +91,9 @@ test('a real-world check keeps the photo the person chose: a 1 MiB image posts w
     routes: { 'sign-in': { token: 'browser-human', actor: { id: 'operator', role: 'admin', sessionKind: 'human' }, expiresAt: '2026-01-01T14:00:00Z' }, board: boardFromStatus([work as never], Date.parse(now), { humanOnly }) },
     onRoute: (route, _path, _url, fallback) => route.request().method() === 'POST' ? (posted.push(route.request().postDataJSON()), route.fulfill({ json: work })) : fallback(),
   });
+  const loaded = firstDashboardLoad(page);
   await page.goto('/#sign-in=one-time-code-from-mainworks-login&work');
+  await loaded;
   await page.getByRole('button', { name: /^Human requests/ }).click();
   const card = page.locator('.human-request'), pass = card.getByRole('button', { name: 'Pass, with this note…' }), photo = card.getByLabel('Photo (optional)');
   await card.getByRole('textbox', { name: 'Note for GY-7' }).fill('Printed clean');

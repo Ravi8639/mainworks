@@ -35,7 +35,7 @@ import { inspectWorkerCredentials } from '../master/config.js';
 import { dispatchWork } from '../master/dispatch.js';
 import { removeAttemptWorktree, worktreesDirectory } from '../master/worktrees.js';
 import { stopOrphansOfRemovedWorktrees } from '../session-processes.js';
-import { recordObservedExhaustion } from '../master/environments.js';
+import { recordLoggedOut, recordObservedExhaustion } from '../master/environments.js';
 import { type DaemonState, writeDaemonState } from './state.js';
 import { writeProjectMemory, recordedMasterMemory } from '../project-memory.js';
 import { mergeCandidateHoldCause } from '../merge-writer/executor.js';
@@ -57,7 +57,7 @@ import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
-import { cancelWorkerRun, runHasLog, runLogTail } from '../headless-session.js';
+import { cancelWorkerRun, readWorkerRecord, workerRunsDirectory, runHasLog, runLogTail } from '../headless-session.js';
 import { transcriptRun } from '../model/sessions.js';
 import { refusedBodyDetail, type DaemonEffects } from './effects.js';
 import { composeServer } from './compose-recovery.js';
@@ -180,6 +180,11 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     recordSession: (work, handle) => mutate(`work/${work.id}/session`, handle),
     // A headless worker's screen is the tail of its run log (GY-3259).
     sessionScreen: session => transcriptRun(session.transcript) ? runLogTail(root, transcriptRun(session.transcript)!) : session.pane || session.agentName ? readSessionScreen(session.pane ?? session.agentName!, run) : null,
+    holdSignedOutWorker: async (session, reason, endedAt) => {
+      const id = transcriptRun(session.transcript);
+      const account = id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account;
+      if (account) await recordLoggedOut(current(), account, reason, undefined, endedAt);
+    },
     // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.
     sessionHasLog: session => {
       const id = transcriptRun(session.transcript);
@@ -261,6 +266,10 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     diskVolumes: () => mainworksVolumes([root, dataDirectory(), worktreeRoot(root, current()), ...trialCheckoutRoots(), durableTemporaryRoot()], run),
     diskUseByKind: () => measureDiskUseByKind({ worktrees: workingCopyRoots(), trialRuns: [trialRunsDirectory(root)], cliReleases: [dirname(cliReleasePath(installDirectory(installIdFor(current().repository)), 'x'))] }, run),
     reclaimDisk: () => reclaimMainworksLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }),
+    // GY-4976: the base checkout's map and this host's worktree overlays, posted as the loop's own identity: supervised and unpromoted installs have no operator agent.
+    architecture: { repo: root, ref: `refs/remotes/origin/${current().baseBranch ?? 'main'}`, repository: current().repository, cacheDir: join(root, '.graphyard', 'architecture'),
+      postGraph: body => mutate('architecture/graphs', body, `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
+      postOverlays: body => mutate('architecture/overlays', body) },
     // GY-3553: the readings that clear environment blockers, the stamp repair, and the unblock itself.
     repairCliStamp: () => repairCliStamp(installDirectory(installIdFor(current().repository))),
     environmentReadings: async () => {
@@ -279,7 +288,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
-    deployed: sha => commitServed(sha, readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip, gitRunnerFor(worktreeRoot(root, current()))),
+    // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.
+    deployed: sha => commitServed(sha, readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip, [root, join(installDirectory(installIdFor(current().repository)), 'deploy', 'build')].map(gitRunnerFor)),
     // GY-3348: the host's CPU before every launch, and its hottest sensor (GY-3373); each null where unreadable.
     cpuPressure: async () => {
       const read = (path: string) => readFile(path, 'utf8').then(text => text, () => null);

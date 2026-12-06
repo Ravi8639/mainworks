@@ -22,6 +22,8 @@ export interface Dashboard {
   filter: WorkFilter | null; setFilter(filter: WorkFilter | null): void;
   selected: string | null; setSelected(id: string | null): void;
   creating: boolean; setCreating(creating: boolean): void;
+  /** The Delegate goal dialog (GY-4956): outcome, success criterion and priority, previewed before it is filed. */
+  delegating: boolean; setDelegating(delegating: boolean): void;
   busy: boolean; setBusy(busy: boolean): void;
   observedAt: number; jobs: IntegrationJob[];
   query: string; setQuery(query: string): void;

@@ -52,6 +52,8 @@ async function visit(page: Page, first = false) {
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Overview(\s+\d+)?$/ }).click();
   } else await page.reload();
   await expect(page).toHaveURL(/#overview$/);
+  await page.locator('.overview-more summary').click();
+  await page.getByRole('button', { name: 'Activity since last visit' }).click();
   await expect(page.getByRole('region', { name: 'Since you last looked' })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
 }
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -88,8 +90,10 @@ test('e2e:home-since-last-visit — the second visit counts exactly the merge in
     await expect(box).toHaveValue('Why did you send “Rows are one line” back?');
 
     // Active goals with progress, what is being built now, and the box that sends its text to the Lead.
-    await expect(page.getByRole('region', { name: 'Active goals' }).locator('[data-goal="Six merges an hour"]')).toHaveText('Six merges an hour 1 of 3 tasks shipped');
-    await expect(page.locator('[data-home-active]')).toContainText('Rows are one line');
+    await expect(page.getByRole('region', { name: 'Active goals' }).locator('[data-goal="Six merges an hour"]')).toContainText('0 live-verified');
+    await page.getByRole('button', { name: /^1 Building$/ }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Rows are one line');
+    await page.getByRole('button', { name: 'Activity since last visit' }).click();
     await expect(page.locator('[data-building-now]')).toHaveCount(0);
     for (const width of [390, 1280]) { await page.setViewportSize({ width, height: 900 }); expect(await noSideScroll(page)).toBe(true); }
     await box.fill('Prioritise the release check.');

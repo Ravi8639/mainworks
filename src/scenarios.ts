@@ -11,7 +11,7 @@ import { keepTestRunScreenshots } from './server/trial-screenshots.js';
 import { judgedProofs, testSummary, withdrawnEvidence, type CaseSummary, type JudgedProof } from './test-runs.js';
 import { caseCategory, filedItems, gateCells, placedRuns, type CaseMatrix, type MatrixColumn } from './test-matrix.js';
 import type { GateRecord } from './batch-gate.js';
-import { caseDirectory, caseRunner, caseSchema, contractSchema, parseCase, scenarioDefinition, type E2eCase, type E2eStep } from './e2e/case.js';
+import { caseDirectory, caseRunner, caseSchema, contractSchema, parseCase, registeredRevision, scenarioDefinition, type CaseFile, type E2eCase, type E2eStep } from './e2e/case.js';
 import type { Store } from './store.js';
 
 /**
@@ -250,6 +250,8 @@ const caseRunSchema = z.object({
   failingStep: z.object({ index: z.number().int().min(0).max(499), name: z.string().min(1).max(500), reason: z.string().min(1).max(2500) }).strict().nullable(),
   steps: z.array(runStepEvidenceSchema).max(50).optional(),
   screenshots: z.array(runScreenshotInputSchema).max(runScreenshotsMax).optional(),
+  /** GY-5024: the case as the coordinator's run read it, registered as revision 1 when the registry lacks the case. */
+  scenario: scenarioSchema.omit({ expectedRevision: true }).optional(),
 }).strict().refine(run => (run.outcome === 'fail') === (run.failingStep !== null), 'A failed run names its failing step, and a passing run names none');
 
 /** The detail an E2E case run adds to a scenario run: where it ran, how long it took, the step that failed. */
@@ -298,6 +300,37 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
   }) };
 }
 
+/** GY-5030: one row of the Test-case library: its definition, the registered revision that is exactly it (null when none is yet), every registered revision, and its runs. */
+export type LibraryCase = Omit<Scenario, 'revision' | 'createdAt' | 'createdBy'> & {
+  /** `repository`: a file under e2e/cases/ at the read commit; `registry`: defined only in this control plane. */
+  source: 'repository' | 'registry';
+  revision: number | null; revisions: Scenario[];
+  runs: { count: number; latest: { result: string; at: string; sha: string } | null; flaky: boolean; flakyReason: string | null };
+};
+export interface CaseLibrary { commit: string | null; cases: LibraryCase[]; invalid: { id: string; file: string; error: string }[] }
+
+/**
+ * GY-5030: the Test-case library: every case the repository defines at `commit`, read from its files,
+ * so a case shows the moment it lands with no registration step, beside the cases defined only in
+ * this registry. Registered revisions are only history: a run creates or pins one when it is recorded.
+ */
+export async function caseLibrary(store: Store, repository: string | null | undefined, commit: string | null, files: { cases: readonly CaseFile[]; invalid: CaseLibrary['invalid'] }): Promise<CaseLibrary> {
+  const registered = await scenarios(store, repository);
+  const summaries = new Map((await testSummary(store.pool)).cases.map(entry => [entry.id, entry]));
+  const runs = (id: string): LibraryCase['runs'] => {
+    const entry = summaries.get(id);
+    return { count: entry?.runs ?? 0, latest: entry?.latest ? { result: entry.latest.result, at: entry.latest.at, sha: entry.latest.sha } : null, flaky: entry?.flaky ?? false, flakyReason: entry?.flakyReason ?? null };
+  };
+  const defined: LibraryCase[] = files.cases.map(file => {
+    const definition = scenarioDefinition(file), revisions = registered.filter(entry => entry.id === definition.id);
+    return { ...definition, hash: createHash('sha256').update(JSON.stringify(definition)).digest('hex'), source: 'repository', revision: registeredRevision(revisions, definition), revisions, runs: runs(definition.id) };
+  });
+  const ids = new Set(defined.map(entry => entry.id));
+  const only: LibraryCase[] = registered.filter((entry, index) => !ids.has(entry.id) && registered.findIndex(other => other.id === entry.id) === index)
+    .map(({ createdAt, createdBy, ...latest }) => ({ ...latest, source: 'registry', revisions: registered.filter(entry => entry.id === latest.id), runs: runs(latest.id) }));
+  return { commit, cases: [...defined, ...only].sort((a, b) => a.id.localeCompare(b.id)), invalid: files.invalid };
+}
+
 /**
  * Append one E2E case run to its scenario revision's history, an operator's command like defining
  * the case. The run is bound to the revision it measured, the base URL and the commit that URL
@@ -315,9 +348,15 @@ export async function recordCaseRun(store: Store, actor: Principal, id: string, 
     // a case run without a prior sync (or a create that happened to persist it). Only Mainworks's
     // own repository install ships them (GY-2964).
     await ensureShippedScenarios(db, repository);
-    const scenario: Scenario | undefined = data.revision !== undefined
+    let scenario: Scenario | undefined = data.revision !== undefined
       ? (await db.query('SELECT document FROM scenarios WHERE id=$1 AND revision=$2', [id, data.revision])).rows[0]?.document
       : (await db.query('SELECT document FROM scenarios WHERE id=$1 ORDER BY revision DESC LIMIT 1', [id])).rows[0]?.document;
+    // GY-5024: the batch gate runs the cases its commit holds; one no e2e sync registered yet is registered as that commit defines it.
+    if (!scenario && coordinator && data.scenario?.id === id) {
+      scenario = { ...data.scenario, revision: 1, hash: createHash('sha256').update(JSON.stringify(data.scenario)).digest('hex'), createdAt: now.toISOString(), createdBy: actor.id };
+      const inserted = (await db.query('INSERT INTO scenarios(id,revision,document) VALUES($1,$2,$3) ON CONFLICT (id,revision) DO NOTHING RETURNING id', [id, 1, JSON.stringify(scenario)])).rows[0];
+      if (inserted) await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.defined', JSON.stringify({ scenario })]);
+    }
     if (recorder && scenario) repositoryCase(scenario.runner);
     demand(scenario, data.revision !== undefined ? `Scenario ${id} has no revision ${data.revision}; run mainworks e2e sync first` : `Scenario ${id} is not registered; run mainworks e2e sync first`, 404);
     const screenshots = await keepTestRunScreenshots(db, data.runId, data.screenshots ?? []);

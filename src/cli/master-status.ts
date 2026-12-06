@@ -17,11 +17,9 @@ import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures, testQueueStatus, workerGrowthKey, masterLaunchKey, masterLaunchBackoffAfter, nextHeartbeatLine } from '../daemon/cycle.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
 import { cpuPerMergedItem, cpuWaiting } from '../daemon/cpu-pressure.js';
-import { missedByNarrowing, readTestSelections, testSelectionSummary } from '../merge-writer/test-selection.js';
-import { readTrialTimings, slowestTrialFiles, trialCriticalPath } from '../merge-writer/trial-timings.js';
 import { heatReading } from '../merge-writer/trial-load.js';
 import { overloadAlarm, overloaded, sessionFigures } from '../session-share.js';
-import { profileHealth, repeatedLaunchFailures, signedOutRuntimes } from '../daemon/sessions.js';
+import { profileHealth, repeatedLaunchFailures } from '../daemon/sessions.js';
 import { unlaunchableLine, unlaunchableNext, workerAccounts, workersAllowed } from '../master/worker-pool.js';
 import { fixedHeavyJobLimit, heavyDrainLine, heavyJobBudget, heavyJobLimit, heavyJobsDirectory, imbalanceLine, liveSlots, readHeavyDrain, readMachines, readStrictCap, shardsOnHost, slotHolders, trialPlacementLines } from '../master/verification-slots.js';
 import { budgetLine, fallbackLine, machineLine, machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
@@ -93,6 +91,17 @@ export async function itemLedger(masterApi: (path: string) => Promise<any>, id: 
 
 const short = (sha: string | null | undefined) => sha ? sha.slice(0, 12) : null;
 
+/** The install's first release, even when later items land before it or it is held and released again. */
+async function firstItemLine(api: (path: string) => Promise<any>): Promise<string> {
+  try {
+    const [released] = await api('events?kind=ready&order=asc&limit=1&payload=none');
+    const [merged] = released ? await api(`events?work=${released.work_id}&kind=merge-writer.delivered&order=asc&limit=1&payload=details`) : [];
+    if (!merged) return 'First item: no first item has merged yet';
+    const minutes = Math.round((Date.parse(merged.details.mergedAt) - Date.parse(released.created_at)) / 6000) / 10;
+    return `First item: ${minutes} min from release to merge`;
+  } catch { return 'First item: timing unavailable; retry status'; }
+}
+
 /** One open item's line: its plain stage (GY-2988; Waiting with its reason, GY-3095), its attempt (and the one it resumed, GY-2971), who holds it, the head it submitted, and what blocks it. */
 export function itemLine(item: Work, now: number, launched: AttemptLaunch | null = null) {
   const lease = item.lease && Date.parse(item.lease.expiresAt) > now ? item.lease : null;
@@ -144,6 +153,7 @@ export const masterStatus = (root: string, master: MasterConfig, masterApi: (pat
   });
 
 export async function masterStatusReport(root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) {
+  const firstItemRead = firstItemLine(masterApi);
   // An unreachable control plane (GY-2966) is reported, not thrown: since when, the server's last exit and the free disk space, as the loop recorded them.
   let unreachable: string | null = null;
   // GY-3699: the flow numbers come from their own route, read beside the other reads so a slow or failed read delays nothing; a failure carries its reason.
@@ -252,9 +262,6 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     return item ? [{ subject: item.key, text: `${item.key}'s worker launch failed ${entry.failures} times with the same reason, so it is not relaunched until ${entry.until}: ${entry.reason}`,
       next: `Repair the cause the reason names; the loop launches ${item.key} again once its backoff ends` }] : [];
   });
-  const signedOut = (state ? signedOutRuntimes(state, now) : []).map(entry => ({ subject: `${entry.runtime} runtime`,
-    text: `The ${entry.runtime} runtime is signed out on this machine, so no Builder launches on it until ${entry.until} or a launch on it succeeds: ${entry.reason}`,
-    next: entry.login ? `Run ${entry.login} on this machine` : `Sign ${entry.runtime} in again on this machine` }));
   const reworkCaps = open.flatMap(item => {
     const cap = reworkCapCause(item);
     return cap ? [{ subject: item.key, text: cap.detail, next: `Revise requirements (mainworks master requirements ${item.key} FILE REASON), split (mainworks master create FILE), or park (mainworks master hold ${item.key} REASON)` }] : [];
@@ -402,7 +409,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     }),
     // GY-3095: the pipeline has stopped where a role cannot launch; each line names the role, the refusal, how long it has lasted and the next command.
     // GY-3204: and each application whose versionUrl lags main or fails to answer.
-    attention: [...cycleFailureAttention, ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...signedOut, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix graphyard.json delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
+    attention: [...cycleFailureAttention, ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix graphyard.json delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
       // GY-4070: observation polling slowed at the share of the hourly GitHub limit.
       ...(github?.slowed ? [{ subject: 'GitHub API', text: github.detail!, next: 'Nothing is owed: polling speeds up as the hour drains. To give this install more of the token, mainworks lead config githubCallSharePercent=N; the rest stays for whoever shares it' }] : []), ...(report.onboarding.fault ? [{ subject: 'e2e.serve', text: `${report.onboarding.fault} Master fault: ${master.repository} is not onboarded.`, next: 'The Master must declare the real application serve and feature map on main.' }] : [])] as (Partial<StoppedRole> & Pick<StoppedRole, 'subject' | 'text' | 'next'>)[],
     // GY-3199: the control plane's own update record — the Mainworks commit this install runs, its
@@ -463,6 +470,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       '7d': flow['7d'],
       onboarding: flow.onboarding,
     } : null,
+    firstItem: await firstItemRead,
     flowError: 'error' in flowAnswer ? flowAnswer.error : null,
     // GY-3763: the server computes flow at most once a minute; this is how old the numbers above are.
     flowAgeSeconds: flow?.ageSeconds ?? null,
@@ -486,15 +494,6 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3412: test shards run on other hosts over the last 20 trials — the share run remotely, trial
     // wall time, waits while a host idled, this machine's peak CPU temperature and each host's latest probe (GY-3517).
     remoteShards: remoteShardSummary(remoteRuns, stateHosts.length ? stateHosts : undefined, listedMachines, factoriesByMachine, now),
-    // GY-3750: over the last 20 item trials, the median shares of reachable and of all test files the trial selected.
-    // GY-3840: with how many failing test files the last 20 release checks caught that no item trial of their batch selected.
-    testSelection: ((runs) => { const summary = testSelectionSummary(runs); return { ...summary || {}, missedByNarrowing: missedByNarrowing(gateRecord?.sweeps ?? [], runs) }; })(readTestSelections(root)),
-    // GY-3838: the five slowest test files over the last 20 merge trials and release checks, by median seconds.
-    // GY-4285: beside it, the files that most often sat on the shard that finished last and each trial's last shard.
-    ...(timings => ({
-      slowestTrialFiles: timings.length ? { trials: timings.length, files: slowestTrialFiles(timings) } : null,
-      trialCriticalPath: trialCriticalPath(timings),
-    }))(readTrialTimings(root)),
     // GY-3119: the batch gate on main — the verified commit that serves, the gate in flight with its current step, the last run's outcome with its reason or failing check (GY-3141), a held batch and the revert rate over the last 20 merges.
     // GY-4960: and whether the release check runs the shared smoke (the install's gateSmoke setting), with who last changed it and when.
     batchGate: gateSummary(gateRecord, master.run.gateSmoke),
@@ -575,7 +574,7 @@ const workerFleet = (fleet: FleetView | null) => fleet?.roles ? { runtimes: flee
 /** GY-3730: one attention line naming the worker accounts no worker launch can start; they are not counted as workers. */
 const unlaunchableWorkerAttention = (fleet: FleetView | null) => { const fleetView = workerFleet(fleet), line = fleetView && unlaunchableLine(workerAccounts(fleetView).unlaunchable);
   return line ? [{ subject: 'workers', text: line, next: unlaunchableNext }] : []; };
-export const loggedOutAttention = (fleet: (Pick<FleetView, 'accounts'> & Partial<Pick<FleetView, 'roles'>>) | null) => signedOutLines(fleet).map(({ account, text }) =>
+export const loggedOutAttention = (fleet: (Pick<FleetView, 'accounts'> & Partial<Pick<FleetView, 'roles' | 'runtimes'>>) | null) => signedOutLines(fleet).map(({ account, text }) =>
   ({ subject: `account ${account}`, text, next: text.slice(text.indexOf(': ') + 2) }));
 /** GY-3499: `NAME: about 24% of this week left, back Sun 22 Nov 05:00`, one line per account. */
 export const accountAllowances = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).map(account => `${account.name}: ${allowanceSentence(account.usage, now)}`);

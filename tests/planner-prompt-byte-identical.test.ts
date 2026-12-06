@@ -33,12 +33,10 @@ const cases: Record<string, Parameters<typeof plannerPrompt>[0]> = {
   bare: { brief: null, flow6h: null, openTitles: [], now },
   full: {
     brief, flow6h: flow(6), flow24h: flow(24), now, main,
-    trialCriticalPath: { trials: 9, files: Array.from({ length: 6 }, (_, i) => ({ file: `tests/c${i}.test.ts`, trials: 9 - i, medianSeconds: 30 - i })), recentTrials: [] } as never,
     growingSourceFiles: Array.from({ length: 6 }, (_, i) => ({ file: `src/g${i}.ts`, netLines: 100 - i })),
-    testSelection: { trials: 7, medianShareSelected: '40%', medianShareOfAllSelected: null, medianShareOfAll: { before: null, after: null } },
     openTitles: Array.from({ length: 22 }, (_, i) => `GY-${i}: open ${i}`), deliveredTitles: ['GY-90: shipped'], closedDrafts: ['GY-91: closed — dup'],
   },
-  slowest: { brief: '  ', flow6h: flow(6), flow24h: null, now, main: threw, slowestTrialFiles: Array.from({ length: 6 }, (_, i) => ({ file: `tests/s${i}.test.ts`, seconds: 60 - i })), openTitles: ['GY-1: one'], testSelection: { trials: 3, medianShareSelected: '10%', medianShareOfAllSelected: '5%', medianShareOfAll: { before: null, after: null } } },
+  threw: { brief: '  ', flow6h: flow(6), flow24h: null, now, main: threw, openTitles: ['GY-1: one'] },
 };
 const golden = JSON.parse(readFileSync(new URL('./fixtures/planner-prompt-golden.json', import.meta.url), 'utf8')) as Record<string, string>;
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');

@@ -9,7 +9,8 @@ import { reworkCapHeld } from '../model/rework-ground.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import { machineName } from '../model/machine-load.js';
 import { parseBaseFailureReason } from '../merge-writer/executor.js';
-import type { FlowEvent } from '../flow-numbers.js';
+import { supervisorCause, type FlowEvent } from '../flow-numbers.js';
+import type { CoordinationRounds } from '../server/work-view.js';
 import { actionDetailMax, storeAction, type DaemonState } from './state.js';
 
 export const stallAlarmKey = 'stall-alarm';
@@ -265,11 +266,14 @@ function blockingChainSummary(allWork: readonly Work[], queuedItems: readonly Wo
 function p0ChainSummary(lead: WorkWithRounds, allWork: readonly Work[], state: StallReadings['state']): string {
   const parts: string[] = [];
   const chain = dependencyChainKeys(lead, allWork);
+  // GY-5019: an attempt the watch supervisor ended names why, ahead of an older rework.
+  const ended = (lead as WorkWithRounds & CoordinationRounds).attemptEnd?.cause;
   const cause = lead.blocker
     ? `blocked: ${lead.blocker}`
     : isHeldWithReason(lead)
       ? `held: ${lead.holdReason!.trim()}`
-      : lead.lastRework?.reason
+      : (ended ? `last attempt ended: ${supervisorCause(ended)}` : null)
+        ?? lead.lastRework?.reason
         ?? lead.mergeLedger?.refusal?.reason
         ?? `in ${lead.stage}`;
   parts.push(`${chain.join(' -> ')} (${cause})`);

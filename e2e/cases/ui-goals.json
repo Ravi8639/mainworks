@@ -1,0 +1,11 @@
+{
+  "id": "ui-goals",
+  "title": "Goals: delegate an outcome with its plan, and track verified live apart from the outcome check",
+  "description": "A real browser on the built dashboard over a real control plane. As operator: Delegate goal takes an outcome, a success criterion and a priority, previews the plan with nothing filed, Edit keeps every field, a refused create shows one line and files nothing, and confirm files the goal through the work route as the signed-in operator. The goal lists with n/m verified live and opens to its target, verified live and outcome check as separate facts with its items; a requirements revision stating the criterion turns the check from not measured to pending. Every control the old Goals page and header served (goal rows to Work, Delegate goal, the New work item form from the palette and Work) opens as operator and as viewer; the viewer's Delegate goal is disabled and the API refuses their create with 403. Over 25 not-moving, 5 held and 4,000 delivered items with a failed check and a stale lease at 1280x800 and 390x844: short rows, verified live apart from merged, a failing outcome check, no sideways scroll, content above the fold, at most one alert and full-page screenshots.",
+  "tags": ["dashboard"],
+  "target": "any",
+  "required": false,
+  "steps": [
+    { "kind": "command", "name": "delegate, goal facts, roles and crowded layout at 1280 and 390 px", "run": "npm run test:browser -- browser-tests/ui-goals.spec.ts", "timeoutSeconds": 600 }
+  ]
+}

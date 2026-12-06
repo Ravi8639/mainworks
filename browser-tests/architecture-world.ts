@@ -5,8 +5,9 @@ import type { BrowserContext } from '@playwright/test';
 import { adminToken, git, pipelineWorld, type World } from '../tests/helpers/pipeline-world';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import type { Principal, Work } from '../src/model';
+import { extractArchitecture } from '../src/architecture/extract';
 
-// GY-4979: the Architecture map's browser world. A real plane over a real checkout (pipeline-world):
+// GY-4979: the Map's browser world, with agents at work. A real plane over a real checkout (pipeline-world):
 // every item is a real commit submitted and observed from the checkout, claimed by named accounts,
 // with the loop's session observations recorded through the session command, as the loop records them.
 
@@ -24,6 +25,11 @@ const files = {
 export async function architectureWorld(context: BrowserContext, label: string) {
   const world = await pipelineWorld(label, files);
   const restore = pointRepositoryRoot(world.checkout);
+  // The loop posts main's graph, as it does after a release; the Map draws it and the overlays stand on it.
+  const revision = git(world.checkout, 'rev-parse', 'main');
+  const posted = await fetch(`${world.url}/api/architecture/graphs`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ repository: world.config.repository, revision, document: await extractArchitecture({ repo: world.checkout, revision }) }) });
+  if (!posted.ok) throw new Error(`posting the graph answered ${posted.status}: ${await posted.text()}`);
   await context.route('**/*', async route => {
     const { pathname, search } = new URL(route.request().url());
     await route.fetch(pathname.startsWith('/api/') ? { url: world.url + pathname + search } : {})
@@ -70,7 +76,16 @@ export async function architectureWorld(context: BrowserContext, label: string) 
       const { code } = await (await fetch(`${world.url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}` } })).json() as { code: string };
       await page.goto(`/#sign-in=${code}&work`);
       await page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 15_000 });
-      await page.evaluate(() => { location.hash = 'architecture'; });
+      await page.evaluate(() => { location.hash = 'map'; });
+      await page.locator('[data-map-canvas]').waitFor({ timeout: 15_000 });
+    },
+    /** Opens `name`'s building from its map link, which zooms to its district and selects it. */
+    async open(page: import('@playwright/test').Page, name: string) {
+      const { buildings } = await (await fetch(`${world.url}/api/architecture/overlays`, { headers: { Authorization: `Bearer ${adminToken}` } })).json() as { buildings: { id: string; name: string }[] };
+      const id = buildings.find(entry => entry.name === name)!.id;
+      await page.evaluate(link => { location.hash = link; }, `map/building/${encodeURIComponent(id)}`);
+      await page.locator(`[data-map-panel="building"][data-building="${id}"]`).waitFor({ timeout: 15_000 });
+      await page.locator('[data-map-canvas][data-zoom="district"]').waitFor({ timeout: 15_000 });
     },
     close: async () => { await context.unrouteAll(); restore(); await world.close(); },
   };

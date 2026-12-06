@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { openSignedIn } from './signed-in';
+import { answered, firstDashboardLoad, openSignedIn } from './signed-in';
 import { boardFromStatus } from '../src/model/board';
 import { deriveNotMoving } from '../src/daemon/stall-alarm';
 import { trialRefusal } from '../src/model/gates';
@@ -14,7 +14,7 @@ import { serveXterm } from './xterm';
 
 const ALLOWED_STATUSES = new Set([
   'Building', 'In review', 'Testing', 'Queued for testing', 'Waiting for review', 'Waiting', 'Blocked',
-  'Needs you', 'Up next', 'Backlog', 'Starting', 'Merging', 'Shipped', 'Merged',
+  'Needs you', 'Up next', 'Backlog', 'Starting', 'Merging', 'Shipped', 'Merged', 'Held',
 ]);
 const AGE_ONLY = /^(\d+d( \d+h)?|\d+h( \d+m)?|\d+m|—)$/;
 const MINUTE = 60_000;
@@ -229,6 +229,10 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
     ws.send(JSON.stringify({ type: 'hello', mode: 'control', session: { account: 'lead-claude', runtime: 'claude', pane: '1', state: 'working', since: at(-5 * MINUTE) } }));
   });
 
+  // GY-5020: BROWSER_BURST_LATE_LOAD_MS holds the Work list's first snapshot past the 15 s heading wait, as a loaded trial host does.
+  let lateWorkLoad = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
+  // Wait for the Work list's open snapshot, board, and shipped-today read before the heading/row assertions so those timeouts cover only rendering (GY-5020).
+  const loaded = Promise.all([firstDashboardLoad(page), answered(page, 'work-snapshot', query => query.get('view') === 'closed')]);
   await openSignedIn(page, {
     now: NOW,
     work: open,
@@ -237,9 +241,15 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
       live: { commit: 'f'.repeat(40), waiting: [] },
       counts,
     },
-    onRoute: (route, path, url, fallback) => {
+    onRoute: async (route, path, url, fallback) => {
       if (path === 'work-snapshot') {
         const view = url.searchParams.get('view');
+        if (lateWorkLoad && !view) {
+          const delay = lateWorkLoad;
+          lateWorkLoad = 0;
+          console.log(`work-rows-short-status: late load ${delay} ms`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
         if (view === 'closed') return route.fulfill({ json: { work: shippedToday, counts, now: new Date(NOW).toISOString(), jobs: [] } });
         return route.fulfill({ json: { work: open, counts, now: new Date(NOW).toISOString(), jobs: [] } });
       }
@@ -256,6 +266,7 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
     },
   });
 
+  await loaded;
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-row="GY-501"]')).toBeVisible();
   await expect(page.locator('[data-goal-filter] .count')).toContainText('4000/');
@@ -288,8 +299,8 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
     expect(row.rowHeight, `${row.key} row height (${row.rowHeight}px) stays one short card`).toBeLessThanOrEqual(80);
   }
 
-  // AC-3 spot checks in browser: GY-4652 reads a hold and the rework cap as Blocked; the trial wait is Queued for testing, never Stuck or Blocked.
-  await expect(page.locator('[data-row="GY-526"] [data-col="state"]')).toHaveText('Blocked');
+  // AC-3 spot checks in browser: a Lead's hold reads Held, the rework cap Blocked; the trial wait is Queued for testing, never Stuck or Blocked.
+  await expect(page.locator('[data-row="GY-526"] [data-col="state"]')).toHaveText('Held');
   await expect(page.locator('[data-row="GY-503"] [data-col="state"]')).toHaveText('Blocked');
   await expect(page.locator('[data-row="GY-504"] [data-col="state"]')).toHaveText('Queued for testing');
   await expect(page.locator('[data-row="GY-501"] [data-col="state"]')).toHaveText('Blocked');
@@ -325,7 +336,9 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // AC-2 on Home: longer wait explanations appear nowhere on Home.
+  const homeLoaded = firstDashboardLoad(page);
   await page.goto('/#home');
+  await homeLoaded;
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   const homeText = await page.locator('main').innerText();
   expect(homeText).not.toContain(BLOCKER_EXPLANATION);

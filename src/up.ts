@@ -17,7 +17,7 @@ import { masterCredential, planeRequest, setupSteps } from './setup-from-zero.js
 import { sshOrigin } from './merger-mode.js';
 import { fileOnboardingWork, onboardingChecks, onboardingFirstCase } from './onboarding.js';
 import { findOnboardingWork, onboardingBranch, onboardingCasePath, onboardingWait, waitedFor, type OnboardingWait } from './model/onboarding-work.js';
-import { configFile, configName } from './model/repository-policy.js';
+import { configName } from './model/repository-policy.js';
 import { coordinatorCheckoutRefusal, coordinatorCheckoutRoot, dirtyCheckoutPaths, readCoordinatorCheckout } from './master/profiles.js';
 import { redactString } from './redaction.js';
 import { checkoutTrustLine, checkoutTrustRefusals, type CheckoutTrustRefusal } from './harness.js';
@@ -787,8 +787,6 @@ export async function redeemSignInClaim(link: string, fetcher: typeof fetch = fe
   return typeof token === 'string' && token.length >= 32 ? token : null;
 }
 
-export const onboardingFiles = ['AGENTS.md', '.gitignore', configFile, onboardingCasePath] as const;
-export const onboardingRequiredFiles = ['AGENTS.md', configFile] as const;
 export const mainworksGitIdentity = { GIT_AUTHOR_NAME: 'Mainworks', GIT_AUTHOR_EMAIL: 'mainworks@localhost', GIT_COMMITTER_NAME: 'Mainworks', GIT_COMMITTER_EMAIL: 'mainworks@localhost' } as const;
 
 /** Publish onboarding files as one commit on `graphyard/onboarding` above the base tip using a scratch index. */

@@ -43,7 +43,6 @@ export const isPlaceholderServe = (serve: { command?: string } | null | undefine
 /** Why a case cannot run against the placeholder, and what to declare instead. */
 export const placeholderServeRefusalFor = (file: string = configFile) =>
   `e2e.serve is onboarding's placeholder serve, which answers with ${file} and runs none of the application: declare the command that serves the application in ${file} "e2e": { "serve": { "command", "url", "readySeconds" } }, or a previewable application in delivery.applications`;
-export const placeholderServeRefusal = placeholderServeRefusalFor(configFile);
 
 /** The application's short map: a URL on the served app or a command, plus known traps. */
 interface AppFeature { name: string; url?: string; command?: string; traps: string[] }

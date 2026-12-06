@@ -92,7 +92,9 @@ for (const width of [390, 1280]) {
 
     // AC-3: Test cases shows each step as one plain line, the JSON only inside a closed Raw fold.
     await goTo(page, 'scenarios');
-    await page.locator('details.delivery-row > summary').first().click();
+    // GY-5030: a library of one case opens it; open the row only when it is closed.
+    const row = page.locator('details.delivery-row').first();
+    if (!await row.evaluate(node => (node as HTMLDetailsElement).open)) await row.locator('> summary').click();
     const steps = page.locator('.scenario-card ol li');
     await expect(steps).toHaveText(['Build the shop', 'GET /healthz', 'click button Pay']);
     const lines = await steps.evaluateAll(items => items.map(item => { const range = document.createRange(); range.selectNodeContents(item); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; }));

@@ -183,7 +183,7 @@ for (const role of ['admin', 'reader'] as const) {
       await expect(page.locator('summary').filter({ hasText: 'Case definitions' })).toHaveCount(0);
       const caseRow = page.locator('details.delivery-row > summary').filter({ hasText: 'Delivery check' });
       await expect(caseRow).toBeVisible();
-      await expect(caseRow).toContainText('v1 · local');
+      await expect(caseRow).toContainText(/any · (pass|fail) \d+m ago/);
       await openFold(page, 'Delivery check');
       await expect(page.locator('main h1')).toHaveCount(1);
       await expect(page.getByRole('heading', { name: 'Test-case library' })).toHaveCount(0);

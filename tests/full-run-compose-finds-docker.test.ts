@@ -107,19 +107,25 @@ test('integration:full-run-compose-finds-docker — the daily run keeps a case s
   const record = { ...bootstrapGate('o/r', head), verified: head };
   // The scheduled full run: runDiagnostics on the verified commit, as the loop runs it nightly.
   const failed = await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}` }, () => runDiagnostics(ports, record));
-  // The case ran here, against the service the stand-in brought up, and passed: the day's run files nothing.
-  assert.deepEqual(failed, [], `the day's run fails nothing: ${JSON.stringify(record.diagnosticFailures)}`);
-  assert.deepEqual(shardRuns, [], 'no compute host is asked to run it: a shard has no Docker');
-  assert.deepEqual(record.diagnosticFailures, {}, JSON.stringify(record.diagnosticFailures));
-  assert.equal(record.diagnosticsRun?.outcome, 'passed');
-  assert.doesNotMatch(JSON.stringify(record), /spawn docker ENOENT/, 'no spawn docker ENOENT is reported');
-  assert.deepEqual(local, ['e2e:falls-back'], 'the case served as the only Compose application runs on this machine');
-  const calls = verbs(await readFile(join(standIn, 'calls.log'), 'utf8'));
-  assert.deepEqual(calls, ['config', 'config', 'up', 'port', 'down', 'leftovers', 'leftovers', 'leftovers'], `the stand-in was found, brought the service up, published it and took it down: ${calls.join(' ')}`);
-  assert.deepEqual(await readdir(standIn), ['calls.log'], 'the service is gone once the run took it down');
-  assert.equal(existsSync(join(unitBin, 'docker')), false, 'the loop unit\'s environment never held the stand-in');
-  // The same case given to a shard, whose environment has no Docker: the failure the Lead saw, from the shard harness itself.
-  const roaming = await shard(['e2e:falls-back']);
-  assert.match(roaming[0]?.failingStep ?? '', /the Compose application did not start: docker compose --env-file failed: spawn docker ENOENT/);
-  assert.deepEqual(await readdir(standIn), ['calls.log'], 'and the shard never reached the stand-in');
+  // Whatever the run left of the stand-in's service ends with the test.
+  try {
+    // The case ran here, against the service the stand-in brought up, and passed: the day's run files nothing.
+    assert.deepEqual(failed, [], `the day's run fails nothing: ${JSON.stringify(record.diagnosticFailures)}`);
+    assert.deepEqual(shardRuns, [], 'no compute host is asked to run it: a shard has no Docker');
+    assert.deepEqual(record.diagnosticFailures, {}, JSON.stringify(record.diagnosticFailures));
+    assert.equal(record.diagnosticsRun?.outcome, 'passed');
+    assert.doesNotMatch(JSON.stringify(record), /spawn docker ENOENT/, 'no spawn docker ENOENT is reported');
+    assert.deepEqual(local, ['e2e:falls-back'], 'the case served as the only Compose application runs on this machine');
+    const calls = verbs(await readFile(join(standIn, 'calls.log'), 'utf8'));
+    assert.deepEqual(calls, ['config', 'config', 'up', 'port', 'down', 'leftovers', 'leftovers', 'leftovers'], `the stand-in was found, brought the service up, published it and took it down: ${calls.join(' ')}`);
+    assert.deepEqual(await readdir(standIn), ['calls.log'], 'the service is gone once the run took it down');
+    assert.equal(existsSync(join(unitBin, 'docker')), false, 'the loop unit\'s environment never held the stand-in');
+    // The same case given to a shard, whose environment has no Docker: the failure the Lead saw, from the shard harness itself.
+    const roaming = await shard(['e2e:falls-back']);
+    assert.match(roaming[0]?.failingStep ?? '', /the Compose application did not start: docker compose --env-file failed: spawn docker ENOENT/);
+    assert.deepEqual(await readdir(standIn), ['calls.log'], 'and the shard never reached the stand-in');
+  } finally {
+    const pid = join(standIn, 'pid');
+    if (existsSync(pid)) { try { process.kill(Number(await readFile(pid, 'utf8')), 'SIGKILL'); } catch { /* already gone */ } }
+  }
 });

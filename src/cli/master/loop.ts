@@ -32,6 +32,7 @@ import { heavyJobBudget, heavyJobsDirectory, hostsWithSlots, joinHostHeavyBudget
 import { lastHostFallbacks } from '../../merge-writer/trial-run.js';
 import { recordLoopOwner } from '../../check-in-author.js';
 import { runSlackBridge, syncSlackSetup } from '../../master/slack.js';
+import { ensureLoginHomeService } from '../../install/loop-unit.js';
 import { deployLines, promoteApproved } from '../../deploy-commands.js';
 
 /** The Herdr server the loop names on each read (GY-1511): the instance its herdr calls target, its host, whether it last answered, and the master's pane (GY-3211). */
@@ -55,6 +56,8 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     }
     // GY-3290: everything heavy this loop runs or launches shares the host's budget with every other Mainworks project here.
     joinHostHeavyBudget(master.repository);
+    // GY-5056: ensure the local login-home lease service is installed and running on upgrade/start.
+    if (!values.once) await ensureLoginHomeService({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: master.run.intervalSeconds }).catch(() => {});
     const state = await readDaemonState(root, master);
     // The deploy unit pins new tips while this loop still runs from its own pin; it keeps the one recorded here.
     try { recordRunningPin(installDirectory(installIdFor(master.repository))); } catch { /* no install directory: no pin to keep */ }

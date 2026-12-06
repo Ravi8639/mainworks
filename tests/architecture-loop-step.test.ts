@@ -1,5 +1,5 @@
 import './helpers/temp-dirs.js';
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -137,7 +137,7 @@ const gates = (passed: string[]) => ['ready', 'build', 'review', 'test', 'merge'
 const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
   createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start - 60_000), sessions: [], gates: gates(['ready']), ...fields });
 
-test('integration:architecture-loop-step — a failing architecture step is a step-failure line, and dispatch and the merge writer still run', async () => {
+test('integration:architecture-loop-step — failed or pending architecture uploads leave dispatch and the merge writer running', async () => {
   const { repo } = await standIn({ 'src/app/main.ts': module('main') });
   const tip = sha('main-tip'), candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
   const work = () => [
@@ -146,7 +146,7 @@ test('integration:architecture-loop-step — a failing architecture step is a st
       observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: iso(start) } }),
   ];
   const config = loopConfig({ cliPath: '/bin/graphyard', workers: [worker], run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
-  const run = async (postGraph: ArchitectureEffects['postGraph']) => {
+  const run = async (postGraph: ArchitectureEffects['postGraph'], during?: () => Promise<void>) => {
     const dispatched: string[] = [], merged: string[] = [], lines: string[] = [];
     const { effects } = await architecture(repo.root, { postGraph });
     const state = loopState(config);
@@ -158,6 +158,7 @@ test('integration:architecture-loop-step — a failing architecture step is a st
         trial: async () => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: [], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }) }),
       architecture: effects,
     }), () => start, undefined, line => lines.push(line));
+    await during?.();
     const result = await running;
     await mergeWriterIdle(state);
     return { result, state, dispatched, merged, lines };
@@ -169,6 +170,20 @@ test('integration:architecture-loop-step — a failing architecture step is a st
   assert.ok(failed.merged.includes('GY-2:reconciled'), `the merge writer ran: ${failed.merged.join(', ')}`);
   assert.ok(failed.lines.some(line => line.includes('the architecture step failed and runs again next cycle: Mainworks refused architecture/graphs (500): disk full')), failed.lines.join('\n'));
   assert.equal(failed.state.stepFailures.architecture?.count, 1);
+
+  // A pending upload does not consume the step timeout or hold dispatch and merge work.
+  let posted!: () => void, release!: () => void;
+  const reached = new Promise<void>(resolve => { posted = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const hung = await run(() => { posted(); return held; }, async () => { await reached; mock.timers.tick(architectureWaitMs); });
+    assert.ok(!hung.lines.some(line => line.includes('the architecture step failed')), hung.lines.join('\n'));
+    assert.deepEqual(hung.dispatched, ['GY-1']);
+    assert.ok(hung.merged.includes('GY-2:reconciled'));
+    release();
+    await architectureIdle(hung.state);
+  } finally { release(); mock.timers.reset(); }
 });
 
 test('integration:architecture-loop-step — the production step on an install with no operator-agent identity posts the graph under the loop\'s own identity', async () => {
@@ -209,7 +224,7 @@ test('unit:loop-step-bounded — a slow architecture upload does not hold the cy
   try {
     assert.ok(finished, 'the cycle finishes within the architecture wait, before the step timeout');
     const first = await running;
-    assert.ok(first.result.metrics.steps.includes('persist'));
+    assert.ok(first.result.metrics.steps?.includes('persist'));
     assert.equal(first.state.stepFailures.architecture, undefined);
     await cycle(effects, state, false);
     assert.equal(attempts, 1, 'a pending pass is not duplicated');

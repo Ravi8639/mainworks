@@ -6,6 +6,9 @@ import { endAttempt } from '../../pipeline-speed.js';
 import type { Ctx } from './types.js';
 import { endedBySubmission } from '../leases.js';
 
+/** GY-5028: the cause a release that states none records, so no attempt ends without one. */
+export const releasedWithoutCause = 'the lease holder released it without stating a cause';
+
 export async function run(c: Ctx) {
   const { db, actor, data, now, work } = c;
   endedBySubmission(work, data.epoch);
@@ -15,6 +18,7 @@ export async function run(c: Ctx) {
   // only be built once that head is observed, so the release wakes the observation, prioritized.
   if (data.failure?.message.startsWith(submittedBranchMoved) && work.submission) await wakeJob(db, work.id, true);
   // GY-3905: a release always ends the attempt; its epoch is never reused, so a late command under it is refused.
-  endAttempt(work, data.epoch, 'released', now, data.cause);
+  // GY-5028: the ending always names a cause: the failure, else the stated cause, else releasedWithoutCause.
+  endAttempt(work, data.epoch, 'released', now, data.failure?.message ?? data.cause ?? releasedWithoutCause);
   work.lease = null;
 }

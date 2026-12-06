@@ -57,7 +57,7 @@ type ClaimedHook = (epoch: number) => (() => Promise<void>) | void;
 export interface DispatchOptions {
   probe?: FleetProbe; sandbox?: SandboxExec;
   allWork?: Work[]; observedAt?: string;
-  prepare?: WorkerPreparer; release?: (root: string, key: string, epoch: number, profileName: string, blocker?: string) => Promise<void>;
+  prepare?: WorkerPreparer; release?: (root: string, key: string, epoch: number, profileName: string, blocker?: string, run?: WorkerCommand, cause?: string) => Promise<void>;
   headless?: HeadlessExec; startupMs?: HeadlessWorker['startupMs'];
   capacity?: (event: Record<string, unknown>) => Promise<unknown>;
   onRun?: (run: WorkerRun) => Promise<unknown>;
@@ -240,7 +240,7 @@ export const describeStartFailures = (failures: readonly AccountStartFailure[], 
 
 
 interface WorkerLaunchOptions { probe?: FleetProbe; settleReservation?: (reason: string) => Promise<unknown>; onRun?: DispatchOptions['onRun']; sandboxProbe: SandboxExec | 'host' | null; claimBy?: number; coordinatorRoot?: string; renew: LeaseRenewer | null; renewIntervalMs?: number; verificationMaps: NonNullable<DispatchOptions['verificationMaps']>; rework: AppliedRework | null; cycle?: string; diagnosis: string; maskProbe?: MaskProbe; headless: HeadlessExec; startupMs?: HeadlessWorker['startupMs']; capacity?: DispatchOptions['capacity']; continuing?: Builder | null; remoteHost?: DispatchOptions['remoteHost'] }
-async function launchWorker(root: string, config: MasterConfig, work: Work, profile: WorkerProfile, launch: Awaited<ReturnType<typeof workerSessionLaunch>>, prepare: WorkerPreparer, release: (root: string, key: string, epoch: number, profileName: string, blocker?: string) => Promise<void>, { probe, settleReservation, onRun, sandboxProbe, claimBy, coordinatorRoot, renew, renewIntervalMs, verificationMaps, rework, cycle, diagnosis, maskProbe, headless, startupMs, capacity, continuing, remoteHost }: WorkerLaunchOptions) {
+async function launchWorker(root: string, config: MasterConfig, work: Work, profile: WorkerProfile, launch: Awaited<ReturnType<typeof workerSessionLaunch>>, prepare: WorkerPreparer, release: (root: string, key: string, epoch: number, profileName: string, blocker?: string, run?: WorkerCommand, cause?: string) => Promise<void>, { probe, settleReservation, onRun, sandboxProbe, claimBy, coordinatorRoot, renew, renewIntervalMs, verificationMaps, rework, cycle, diagnosis, maskProbe, headless, startupMs, capacity, continuing, remoteHost }: WorkerLaunchOptions) {
   const mergeWriter = 'control-plane' as const;
   let keepAlive = null as ReturnType<typeof launchLeaseKeepAlive> | null;
   const keep = (epoch: number) => { keepAlive ??= launchLeaseKeepAlive(renew ? () => renew(root, work.key, epoch, profile.name) : null, renewIntervalMs); return () => keepAlive!.stop(); };
@@ -297,7 +297,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       return { resumedFrom: resume?.epoch ?? null, fresh, path: prepared.path, harness, dependencies: prepared.dependencies ?? null, sandbox, run: started.id, initialHead, runtimeStartedAt: new Date().toISOString(), epoch: prepared.epoch, reclaimed: prepared.reclaimed ?? [], mergeWriter, pushCredential: 'none' as const };
     } catch (error) {
       await keepAlive?.stop();
-      await releaseOrWrap(prepared.epoch, error, () => release(root, work.key, prepared.epoch, profile.name, error instanceof CredentialMaskError ? error.message : error instanceof WorkerSandboxError ? environmentBlocker('sandbox write probe', error.runtime, error) : undefined));
+      await releaseOrWrap(prepared.epoch, error, () => release(root, work.key, prepared.epoch, profile.name, error instanceof CredentialMaskError ? error.message : error instanceof WorkerSandboxError ? environmentBlocker('sandbox write probe', error.runtime, error) : undefined, undefined, `Worker launch failed: ${failureText(error)}`));
       throw error;
     }
   } finally { await keepAlive?.stop(); }
@@ -467,9 +467,9 @@ export async function renewWorkerLaunch(root: string, key: string, epoch: number
   const { cli } = await loadLaunchProfile(root, profileName, false);
   await cli(run, ['heartbeat', key, String(epoch)]);
 }
-export async function releaseWorkerLaunch(root: string, key: string, epoch: number, profileName: string, blocker?: string, run: WorkerCommand = workerCommand) {
+export async function releaseWorkerLaunch(root: string, key: string, epoch: number, profileName: string, blocker?: string, run: WorkerCommand = workerCommand, cause?: string) {
   const { cli } = await loadLaunchProfile(root, profileName);
-  await cli(run, blocker ? ['blocked', key, String(epoch), blocker] : ['unclaim', key, String(epoch)]);
+  await cli(run, blocker ? ['blocked', key, String(epoch), blocker] : ['unclaim', key, String(epoch), ...(cause ? [cause.slice(0, 2000)] : [])]);
 }
 
 export async function prepareWorkerLaunch(root: string, key: string, profileName: string, run: WorkerCommand = workerCommand, claimBy?: number, onClaimed?: ClaimedHook, cycle?: string): Promise<PreparedWorker> {
@@ -494,7 +494,7 @@ export async function prepareWorkerLaunch(root: string, key: string, profileName
   } catch (error) {
     if (claimedEpoch !== null) {
       await stopKeeping?.();
-      await releaseOrWrap(claimedEpoch, error, () => cli(run, ['unclaim', key, String(claimedEpoch)]), 'Workspace preparation failed');
+      await releaseOrWrap(claimedEpoch, error, () => cli(run, ['unclaim', key, String(claimedEpoch), `Workspace preparation failed: ${failureText(error)}`.slice(0, 2000)]), 'Workspace preparation failed');
     }
     throw error;
   }

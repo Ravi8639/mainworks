@@ -1,15 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import MasterPage from '../web/pages/master.js';
+import { Engine } from '../src/engine.js';
+import { server } from '../src/server.js';
+import { Store } from '../src/store.js';
+import type { Principal } from '../src/model.js';
+import { parseCase } from '../src/e2e/case.js';
+import { runCases, summarize } from '../src/e2e/runner.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { databaseUrl } from './helpers/postgres.js';
+import { ensureDashboardBuilt } from './helpers/run-tests.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { listen } from './helpers/http-server.js';
 
 // GY-3967: the daily catalog failed e2e:blocker-escalates at step 8, filling "Access token". A remote
 // catalog shard runs scripts/e2e-shard.mjs over a bare checkout of the commit, which has no dist/, so the
@@ -47,7 +58,8 @@ test('unit:e2e-blocker-escalates-pinned — a catalog shard builds the dashboard
 // does not show, and expectText waits 30 s for a visible one. The case opens the fold first, as the
 // product-review case does (GY-4096). Here the Lead page stands as the case leaves it once its unblock step
 // cleared the aged blocker; every text the case expects on it must be shown, or sit in a fold an earlier
-// step opens exactly once.
+// step opens exactly once. Rendering the page also keeps this file in a trial's selection whenever the
+// Lead page changes; the test below runs the case itself.
 
 type BrowserStep = { kind: string; action?: string; role?: string; text?: string; exact?: boolean };
 /** Whether a browser step's text names `text` as its locator does: itself, or a part of it when the case says `exact: false`. */
@@ -85,4 +97,32 @@ test('unit:e2e-blocker-escalates-pinned — every text the case expects on the L
       ? `"${step.text}" sits in the fold "${summary}", open when the page loads, so a click would close it before the case reads it`
       : `"${step.text}" sits in the fold "${summary}", closed when the page loads, so the case must click it open exactly once before reading it`);
   }
+});
+
+// The case's served steps as a catalog shard's runner runs them: the built dashboard this server serves,
+// the seed step writing both blockers into the control plane's database, the operator's unblock, Chromium.
+// A render of the Lead page alone sees neither the shell and the sign-in nor the runner, so this is what
+// fails when the case and the served dashboard drift apart (GY-5094). The case's first step is the
+// loop-side proof's own test file (tests/blocker-escalates.test.ts), which the suite runs itself.
+
+test('unit:e2e-blocker-escalates-pinned — the shipped case passes against the served dashboard: its seed, the operator\'s unblock, and in Chromium the fresh blocker read once the case has opened Not moving', { timeout: 180_000 }, async () => {
+  // The principal and token scripts/e2e-serve.mjs gives the case's steps.
+  const operator: Principal = { id: 'e2e-operator', role: 'admin', sessionKind: 'human' }, token = `trial-${randomUUID()}`;
+  await ensureDashboardBuilt(process.cwd());
+  const connection = await databaseUrl('e2e-blocker-escalates-pinned');
+  const store = new Store(connection); await store.init();
+  const file = 'e2e/cases/blocker-escalates.json', definition = parseCase(file, readFileSync(file, 'utf8'));
+  let close: (() => Promise<void>) | undefined, seed = '';
+  try {
+    const serving = await listen(server(new Engine(store, 120, 'cryptob1/graphyard'), [{ ...operator, token }], {})); close = serving.close;
+    // The seed step reads the database the serve records under its own port (GY-3666), as that serve writes it.
+    seed = join('.graphyard', `e2e-serve-${serving.port}.json`);
+    await mkdir(dirname(seed), { recursive: true });
+    await writeFile(seed, JSON.stringify({ databaseUrl: connection }), { mode: 0o600 });
+    // The case's first step is the loop-side proof's own test file (tests/blocker-escalates.test.ts), which the suite runs itself.
+    assert.equal(definition.steps[0]?.kind, 'command', 'the case opens with that test run');
+    const report = await runCases([{ file, definition: { ...definition, steps: definition.steps.slice(1) } }],
+      { url: serving.url, token, withholdSecrets: true, artifactsDirectory: await temporaryDirectory('e2e-blocker-escalates-pinned') });
+    assert.equal(report.cases[0]?.verdict, 'passed', summarize(report));
+  } finally { await rm(seed, { force: true }); await close?.(); await store.close(); }
 });

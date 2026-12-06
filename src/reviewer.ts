@@ -781,8 +781,8 @@ export async function launchReview(root: string, work: Work, profileName: string
         const prepared = await prepareAccountLaunch(selected.account);
         approvals = prepared.plan.approvals;
         await verifySessionSandbox('reviewer', { kind: prepared.kind, args: prepared.args, environment: prepared.launchEnvironment }, checkout.directory, writable, dependencies.sandbox, true, prepared.credentialMask, dependencies.coordinatorRoot);
-        // GY-5103: a head served on the install's own data is reviewed on this machine, where that data is. A session host
-        // could serve the head only on the e2e template's empty database, so it is never picked for that review.
+        // GY-5103: a head that changes the pages is served on the install's own data, which is on this machine, so its
+        // review runs here too: a session host could serve the head only on the e2e template's empty database.
         const host = realData ? null : await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
         if (host) await ensureWorktree();
         if (product) {

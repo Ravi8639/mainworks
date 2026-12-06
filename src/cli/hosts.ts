@@ -105,10 +105,18 @@ export const hostCommands = defineCommands([{
         const unitDir = join(homedir(), '.config', 'systemd', 'user');
         mkdirSync(unitDir, { recursive: true, mode: 0o700 });
         const unitFile = join(unitDir, 'mainworks-login-home.service');
-        writeFileSync(unitFile, loginHomeUnitContent({ execPath: process.execPath, cliPath: process.argv[1]!, host, tokenFile: tokenResult.path, homes: allowedHomes, bind, port }), { mode: 0o644 });
-        execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
+        const existing = existsSync(unitFile) ? readFileSync(unitFile, 'utf8') : null;
+        const content = loginHomeUnitContent({ execPath: process.execPath, cliPath: process.argv[1]!, host, tokenFile: tokenResult.path, homes: allowedHomes, bind, port });
+        const changed = existing !== content;
+        if (changed) {
+          writeFileSync(unitFile, content, { mode: 0o644 });
+          execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
+        }
         execFileSync('systemctl', ['--user', 'enable', '--now', 'mainworks-login-home.service'], { stdio: 'inherit' });
-        console.log(`Installed and started mainworks-login-home.service (${host}) on http://${bind}:${port}. Token file: ${tokenResult.path}${tokenResult.created ? ' (created mode 0600)' : ''}.`);
+        if (existing !== null && changed) {
+          execFileSync('systemctl', ['--user', 'restart', 'mainworks-login-home.service'], { stdio: 'inherit' });
+        }
+        console.log(`${existing !== null && changed ? 'Updated and restarted' : 'Installed and started'} mainworks-login-home.service (${host}) on http://${bind}:${port}. Token file: ${tokenResult.path}${tokenResult.created ? ' (created mode 0600)' : ''}.`);
         return;
       }
       const started = await startLoginHomeServer({ host, token: tokenResult.token, allowedHomes, bind, port });

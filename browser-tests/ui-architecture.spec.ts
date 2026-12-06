@@ -13,6 +13,7 @@ import { makeRevisions } from '../fixtures/architecture-world/make-revisions.mjs
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { mapFocus, mapHash } from '../web/pages/map';
+import { account, architectureWorld, source } from './architecture-world';
 
 // e2e:ui-architecture — GY-4978: Map, the seventh shell destination, over a real control plane serving
 // the Architecture world fixture through the real serve pass. Campus zoom shows district zones, a
@@ -236,3 +237,62 @@ test('e2e:ui-architecture — a Map link to a building or district whose id carr
     expect(mapFocus(mapHash({ kind: 'district', id }, null))).toEqual({ zoom: { kind: 'district', id }, selection: null });
   }
 });
+
+// GY-4979 AC-2, on the same Map over a real plane and checkout (pipeline-world): an item claimed with
+// no observed files, no worktree diff and no planned files waits in the lobby with its key and the
+// reason; a reviewer session on a submitted head stands at the head's building; a Builder arriving
+// while a building is selected in its district moves no building and keeps the selection and the zoom.
+const grace = account('worker-grace', 'Grace Hopper'), edsger = account('worker-edsger', 'Edsger Dijkstra');
+/** One 5 s map poll, plus a read that began before the change landed. */
+const onePoll = { timeout: 10_000 };
+const tile = (page: Page, name: string) => page.locator(`[data-map-canvas] [data-name="${name}"]`);
+const anchors = (page: Page) => page.locator('[data-map-canvas] [data-building] rect.map-footprint').evaluateAll(nodes => nodes.map(node => { const { x, y, width, height } = node.getBoundingClientRect(); return { id: node.parentElement!.getAttribute('data-building'), x, y, width, height }; }));
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }] as const) {
+  test(`e2e:ui-architecture — the lobby names an unplaced item and why, a reviewer stands at the head's building, and a figure moves no building, selection or zoom, at ${viewport.width} px`, async ({ page, context }) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize(viewport);
+    const map = await architectureWorld(context, `ui-architecture-agents-${viewport.width}`);
+    const { world } = map;
+    try {
+      const waiting = await map.unplaced('Rename the lease reader', edsger);
+      // Six items in the lobby so the list shows five and a count that expands.
+      for (const title of ['Rename the lease writer', 'Rename the lease timer', 'Rename the lease index', 'Rename the lease cache', 'Rename the lease guard']) {
+        await map.unplaced(title, edsger);
+      }
+      const reviewed = await world.submit('Server answers the lease page', { 'src/server/a.ts': source('page') });
+      await map.reviewing(reviewed);
+      const next = await world.submit('Store keeps a second lease', { 'src/store/d.ts': source('second') });
+
+      await map.signIn(page);
+      // The lobby: five shown, expanding to all six; the key and the reason.
+      const lobby = page.getByRole('region', { name: 'Lobby' });
+      await expect(lobby.locator('[data-lobby]')).toHaveCount(5, { timeout: 15_000 });
+      await lobby.getByRole('button', { name: 'Show 1 more' }).click();
+      await expect(lobby.locator('[data-lobby]')).toHaveCount(6);
+      await expect(lobby.locator(`[data-lobby="${waiting.key}"]`)).toContainText(`${waiting.key} Builder Edsger Dijkstra: No files observed: it has not registered a worktree yet`, { timeout: 15_000 });
+      await expect(page.locator(`[data-figure="${waiting.key}"]`)).toHaveCount(0);
+
+      // Select a building, which zooms into its district; the reviewer of the submitted head stands at its building.
+      await map.open(page, 'src/store');
+      await expect(tile(page, 'src/server').locator(`[data-figure="${reviewed.key}"]`)).toContainText('Reviewer reviewer', onePoll);
+      const panel = page.locator('[data-map-panel="building"]');
+      const selected = await panel.getAttribute('data-building');
+      await expect(panel).toContainText('Nobody is changing it now.');
+      const before = await anchors(page);
+      expect(before.length).toBeGreaterThanOrEqual(3);
+
+      // A Builder arrives on the selected building: no anchor moves, the selection and the zoom hold.
+      await map.reworkedBy(next, grace);
+      await expect(tile(page, 'src/store').locator(`[data-figure="${next.key}"]`)).toContainText('Builder Grace Hopper', onePoll);
+      expect(await anchors(page), 'no building moved or changed size').toEqual(before);
+      await expect(panel).toHaveAttribute('data-building', selected!);
+      await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
+      await expect(panel.locator(`[data-working="${next.key}"]`)).toContainText('Builder Grace Hopper');
+
+      await noSideScroll(page, `agents at ${viewport.width}`);
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: `${shots}/agents-${viewport.width}.png`, fullPage: true });
+    } finally { await map.close(); }
+  });
+}

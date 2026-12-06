@@ -41,6 +41,7 @@ export async function run(c: Ctx) {
   work.implementers = [...new Set([...implementerIdentities(work), actor.id])];
   // GY-3912: the owner in force at the claim is recorded on the attempt, so commits authored with it stay completable after the owner changes.
   const owner = await checkInOwner(db);
+  if (work.lastAssignment && work.lastAssignment.owner !== actor.id) work.previousAssignment = work.lastAssignment;
   work.lastAssignment = { owner: actor.id, epoch: work.epoch, claimedAt: now.toISOString(), checkInOwner: owner ? { name: owner.name, email: owner.email } : null, ...(actor.displayName ? { displayName: actor.displayName } : {}), ...(actor.runtime ? { runtime: actor.runtime } : {}) };
   work.lease = { owner: actor.id, epoch: work.epoch, expiresAt: new Date(now.getTime() + engine.leaseSeconds * 1000).toISOString() };
   beginAttempt(work, work.lease, now);

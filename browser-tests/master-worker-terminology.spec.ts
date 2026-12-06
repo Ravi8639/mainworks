@@ -23,7 +23,7 @@ test('e2e:master-worker-terminology — navigation, the Lead heading and its acc
   await expect(page.getByRole('tablist', { name: 'Lead views' }).getByRole('tab')).toHaveText(['Conversation', 'Live session', 'History', 'Product']);
 
   // Workers remains Workers: its own tab under Settings and its own heading.
-  await menu.nth(5).click();
+  await menu.nth(6).click();
   await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible();
 

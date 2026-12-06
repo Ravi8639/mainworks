@@ -34,7 +34,9 @@ export function mapFocus(hash = typeof location !== 'undefined' ? location.hash 
   const rest = hash.replace(/^#map\/?/, '');
   if (!rest) return { zoom: { kind: 'campus' }, selection: null };
   if (rest === 'lobby') return { zoom: { kind: 'campus' }, selection: { kind: 'factory' } };
-  const [kind, id] = rest.split('/');
+  const cut = rest.indexOf('/');
+  const kind = cut < 0 ? rest : rest.slice(0, cut);
+  const id = cut < 0 ? '' : decodeURIComponent(rest.slice(cut + 1));
   if (kind === 'building' && id) return { zoom: { kind: 'campus' }, selection: { kind: 'building', id } };
   if (kind === 'district' && id) return { zoom: { kind: 'district', id }, selection: null };
   return { zoom: { kind: 'campus' }, selection: null };

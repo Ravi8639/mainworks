@@ -35,7 +35,7 @@ test('e2e:one-mode-no-fun-toggle — no Fun control on any page, a stored Fun pr
   await menu.nth(5).click();
   await expect(page.getByRole('region', { name: 'Conversation with the Lead' })).toBeVisible();
   await noFun();
-  await menu.nth(5).click();
+  await menu.nth(6).click();
   await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible();
   await noFun();

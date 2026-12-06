@@ -11,6 +11,7 @@ import { repositoryPolicyAssignment } from '../src/model-boundary/repository-pol
 import { makeRevisions } from '../fixtures/architecture-world/make-revisions.mjs';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { mapFocus, mapHash } from '../web/pages/map';
 
 // e2e:ui-architecture — GY-4978: Map, the seventh shell destination, over a real control plane serving
 // the Architecture world fixture through the real serve pass. Campus zoom shows district zones, a
@@ -211,3 +212,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     }
   });
 }
+
+test('e2e:ui-architecture — a Map link to a building or district whose id carries : or / opens that id', () => {
+  for (const id of ['external:node:fs', 'external:@scope/pkg']) {
+    expect(mapFocus(mapHash({ kind: 'campus' }, { kind: 'building', id }))).toEqual({ zoom: { kind: 'campus' }, selection: { kind: 'building', id } });
+    expect(mapFocus(mapHash({ kind: 'district', id }, null))).toEqual({ zoom: { kind: 'district', id }, selection: null });
+  }
+});

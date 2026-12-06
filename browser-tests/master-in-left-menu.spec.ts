@@ -22,7 +22,7 @@ test('e2e:master-in-left-menu — Lead is a left-menu entry, opens the Lead page
   await expect(menu.nth(5)).toHaveAttribute('aria-current', 'page', settled);
 
   // Workers sits under Settings; no sub-page row offering Master beside it.
-  await menu.nth(5).click();
+  await menu.nth(6).click();
   await openSetting(page, 'workers');
   await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible(settled);
   await expect(page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: /^Lead$/ })).toHaveCount(0, settled);

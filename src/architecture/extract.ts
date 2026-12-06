@@ -65,7 +65,10 @@ export interface Edge {
   evidence: Evidence[];
 }
 
-type Git = (args: string[], input?: string) => Promise<string>;
+/** GY-4976: a pass that met its read bound first: the blobs it still has to read, cached for the next pass. */
+export interface PartialExtraction { schema: 'mainworks.architecture/1'; revision: string; partial: true; stats: { blobs: number; blobs_read: number; blobs_cached: number; blobs_remaining: number } }
+
+export type Git = (args: string[], input?: string) => Promise<string>;
 interface SourceFacts {
   imports: { specifier: string; line: number; text: string }[];
   routes: { method: string; path: string; line: number; text: string }[];
@@ -92,7 +95,7 @@ const skippedSegment = /^(\..+|node_modules|dist|build|out|coverage|vendor|third
 const builtins = new Set(builtinModules);
 const factsVersion = 2;
 
-const defaultGit = (repo: string): Git => (args, input) => new Promise((resolve, reject) => {
+export const defaultGit = (repo: string): Git => (args, input) => new Promise((resolve, reject) => {
   const child = execFile('git', ['-C', repo, ...args], { encoding: 'latin1', maxBuffer: 1 << 30 }, (error, stdout, stderr) => error ? reject(new Error(`git ${args[0]}: ${stderr.trim() || error.message}`)) : resolve(stdout));
   if (input !== undefined) child.stdin!.end(input);
 });
@@ -160,7 +163,7 @@ function firstSentence(text: string): string | null {
 }
 
 /** The blobs `wanted` names (path → object id), from the cache when it holds their facts, else read in one `git cat-file --batch`. */
-async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string | undefined, extractors: Extractor[]) {
+async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string | undefined, extractors: Extractor[], maxReads = Infinity) {
   const cacheFile = cacheDir ? join(cacheDir, 'blob-facts.json') : null;
   let cache: Record<string, Facts> = {};
   if (cacheFile) try {
@@ -169,7 +172,7 @@ async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
   const shas = [...new Set(wanted.values())];
   const stale = (facts: Facts | undefined) => !facts || ('extracted' in facts && extractors.some(entry => entry.source && !facts.extracted[entry.name]));
-  const missing = shas.filter(sha => stale(cache[sha]));
+  const unread = shas.filter(sha => stale(cache[sha])), missing = unread.slice(0, maxReads);
   if (missing.length) {
     const out = await git(['cat-file', '--batch'], `${missing.join('\n')}\n`);
     let at = 0;
@@ -188,7 +191,7 @@ async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string
       await rename(next, cacheFile);
     }
   }
-  return { facts: (path: string) => cache[wanted.get(path)!]!, stats: { blobs: shas.length, blobs_read: missing.length, blobs_cached: shas.length - missing.length } };
+  return { facts: (path: string) => cache[wanted.get(path)!]!, remaining: unread.length - missing.length, stats: { blobs: shas.length, blobs_read: missing.length, blobs_cached: shas.length - unread.length } };
 }
 
 interface Override { name: string; paths?: string[]; kind?: Component['kind']; responsibility?: string; service?: string }
@@ -242,11 +245,22 @@ export interface ExtractOptions {
   /** Where blob facts are cached by object id; a second extraction of the same revision reads no blob. */
   cacheDir?: string;
   git?: Git;
+  /** GY-4976: the most blobs one call reads; past it the call caches what it read and answers a partial extraction. */
+  maxReads?: number;
   /** Deploy and storage extractors; src/architecture/extractors/ by default. */
   extractors?: Extractor[];
 }
 
-export async function extractArchitecture(options: ExtractOptions): Promise<ArchitectureDocument> {
+/** Directories that never hold a module the document reads. */
+const kept = (path: string) => !path.split('/').slice(0, -1).some(segment => skippedSegment.test(segment));
+/** GY-4976: whether a change to this path can change the document; a merge touching none of them maps to the previous revision's. */
+export const affectsArchitecture = (path: string) => kept(path) && (posix.basename(path) === 'package.json' || /(^|\/)readme\.md$/i.test(path)
+  || (sourcePattern.test(path) && !testPattern.test(path)) || path === 'graphyard.json' || path === 'pnpm-workspace.yaml'
+  || defaultExtractors.some(extractor => extractor.files?.(path)));
+
+export async function extractArchitecture(options: ExtractOptions & { maxReads: number }): Promise<ArchitectureDocument | PartialExtraction>;
+export async function extractArchitecture(options: ExtractOptions): Promise<ArchitectureDocument>;
+export async function extractArchitecture(options: ExtractOptions): Promise<ArchitectureDocument | PartialExtraction> {
   const git = options.git ?? defaultGit(options.repo);
   const revision = (await git(['rev-parse', '--verify', '-q', `${options.revision}^{commit}`]).catch(() => { throw new Error(`${options.revision} is not a commit in ${options.repo}`); })).trim();
   const tree = new Map<string, string>();
@@ -255,14 +269,14 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     if (match) tree.set(utf8(match[2]!), match[1]!);
   }
   const paths = new Set(tree.keys());
-  const kept = (path: string) => !path.split('/').slice(0, -1).some(segment => skippedSegment.test(segment));
   const manifests = [...paths].filter(path => posix.basename(path) === 'package.json' && kept(path));
   const sources = [...paths].filter(path => sourcePattern.test(path) && !testPattern.test(path) && kept(path));
   const readmes = [...paths].filter(path => /(^|\/)readme\.md$/i.test(path) && kept(path));
   const extractors = options.extractors ?? defaultExtractors;
   const deployFiles = new Map(extractors.map(extractor => [extractor, [...paths].filter(path => extractor.files?.(path) && kept(path) && !sourcePattern.test(path))]));
   const wanted = new Map([...manifests, ...sources, ...readmes, ...[...deployFiles.values()].flat(), 'graphyard.json', 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
-  const { facts, stats } = await readFacts(git, wanted, options.cacheDir, extractors);
+  const { facts, stats, remaining } = await readFacts(git, wanted, options.cacheDir, extractors, options.maxReads);
+  if (remaining) return { schema: 'mainworks.architecture/1', revision, partial: true, stats: { ...stats, blobs_remaining: remaining } };
   const text = (path: string) => tree.has(path) ? (facts(path) as { text: string }).text : undefined;
   const source = (path: string) => facts(path) as SourceFacts;
 

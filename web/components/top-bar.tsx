@@ -343,7 +343,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     </a>
     <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
-    <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setCreating(true)}>＋ Delegate goal</button>
+    <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setDelegating(true)}>＋ Delegate goal</button>
     <details className="account-menu">
       <summary aria-label="Account menu">☰</summary>
       <div className="account-menu-panel">

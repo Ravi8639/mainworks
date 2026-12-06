@@ -21,6 +21,7 @@ import { deliveryRoutes } from './routes/delivery.js';
 import { emblemRoutes } from './routes/emblem.js';
 import { firstRunRoutes } from './routes/first-run.js';
 import { usageRoutes } from './routes/usage.js';
+import { architectureOverlayRoutes } from './routes/architecture-overlays.js';
 import { scenarioRoutes } from './routes/scenarios.js';
 import { statusRoutes } from './routes/status.js';
 import { actionRoutes } from './routes/actions.js';
@@ -45,7 +46,7 @@ const publicRoutes: readonly RouteModule[] = [healthRoutes, signinRoutes, infraA
 export const apiRoutes: readonly RouteModule[] = [
   operatorAgentRoutes, ownerRoutes, infraRoutes, leadRepairRoutes,
   { name: 'operator-agent-scope', routes: [operatorAgentRouteGuard] },
-  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, caretakerRoutes, firstRunRoutes, architectureRoutes,
+  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, architectureOverlayRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, caretakerRoutes, firstRunRoutes, architectureRoutes,
 ];
 
 async function body(req: IncomingMessage, limit = 1_000_000) {

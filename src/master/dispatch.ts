@@ -320,7 +320,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     { output, ok, containedStep }: { output: string; ok: boolean; containedStep?: ContainedStepInput | null },
     early?: { id: string; onError: (error: unknown) => Promise<void> },
   ) {
-    if (!early && !ok && containedStep) await postContainedStepFailure(config, work, { ...containedStep, step: 'worker', sha: work.candidate?.sha ?? null }).catch(() => {});
+    const signedOut = !ok && !!detectLoggedOut(output);
+    if (!early && !ok && containedStep && !signedOut) await postContainedStepFailure(config, work, { ...containedStep, step: 'worker', sha: work.candidate?.sha ?? null }).catch(() => {});
     const check = () => (limitCheck ??= checkStoppedLimit(output, ok));
     if (!early) {
       await check().catch(() => null);
@@ -330,7 +331,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     try {
       const exit = (detail: string, moveOn: boolean) => {
         const error = new HeadlessWorkerExit(`the ${launch.kind} worker ${detail}`, moveOn, prepared.epoch);
-        return containedStep ? attachContainedStep(error, { ...containedStep, step: 'worker', error: error.message }) : error;
+        return containedStep && !signedOut ? attachContainedStep(error, { ...containedStep, step: 'worker', error: error.message }) : error;
       };
       const notice = await check();
       if (notice) throw exit(detectLoggedOut(notice.reason) ? `exited at once: ${notice.reason}` : `stopped at once on its provider's limit notice: ${notice.reason}`, true);

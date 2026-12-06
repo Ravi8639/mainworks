@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { defaultChildRun } from '../src/child-runner.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
+// docker: the child runs the full host-shim workload, including its local-only steps.
 test('unit:e2e-create-work-item-pinned — waiting trials are admitted before their delayed remote writes', { timeout: 180_000 }, async () => {
   const directory = await temporaryDirectory('idle-admission-pin');
   const hook = join(directory, 'hold-writes.mjs');

@@ -5,6 +5,7 @@ import { symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { withDatabase } from '../tests/helpers/postgres';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { serveXterm } from './xterm';
 
 const settled = { timeout: 15_000 };
 const noSideScroll = (page: Page) => page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth);
@@ -30,6 +31,7 @@ test('unit:sre-action-log — the Lead page lists SRE actions newest first in on
   const openHistory = async (page: Page) => { await page.getByRole('tab', { name: 'History' }).click(); return page.getByRole('region', { name: 'SRE actions' }); };
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await serveXterm(context);
     const page = await context.newPage();
     await signIn(page);
     let list = await openHistory(page);
@@ -65,6 +67,7 @@ test('unit:sre-action-log — the Lead page lists SRE actions newest first in on
 
     // At 390 px the list and the off line fit with no horizontal scroll.
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await serveXterm(phone);
     const small = await phone.newPage();
     await signIn(small);
     list = await openHistory(small);

@@ -72,9 +72,12 @@ def refreshed():
         for path in handover.get('tokens', []):
             try: now = open(path, 'rb').read()
             except OSError: continue
-            if now != checkpoint.get(path):
-                checkpoint[path] = now
-                changed[path] = base64.b64encode(now).decode()
+            if now == checkpoint.get(path): continue
+            # A token file its runtime is still writing is not whole JSON yet: it waits for the next tick.
+            try: json.loads(now)
+            except ValueError: continue
+            checkpoint[path] = now
+            changed[path] = base64.b64encode(now).decode()
         if changed: say('refresh', json.dumps(changed))
 os.makedirs(os.environ['HOME'], mode=0o700, exist_ok=True)
 os.makedirs(session, mode=0o700, exist_ok=True)

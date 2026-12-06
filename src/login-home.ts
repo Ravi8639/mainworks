@@ -562,7 +562,9 @@ export async function withBorrowedLogin<T>(
   const memoryHome = mkdtempSync(join(options.memoryRoot ?? (existsSync('/dev/shm') ? '/dev/shm' : tmpdir()), 'mainworks-login-'));
   let leaseId = lent.canRefresh ? lent.leaseId : null, seen = lent.files, returned = false, prepared = false, ticking = false;
   const changedSince = (files: Record<string, string>, names: readonly string[]) => Object.fromEntries(Object.entries(readLoginFiles(memoryHome, request.home, undefined, names)).filter(([path, data]) => data !== files[path]));
-  const refreshedSince = (files: Record<string, string>) => changedSince(files, tokenFiles);
+  // A checkpoint may read a token file its runtime is still writing, so one that is not yet whole JSON waits for the next tick.
+  const whole = (data: string) => { try { JSON.parse(Buffer.from(data, 'base64').toString('utf8')); return true; } catch { return false; } };
+  const refreshedSince = (files: Record<string, string>) => Object.fromEntries(Object.entries(changedSince(files, tokenFiles)).filter(([path, data]) => !path.endsWith('.json') || whole(data)));
   const syncSeconds = Number(setting('SESSION_SYNC_SECONDS'));
   // Every five seconds, as a remote session syncs its work, unless SESSION_SYNC_SECONDS says otherwise.
   const tick = async () => {

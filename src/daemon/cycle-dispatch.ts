@@ -8,6 +8,7 @@ import { providerLimit, type ExhaustionSignal } from '../model/capacity.js';
 import { checkoutTrustLine } from '../harness.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
 import { capacityRefusal, capacityWaitHint } from '../fleet.js';
+import { loadRefusal, loadWaitPhrase } from '../remote-session.js';
 import { isSlotWait } from './master-stalled-delivery.js';
 import { isLoginUnavailableError } from '../login-home.js';
 import { reworkCapHeld } from '../model/rework-ground.js';
@@ -211,6 +212,8 @@ async function dispatchScope(cycle: Cycle) {
           await settle(null);
           const full = capacityRefusal(error);
           if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot (${capacityWaitHint(full)}), retried on the first cycle one frees: ${full}`)); return; }
+          const load = loadRefusal(error);
+          if (load) { sink.push(await entry('waiting', `Dispatch of ${item.key} ${loadWaitPhrase}: ${load}`)); return; }
           if (isLoginUnavailableError(error)) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a usable login, retried next cycle: ${message(error)}`)); return; }
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
           // GY-5105: a failed fetch of origin/main is the host's step; it backs off no runtime or account.

@@ -95,3 +95,9 @@ test('unit:e2e-create-work-item-pinned — concurrent trials sharing a kept buil
   assert.notEqual(mountOne[0], mountTwo[0], 'concurrent passes sharing a kept tree must have distinct state mounts');
   assert.equal(existsSync(join(stateDir, 'e2e-serve-4391.json')), false, 'shared kept state directory stays clean');
 });
+
+import { idleHostSlotsWorkload } from './helpers/idle-host-slots.js';
+
+// Hold the exact remote writes the old admission check awaited until the next workload phase.
+// This makes the ordering race deterministic without host load or a larger timeout.
+test('unit:e2e-create-work-item-pinned — waiting trials take reclaimed slots before their remote writes finish starting', { timeout: 180_000 }, t => idleHostSlotsWorkload(t, true));

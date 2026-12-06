@@ -602,6 +602,16 @@ export async function shardRepository(label: string, files: readonly string[], e
   } });
   return { root, sha };
 }
+/** The gate proof's runner (tests/gate-shards-stay-off-lead-machine.test.ts): names each file it starts and where, a remote shard's checkout being under .graphyard/runs, and records `durations` for it — a passing trial saves what its runner recorded over the committed durations (GY-3542), so the longest file has to stay longest (GY-5050). */
+export const gateShardRunner = (answers: string, durations: Record<string, number>) => `import { readFileSync, appendFileSync } from 'node:fs';
+const at = name => process.argv[process.argv.indexOf(name) + 1];
+const durations = ${JSON.stringify(durations)};
+const where = process.cwd().includes('/.graphyard/runs/') ? 'box' : 'here';
+for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
+  appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, where }) + '\\n');
+  appendFileSync(at('--durations'), JSON.stringify({ file, passed: true, durationMs: durations[file] }) + '\\n');
+}
+`;
 export const commitFile = async (root: string, path: string, text: string) => { await writeFile(join(root, path), text); git(root, 'add', '-A'); git(root, 'commit', '-qm', `change ${path}`); return git(root, 'rev-parse', 'HEAD'); };
 
 /** Kill every process under the ones `matches` picks (by working directory: the shim execs python, so its command line names no path), and those too. */

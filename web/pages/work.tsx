@@ -90,6 +90,7 @@ export function FlowLine({ flow }: { flow?: FlowReport | null }) {
       <tbody>{reworkCauses.map(cause => <tr key={cause} data-cause={cause}><th scope="row">{cap(cause)}</th><td data-label="Times">{day.rework[cause]}</td></tr>)}</tbody>
     </table>
     {day.reviewReasons?.length ? <p className="muted" data-review-reasons>Review reasons: {day.reviewReasons.map(reason => `${cap(reason.label)} ${reason.count}`).join(' · ')}</p> : null}
+    {day.endings?.length ? <p className="muted" data-flow-endings>Stopped without a merge or rework: {day.endings.slice(0, 3).map(ending => `${cap(ending.reason)} ${ending.count}`).join(' · ')}</p> : null}
     {day.flakyChecks?.length ? <p className="muted" data-flaky-checks>Flaky checks: {day.flakyChecks.map(flaky => `${flaky.check} ${flaky.count}`).join(' · ')}</p> : null}
     {day.trialFailures?.length ? <p className="muted" data-trial-failures>Failing checks: {day.trialFailures.map(failing => `${failing.check} ${failing.count}`).join(' · ')}</p> : null}
     {flow!.onboarding?.map(line => <p key={line.repository} className="muted" data-flow-onboarding>{line.repository}: {line.waiting ? `no merge yet, waiting ${plainDuration(line.minutes)}` : `${plainDuration(line.minutes)} from connection to first merge · ${line.firstRealMinutes == null ? 'no real item merged yet' : `${plainDuration(line.firstRealMinutes)} to first real item`}`}</p>)}

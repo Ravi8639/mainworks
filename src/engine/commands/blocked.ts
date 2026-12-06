@@ -32,7 +32,7 @@ export function run(c: Ctx) {
       resetsAt: null, partialWork, at: now.toISOString(), owner: actor.id, recordedBy: actor.id };
     const capacity = work.capacity ?? { exhaustions: [], spent: [] };
     work.capacity = { ...capacity, exhaustions: [...capacity.exhaustions, record].slice(-retainedExhaustions) };
-    endAttempt(work, data.epoch, 'released', now);
+    endAttempt(work, data.epoch, 'released', now, 'the worker reported a blocker');
     work.lease = null;
   }
 }

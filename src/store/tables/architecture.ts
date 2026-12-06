@@ -25,7 +25,7 @@ export const architectureComponents = defineTable({
 
 /** GY-4980: a ruling on an inferred link, keyed by (repository, from, to, kind, evidence fingerprint) so it stands while the fingerprint holds. */
 export const architectureRulings = defineTable({
-  name: 'architecture_rulings', orderBy: 'repository, from_id, to_id, kind, fingerprint',
+  name: 'architecture_rulings', orderBy: 'repository, from_id, to_id, kind, at',
   ddl: `CREATE TABLE IF NOT EXISTS architecture_rulings (
     repository text NOT NULL, from_id text NOT NULL, to_id text NOT NULL, kind text NOT NULL, fingerprint text NOT NULL,
     ruling text NOT NULL CHECK (ruling IN ('confirmed', 'denied')), reason text NOT NULL,

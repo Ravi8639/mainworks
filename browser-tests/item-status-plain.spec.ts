@@ -46,7 +46,7 @@ for (const width of [1280, 390]) {
     await expect(state('GY-201')).toHaveText('Blocked');
     await expect(state('GY-202')).toHaveText('Up next');
     await expect(state('GY-203')).toHaveText('Up next');
-    await expect(state('GY-205')).toHaveText('Blocked');
+    await expect(state('GY-205')).toHaveText('Held');
     for (const key of ['GY-201', 'GY-202', 'GY-203', 'GY-205']) {
       await expect(now(key)).toHaveText(/^(\d+d( \d+h)?|\d+h( \d+m)?|\d+m)$/);
     }

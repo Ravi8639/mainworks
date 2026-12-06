@@ -403,10 +403,10 @@ test('e2e:factory-console-declutter — AC-2 inverse: Work keeps its PR column f
   // Up next rows have opened no pull request yet: the column stays, a dash in each, rather than vanishing with the filter.
   await page.locator('[data-filter="up-next"]').click();
   const waiting = page.locator('.work-table [data-row]');
-  // GY-4652: held items read Blocked and sit under the Blocked filter, not Up next.
-  await expect(waiting).toHaveCount(2);
-  expect(await waiting.evaluateAll(rows => rows.map(row => row.getAttribute('data-row')))).toEqual(['GY-508', 'GY-509']);
-  await expect(waiting.locator('[data-col="pr"]')).toHaveText(['—', '—']);
+  // A Lead's hold is a deliberate wait, so the three held items wait under Up next beside the two unstarted ones.
+  await expect(waiting).toHaveCount(5);
+  expect(await waiting.evaluateAll(rows => rows.map(row => row.getAttribute('data-row')))).toEqual(expect.arrayContaining(['GY-508', 'GY-509']));
+  await expect(waiting.locator('[data-col="pr"]')).toHaveText(Array(5).fill('—'));
   await expect(prHeading).toHaveCount(1);
 });
 

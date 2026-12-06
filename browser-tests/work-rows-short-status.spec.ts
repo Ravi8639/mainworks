@@ -14,7 +14,7 @@ import { serveXterm } from './xterm';
 
 const ALLOWED_STATUSES = new Set([
   'Building', 'In review', 'Testing', 'Queued for testing', 'Waiting for review', 'Waiting', 'Blocked',
-  'Needs you', 'Up next', 'Backlog', 'Starting', 'Merging', 'Shipped', 'Merged',
+  'Needs you', 'Up next', 'Backlog', 'Starting', 'Merging', 'Shipped', 'Merged', 'Held',
 ]);
 const AGE_ONLY = /^(\d+d( \d+h)?|\d+h( \d+m)?|\d+m|—)$/;
 const MINUTE = 60_000;
@@ -299,8 +299,8 @@ test('e2e:work-rows-short-status — Work rows show fixed short status and age o
     expect(row.rowHeight, `${row.key} row height (${row.rowHeight}px) stays one short card`).toBeLessThanOrEqual(80);
   }
 
-  // AC-3 spot checks in browser: GY-4652 reads a hold and the rework cap as Blocked; the trial wait is Queued for testing, never Stuck or Blocked.
-  await expect(page.locator('[data-row="GY-526"] [data-col="state"]')).toHaveText('Blocked');
+  // AC-3 spot checks in browser: a Lead's hold reads Held, the rework cap Blocked; the trial wait is Queued for testing, never Stuck or Blocked.
+  await expect(page.locator('[data-row="GY-526"] [data-col="state"]')).toHaveText('Held');
   await expect(page.locator('[data-row="GY-503"] [data-col="state"]')).toHaveText('Blocked');
   await expect(page.locator('[data-row="GY-504"] [data-col="state"]')).toHaveText('Queued for testing');
   await expect(page.locator('[data-row="GY-501"] [data-col="state"]')).toHaveText('Blocked');

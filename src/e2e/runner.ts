@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describeStep, registeredRevision, scenarioDefinition, type Api, type CaseFile, type E2eStep, type ReleaseContract } from './case.js';
 import { checkoutRepositoryPolicy, repositoryPolicy } from '../model-boundary/repository-policy.js';
 import { type RepositoryPolicy } from '../model/repository-policy.js';
-import { E2eHostError, installSecretsDirectory, loadSecrets, redact, redactValues, runAgentStep, runCommandStep, runProcess, stepEnvironment, type CompareJudge, type ProcessRunner, type StepRecord } from './steps.js';
+import { E2eHostError, installSecretsDirectory, loadSecrets, redact, redactValues, runAgentStep, runCommandStep, runProcess, stepEnvironment, unansweredCommandStep, type CompareJudge, type ProcessRunner, type StepRecord } from './steps.js';
 import type { ExternalEvidence, ExternalRunResult, ExternalVerdict } from '../runner-report.js';
 import { importedEvidenceArtifacts, type EvidenceArtifact } from '../model/evidence.js';
 import type { RunStepEvidence } from '../model/test-cases.js';
@@ -216,9 +216,10 @@ const onTarget = (path: string, url: string) => {
   return resolved;
 };
 
+class StepTimeoutError extends Error {}
 const withTimeout = <T>(work: Promise<T>, ms: number, what: string) => {
   let timer: NodeJS.Timeout | undefined;
-  return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} did not finish within ${ms} ms`)), ms); })]).finally(() => clearTimeout(timer));
+  return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StepTimeoutError(`${what} did not finish within ${ms} ms`)), ms); })]).finally(() => clearTimeout(timer));
 };
 
 const createdWork = (parsed: unknown): { id: string; key: string | null } | null => {
@@ -230,7 +231,7 @@ interface CaseContext {
   url: string; vars: Record<string, string>; timeoutMs: number; pollMs: number; maxWaitSeconds: number; waitUntil: number; waitBudgetMs: number;
   now: () => number; sleep: (ms: number) => Promise<void>; fetcher: typeof fetch; page: () => Promise<E2ePage>; pageErrors: string[];
   idempotency: (index: number) => string; created: (item: { id: string; key: string | null }) => void; secrets: Record<string, string>;
-  general: { root: string; env: Record<string, string>; run: ProcessRunner; artifacts: string; session: (index: number) => string; signal?: AbortSignal; judge?: CompareJudge };
+  general: { root: string; env: Record<string, string>; run: ProcessRunner; artifacts: string; session: (index: number) => string; signal?: AbortSignal; judge?: CompareJudge; onOutput?: (text: string) => void };
 }
 
 const timeoutOf = (step: E2eStep, context: Pick<CaseContext, 'timeoutMs' | 'maxWaitSeconds' | 'waitUntil' | 'now'>) => step.kind === 'command' || step.kind === 'agent' ? step.timeoutSeconds * 1000
@@ -329,14 +330,19 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
   const counted = new Set<number>();
   const runOne = async (index: number, step: E2eStep, run: ProcessRunner) => {
     const stepBudgetMs = timeoutOf(step, context);
-    const stepContext = run === context.general.run ? context : { ...context, general: { ...context.general, run } };
+    // A process killed at its timeout can still hold its pipes open (its test files run in their own process groups),
+    // so the step never settles; keep what it printed so the timeout below still names how far it got.
+    let printed = '';
+    const onOutput = (text: string) => { printed = (printed + text).slice(-1_000_000); };
+    const stepContext = { ...context, general: { ...context.general, run, onOutput } };
     try {
       const record = await withTimeout(runStep(step, index, stepContext), stepBudgetMs + 1_000, `step ${index + 1}`);
       steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'pass', output: [] });
     } catch (error) {
       if (error instanceof HostBusyError || error instanceof HostDroppedError) throw error;
-      const record = (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
-      const reason = record ? redact(error instanceof Error ? error.message : String(error), secrets).slice(0, 2400) : redactedMessage(error, secrets);
+      const unanswered = error instanceof StepTimeoutError && step.kind === 'command' && printed ? unansweredCommandStep(step, printed, secrets) : null;
+      const record = unanswered?.record ?? (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
+      const reason = record ? redact(`${error instanceof Error ? error.message : String(error)}${unanswered ? `; ${unanswered.reason}` : ''}`, secrets).slice(0, 2400) : redactedMessage(error, secrets);
       steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'fail', output: [reason] });
       const failed = { index, name: name(step), reason };
       failures.push(failed); hostFailure ||= error instanceof E2eHostError;

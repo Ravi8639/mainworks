@@ -280,8 +280,8 @@ function goTo(dashboard: Dashboard, section: Section) {
 }
 
 /**
- * GY-4953: the six destinations (Overview, Work, Goals, Delivery, Lead, Settings), the current one
- * marked. CSS lays it out as a left sidebar on desktop and a fixed bottom bar under 575 px.
+ * GY-4953 + GY-4978: the seven destinations (Overview, Work, Goals, Delivery, Map, Lead, Settings),
+ * the current one marked. CSS lays it out as a left sidebar on desktop and a fixed bottom bar under 575 px.
  */
 export function MainNav(dashboard: Dashboard) {
   const now = Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;

@@ -3,6 +3,7 @@ import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { statusLine } from '../src/model/incidents';
+import { overviewBottleneck } from '../src/model/overview-bottleneck';
 
 // e2e:factory-console-declutter — GY-4763 (AC-1 to AC-5):
 // Verifies Home, Work and Lead as an engineer-first factory console at 1440x900 and 390x844, and Home at
@@ -210,7 +211,8 @@ async function openConsole(page: Page, hash: string, { withOwnerAsk = true, view
     work,
     now: NOW_ISO,
     // The week's reverts and gates removed, which the header lists everywhere but Home.
-    status: crowded ? { ...statusFixture, thisWeek: { reverts: 2, revertedItems: ['GY-501', 'GY-502'], gatesRemoved: 1, gatesRemovedItems: ['GY-504'] } } : statusFixture,
+    // GY-5123: the server computes the Overview's bottleneck; the fixture serves what it would.
+    status: { ...statusFixture, ...(crowded ? { thisWeek: { reverts: 2, revertedItems: ['GY-501', 'GY-502'], gatesRemoved: 1, gatesRemovedItems: ['GY-504'] } } : {}), bottleneck: overviewBottleneck(statusFixture as never, (openOnly ? every : work) as never[], NOW) },
     hash,
     onRoute: (route, path, url, fallback) => {
       if (path === 'flow') return route.fulfill({ json: flowFixture });

@@ -37,7 +37,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await heading(page, 'Settings');
     await expect(settingsTabs(page).getByRole('tab')).toHaveText(['Workers', 'Costs', 'Accounts', 'Delivery', 'More']);
     await settingsTabs(page).getByRole('tab', { name: 'More' }).click();
-    await expect(rowLabels(page)).toHaveText(['Setup', 'Access for people', 'Slack', 'Operator automation', 'Help', 'Pause team', 'Theme and sign out']);
+    await expect(rowLabels(page)).toHaveText(['Setup', 'Access for people', 'Slack', 'Operator automation', 'Help', 'SRE actions', 'Pause team', 'Theme and sign out']);
     await openSetting(page, 'setup');
     await heading(page, 'Set up Mainworks');
     await openSetting(page, 'automation');

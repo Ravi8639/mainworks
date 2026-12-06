@@ -3,6 +3,7 @@ import { demand } from '../../model.js';
 import { once } from '../../store/mutations.js';
 import { Next, defineRoutes, parseJson } from '../routes.js';
 import { canViewMasterPane, terminalInputEvent } from '../terminal.js';
+import { senderFrame } from '../../trusted-sender.js';
 
 /**
  * GY-3344: a reporter is another install's Master. With a URL and its token file it files items,
@@ -58,8 +59,10 @@ export const masterMessageRoutes = defineRoutes('master-messages', [
           FROM events r WHERE r.kind=$2 AND (r.payload->>'message')::bigint = m.seq), '[]') AS replies
       FROM events m WHERE m.kind=$1 AND ($3::text IS NULL OR m.actor=$3)
       ORDER BY EXISTS (SELECT 1 FROM events r WHERE r.kind=$2 AND (r.payload->>'message')::bigint = m.seq), m.seq DESC LIMIT 100`, [messageKind, replyKind, own]);
-    // GY-3345: a message without a thread is its own; `to` marks one this Master sent a peer. GY-5106: `peer` marks one whose sender's peer token verified.
-    return { messages: rows.map(row => ({ id: Number(row.seq), from: row.actor, ...(row.to ? { to: row.to } : {}), ...(row.source ? { source: row.source } : {}), ...(row.peer ? { peer: true } : {}), thread: row.thread ?? String(row.seq), text: row.text, at: row.created_at, replies: row.replies })) };
+    // GY-3345: a message without a thread is its own; `to` marks one this Master sent a peer. GY-5106: `peer` marks one whose sender's peer token verified,
+    // and a peer reading back the replies reads each framed with its sender, the install's Lead.
+    return { messages: rows.map(row => ({ id: Number(row.seq), from: row.actor, ...(row.to ? { to: row.to } : {}), ...(row.source ? { source: row.source } : {}), ...(row.peer ? { peer: true } : {}), thread: row.thread ?? String(row.seq), text: row.text, at: row.created_at,
+      replies: actor.role === 'reporter' ? row.replies.map((reply: { id: number; by: string; text: string; at: Date }) => ({ ...reply, sender: senderFrame('Lead', services.repository) })) : row.replies })) };
   } },
   { method: 'POST', path: /^\/api\/master\/messages\/(\d+)\/reply$/, async handle(context, [id]) {
     const { actor, services } = context;

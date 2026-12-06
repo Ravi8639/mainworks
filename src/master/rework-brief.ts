@@ -41,7 +41,7 @@ function attemptLedger(work: BriefWork, rework: AppliedRework): string {
 
 /** The applied reason, with distinct instructions for pre-submit handoffs and submitted rework. */
 /** GY-5106: the agent a rework brief is from — the station that refused the attempt, or the Lead for a rework it applied itself (no binding). */
-function reworkSender(work: BriefWork): string {
+export function reworkSender(work: Pick<BriefWork, 'lastRework'>): string {
   if (!work.lastRework?.binding) return 'Lead';
   return { review: 'reviewer', 'product review': 'product reviewer', 'merge trial': 'merge writer', acceptance: 'control plane', 'base moved': 'merge writer' }[reworkStation(work.lastRework)];
 }

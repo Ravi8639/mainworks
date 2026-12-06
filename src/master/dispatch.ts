@@ -45,7 +45,7 @@ import { projectMemoryDigest, type ProjectMemory } from '../model/project-memory
 import { readProjectMemory } from '../project-memory.js';
 import { readVerificationMaps, verificationMapDigest, type VerificationMap } from '../verification-maps.js';
 import { namedPaths } from '../model/documentation-glob.js';
-import { appliedReworkBrief, reworkBriefSection, type AppliedRework } from './rework-brief.js';
+import { appliedReworkBrief, reworkBriefSection, reworkSender, type AppliedRework } from './rework-brief.js';
 import { workerFastGatesPresent, workerFastGatesSentence } from './worker-fast-gates.js';
 import { attemptBoundMs, attemptCeilingMs } from './attempt-bound.js';
 import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
@@ -393,8 +393,9 @@ export async function lastBuilder(root: string, key: string): Promise<Builder | 
   const session = runSessionId(root, last.run);
   return session ? { epoch: last.epoch, account: last.account, session, path: last.path } : { fresh: 'the last session printed no session id' };
 }
-export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'>, work: Pick<Work, 'key'>, epoch: number, rework: AppliedRework) {
-  return `${rework.reason}\n\nYour change was sent back for rework for the reason above. Fix it in this worktree: run node ${config.cliPath} sync ${work.key}, `
+/** GY-5106: the continue form of a rework round names the station that sent the head back, a trusted agent of the same owner, and keeps what it quotes from outside as data. */
+export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'> & Partial<Pick<MasterConfig, 'repository'>>, work: Pick<Work, 'key'> & Partial<Pick<Work, 'lastRework'>>, epoch: number, rework: AppliedRework) {
+  return `${rework.reason}\n\nYour change was sent back for rework for the reason above, from ${trustedSender(reworkSender(work), config.repository)}. ${quotedTextIsData} Fix it in this worktree: run node ${config.cliPath} sync ${work.key}, `
     + `then submit with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; this is attempt ${epoch}, and the earlier attempt's number no longer holds the lease.`;
 }
 export interface WorkerRun { epoch: number; run: string; runtime: string; account: string | null; outcome: string | null }

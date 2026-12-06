@@ -370,7 +370,7 @@ test('master run executes the durable loop as a supervised process and master st
 
     const status = JSON.parse((await exec(process.execPath, [launcher, 'master', 'status'], { cwd: root, env })).stdout);
     assert.equal(status.loop.cycle, 2);
-    assert.deepEqual(status.loop.steps, ['snapshot', 'close', 'dispatch', 'merge writer', 'persist'], 'master status shows the steps the last cycle ran');
+    assert.deepEqual(status.loop.steps, ['snapshot', 'close', 'dispatch', 'merge writer', 'architecture', 'persist'], 'master status shows the steps the last cycle ran');
 
     await assert.rejects(exec(process.execPath, [launcher, 'master', 'run', '--once', '--interval', '2'], { cwd: root, env }), /whole seconds between 5 and 900/);
     // GY-59: a deployed server behind the CLI's merge protocol is refused as version skew by the loop, naming

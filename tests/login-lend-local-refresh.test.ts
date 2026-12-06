@@ -89,23 +89,31 @@ else {
     await api(read().accessToken);
     await signal(done, read().accessToken);
   };
-  if (tag === 'remote-holder') {
+  // A lease holder refreshes once the other session runs, then either authenticates again or ends, as TAG says.
+  const hold = async (side, other, again) => {
     await api(read().accessToken);
-    await signal('remote-started');
-    await waitFor(() => signalled('local-started'), 'the local session');
+    await signal(side + '-started');
+    await waitFor(() => signalled(other + '-started'), 'the ' + other + ' session');
     await api((await refresh(read().refreshToken)).accessToken);
-    await waitFor(() => signalled('local-done'), 'the local session to authenticate');
+    await waitFor(() => signalled(other + '-done'), 'the ' + other + ' session to authenticate');
+    if (again) await api((await refresh(read().refreshToken)).accessToken);
+    await signal(side + '-done', read().accessToken);
+  };
+  // A session that outlives the holder takes the lease and refreshes on its own.
+  const promoted = async (side, started, done) => {
+    await follow(started, done);
+    await waitFor(() => read().refreshToken, 'the lease');
     await api((await refresh(read().refreshToken)).accessToken);
-    await signal('remote-done');
-  } else if (tag === 'local-follower') await follow('local-started', 'local-done');
-  else if (tag === 'local-holder') {
-    await api(read().accessToken);
-    await signal('local-started');
-    await waitFor(() => signalled('remote-started'), 'the remote session');
-    await api((await refresh(read().refreshToken)).accessToken);
-    await waitFor(() => signalled('remote-done'), 'the remote session to authenticate');
-    await signal('local-done', read().accessToken);
-  } else if (tag === 'remote-follower') await follow('remote-started', 'remote-done');
+    await signal(side + '-refreshed', read().accessToken);
+  };
+  if (tag === 'remote-holder') await hold('remote', 'local', true);
+  else if (tag === 'local-follower') await follow('local-started', 'local-done');
+  else if (tag === 'local-holder') await hold('local', 'remote', true);
+  else if (tag === 'remote-follower') await follow('remote-started', 'remote-done');
+  else if (tag === 'remote-holder-end') await hold('remote', 'local', false);
+  else if (tag === 'local-holder-end') await hold('local', 'remote', false);
+  else if (tag === 'remote-promoted') await promoted('remote', 'remote-started', 'remote-done');
+  else if (tag === 'local-promoted') await promoted('local', 'local-started', 'local-done');
   else throw new Error('unknown TAG ' + tag);
 }
 `;
@@ -199,13 +207,15 @@ async function localSession(url: string, tokenFile: string, account: string, hom
   } finally { process.exitCode = previous; }
 }
 
-for (const holder of ['remote', 'local'] as const) {
+for (const [holder, endsFirst] of [['remote', false], ['local', false], ['remote', true], ['local', true]] as const) {
   const other = holder === 'remote' ? 'local' : 'remote';
-  const title = holder === 'remote' ? 'while a login is lent to a remote session, a local session on the account' : 'while a local session holds the lease, a remote session lent the login';
-  test(`${proof} — AC-1: ${title} obtains a fresh token through the lease service, and both sessions keep authenticating on single-use refresh tokens`, { timeout: 120_000 }, async () => {
+  const subject = endsFirst
+    ? `after the ${holder} session holding the lease ends, a ${other} session lent the login takes the lease and refreshes on its own`
+    : holder === 'remote' ? 'while a login is lent to a remote session, a local session on the account obtains a fresh token through the lease service' : 'while a local session holds the lease, a remote session lent the login obtains a fresh token through the lease service';
+  test(`${proof} — AC-1: ${subject}, and both sessions keep authenticating on single-use refresh tokens`, { timeout: 120_000 }, async () => {
     const account = 'claude-a', home = await accountWithLogin('~/.claude');
     const tokens = await startSingleUseTokenServer();
-    const tokenFile = join(dir, `${holder}.token`);
+    const tokenFile = join(dir, `${holder}-${endsFirst}.token`);
     const { token } = ensureLoginHomeTokenFile(tokenFile);
     const loginHome = await startLoginHomeServer({ host: 'lead-a', token, allowedHomes: [join(loginUser, home.slice(2))], home: loginUser, leaseTtlMs: 60_000 });
     const client = createLoginHomeClient({ url: loginHome.url, host: 'lead-a', token });
@@ -214,20 +224,20 @@ for (const holder of ['remote', 'local'] as const) {
         // Whichever session starts first holds the refresh lease; the other borrows without the refresh token.
         const remote = (tag: string) => remoteSession({ client, account, home, sessionId: 'remote-session', holder: 'lead-a', homeVariable: 'CLAUDE_CONFIG_DIR' }, { TAG: tag });
         const local = async (tag: string) => ({ code: await localSession(loginHome.url, tokenFile, account, home, 'local-session', tag), output: '' });
-        const start = (side: 'remote' | 'local', role: 'holder' | 'follower') => (side === 'remote' ? remote : local)(`${side}-${role}`);
-        const holderRun = start(holder, 'holder');
+        const start = (side: 'remote' | 'local', role: string) => (side === 'remote' ? remote : local)(`${side}-${role}`);
+        const holderRun = start(holder, endsFirst ? 'holder-end' : 'holder');
         await until(() => loginHome.activeLease(account)?.sessionId === `${holder}-session`, `the ${holder} session to take the lease`);
-        const [holderEnd, followerEnd] = await Promise.all([holderRun, start(other, 'follower')]);
+        const [holderEnd, followerEnd] = await Promise.all([holderRun, start(other, endsFirst ? 'promoted' : 'follower')]);
 
+        assert.equal(JSON.parse(tokens.signals[`${other}-started`]!).refreshToken, null, `the ${other} session never held the refresh token the ${holder} session holds`);
         assert.equal(followerEnd.code, 0, `the ${other} session authenticated on the ${holder} session's refreshed token${followerEnd.output.slice(-1500)}`);
         assert.equal(holderEnd.code, 0, `the ${holder} session kept working after the ${other} session did${holderEnd.output.slice(-1500)}`);
-        assert.equal(JSON.parse(tokens.signals[`${other}-started`]!).refreshToken, null, `the ${other} session never held the refresh token the ${holder} session holds`);
         assert.equal(tokens.signals[`${other}-done`], 'access-2', `the ${other} session read the refreshed access token in its borrowed home`);
-        assert.equal(tokens.signals[`${holder}-done`], holder === 'remote' ? '1' : 'access-2', `the ${holder} session authenticated after the ${other} session did`);
-        // A remote lease holder refreshes once for the local session and once more after it; a local one refreshes once for the remote session.
-        const refreshes = holder === 'remote' ? 2 : 1;
-        assert.deepEqual(tokens.stats(), { revoked: false, refreshes }, 'no refresh token was ever reused');
-        assert.deepEqual(await storedLogin(home), { accessToken: `access-${refreshes + 1}`, refreshToken: `refresh-${refreshes + 1}` }, 'the login home holds the newest login');
+        // The holder refreshes once for the other session and, when it outlives it, once more after; a session that outlives the holder refreshes once on its own.
+        assert.equal(tokens.signals[`${holder}-done`], endsFirst ? 'access-2' : 'access-3', `the ${holder} session authenticated after the ${other} session did`);
+        assert.equal(tokens.signals[`${other}-refreshed`], endsFirst ? 'access-3' : undefined, `the ${other} session ${endsFirst ? 'took the lease and refreshed on its own' : 'never refreshed itself'}`);
+        assert.deepEqual(tokens.stats(), { revoked: false, refreshes: 2 }, 'no refresh token was ever reused');
+        assert.deepEqual(await storedLogin(home), { accessToken: 'access-3', refreshToken: 'refresh-3' }, 'the login home holds the newest login');
         assert.equal(loginHome.activeLease(account), null, 'the lease is released at the end');
       });
     } finally { await loginHome.close(); await tokens.close(); }

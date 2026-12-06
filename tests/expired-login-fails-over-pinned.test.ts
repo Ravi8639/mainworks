@@ -48,8 +48,8 @@ async function world(t: TestContext) {
     roles: [{ name: 'master', accounts: accounts.map(account => account.name), concurrency: 1 }], reason: 'fixture',
   });
   await mem.client.select({ host: HOST, role: 'master', principal: MASTER, work: null, group: null, observations: [] });
-  const document = () => mem.client.document();
-  const lead = (await document()).accounts.find(account => account.name === 'claude-c')!, runtime = (await document()).runtimes.find(entry => entry.name === 'claude')!;
+  const document = () => mem.client.document(), initial = await document();
+  const lead = initial.accounts.find(account => account.name === 'claude-c')!, runtime = initial.runtimes.find(entry => entry.name === 'claude')!;
   const live = { requests: 0, answer: async (): Promise<SmokeResult> => ({ ok: true, error: null }) };
   /** A live check of the Lead account's login home at `at`, as the caretaker or `master registry check` runs one: the host records it. */
   const check = (at: number) => { now = at; return checkAccountLive(lead, runtime, { now: () => at, smoke: async () => { live.requests++; return live.answer(); } }); };

@@ -39,7 +39,7 @@ Mainworks surrounds the agent:
 
 ![Pipeline from goal through build to watch](docs/media/pipeline.svg)
 
-1. **Goal** — you state the goal; Lead writes checkable requirements. A visual goal can carry a reference design (`docs/references/<goal>.html`) that you approve on its page; product reviews judge against it.
+1. **Goal** — you state the goal; Lead writes checkable requirements.
 2. **Build** — an agent writes the change and tests in a sandbox.
 3. **Review** — another agent reads the diff and runs the proof.
 4. **Merge** — lands on latest main; the batch gate tests main and reverts a change that breaks it.

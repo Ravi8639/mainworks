@@ -1,10 +1,10 @@
 // Concern: the daily catalog's placement (GY-3874, GY-3974): its cases dealt into shards across the
 // ready test machines and lanes on this machine, each shard's failures read back as gate checks.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { CatalogShard } from '../batch-gate.js';
 import { caseDirectory, loadCase, scenarioDefinition } from '../e2e/case.js';
+import { dataDirectory } from '../install/worktree-root.js';
 import type { TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
@@ -24,7 +24,9 @@ export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, st
 
 /** GY-5024: case `name` as `commit` defines it, its `<case>.d/` steps included: the scenario `e2e sync` would register; none when `commit` holds no such case. */
 async function caseAt(git: NonNullable<MergeWriterReads['git']>, commit: string, name: string) {
-  const file = `${caseDirectory}/${name}.json`, dir = await mkdtemp(join(tmpdir(), 'gy-gate-case-'));
+  const file = `${caseDirectory}/${name}.json`, scratch = resolve(dataDirectory(), 'scratch');
+  await mkdir(scratch, { recursive: true });
+  const dir = await mkdtemp(join(scratch, 'gate-case-'));
   try {
     for (const path of lines(await git(['ls-tree', '-r', '--name-only', commit, '--', file, `${caseDirectory}/${name}.d`]))) {
       await mkdir(dirname(join(dir, path)), { recursive: true });

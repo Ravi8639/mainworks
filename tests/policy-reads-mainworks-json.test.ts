@@ -2,17 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkoutRepositoryPolicy, repositoryPolicy } from '../src/model-boundary/repository-policy';
-import { loadProjectDelivery } from '../src/model-boundary/project-applications';
-import { declaredServe } from '../src/merge-writer/e2e-trial';
-import { trialTestGateStatus } from '../src/merge-writer/trial-environment';
-import { readAppOnboarding } from '../src/app-feature-check';
-import { declaredBuildArgv, packageManager } from '../src/package-manager';
-import { environmentRows } from '../src/app-environments';
-import { gitRunnerFor, observeHead } from '../src/merge-writer/local-observation';
-import { checkIntegrityReasons } from '../src/model/risk-class';
-import { gitRepo } from './helpers/git-repo';
-import { pointRepositoryRoot } from './helpers/repository-root';
+import { checkoutRepositoryPolicy, repositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import { loadProjectDelivery } from '../src/model-boundary/project-applications.js';
+import { declaredServe } from '../src/merge-writer/e2e-trial.js';
+import { trialTestGateStatus } from '../src/merge-writer/trial-environment.js';
+import { readAppOnboarding } from '../src/app-feature-check.js';
+import { declaredBuildArgv, packageManager } from '../src/package-manager.js';
+import { environmentRows } from '../src/app-environments.js';
+import { gitRunnerFor, observeHead } from '../src/merge-writer/local-observation.js';
+import { checkIntegrityReasons } from '../src/model/risk-class.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { pointRepositoryRoot } from './helpers/repository-root.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const declaration = (port: number, check: string) => JSON.stringify({

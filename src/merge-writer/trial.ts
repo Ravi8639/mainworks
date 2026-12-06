@@ -696,7 +696,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     let preMerge: TrialCheckDeclaration[] | null = null;
     const declaration = await holds(configFiles[0]) ? configFiles[0] : await holds(configFile) ? configFile : null;
     if (declaration) {
-      const declared = declaredPreMerge(await readCheckoutFile(declaration, remoteTrial !== null));
+      const declared = declaredPreMerge(await readCheckoutFile(declaration, remoteTrial !== null), declaration);
       if ('refusal' in declared) {
         log.push(declared.refusal);
         return finish('pass', { passed: 0, failed: [declaration], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });

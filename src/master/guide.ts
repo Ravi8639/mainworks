@@ -1,5 +1,8 @@
 // Concern: the master-agent operating guide `mainworks master guide` prints after the role instructions.
 import { itemLeadRule } from '../review-prompt.js';
+import { currentConfigName } from '../model-boundary/repository-policy.js';
+
+const declarationFile = currentConfigName();
 
 /** The complete master operating loop; the CLI is its only home (GY-3109 removed the docs pages). */
 export const masterGuide = `# Lead-agent operating mode
@@ -36,7 +39,7 @@ Leads on different installs talk through Mainworks, never through each other's p
 4. **Merge writer:** land every build- and review-passed head onto main's tip in queue order, with no trial; if main moved it is re-merged, and a conflict returns it for rework naming the paths. The batch gate then tests main's tip and reverts a head that breaks it. Test shards fan out over SSH to the hosts \`mainworks host add\` recorded (\`mainworks guide infra\`; \`lead status\` → \`remoteShards\`).
 5. **Persist:** save the loop cursor.
 
-A project is onboarded only when main's \`graphyard.json\` declares a real \`e2e.serve\` and a nonempty \`featureMap\`. Missing declarations are a Lead fault: file implementation to replace them, never a human task. The batch gate runs the map against the served app and deploy checks against the deployed URL; a failure already on the verified commit holds the batch for the Lead to repair.
+A project is onboarded only when main's \`${declarationFile}\` declares a real \`e2e.serve\` and a nonempty \`featureMap\`. Missing declarations are a Lead fault: file implementation to replace them, never a human task. The batch gate runs the map against the served app and deploy checks against the deployed URL; a failure already on the verified commit holds the batch for the Lead to repair.
 
 Every Mainworks project of one user on one host shares one budget of heavy jobs (session suites, trials, preview and deploy builds): one per six cores of each ready machine, plus one reserved slot for batch gates and deploys. Waiters queue oldest first across installs; a waiting job's line names the holders. \`~/.local/share/graphyard/heavy-jobs/limit\` (under \`MAINWORKS_DATA_HOME\` when set) overrides the budget; \`mainworks lead config hostHeavyJobs=auto\` (operator-agent) removes it.
 

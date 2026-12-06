@@ -28,7 +28,7 @@ import { stateDirectory } from '../install/layout.js';
 import { type TrialAttempt, errorMessage, networkPoolFault, type Ended } from './trial-log.js';
 import type { TrialRun } from './trial.js';
 import { mergeGateSchema } from '../model-boundary/delivery-policy.js';
-import { configPath, readConfig } from '../model/repository-policy.js';
+import { configFile, configPath, readConfig } from '../model/repository-policy.js';
 import type { GateCheck } from '../model/delivery-policy.js';
 
 const dropOwned = async (directory: string) => { await rm(directory, { recursive: true, force: true }).catch(() => {}); await rm(tempOwnerMarker(directory), { force: true }).catch(() => {}); };
@@ -272,17 +272,17 @@ export const checkCommandArgv = (command: string): string[] | null => {
   const parts = command.trim().split(/\s+/).filter(Boolean);
   return parts.length ? parts : null;
 };
-export function declaredPreMerge(text: string): { preMerge: TrialCheckDeclaration[] | null } | { refusal: string } {
+export function declaredPreMerge(text: string, file: string = configFile): { preMerge: TrialCheckDeclaration[] | null } | { refusal: string } {
   let config: { delivery?: { mergeGate?: { preMerge?: unknown } } };
-  try { config = JSON.parse(text); } catch (error) { return { refusal: `graphyard.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}` }; }
+  try { config = JSON.parse(text); } catch (error) { return { refusal: `${file} is not valid JSON: ${error instanceof Error ? error.message : String(error)}` }; }
   const declared = config?.delivery?.mergeGate?.preMerge;
   if (declared === undefined || declared === null) return { preMerge: null };
   const parsed = mergeGateSchema.shape.preMerge.safeParse(declared);
-  if (!parsed.success) return { refusal: `graphyard.json delivery.mergeGate.preMerge is invalid: ${parsed.error.issues.slice(0, 3).map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}` };
+  if (!parsed.success) return { refusal: `${file} delivery.mergeGate.preMerge is invalid: ${parsed.error.issues.slice(0, 3).map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}` };
   for (const entry of parsed.data) {
     if (!entry.selection) continue;
-    if (!checkCommandArgv(entry.selection.command)) return { refusal: `graphyard.json check ${entry.check} declares an empty selection command` };
-    try { new RegExp(entry.selection.pattern); } catch { return { refusal: `graphyard.json check ${entry.check} declares selection pattern ${JSON.stringify(entry.selection.pattern)}, which is no regular expression` }; }
+    if (!checkCommandArgv(entry.selection.command)) return { refusal: `${file} check ${entry.check} declares an empty selection command` };
+    try { new RegExp(entry.selection.pattern); } catch { return { refusal: `${file} check ${entry.check} declares selection pattern ${JSON.stringify(entry.selection.pattern)}, which is no regular expression` }; }
   }
   return { preMerge: parsed.data };
 }

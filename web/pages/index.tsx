@@ -86,15 +86,6 @@ export function firstViewOfSection(dashboard: Dashboard, section: Section): View
     ?? views[1];
 }
 
-/** The primary entry a page stands for: its place, when it is the first visible page of that place. */
-export function primaryEntry(dashboard: Dashboard, view: View) {
-  if (!view.section) return null;
-  const first = visibleViews(dashboard).find(page => page.section === view.section && !page.inlineOnly);
-  return first === view ? { ...sections.find(section => section.id === view.section)!, view } : null;
-}
-
-/** The six destinations this session may open, in order. */
-export const primaryEntries = (dashboard: Dashboard) => sections.map(section => ({ ...section, view: firstViewOfSection(dashboard, section.id) }));
 
 /** The page for a view id; old aliases resolve to their new place, unknown ids fall back to work. */
 export const viewFor = (id: string) => views.find(view => view.id === (oldRouteRedirects[id] ?? id)) ?? views.find(view => view.id === 'work')!;

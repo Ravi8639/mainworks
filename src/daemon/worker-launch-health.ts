@@ -130,11 +130,12 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
  * third within an hour, and the item is charged nothing. Returns the reason, or null when the ending is not one.
  */
 async function accountLaunchFailure(cycle: Cycle, ending: { account: string | null; calledCli: boolean; runtime: string | null; attempt: string; age: number; exit: string; said: string }, now: number): Promise<string | null> {
-  if (!ending.account || ending.calledCli || ending.age < 0 || ending.age >= quickExitMs) return null;
-  const reason = `the ${ending.runtime ?? 'Builder'} session on ${ending.account} ended ${Math.round(ending.age / 1000)}s after launch (${ending.exit}) ${quickExitEnding}${ending.said ? `; it last said: ${ending.said}` : ''}`.slice(0, 500);
-  const failures = recordLaunchCooldown(cycle.state, { account: ending.account, host: cycle.config.hostId, attempt: ending.attempt, reason }, now);
+  const account = ending.account;
+  if (!account || ending.calledCli || ending.age < 0 || ending.age >= quickExitMs) return null;
+  const reason = `the ${ending.runtime ?? 'Builder'} session on ${account} ended ${Math.round(ending.age / 1000)}s after launch (${ending.exit}) ${quickExitEnding}${ending.said ? `; it last said: ${ending.said}` : ''}`.slice(0, 500);
+  const failures = recordLaunchCooldown(cycle.state, { account, host: cycle.config.hostId, attempt: ending.attempt, reason }, now);
   // A refused broken mark keeps neither the cooldown nor the ending waiting: the account's next launch failure within the hour marks it again.
-  if (failures >= brokenAfterLaunchFailures) await Promise.resolve().then(() => cycle.effects.markAccountBroken?.(ending.account, ending.said || reason, now)).catch(() => undefined);
+  if (failures >= brokenAfterLaunchFailures) await Promise.resolve().then(() => cycle.effects.markAccountBroken?.(account, ending.said || reason, now)).catch(() => undefined);
   await cycle.effects.persist(cycle.state);
   return reason;
 }

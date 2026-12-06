@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { rm, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
-import { signIn, openLivePlane, signInWithLink } from './signed-in';
+import { firstDashboardLoad, signIn, openLivePlane, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { openSetting } from './settings-row';
 
@@ -18,18 +18,27 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
   let context: Awaited<ReturnType<typeof browser.newContext>> | undefined;
   try {
     const [{ url }] = await Promise.race([ready, failed]) as [{ url: string }];
+    const doneCount = Math.max(0, Number(process.env.LEAD_VIEWPORT_DONE_COUNT ?? 4000));
     const snapshot = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: 'Bearer viewport-owner' } }).then(response => response.json());
-    expect(snapshot.work.filter((item: { stage: string }) => item.stage === 'done')).toHaveLength(4000);
-    expect(snapshot.work).toHaveLength(4030);
+    expect(snapshot.work.filter((item: { stage: string }) => item.stage === 'done')).toHaveLength(doneCount);
+    expect(snapshot.work).toHaveLength(30 + doneCount);
+    // GY-5134: BROWSER_BURST_LATE_LOAD_MS holds sign-in's first snapshot past expect's 5 s, as a loaded trial host does.
+    const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
     context = await browser.newContext();
     for (const width of [1280, 390]) {
       const page = await context.newPage();
-      let failRead = false;
+      let failRead = false, delayed = false;
       await page.setViewportSize({ width, height: 800 });
       await serveXterm(page);
       await page.routeWebSocket(/\/api\/terminal/, socket => socket.send(JSON.stringify({ type: 'hello', mode: 'control', session: { state: 'working', since: new Date().toISOString(), pane: '1' } })));
       await page.route('**/api/**', async route => {
-        const path = new URL(route.request().url()).pathname;
+        const requestUrl = new URL(route.request().url());
+        const path = requestUrl.pathname;
+        if (late && !delayed && path.endsWith('/work-snapshot') && !requestUrl.searchParams.has('view') && !requestUrl.searchParams.has('since')) {
+          delayed = true;
+          console.log(`lead-conversation-above-fold: late load ${late} ms (${width}px)`);
+          await new Promise(resolve => setTimeout(resolve, late));
+        }
         if (path.endsWith('/work-snapshot') && failRead) return route.fulfill({ status: 503, json: { error: 'Read unavailable' } });
         if (path.endsWith('/status')) {
           const response = await route.fetch();
@@ -38,7 +47,10 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
         return route.continue();
       });
       await page.goto(`${url}/?sign-in#lead`);
+      // The Lead page renders once sign-in's first snapshot and board are answered; on a loaded host that alone outlasts the 5 s locator window (GY-5134).
+      const loaded = firstDashboardLoad(page);
       await signIn(page, null, 'viewport-owner');
+      await loaded;
       await expect(page.locator('#lead-message')).toBeVisible();
       failRead = true;
       await expect(page.locator('.caretaker-pill')).toContainText(/Reconnecting|Offline/, { timeout: 15_000 });

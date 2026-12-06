@@ -97,7 +97,11 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     };
     const effects = { ...daemonEffects(root, current, { snapshot: retriedSnapshot(ownedSnapshot), sessionHistory: async work => (await masterApi(`work/${work.id}`, masterToken)).sessions ?? [], mutate: masterMutation,
       messages: async () => (await masterApi('master/messages', masterToken)).messages ?? [],
-      flow: async () => masterApi('not-moving', masterToken).catch(() => null),
+      // GY-5123: and the Overview's bottleneck as /api/status serves it, so the Lead is woken for what the owner sees.
+      flow: async () => {
+        const [moving, status] = await Promise.all([masterApi('not-moving', masterToken).catch(() => null), masterApi('status', masterToken).catch(() => null)]);
+        return moving || status ? { ...moving, bottleneck: status?.bottleneck ?? null } : null;
+      },
       pendingRepairs: async () => (await masterApi('lead/repairs?state=pending', masterToken)).repairs ?? [],
       // GY-4070: the merge writer's GitHub API calls are counted on this loop's cursor.
       github: { state } }),

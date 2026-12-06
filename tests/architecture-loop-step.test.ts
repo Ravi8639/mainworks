@@ -1,13 +1,13 @@
 import './helpers/temp-dirs.js';
-import { test, mock } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { runCycle, stepTimeoutMs } from '../src/daemon/cycle.js';
+import { runCycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { defaultGit } from '../src/architecture/extract.js';
-import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step.js';
+import { architectureIdle, architectureWaitMs, type ArchitectureEffects, type GraphPost } from '../src/daemon/architecture-step.js';
 import type { WorkerProfile } from '../src/master/profiles.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -57,9 +57,10 @@ async function architecture(root: string, overrides: Partial<ArchitectureEffects
   return { effects, posts, catFiles, answers };
 }
 
-const cycle = async (effects: ArchitectureEffects, state = loopState(loopConfig())) => {
+const cycle = async (effects: ArchitectureEffects, state = loopState(loopConfig()), wait = true) => {
   const lines: string[] = [];
   const result = await runCycle(loopConfig(), state, loopEffects({ snapshot: async () => ({ work: [], now: iso(start) }), architecture: effects }), () => start, undefined, line => lines.push(line));
+  if (wait) await architectureIdle(state);
   return { result, lines, state };
 };
 
@@ -136,7 +137,7 @@ const gates = (passed: string[]) => ['ready', 'build', 'review', 'test', 'merge'
 const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
   createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start - 60_000), sessions: [], gates: gates(['ready']), ...fields });
 
-test('integration:architecture-loop-step — a failing or hung architecture step is a step-failure line under the step timeout, and dispatch and the merge writer still run', async () => {
+test('integration:architecture-loop-step — a failing architecture step is a step-failure line, and dispatch and the merge writer still run', async () => {
   const { repo } = await standIn({ 'src/app/main.ts': module('main') });
   const tip = sha('main-tip'), candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
   const work = () => [
@@ -145,7 +146,7 @@ test('integration:architecture-loop-step — a failing or hung architecture step
       observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: iso(start) } }),
   ];
   const config = loopConfig({ cliPath: '/bin/graphyard', workers: [worker], run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
-  const run = async (postGraph: ArchitectureEffects['postGraph'], during?: () => Promise<void>) => {
+  const run = async (postGraph: ArchitectureEffects['postGraph']) => {
     const dispatched: string[] = [], merged: string[] = [], lines: string[] = [];
     const { effects } = await architecture(repo.root, { postGraph });
     const state = loopState(config);
@@ -157,7 +158,6 @@ test('integration:architecture-loop-step — a failing or hung architecture step
         trial: async () => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 10, logTail: '', files: [], proofs: { 'unit:item-works': { executed: 1, failed: 0 } } }) }),
       architecture: effects,
     }), () => start, undefined, line => lines.push(line));
-    await during?.();
     const result = await running;
     await mergeWriterIdle(state);
     return { result, state, dispatched, merged, lines };
@@ -169,18 +169,6 @@ test('integration:architecture-loop-step — a failing or hung architecture step
   assert.ok(failed.merged.includes('GY-2:reconciled'), `the merge writer ran: ${failed.merged.join(', ')}`);
   assert.ok(failed.lines.some(line => line.includes('the architecture step failed and runs again next cycle: Mainworks refused architecture/graphs (500): disk full')), failed.lines.join('\n'));
   assert.equal(failed.state.stepFailures.architecture?.count, 1);
-
-  // A post that never answers is cut at the cycle's one step timeout.
-  let posted!: () => void;
-  const reached = new Promise<void>(resolve => { posted = resolve; });
-  mock.timers.enable({ apis: ['setTimeout'] });
-  try {
-    const hung = await run(() => { posted(); return new Promise(() => {}); }, async () => { await reached; mock.timers.tick(stepTimeoutMs(config)); });
-    assert.ok(hung.lines.some(line => line.includes(`the architecture step failed and runs again next cycle: it ran past its ${stepTimeoutMs(config) / 1000}s timeout`)), hung.lines.join('\n'));
-    assert.deepEqual(hung.dispatched, ['GY-1']);
-    assert.ok(hung.merged.includes('GY-2:reconciled'));
-    assert.ok(hung.state.actions['step-running:architecture'], 'the hung step stands as still running');
-  } finally { mock.timers.reset(); }
 });
 
 test('integration:architecture-loop-step — the production step on an install with no operator-agent identity posts the graph under the loop\'s own identity', async () => {
@@ -194,4 +182,51 @@ test('integration:architecture-loop-step — the production step on an install w
   assert.ok(!lines.some(line => line.includes('architecture step failed')), lines.join('\n'));
   assert.deepEqual(posted.map(entry => entry.path), ['architecture/graphs']);
   assert.match(posted[0].key ?? '', /^architecture:owner\/project:[0-9a-f]{40}:whole$/);
+});
+
+test('unit:loop-step-bounded — a slow architecture upload does not hold the cycle, duplicate the pass, or lose a late failure and retry', async t => {
+  const { repo } = await standIn({ 'src/app/main.ts': module('main') });
+  let release!: () => void, reached!: () => void;
+  const uploading = new Promise<void>(resolve => { reached = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let attempts = 0, fail = false;
+  const { effects, posts } = await architecture(repo.root);
+  const post = effects.postGraph;
+  effects.postGraph = async body => {
+    attempts++;
+    if (attempts === 1) { reached(); await held; }
+    if (fail) throw new Error('architecture upload refused');
+    await post(body);
+  };
+  const state = loopState(loopConfig());
+  let finished = false;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const running = cycle(effects, state, false).then(result => { finished = true; return result; });
+  await uploading;
+  t.mock.timers.tick(architectureWaitMs);
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve)); };
+  await settle();
+  try {
+    assert.ok(finished, 'the cycle finishes within the architecture wait, before the step timeout');
+    const first = await running;
+    assert.ok(first.result.metrics.steps.includes('persist'));
+    assert.equal(first.state.stepFailures.architecture, undefined);
+    await cycle(effects, state, false);
+    assert.equal(attempts, 1, 'a pending pass is not duplicated');
+    fail = true;
+    release();
+    await architectureIdle(state);
+    const failed = await cycle(effects, state);
+    assert.ok(failed.lines.some(line => line.includes('architecture upload refused')), failed.lines.join('\n'));
+    assert.equal(posts.length, 0, 'a refused upload is never recorded as posted');
+    fail = false;
+    t.mock.timers.reset();
+    await cycle(effects, state);
+    assert.equal(posts.length, 1, 'the next pass retries and really stores the graph');
+    const stored = await apiOk(url, loopToken, 'architecture?repository=owner/project');
+    assert.ok(JSON.stringify(stored).includes(repo.head));
+    await cycle(effects, state);
+    assert.equal(posts.length, 1, 'a successful upload is cached');
+    assert.equal(state.stepFailures.architecture, undefined);
+  } finally { release(); t.mock.timers.reset(); }
 });

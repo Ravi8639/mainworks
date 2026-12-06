@@ -96,8 +96,8 @@ async function fixture(label: string, accounts: Account[]) {
 }
 
 test('unit:quick-exit-cools-account — a quick exit 0 and a quick exit 1 with no commit and no CLI call cool the account on its host, charge no strike and relaunch elsewhere, inside dispatch\'s startup observation as after it; lead status names each', { timeout: 300_000 }, async () => {
-  // The role's order: the registry takes the first account the loop did not exclude, so each account that exits quickly
-  // precedes `next` except the one used first; a relaunch that failed to exclude them would choose one of them again.
+  // The registry takes the first account of the role the loop did not exclude. `next` sits behind the account used first
+  // and ahead of the rest, so a relaunch reaches `next` only while every cooldown so far is passed to the registry.
   const { workers, config, state, health } = await fixture('cools', [
     { name: 'at-once-one', kind: 'codex', afterWait: `console.error('panic: runtime failed to start its model client'); process.exit(1);` },
     { name: 'next', kind: 'cursor' },

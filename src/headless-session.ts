@@ -493,11 +493,11 @@ export function runHasLog(root: string, id: string): boolean | null {
   const log = readRunLog(root, id, 0);
   return log ? log.lines.length > 0 : false;
 }
-/** Stop a live headless worker run by agent name or run directory (GY-4719). */
+/** Stop a live headless worker run by its exact run id (GY-4719, GY-5027). */
 export function cancelWorkerRun(root: string, id: string | null, agentName: string | null | undefined, reason: string): void {
-  const live = agentName ? liveRun(agentName) : undefined;
-  if (live && (!id || live.run.id === id)) { live.run.cancel(reason); return; }
   if (!id || !z.string().uuid().safeParse(id).success) return;
+  const live = agentName ? liveRun(agentName) : undefined;
+  if (live && live.run.id === id) { live.run.cancel(reason); return; }
   const directory = join(workerRunsDirectory(root), id), meta = readRunMeta(directory);
   if (meta && readText(runFiles(directory).exit) === null && runAlive(meta)) signalRun(meta, 'SIGTERM');
 }

@@ -9,10 +9,12 @@ import { homedir, tmpdir } from 'node:os';
 import type { ChildRun } from './child-runner.js';
 import { readHosts, shareHostKeySigned, sshEd25519PublicKeyPattern, type ClusterJoinResult } from './hosts.js';
 import { loginFiles } from './remote-session.js';
+import { expandLoginHome } from './model/login-homes.js';
 
 // Only resumable runtime state travels with a work item; login files stay under the account lease.
 export const conversationPaths = ['projects', 'sessions', 'archived_sessions', 'session_index.jsonl', 'opencode/storage', 'opencode/opencode.db', 'opencode/opencode.db-wal', 'opencode/opencode.db-shm'];
-const standardLoginDirs = ['.coding_agents', '.claude', '.codex', '.config/opencode', '.cursor', '.pi', '.agy', '.muse'];
+// '.local/share' is OpenCode's default login home (XDG_DATA_HOME), lent like any other runtime's (GY-5004).
+const standardLoginDirs = ['.coding_agents', '.claude', '.codex', '.config/opencode', '.local/share', '.cursor', '.pi', '.agy', '.muse'];
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const field = (value: unknown) => String(value ?? '').trim();
 const trimSlash = (url: string) => url.replace(/\/+$/, '');
@@ -153,7 +155,9 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     const current = activeLease(account, now);
     return current && current.leaseId === leaseId ? current : null;
   };
-  const forbiddenHome = (home: string): RouteResult | null => isAllowedHome(home, allowedRoots) ? null : [403, { error: `home ${home} is outside allowed login homes` }];
+  // GY-5004: a `~/` home is the runtime's default login home on this machine.
+  const onDisk = (home: string) => expandLoginHome(home, homedir());
+  const forbiddenHome = (home: string): RouteResult | null => isAllowedHome(onDisk(home), allowedRoots) ? null : [403, { error: `home ${home} is outside allowed login homes` }];
 
   const postRoutes: Record<string, (body: any, req: IncomingMessage, now: number) => Promise<RouteResult> | RouteResult> = {
     '/hosts/join': async (body, req) => {
@@ -183,8 +187,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
         ? { leaseId: existing?.leaseId ?? randomUUID(), account, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
         : null;
       if (grant) leases.set(account, grant);
-      const files = readLoginFiles(home, home, grant ? undefined : stripRefreshTokens);
-      const conversationFiles = typeof body.conversation === 'string' ? readConversationFiles(conversationHome(home, body.conversation)) : undefined;
+      const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens);
+      const conversationFiles = typeof body.conversation === 'string' ? readConversationFiles(conversationHome(onDisk(home), body.conversation)) : undefined;
       return [200, { ok: true, account, home, files, conversationFiles, canRefresh: Boolean(grant), leaseId: grant?.leaseId ?? null, expiresAt: grant ? new Date(grant.expiresAt).toISOString() : null } satisfies LendResponse];
     },
     '/renew': (body, _req, now) => {
@@ -200,12 +204,12 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       if (denied) return denied;
       // Conversations are per work item, independent of which session can rotate the account login.
       if (typeof body.conversation === 'string' && body.conversationFiles && typeof body.conversationFiles === 'object') {
-        writeConversationFiles(conversationHome(home, body.conversation), body.conversationFiles, true);
+        writeConversationFiles(conversationHome(onDisk(home), body.conversation), body.conversationFiles, true);
       }
       if (!matchingLease(account, field(body.leaseId), now)) return [200, { ok: true, accepted: false, written: [], reason: 'another session holds the refresh lease' } satisfies ReturnResponse];
       const allowedPaths = new Set(loginFiles.map(name => join(home, name))), written: string[] = [];
       for (const [path, base64] of Object.entries((body.files && typeof body.files === 'object' ? body.files : {}) as Record<string, string>)) {
-        if (allowedPaths.has(path) && typeof base64 === 'string') { writePrivateFile(path, base64); written.push(path); }
+        if (allowedPaths.has(path) && typeof base64 === 'string') { writePrivateFile(join(onDisk(home), path.slice(home.length)), base64); written.push(path); }
       }
       leases.delete(account);
       return [200, { ok: true, accepted: true, written } satisfies ReturnResponse];
@@ -333,8 +337,17 @@ export async function withBorrowedLogin<T>(
 }
 
 /** Bind-mount `memoryHome` writable inside a bubblewrap (`bwrap`) command before `--`, updating `homeVar` if given. */
-export function injectMemoryHomeIntoBwrap(command: string, args: readonly string[], memoryHome: string, homeVar?: string): string[] {
+/** GY-5004: a session environment with every variable naming the borrowed home (as lent, or as this user's absolute path) pointed at the in-memory copy. */
+export const borrowedEnvironment = <T extends Record<string, string | undefined>>(env: T, home: string, memoryHome: string): T => {
+  const named = new Set([home, expandLoginHome(home, homedir())]);
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, value !== undefined && named.has(value) ? memoryHome : value])) as T;
+};
+
+export function injectMemoryHomeIntoBwrap(command: string, args: readonly string[], memoryHome: string, homeVar?: string, home?: string): string[] {
   const sep = command === 'bwrap' || command.endsWith('/bwrap') ? args.indexOf('--') : -1;
   if (sep < 0) return [...args];
-  return [...args.slice(0, sep), '--bind', memoryHome, memoryHome, ...(homeVar ? ['--setenv', homeVar, memoryHome] : []), ...args.slice(sep)];
+  // GY-5004: a variable the sandbox pins to the borrowed home (Cursor's XDG_CONFIG_HOME) reads the in-memory copy too.
+  const named = home ? new Set([home, expandLoginHome(home, homedir())]) : new Set<string>();
+  const pinned = args.slice(0, sep).map((word, index, words) => index >= 2 && words[index - 2] === '--setenv' && named.has(word) ? memoryHome : word);
+  return [...pinned, '--bind', memoryHome, memoryHome, ...(homeVar ? ['--setenv', homeVar, memoryHome] : []), ...args.slice(sep)];
 }

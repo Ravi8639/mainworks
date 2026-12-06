@@ -43,7 +43,7 @@ export const hostCommands = defineCommands([{
       console.log(remove ? `Unshared ${host} from ${name}.` : `Shared ${host} with ${name}: that install can now run mainworks host add ${host}.`);
       return;
     }
-    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, loginHomeUnitContent, startLoginHomeServer, withBorrowedLogin }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
+    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, borrowedEnvironment, loginHomeUnitContent, startLoginHomeServer, withBorrowedLogin }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
       import('../hosts.js'), import('../remote-session.js'), import('../login-home.js'), import('../model/machine-load.js'), import('../setting.js'), import('../master/config.js'),
     ]);
     const currentFactory = async () => setting('REPOSITORY') ?? (await loadMasterConfig(process.cwd()).catch(() => null))?.repository ?? undefined;
@@ -126,10 +126,9 @@ export const hostCommands = defineCommands([{
       if (separator < 0 || !url || !host || !account || !home || !command) throw new Error('Usage: mainworks host login-home run --url URL --host HOST --account NAME --home DIR [--token-file FILE] [--home-var VAR] -- COMMAND ARGS');
       const client = createLoginHomeClient({ url, host, token: readFileSync(tokenFile, 'utf8').trim() });
       process.exitCode = await withBorrowedLogin(client, { account, home, sessionId: val('--session-id') ?? `session-${process.pid}`, holder: val('--holder') ?? 'lead', conversation: val('--conversation'), ...(factory ? { factory } : {}) }, ({ memoryHome }) => new Promise<number>((resolve, reject) => {
-        const env: NodeJS.ProcessEnv = { ...process.env };
-        for (const [k, v] of Object.entries(env)) if (v === home) env[k] = memoryHome;
+        const env = borrowedEnvironment({ ...process.env }, home, memoryHome);
         if (homeVar) env[homeVar] = memoryHome;
-        const spawnArgs = injectMemoryHomeIntoBwrap(command, args, memoryHome, homeVar);
+        const spawnArgs = injectMemoryHomeIntoBwrap(command, args, memoryHome, homeVar, home);
         const child = spawn(command, spawnArgs, { stdio: 'inherit', env });
         const forward = (signal: NodeJS.Signals) => { try { child.kill(signal); } catch {} };
         process.on('SIGTERM', forward);

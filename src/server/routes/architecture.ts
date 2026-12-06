@@ -7,6 +7,8 @@ import { servingReport } from '../../deploy-watch.js';
 import { stateDirectory } from '../../install/layout.js';
 import { servingCheckout } from './status.js';
 import type { ArchitectureDocument } from '../../architecture/extract.js';
+import { applyRulings } from '../../architecture/rulings.js';
+import { investigate, listRulings, readRulings } from '../architecture-rulings.js';
 
 // GY-4975: architecture graphs keyed by (repository, revision), joined to what serves. The map shows the
 // served revision's graph, else its nearest ancestor's with the served revision named as pending.
@@ -81,12 +83,20 @@ export const architectureRoutes = defineRoutes('architecture', [
     const graph = row ? row.document ?? (await pool.query('SELECT document FROM architecture_graphs WHERE repository = $1 AND revision = $2', [repository, row.same_as])).rows[0]?.document ?? null : null;
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
-    const rulings = (await pool.query('SELECT from_id AS "from", to_id AS "to", kind, ruling, reason, by_principal AS by, at FROM architecture_rulings WHERE repository = $1 ORDER BY at', [repository])).rows;
+    const { rulings, asks } = await readRulings(services, repository);
     return {
       repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
       pending: served && row?.revision !== served ? served : null, rolledBackFrom,
-      sameAs: row?.same_as ?? null, graph, rulings,
+      sameAs: row?.same_as ?? null, graph, rulings, asks,
+      view: graph ? applyRulings(graph, rulings, asks) : null,
     };
+  } },
+  // GY-4980: rulings on inferred links, and the Investigate control / loop pass that files read-only asks.
+  { method: 'GET', path: '/api/architecture/rulings', async handle({ services, actor, url }) {
+    return listRulings(services, actor, url.searchParams.get('repository') ?? services.repository);
+  } },
+  { method: 'POST', path: '/api/architecture/investigate', async handle(context) {
+    return investigate(context.services, context.actor, await parseJson(context, 8_000_000));
   } },
   // A file at a revision, read from the served checkout, so the map can open a link's evidence.
   { method: 'GET', path: '/api/architecture/blob', async handle({ url, services }) {

@@ -144,7 +144,7 @@ test('unit:builder-signed-out-relaunches — an adopted Builder holds its accoun
     assert.deepEqual(state.launchBackoff, {});
     const view = await workers.registry.snapshot(workers.hostId);
     assert.equal(view.accounts.find(account => account.name === 'expired')!.loggedIn, false);
-    assert.match(loggedOutAttention(view)[0]!.text, /expired.*run \/login/);
+    assert.match(loggedOutAttention(view)[0]!.text, /expired.*run CLAUDE_CONFIG_DIR=\S+ claude, then \/login there/);
     let next: Awaited<ReturnType<typeof workers.dispatch>> | undefined;
     await runCycle(config, state, loopEffects({
       snapshot: deps.snapshot,

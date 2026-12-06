@@ -5,17 +5,18 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { cleanupSshSession, coolSessionHost, hostBench, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
 import { trialHotCelsius } from './merge-writer/trial-load.js';
-import { conversationPaths, injectMemoryHomeIntoBwrap, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
+import { borrowedEnvironment, conversationPaths, injectMemoryHomeIntoBwrap, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { noSessionSlotExit } from './host-shim.js';
+import { expandLoginHome } from './model/login-homes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
@@ -174,6 +175,17 @@ export interface RemoteSession {
 }
 
 const droppedExit = 255;
+
+/** GY-5004: a borrowed login home as a build machine reads it: a `~/` home lent from the login-home host becomes this
+ * user's absolute home path, its lent files and every variable naming it moved there, since the host only binds absolute homes. */
+export function borrowedSessionHome(lent: string, borrowed: { files: Record<string, string> }, env: Record<string, string>) {
+  const home = expandLoginHome(lent, homedir());
+  return {
+    home,
+    entries: Object.entries(borrowed.files).map(([path, data]): [string, string] => [path.startsWith(`${lent}/`) ? home + path.slice(lent.length) : path, data]),
+    env: borrowedEnvironment(env, lent, home),
+  };
+}
 /** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover). */
 export const remoteFallbackExit = 76;
 
@@ -222,9 +234,9 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     if (!input.loginHome) return spawnLocal(command!, args, input.env);
     const lh = input.loginHome;
     return withBorrowedLogin(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) }, ({ memoryHome }) => {
-      const localEnv = Object.fromEntries(Object.entries(input.env).map(([k, v]) => [k, v === lh.home ? memoryHome : v]));
+      const localEnv = borrowedEnvironment(input.env, lh.home, memoryHome);
       if (lh.homeVariable) localEnv[lh.homeVariable] = memoryHome;
-      return spawnLocal(command!, injectMemoryHomeIntoBwrap(command!, args, memoryHome, lh.homeVariable ?? undefined), localEnv);
+      return spawnLocal(command!, injectMemoryHomeIntoBwrap(command!, args, memoryHome, lh.homeVariable ?? undefined, lh.home), localEnv);
     });
   }
 }
@@ -249,7 +261,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     let runName: string;
     try { runName = await shards.ready(input.target); }
     catch (error) { throw new SessionPreparationError(error instanceof Error ? error.message : String(error)); }
-    let login: string[], loginEntries: [string, string][], containerHomes: string[];
+    let login: string[], loginEntries: [string, string][], containerHomes: string[], containerHome = '', sessionEnv = input.env;
     if (input.loginHome) {
       const lh = input.loginHome;
       borrowed = await lh.client.lend({ account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) });
@@ -258,10 +270,10 @@ async function runOnHost(input: RemoteSession): Promise<number> {
         leaseRenewTimer = setInterval(() => { void lh.client.renew({ account: lh.account, leaseId }).catch(() => {}); }, 20_000);
         leaseRenewTimer.unref();
       }
-      loginEntries = Object.entries(borrowed.files);
+      ({ entries: loginEntries, home: containerHome, env: sessionEnv } = borrowedSessionHome(lh.home, borrowed, input.env));
       login = loginEntries.map(([path]) => path);
-      loginEntries.push(...Object.entries(borrowed.conversationFiles ?? {}).map(([name, data]): [string, string] => [join(lh.home, name), data]));
-      containerHomes = [lh.home];
+      loginEntries.push(...Object.entries(borrowed.conversationFiles ?? {}).map(([name, data]): [string, string] => [join(containerHome, name), data]));
+      containerHomes = [containerHome];
     } else {
       login = input.homes.flatMap(home => loginFiles.map(name => join(home, name)).filter(existsSync));
       loginEntries = login.map(path => [path, readFileSync(path).toString('base64')]);
@@ -272,7 +284,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const [gitName, gitEmail] = [await git('config', 'user.name').catch(() => ''), await git('config', 'user.email').catch(() => '')];
     const request = {
       argv: ['python3', '-I', '-c', sessionBoot, basename(input.argv[0]!), ...input.argv.slice(1)],
-      env: sshSessionEnv(input.env, { cli: input.cli, gitName, gitEmail }),
+      env: sshSessionEnv(sessionEnv, { cli: input.cli, gitName, gitEmail }),
       cwd: input.worktree, homes: [...new Set([...containerHomes, ...harness.map(dirname), dirname(input.cli)])],
     };
     const bundleToBase64 = async (name: string, refs: string | string[], before: string) => {
@@ -353,7 +365,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const envSync = Number(setting('SESSION_SYNC_SECONDS'));
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
-    const handover = { files, back: login, conversation: input.loginHome?.conversation ? conversationPaths.map(name => join(input.loginHome!.home, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
+    const handover = { files, back: login, conversation: input.loginHome?.conversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
     let agentStarted = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
@@ -371,8 +383,8 @@ async function runOnHost(input: RemoteSession): Promise<number> {
             if (input.loginHome && borrowed) {
               const lh = input.loginHome;
               if (Object.keys(back).length || lh.conversation) {
-                const conversationFiles = lh.conversation ? Object.fromEntries(Object.entries(back).filter(([p]) => !login.includes(p) && p.startsWith(`${lh.home}/`)).map(([p, d]) => [p.slice(lh.home.length + 1), d])) : undefined;
-                borrowedReturned = (await lh.client.returnFiles({ account: lh.account, home: lh.home, leaseId: borrowed.leaseId ?? '', files: borrowed.canRefresh ? Object.fromEntries(Object.entries(back).filter(([p]) => login.includes(p))) : {}, conversation: lh.conversation, conversationFiles })).accepted;
+                const conversationFiles = lh.conversation ? Object.fromEntries(Object.entries(back).filter(([p]) => !login.includes(p) && p.startsWith(`${containerHome}/`)).map(([p, d]) => [p.slice(containerHome.length + 1), d])) : undefined;
+                borrowedReturned = (await lh.client.returnFiles({ account: lh.account, home: lh.home, leaseId: borrowed.leaseId ?? '', files: borrowed.canRefresh ? Object.fromEntries(Object.entries(back).filter(([p]) => login.includes(p)).map(([p, d]) => [lh.home + p.slice(containerHome.length), d])) : {}, conversation: lh.conversation, conversationFiles })).accepted;
               }
             } else for (const [path, text] of Object.entries(back)) if (login.includes(path)) writeFileSync(path, Buffer.from(text, 'base64'), { mode: 0o600 });
           }

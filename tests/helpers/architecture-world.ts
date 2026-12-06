@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRevisions } from '../../fixtures/architecture-world/make-revisions.mjs';
 import type { ArchitectureDocument } from '../../src/architecture/extract.js';
+import type { Knowledge } from '../../src/architecture/knowledge.js';
 import type { ArchitectureLayout } from '../../src/architecture/layout.js';
 import type { Principal } from '../../src/model.js';
 import { useTestStore } from './test-store.js';
@@ -66,10 +67,10 @@ export function useArchitectureWorld(label: string) {
     /** Moves what serves to the named revision through the real serve pass. */
     async serve(name: string) { serve ??= servingFixture(state.world.root); await serve(sha(name)); },
     read: () => apiOk(state.url, token(owner), `architecture?repository=${repository}`),
-    /** Lays out a graph the API answered through `architecture layout`, carrying the anchors file. */
-    async layout(graph: ArchitectureDocument): Promise<ArchitectureLayout> {
+    /** Lays out the knowledge base the API answered through `architecture layout`, carrying the anchors file. */
+    async layout(knowledge: Knowledge): Promise<ArchitectureLayout> {
       const doc = join(state.scratch, `answered-${laidOut}.json`), out = join(state.scratch, `layout-${laidOut++}.json`);
-      await writeFile(doc, JSON.stringify(graph));
+      await writeFile(doc, JSON.stringify(knowledge));
       await launcher('architecture', 'layout', '--doc', doc, '--anchors', join(state.scratch, 'anchors.json'), '--seed', repository, '--out', out);
       return JSON.parse(await readFile(out, 'utf8'));
     },

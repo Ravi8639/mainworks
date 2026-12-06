@@ -123,7 +123,7 @@ test('unit:map-renders-from-knowledge — AC-1: the Map page\'s source reads no 
     const visit = (node: ts.Node) => {
       if (ts.isPropertyAccessExpression(node)) read.push(node.name.text);
       if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) read.push(node.argumentExpression.text);
-      if (ts.isImportDeclaration(node) && /architecture\/rulings$/.test(node.moduleSpecifier.text)) {
+      if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier) && /architecture\/rulings$/.test(node.moduleSpecifier.text)) {
         const clause = node.importClause, bindings = clause?.namedBindings;
         if (clause && !clause.isTypeOnly && (clause.name || bindings && ts.isNamedImports(bindings) && bindings.elements.some(element => !element.isTypeOnly))) runtimeRulingsImports.push(node.moduleSpecifier.text);
       }
@@ -266,10 +266,11 @@ test('unit:map-renders-from-knowledge — AC-1: the page reads no field of graph
   const importer = knowledge.components.find(component => component.id === knowledge.edges.find(link => link.to === store.id)!.from)!;
   assert.ok(panelOf(renamed, importer.id).includes('→ Typed store ·'), 'a link names the renamed building');
 
-  // A link the knowledge base does not state is neither listed nor drawn as a road; one it states is both.
-  const dropped = knowledge.edges.find(link => link.to === store.id)!;
-  const without: Knowledge = { ...knowledge, edges: knowledge.edges.filter(link => link !== dropped) };
-  assert.equal(withData(section(panelOf(without, importer.id), 'Links'), 'data-edge').some(tag => tag.attrs['data-edge'] === `${dropped.from}->${dropped.to}`), false, 'the removed link is not listed');
+  // Links the knowledge base does not state are neither listed nor drawn as a road; one it states is both.
+  const dropped = knowledge.edges.find(link => link.to === store.id)!, droppedKey = `${dropped.from}->${dropped.to}`;
+  const without: Knowledge = { ...knowledge, edges: knowledge.edges.filter(link => `${link.from}->${link.to}` !== droppedKey) };
+  assert.ok(knowledge.edges.some(link => link !== dropped && `${link.from}->${link.to}` === droppedKey), 'the import and the workspace dependency share one pair of buildings');
+  assert.equal(withData(section(panelOf(without, importer.id), 'Links'), 'data-edge').some(tag => tag.attrs['data-edge'] === droppedKey), false, 'the removed links are not listed');
   const flat = knowledge.components.filter(component => component.district === 'apps');
   const road = { from: flat[0]!.id, to: flat[1]!.id, kind: 'import' as const, confidence: 'observed' as const, evidence: [{ path: flat[0]!.modules[0]!, line: 1, text: 'export const linked = 1;' }] };
   assert.equal(road.from !== road.to, true, 'two buildings share the apps district');

@@ -27,12 +27,12 @@ test('e2e:architecture-growth-workshop-to-districts — the fixture builds the s
     const map = await w.read();
     const sha = w.sha(step.name);
     assert.deepEqual({ served: map.served, shown: map.shown, pending: map.pending, rolledBackFrom: map.rolledBackFrom }, { served: sha, shown: sha, pending: null, rolledBackFrom: null }, `${step.name} serves and shows`);
-    const layout = await w.layout(map.graph);
+    const layout = await w.layout(map.knowledge);
     assert.equal(layout.revision, sha);
     assert.equal(layout.campus.style, step.style, `${step.name} is a ${step.style}`);
     assert.deepEqual(Object.fromEntries(layout.placements.map(entry => [entry.name, entry.size_class])), sizes(step.components), `${step.name}'s buildings and size classes`);
     assert.deepEqual(layout.lots, [], 'nothing has been let go while it grows');
   }
-  const districts = (await w.layout((await w.read()).graph)).districts.map(entry => entry.id).sort();
+  const districts = (await w.layout((await w.read()).knowledge)).districts.map(entry => entry.id).sort();
   assert.deepEqual(districts, ['src', 'web'], 'the districts are src and web');
 });

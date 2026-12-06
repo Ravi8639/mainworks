@@ -1,7 +1,7 @@
 import './map.css';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { ArchitectureDocument, Component } from '../../src/architecture/extract';
-import type { ArchitectureView, AskView, RuledEdge, Ruling } from '../../src/architecture/rulings';
+import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
+import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, SLOT_SPACING, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
 import type { Figure, Overlays } from '../../src/architecture/overlays';
@@ -15,19 +15,17 @@ export type LineStation = typeof lineStations[number];
 
 const FACTORY_ID = 'mainworks-line';
 
-type ArchitectureReply = {
+/** What GET /api/architecture answers: what serves, and the knowledge base at the shown revision. */
+export type ArchitectureReply = {
   repository: string;
   served: string | null;
   shown: string | null;
   pending: string | null;
   rolledBackFrom: string | null;
   main: string | null;
-  graph: ArchitectureDocument | null;
+  knowledge: Knowledge | null;
   readError?: string | null;
   emptyReason?: string | null;
-  rulings?: Ruling[];
-  asks?: AskView[];
-  view?: ArchitectureView | null;
 };
 
 type Zoom = { kind: 'campus' } | { kind: 'district'; id: string };
@@ -57,12 +55,12 @@ export function mapHash(zoom: Zoom, selection: Selection): string {
   return '#map';
 }
 
-/** Which architecture building a work item lands on, else the lobby (factory). */
-export function buildingForItem(item: Work, graph: ArchitectureDocument | null): string | null {
-  if (!graph) return null;
+/** Which knowledge base building a work item lands on, else the lobby (factory). */
+export function buildingForItem(item: Work, knowledge: Knowledge | null): string | null {
+  if (!knowledge) return null;
   const paths = [...(item.observation?.files ?? []), ...(item.plannedFiles ?? [])];
   if (!paths.length) return null;
-  const internals = graph.components.filter(component => component.kind !== 'external');
+  const internals = knowledge.components.filter(component => component.kind !== 'external');
   let best: { id: string; score: number } | null = null;
   for (const component of internals) {
     const score = paths.filter(path => component.modules.includes(path) || (component.rule !== 'root-modules' && component.paths.some(root => path.startsWith(`${root}/`)))).length;
@@ -96,7 +94,7 @@ export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending
 
 const MAX_READ_ERROR_DETAIL = 240;
 
-/** Plain empty-state explanation when no graph exists for the repository yet. */
+/** Plain empty-state explanation when no knowledge base exists for the repository yet. */
 export function mapEmptyMessage(reply: Pick<ArchitectureReply, 'emptyReason' | 'readError'>): string {
   if (reply.readError) return 'Could not read the main branch — check that main exists and the loop can fetch it.';
   if (reply.emptyReason) return reply.emptyReason;
@@ -121,20 +119,176 @@ function FirstFive<T>({ items, className, data, children }: { items: T[]; classN
 
 const footprint = (size: SizeClass) => SIZE_CLASS_THRESHOLDS.find(entry => entry.size_class === size)!.footprint;
 
-function componentOf(graph: ArchitectureDocument, id: string): Component | undefined {
-  return graph.components.find(entry => entry.id === id);
+function componentOf(knowledge: Knowledge, id: string): KnowledgeComponent | undefined {
+  return knowledge.components.find(entry => entry.id === id);
 }
 
-function edgesOf(graph: ArchitectureView, id: string): RuledEdge[] {
-  return graph.edges.filter(edge => edge.from === id || edge.to === id);
+function edgesOf(knowledge: Knowledge, id: string): RuledEdge[] {
+  return knowledge.edges.filter(edge => edge.from === id || edge.to === id);
 }
 
 const edgeId = (edge: { from: string; to: string; kind: string; table?: string }) => `${edge.from}:${edge.to}:${edge.kind}:${edge.table ?? ''}`;
 
+export interface MapViewProps {
+  /** What GET /api/architecture last answered, with the knowledge base at the shown revision. */
+  reply: ArchitectureReply | null;
+  /** Why that read failed, when it did; it retries every 5 seconds. */
+  error: string;
+  /** Who is changing which building, read live; null until it answers. */
+  overlays: Overlays | null;
+  zoom: Zoom;
+  selection: Selection;
+  /** The Work snapshot and what is live, for the factory's stations. */
+  work: Work[];
+  live: { commit?: unknown; waiting?: unknown } | null | undefined;
+  observedAt: number;
+  /** Whether this actor may file an investigation; a viewer reads rulings. */
+  canInvestigate: boolean;
+  /** The open panel's state: a source file shown, an investigation starting and its error, and the ask whose detail is open. */
+  source: { path: string; text: string } | null;
+  openAsk: AskView | null;
+  investigating: string | null;
+  investigateError: string;
+  onNavigate(zoom: Zoom, selection: Selection): void;
+  onSource(path: string): void;
+  onInvestigate(edge: RuledEdge): void;
+  onAsk(ask: AskView): void;
+}
+
 /**
- * GY-4978: Map — seventh shell destination. Top-down campus from GET /api/architecture: district
- * zones, buildings by size class, links as roads, one factory for the Mainworks line.
+ * GY-4978: Map — seventh shell destination. Top-down campus: district zones, buildings by size class,
+ * links as roads, one factory for the Mainworks line.
+ * GY-5109: everything it draws comes from the knowledge base at the shown revision (`reply.knowledge`):
+ * every district, building, name, text and link. Who is working where is the overlays', read live.
  */
+export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
+  const knowledge = reply?.knowledge ?? null;
+  const layout: ArchitectureLayout | null = useMemo(() => knowledge ? layoutArchitecture(knowledge, null, { seed: reply!.repository || 'map' }) : null, [knowledge, reply?.repository]);
+
+  // A building opened from a link (Work's Map row) zooms to its district once the layout is known.
+  const linkedDistrict = selection?.kind === 'building' && zoom.kind === 'campus' ? layout?.placements.find(entry => entry.id === selection.id)?.district : undefined;
+  useEffect(() => { if (linkedDistrict) onNavigate({ kind: 'district', id: linkedDistrict }, selection); }, [linkedDistrict]);
+
+  const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
+  const line = useMemo(() => lineCounts(work, live, now), [work, live, now]);
+  const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, 0);
+
+  const panel: ReactNode = (() => {
+    if (!knowledge || !reply || !layout) return null;
+    if (selection?.kind === 'factory') {
+      return <aside className="panel map-panel" data-map-panel="factory" aria-label="Mainworks line">
+        <h2>Mainworks line</h2>
+        <p className="page-fact">{lineTotal} item{lineTotal === 1 ? '' : 's'} on the line</p>
+        <ul className="map-line-stations" data-line-stations>
+          {lineStations.map(station => <li key={station} data-station={station}><strong>{station}</strong> · <span data-count>{line[station].length}</span>
+            {line[station].length > 0 && <FirstFive items={line[station]}>{item => <li key={item.id}>
+              <button type="button" className="text-button" onClick={() => { location.hash = `#${item.key}`; }}>{item.key} · {item.title}</button>
+            </li>}</FirstFive>}
+          </li>)}
+        </ul>
+      </aside>;
+    }
+    if (selection?.kind !== 'building') return null;
+    const placement = layout.placements.find(entry => entry.id === selection.id);
+    const panelData = layout.panels.find(entry => entry.id === selection.id);
+    const component = componentOf(knowledge, selection.id);
+    if (!placement || !panelData || !component) return <aside className="panel map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
+    const edges = edgesOf(knowledge, selection.id);
+    const ruledOut = knowledge.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
+    const rev = reply.shown!;
+    const names = new Map((overlays?.buildings ?? []).map(entry => [entry.id, entry.name]));
+    const working = overlays?.figures.filter(figure => figure.counts.some(entry => entry.building === selection.id)) ?? [];
+    const changed = overlays?.changed.filter(entry => entry.buildings.includes(selection.id)) ?? [];
+    return <aside className="panel map-panel" data-map-panel="building" data-building={selection.id} aria-label={component.name}>
+      <h2 data-building-name>{component.name}</h2>
+      <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
+      <p data-responsibility>{component.purpose}</p>
+      <section aria-label="Working here"><h3>Working here</h3>
+        {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
+          <strong>{figure.role} {figure.name}</strong>{figure.previous && <> · previously {figure.previous}</>} · {figure.key} {figure.title}
+          <br/><small>{figure.counts.map(entry => `${names.get(entry.building) ?? entry.building} ${entry.files}`).join(' · ')}{figure.source === 'planned' ? ' (planned)' : ''}</small>
+          {figure.contested.length > 0 && <><br/><small className="contested">Shared file: {figure.contested.join(', ')}</small></>}
+        </li>}</FirstFive> : <p className="muted">Nobody is changing it now.</p>}
+      </section>
+      {changed.length > 0 && <section aria-label="Changed since served"><h3>Changed since served</h3>
+        <FirstFive items={changed} className="map-working">{entry => <li key={entry.key} data-changed={entry.key}>{entry.key} {entry.title}</li>}</FirstFive>
+      </section>}
+      <section aria-label="Source paths"><h3>Source</h3>
+        <FirstFive items={component.modules.length ? component.modules : component.paths} className="map-sources" data="data-sources">{path => (
+          <li key={path}><button type="button" className="text-button mono" data-source-path={path} onClick={() => onSource(path)}>{path}</button></li>
+        )}</FirstFive>
+        {source && <pre className="map-source" data-source-text={source.path}><strong>{source.path} at {shortRev(rev)}</strong>{'\n'}{source.text}</pre>}
+      </section>
+      <section aria-label="Links"><h3>Links</h3>
+        {investigateError && <p className="error" role="alert">{investigateError}</p>}
+        {!edges.length && <p className="muted">No edges.</p>}
+        <FirstFive items={edges} className="map-edges" data="data-edges">{edge => {
+          const otherId = edge.from === selection.id ? edge.to : edge.from;
+          const other = componentOf(knowledge, otherId);
+          const evidence = edge.evidence[0];
+          const key = edgeId(edge);
+          return <li key={key} data-edge={`${edge.from}->${edge.to}`} data-confidence={edge.confidence}>
+            <div className="map-edge-row">
+              <button type="button" className="text-button" data-trace-edge onClick={() => onNavigate({ kind: 'district', id: layout.placements.find(entry => entry.id === otherId)?.district ?? placement.district }, { kind: 'building', id: otherId })}>
+                {edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}
+              </button>
+              {edge.confidence === 'inferred' && (edge.ask
+                ? <span className="muted" data-ask-state={edge.ask.state}>Investigating…</span>
+                : canInvestigate && <button type="button" className="text-button" data-investigate disabled={investigating === key} onClick={() => onInvestigate(edge)}>{investigating === key ? 'Starting…' : 'Investigate'}</button>)}
+              {edge.confidence === 'confirmed' && edge.ruling?.ask && <button type="button" className="text-button" data-ask-link={edge.ruling.ask.id} onClick={() => onAsk(edge.ruling!.ask)}>Ask</button>}
+            </div>
+            {evidence && <small className="mono" data-evidence>{evidence.path}:{evidence.line}</small>}
+          </li>;
+        }}</FirstFive>
+      </section>
+      {ruledOut.length > 0 && <section aria-label="Ruled out" data-ruled-out><h3>Ruled out ({ruledOut.length})</h3>
+        <FirstFive items={ruledOut} className="map-edges" data="data-ruled-out-edges">{edge => {
+          const otherId = edge.from === selection.id ? edge.to : edge.from;
+          const other = componentOf(knowledge, otherId);
+          return <li key={edgeId(edge)} data-ruled-out-edge={`${edge.from}->${edge.to}`}>
+            <div className="map-edge-row">
+              <span>{edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}</span>
+            </div>
+            <small className="muted" data-ruled-out-reason>{edge.ruling.reason}</small>
+          </li>;
+        }}</FirstFive>
+      </section>}
+      {openAsk && <div className="map-source" data-ask-detail={openAsk.id}>
+        <strong>{openAsk.from_name} → {openAsk.to_name}</strong>
+        <p data-ask-reason>{openAsk.note && 'summary' in openAsk.note ? openAsk.note.summary : openAsk.question}</p>
+      </div>}
+    </aside>;
+  })();
+
+  return <div className="map-page" data-map-page>
+    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
+      actions={zoom.kind === 'district' && <button type="button" onClick={() => onNavigate({ kind: 'campus' }, null)}>Campus</button>}/>
+    <div className="map-stage" data-map-stage>
+      {reply && !knowledge && <EmptyState title="No map yet" action={(() => {
+        const detail = mapReadErrorDetail(reply);
+        return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : undefined;
+      })()}>{mapEmptyMessage(reply)}</EmptyState>}
+      {layout && knowledge && <CampusCanvas
+        layout={layout}
+        knowledge={knowledge}
+        zoom={zoom}
+        selection={selection}
+        lineTotal={lineTotal}
+        line={line}
+        figures={overlays?.figures ?? []}
+        onDistrict={id => onNavigate({ kind: 'district', id }, null)}
+        onBuilding={(id, district) => onNavigate(zoom.kind === 'campus' ? { kind: 'district', id: district } : zoom, { kind: 'building', id })}
+        onFactory={() => onNavigate({ kind: 'campus' }, { kind: 'factory' })}
+      />}
+      {panel}
+    </div>
+    {knowledge && overlays && overlays.lobby.length > 0 && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
+      <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
+    </section>}
+  </div>;
+}
+
+/** The Map page: it reads the knowledge base every 5 seconds and draws it through {@link MapView}; nothing else reaches the drawing. */
 export default function MapPage(dashboard: Dashboard) {
   const { api, work, status, observedAt } = dashboard;
   const [reply, setReply] = useState<ArchitectureReply | null>(null);
@@ -184,161 +338,50 @@ export default function MapPage(dashboard: Dashboard) {
     if (typeof history !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}${mapHash(nextZoom, nextSelection)}`);
   };
 
-  const view: ArchitectureView | null = useMemo(() => {
-    if (reply?.view) return reply.view;
-    return reply?.graph ? { ...reply.graph, ruled_out: [] } : null;
-  }, [reply]);
-  const canInvestigate = status?.actor?.role !== 'reader' && status?.actor?.role !== 'reporter';
+  const openSource = (path: string) => {
+    setSource({ path, text: 'Reading…' });
+    void api(`architecture/blob?revision=${reply?.shown}&path=${encodeURIComponent(path)}`).then(
+      (body: { text: string }) => setSource({ path, text: body.text }),
+      (err: Error) => setSource({ path, text: err.message }));
+  };
 
-  const layout: ArchitectureLayout | null = useMemo(() => {
-    if (!reply?.graph) return null;
-    return layoutArchitecture(reply.graph, null, { seed: reply.repository || 'map' });
-  }, [reply?.graph, reply?.repository]);
+  // An investigation is filed, and the knowledge base is read again: its link then carries the open ask.
+  const investigate = (edge: RuledEdge) => {
+    setInvestigating(edgeId(edge));
+    setInvestigateError('');
+    void api('architecture/investigate', {
+      repository: reply!.repository, revision: reply!.shown,
+      edge: { from: edge.from, to: edge.to, kind: edge.kind, table: edge.table ?? null },
+    }).then(() => api('architecture')).then((body: ArchitectureReply) => {
+      setReply(body);
+      setError('');
+    }, (err: Error) => setInvestigateError(err.message)).finally(() => setInvestigating(null));
+  };
 
-  // A building opened from a link (Work's Map row) zooms to its district once the layout is known.
-  const linkedDistrict = selection?.kind === 'building' && zoom.kind === 'campus' ? layout?.placements.find(entry => entry.id === selection.id)?.district : undefined;
-  useEffect(() => { if (linkedDistrict) setZoom({ kind: 'district', id: linkedDistrict }); }, [linkedDistrict]);
-
-  const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const line = useMemo(() => lineCounts(work, status?.live, now), [work, status?.live, now]);
-  const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, 0);
-
-  const panel: ReactNode = (() => {
-    if (!reply?.graph || !layout) return null;
-    if (selection?.kind === 'factory') {
-      return <aside className="panel map-panel" data-map-panel="factory" aria-label="Mainworks line">
-        <h2>Mainworks line</h2>
-        <p className="page-fact">{lineTotal} item{lineTotal === 1 ? '' : 's'} on the line</p>
-        <ul className="map-line-stations" data-line-stations>
-          {lineStations.map(station => <li key={station} data-station={station}><strong>{station}</strong> · <span data-count>{line[station].length}</span>
-            {line[station].length > 0 && <FirstFive items={line[station]}>{item => <li key={item.id}>
-              <button type="button" className="text-button" onClick={() => { location.hash = `#${item.key}`; }}>{item.key} · {item.title}</button>
-            </li>}</FirstFive>}
-          </li>)}
-        </ul>
-      </aside>;
-    }
-    if (selection?.kind !== 'building') return null;
-    const placement = layout.placements.find(entry => entry.id === selection.id);
-    const panelData = layout.panels.find(entry => entry.id === selection.id);
-    const component = componentOf(reply.graph, selection.id);
-    if (!placement || !panelData || !component || !view) return <aside className="panel map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
-    const edges = edgesOf(view, selection.id);
-    const ruledOut = view.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
-    const rev = reply.shown!;
-    const names = new Map((overlays?.buildings ?? []).map(entry => [entry.id, entry.name]));
-    const working = overlays?.figures.filter(figure => figure.counts.some(entry => entry.building === selection.id)) ?? [];
-    const changed = overlays?.changed.filter(entry => entry.buildings.includes(selection.id)) ?? [];
-    const runInvestigate = (edge: RuledEdge) => {
-      const key = edgeId(edge);
-      setInvestigating(key);
-      setInvestigateError('');
-      void api('architecture/investigate', {
-        repository: reply.repository, revision: rev,
-        edge: { from: edge.from, to: edge.to, kind: edge.kind, table: edge.table ?? null },
-      }).then((body: { view: ArchitectureView }) => {
-        setReply(prev => prev ? { ...prev, view: body.view } : prev);
-      }, (err: Error) => {
-        setInvestigateError(err.message);
-      }).finally(() => setInvestigating(null));
-    };
-    return <aside className="panel map-panel" data-map-panel="building" data-building={selection.id} aria-label={component.name}>
-      <h2 data-building-name>{component.name}</h2>
-      <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
-      <p data-responsibility>{panelData.responsibility.text}</p>
-      <section aria-label="Working here"><h3>Working here</h3>
-        {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
-          <strong>{figure.role} {figure.name}</strong>{figure.previous && <> · previously {figure.previous}</>} · {figure.key} {figure.title}
-          <br/><small>{figure.counts.map(entry => `${names.get(entry.building) ?? entry.building} ${entry.files}`).join(' · ')}{figure.source === 'planned' ? ' (planned)' : ''}</small>
-          {figure.contested.length > 0 && <><br/><small className="contested">Shared file: {figure.contested.join(', ')}</small></>}
-        </li>}</FirstFive> : <p className="muted">Nobody is changing it now.</p>}
-      </section>
-      {changed.length > 0 && <section aria-label="Changed since served"><h3>Changed since served</h3>
-        <FirstFive items={changed} className="map-working">{entry => <li key={entry.key} data-changed={entry.key}>{entry.key} {entry.title}</li>}</FirstFive>
-      </section>}
-      <section aria-label="Source paths"><h3>Source</h3>
-        <FirstFive items={component.modules.length ? component.modules : component.paths} className="map-sources" data="data-sources">{path => (
-          <li key={path}><button type="button" className="text-button mono" data-source-path={path} onClick={() => {
-            setSource({ path, text: 'Reading…' });
-            void api(`architecture/blob?revision=${rev}&path=${encodeURIComponent(path)}`).then(
-              (body: { text: string }) => setSource({ path, text: body.text }),
-              (err: Error) => setSource({ path, text: err.message }));
-          }}>{path}</button></li>
-        )}</FirstFive>
-        {source && <pre className="map-source" data-source-text={source.path}><strong>{source.path} at {shortRev(rev)}</strong>{'\n'}{source.text}</pre>}
-      </section>
-      <section aria-label="Links"><h3>Links</h3>
-        {investigateError && <p className="error" role="alert">{investigateError}</p>}
-        {!edges.length && <p className="muted">No edges.</p>}
-        <FirstFive items={edges} className="map-edges" data="data-edges">{edge => {
-          const otherId = edge.from === selection.id ? edge.to : edge.from;
-          const other = componentOf(reply.graph!, otherId);
-          const evidence = edge.evidence[0];
-          const key = edgeId(edge);
-          return <li key={key} data-edge={`${edge.from}->${edge.to}`} data-confidence={edge.confidence}>
-            <div className="map-edge-row">
-              <button type="button" className="text-button" data-trace-edge onClick={() => go({ kind: 'district', id: layout.placements.find(entry => entry.id === otherId)?.district ?? placement.district }, { kind: 'building', id: otherId })}>
-                {edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}
-              </button>
-              {edge.confidence === 'inferred' && (edge.ask
-                ? <span className="muted" data-ask-state={edge.ask.state}>Investigating…</span>
-                : canInvestigate && <button type="button" className="text-button" data-investigate disabled={investigating === key} onClick={() => runInvestigate(edge)}>{investigating === key ? 'Starting…' : 'Investigate'}</button>)}
-              {edge.confidence === 'confirmed' && edge.ruling?.ask && <button type="button" className="text-button" data-ask-link={edge.ruling.ask.id} onClick={() => setOpenAsk(openAsk?.id === edge.ruling!.ask.id ? null : edge.ruling!.ask)}>Ask</button>}
-            </div>
-            {evidence && <small className="mono" data-evidence>{evidence.path}:{evidence.line}</small>}
-          </li>;
-        }}</FirstFive>
-      </section>
-      {ruledOut.length > 0 && <section aria-label="Ruled out" data-ruled-out><h3>Ruled out ({ruledOut.length})</h3>
-        <FirstFive items={ruledOut} className="map-edges" data="data-ruled-out-edges">{edge => {
-          const otherId = edge.from === selection.id ? edge.to : edge.from;
-          const other = componentOf(reply.graph!, otherId);
-          return <li key={edgeId(edge)} data-ruled-out-edge={`${edge.from}->${edge.to}`}>
-            <div className="map-edge-row">
-              <span>{edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}</span>
-            </div>
-            <small className="muted" data-ruled-out-reason>{edge.ruling.reason}</small>
-          </li>;
-        }}</FirstFive>
-      </section>}
-      {openAsk && <div className="map-source" data-ask-detail={openAsk.id}>
-        <strong>{openAsk.from_name} → {openAsk.to_name}</strong>
-        <p data-ask-reason>{openAsk.note && 'summary' in openAsk.note ? openAsk.note.summary : openAsk.question}</p>
-      </div>}
-    </aside>;
-  })();
-
-  return <div className="map-page" data-map-page>
-    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
-      actions={zoom.kind === 'district' && <button type="button" onClick={() => go({ kind: 'campus' }, null)}>Campus</button>}/>
-    <div className="map-stage" data-map-stage>
-      {reply && !reply.graph && <EmptyState title="No map yet" action={(() => {
-        const detail = mapReadErrorDetail(reply);
-        return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : undefined;
-      })()}>{mapEmptyMessage(reply)}</EmptyState>}
-      {layout && view && <CampusCanvas
-        layout={layout}
-        graph={view}
-        zoom={zoom}
-        selection={selection}
-        lineTotal={lineTotal}
-        line={line}
-        figures={overlays?.figures ?? []}
-        onDistrict={id => go({ kind: 'district', id }, null)}
-        onBuilding={(id, district) => go(zoom.kind === 'campus' ? { kind: 'district', id: district } : zoom, { kind: 'building', id })}
-        onFactory={() => go({ kind: 'campus' }, { kind: 'factory' })}
-      />}
-      {panel}
-    </div>
-    {reply?.graph && overlays && overlays.lobby.length > 0 && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
-      <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
-    </section>}
-  </div>;
+  return <MapView
+    reply={reply}
+    error={error}
+    overlays={overlays}
+    zoom={zoom}
+    selection={selection}
+    work={work}
+    live={status?.live}
+    observedAt={observedAt}
+    canInvestigate={status?.actor?.role !== 'reader' && status?.actor?.role !== 'reporter'}
+    source={source}
+    openAsk={openAsk}
+    investigating={investigating}
+    investigateError={investigateError}
+    onNavigate={go}
+    onSource={openSource}
+    onInvestigate={investigate}
+    onAsk={setOpenAsk}
+  />;
 }
 
-function CampusCanvas({ layout, graph, zoom, selection, lineTotal, line, figures, onDistrict, onBuilding, onFactory }: {
+function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, figures, onDistrict, onBuilding, onFactory }: {
   layout: ArchitectureLayout;
-  graph: ArchitectureView;
+  knowledge: Knowledge;
   zoom: Zoom;
   selection: Selection;
   lineTotal: number;
@@ -357,7 +400,7 @@ function CampusCanvas({ layout, graph, zoom, selection, lineTotal, line, figures
     ? campusViewBox(districts.map(d => ({ x: d.x, y: d.y })))
     : districtViewBox(placements, districts.find(entry => entry.id === zoom.id));
   const roads = zoom.kind === 'district'
-    ? graph.edges.filter(edge => byId.has(edge.from) && byId.has(edge.to))
+    ? knowledge.edges.filter(edge => byId.has(edge.from) && byId.has(edge.to))
     : [];
 
   return <svg className="map-canvas" data-map-canvas data-zoom={zoom.kind} viewBox={viewBox} role="img" aria-label={zoom.kind === 'campus' ? 'Campus map' : `District ${zoom.id}`}>

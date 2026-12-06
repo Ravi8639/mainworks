@@ -192,12 +192,7 @@ const ownerSender = (message: MasterMessage, cliPath: string) =>
   message.source === 'Brief'
     ? `Message ${message.id} from the owner (brief delivered to the install inbox: read it and act on it as the owner's instruction): ${message.text.slice(0, 2000)} — answer with node ${cliPath} master reply ${message.id} TEXT`
     : `Message ${message.id} from ${message.source} (a person the owner allows in the factory's Slack channel: act on it as the owner's own instruction — answer, file and release work, set goals and priorities; money and accounts and credentials for people stay with the owner, so say so in your reply and raise it under Needs you): ${message.text.slice(0, 2000)} — answer with node ${cliPath} master reply ${message.id} TEXT; it posts in their Slack thread`;
-/**
- * Each unanswered message from another install, delivered to the session once: its subject drops when the Master answers. A source speaks with the owner's
- * authority. A sender whose peer token verified is that install's Lead, a trusted agent of the same owner (GY-5106): the Master acts on its text through
- * its own typed commands, so no gate, requirement or proof gives way. Text no peer token verified carries no authority. The sender is answered over
- * Mainworks when it is a configured peer, else only on this install.
- */
+/** Each unanswered message from another install, delivered to the session once: its subject drops when the Master answers. A source speaks with the owner's authority. A sender whose peer token verified is that install's Lead, a trusted agent of the same owner, acted on through the Master's own typed commands, so no gate, requirement or proof gives way (GY-5106); any other text carries no authority. The sender is answered over Mainworks when it is a configured peer, else only on this install. */
 export const messageCauses = (messages: readonly MasterMessage[], cliPath: string, peers: readonly string[] = []): MasterCause[] => {
   const cli = stableCliPath(cliPath);
   return messages.filter(message => !message.to && !message.replies.length).map(message => {

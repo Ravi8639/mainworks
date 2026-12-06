@@ -48,7 +48,7 @@ import { readProjectMemory } from './project-memory.js';
 import { conflictingVerdictStates } from './model/review-conflict.js';
 import { reviewLaunchKind, reviewLaunchesOf, type ControlPlaneReviewLaunch } from './model/post-merge-review.js';
 import { resolveRepositoryPolicy } from './model-boundary/repository-policy.js';
-import { type E2eServe, policySections } from './model/repository-policy.js';
+import { type E2eServe, policySections, readConfig } from './model/repository-policy.js';
 import { servingReport } from './deploy-watch.js';
 import { serveReviewHead, stopReviewServe } from './review-serve.js';
 import { runEnvironment } from './runner/pi.js';
@@ -364,7 +364,7 @@ node -e ${quote(wait)} "$url" "$seconds" >&2 || exit 1
 }
 
 export async function headServeDeclaration(root: string, sha: string, run: ChildRun = defaultChildRun): Promise<E2eServe | null> {
-  try { return resolveRepositoryPolicy(policySections(JSON.parse(String(await run('git', ['-C', root, 'show', `${sha}:graphyard.json`]))))).e2e.serve; }
+  try { return resolveRepositoryPolicy(policySections(JSON.parse(String(await readConfig(file => run('git', ['-C', root, 'show', `${sha}:${file}`])))))).e2e.serve; }
   catch { return null; }
 }
 

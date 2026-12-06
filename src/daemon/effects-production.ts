@@ -261,6 +261,10 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     diskVolumes: () => mainworksVolumes([root, dataDirectory(), worktreeRoot(root, current()), ...trialCheckoutRoots(), durableTemporaryRoot()], run),
     diskUseByKind: () => measureDiskUseByKind({ worktrees: workingCopyRoots(), trialRuns: [trialRunsDirectory(root)], cliReleases: [dirname(cliReleasePath(installDirectory(installIdFor(current().repository)), 'x'))] }, run),
     reclaimDisk: () => reclaimMainworksLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }),
+    // GY-4976: the base checkout's map and this host's worktree overlays, posted as the loop's own identity: supervised and unpromoted installs have no operator agent.
+    architecture: { repo: root, ref: `refs/remotes/origin/${current().baseBranch ?? 'main'}`, repository: current().repository, cacheDir: join(root, '.graphyard', 'architecture'),
+      postGraph: body => mutate('architecture/graphs', body, `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
+      postOverlays: body => mutate('architecture/overlays', body) },
     // GY-3553: the readings that clear environment blockers, the stamp repair, and the unblock itself.
     repairCliStamp: () => repairCliStamp(installDirectory(installIdFor(current().repository))),
     environmentReadings: async () => {

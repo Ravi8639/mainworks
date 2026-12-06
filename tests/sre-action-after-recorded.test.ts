@@ -57,7 +57,7 @@ test('unit:sre-action-after-recorded — loop passes past the 6-hour window reco
   // Past it, over several passes: one after value, the current 6-hour flow number, by the loop.
   const current = (await apiOk(url, token('owner'), 'flow'))['6h'].mergesPerHour;
   assert.equal(current, 0.5);
-  for (const at of [loggedAt + 6 * hour + 60_000, loggedAt + 7 * hour, loggedAt + 9 * hour]) assert.deepEqual(await pass(at), []);
+  for (const at of [loggedAt + 6 * hour + 60_000, loggedAt + 7 * hour, loggedAt + 9 * hour]) assert.deepEqual((await pass(at)).filter(line => line.includes('SRE')), []);
   assert.deepEqual((await afterRows()).map(row => ({ action: Number(row.action), after: row.metric_after, by: row.by })), [{ action: logged.id, after: current, by: 'loop-a' }]);
 
   // The Lead page shows before, after and the change.

@@ -83,8 +83,9 @@ test('e2e:tests-list-one-screen — at 1280x800, 600 cases in 6 groups read as s
     const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: operator })).json() as { code: string };
     await page.goto(`/#sign-in=${code}&tests`);
     const main = page.getByRole('main');
-    await expect(main.getByRole('heading', { name: 'Tests', level: 1 })).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('.page-fact').first()).toContainText('1 failing');
+    await expect(main.getByRole('heading', { name: 'Delivery', level: 1 })).toBeVisible({ timeout: 15_000 });
+    await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
+    await expect(page.locator('summary').filter({ hasText: 'Latest test runs' })).toContainText('1 failing');
     await expect(lines(page)).toHaveCount(groups.length);
 
     // AC-1: the failing case, then the never-run cases, then one collapsed line per group with its counts, all in the first screen.

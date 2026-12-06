@@ -52,7 +52,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await heading(page, 'Costs');
     await entry(page, 'Delivery');
     await tabs(page).getByRole('button', { name: 'Test cases', exact: true }).click();
-    await heading(page, 'Test-case library');
+    await heading(page, 'Delivery');
 
     // The configuration area by keyboard alone: Enter opens Settings, Tab along its tabs to More, then into its first row.
     await primary(page).getByRole('link', { name: /^Settings/ }).focus();

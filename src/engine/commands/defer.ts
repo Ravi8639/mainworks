@@ -10,6 +10,6 @@ export function run(c: Ctx) {
   // (GY-1689, GY-1721, GY-1724 each blocked for one). Only a post-deploy follow-up owes such a
   // reading; anything else blocks as before. A later recorded window is never shortened.
   observationHold(work, data.notBefore, now, 'worker-reading', `${actor.id} found the reading cannot exist before then: ${data.reason}`);
-  endAttempt(work, data.epoch, 'released', now);
+  endAttempt(work, data.epoch, 'released', now, 'the worker deferred the item until its reading can exist');
   work.lease = null;
 }

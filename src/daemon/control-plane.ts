@@ -138,6 +138,7 @@ export function upstreamFiler(upstream: NonNullable<MasterConfig['upstream']>, f
 }
 
 type FaultCycle = Pick<Cycle, 'state' | 'effects' | 'clock' | 'log' | 'config'> & Partial<Pick<Cycle, 'snapshot'>>;
+
 /** Remove install identities from text before it crosses into the upstream install. */
 export function redactUpstreamFault(text: string, config: MasterConfig, work: readonly Pick<Work, 'key' | 'title'>[] = [], hosts: readonly { host: string; login?: string }[] = []): string {
   if (config.repository.toLowerCase() === mainworksRepository) return text;

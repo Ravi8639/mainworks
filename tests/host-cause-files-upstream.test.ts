@@ -140,6 +140,13 @@ test('e2e:host-cause-files-upstream — with an upstream configured, three cases
   assert.equal(install.gate()!.swept, install.gate()!.verified, 'the post-verify sweep ran on the verified commit');
   assert.equal(upstream.filed.length, 1, 'a second gate run files nothing new');
   assert.deepEqual(await install.items(), [], 'still nothing is filed into the managed install');
+
+  // The Lead clears the host causes and the cause comes back a day later: the upstream already holds the item, so it is not asked again and no line stands.
+  await writeFile(hostCausesClearPath(install.config), `${new Date(install.world.now() + 1000).toISOString()}\n`, { mode: 0o600 });
+  install.world.advance(day);
+  await install.step();
+  assert.equal(upstream.filed.length, 1, 'a cleared cause that returns is not filed to the upstream install again');
+  assert.equal((await install.attention()).filter(line => /missing tool docker/.test(line.text)).length, 0, 'and raises no line');
 });
 
 test('e2e:host-cause-files-upstream — without an upstream, nothing is filed anywhere and lead status shows one attention line naming the cause and its fix until the Lead clears it', { timeout: 180_000 }, async t => {

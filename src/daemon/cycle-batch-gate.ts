@@ -182,7 +182,7 @@ async function revertOnto<T extends { sha: string; before: string; subject: stri
 }
 
 /** The cycle the gate step runs under, as the control plane's fault reporter reads it (GY-5085); a hand-built cycle without a config has no upstream rule and files host causes into its own install. */
-export type GateCycle = Pick<Cycle, 'state' | 'effects' | 'snapshot' | 'now' | 'log'> & Partial<Pick<Cycle, 'config'>>;
+type GateCycle = Pick<Cycle, 'state' | 'effects' | 'snapshot' | 'now' | 'log'> & Partial<Pick<Cycle, 'config'>>;
 
 /** The gate's ports over the merge writer's reads; `state` is the loop's, which holds its merge pushes during a revert and keeps a revert record the control plane did not take; `cycle` is the one the step runs under. */
 export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> }, work: readonly Work[], trusted: () => string | null = () => null, state?: DaemonState, cycle?: GateCycle): GatePorts & { diagnose: DiagnosePort } {
@@ -441,6 +441,10 @@ async function rolloutCommit(root: string, repository: string, reads: MergeWrite
 
 /** Start one gate and scheduled diagnostics beside the cycle; neither blocks merges. `config` is the cycle's; a hand-built cycle without one gates with smoke on. */
 export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'snapshot' | 'now' | 'log'> & Partial<Pick<Cycle, 'config'>>) {
+  // GY-5085: the Lead's `host-causes clear` drops the host-cause lines the gate's fault reporter stands (its failed rows), so a run that hits
+  // the cause again raises or files one anew; a filed one is not asked again, the upstream already holds its item.
+  const clearedAt = cycle.config ? hostCausesClearedAt(hostCausesClearPath(cycle.config)) : null;
+  if (clearedAt !== null) for (const [key, action] of Object.entries(cycle.state.actions)) if (key.startsWith('host-cause:') && action.state === 'failed' && clearedAt >= Date.parse(action.at)) delete cycle.state.actions[key];
   const rawReads = cycle.effects.mergeWriter, gate = rawReads?.gate;
   // GY-3450: a drain never stops the gate — it is the deploy path; the diagnostics wait it out (GY-3304).
   if (!rawReads?.git || !gate) return null;
@@ -537,10 +541,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       async handle => { gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } }; await checkpoint().catch(() => undefined); }, progress, true)
       .then(result => { if (!stopped.has(cycle.state) && gated.inFlight?.run?.commit === sha && gated.inFlight.run.input === input) { gated.inFlight = { ...gated.inFlight, run: undefined, progress: undefined }; void checkpoint().catch(() => undefined); } return result; }));
   };
-  // GY-5085: a host cause goes through the control plane's fault reporter, which reads the cycle; the Lead's `host-causes clear` lifts the lines it
-  // stands, so a run that hits the cause again raises or files one anew.
-  const clearedAt = cycle.config ? hostCausesClearedAt(hostCausesClearPath(cycle.config)) : null;
-  if (clearedAt !== null) for (const [key, action] of Object.entries(cycle.state.actions)) if (key.startsWith('host-cause:') && clearedAt >= Date.parse(action.at)) delete cycle.state.actions[key];
+  // GY-5085: a host cause goes through the control plane's fault reporter, which reads the cycle.
   const ports = { ...batchGatePorts({ ...reading, git, trial, revertWatchMs: reading.revertWatchMs ?? (cycle.config?.run.intervalSeconds ?? 20) * 1000 }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state, cycle), runsSmoke: () => live.runsSmoke!() };
   live.runsSmoke = () => cycle.config?.run.gateSmoke?.enabled !== false; // GY-4960: every batch a flight cuts reads the setting as the cycle that reloaded it, so gateSmoke=off reaches a flight already retrying
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).

@@ -94,7 +94,7 @@ test("unit:peer-message-trusted-framing — a message sent with the reporter tok
   assert.match(wake, /Use typed master commands to clear resolved blockers, file or advance repairs, and retry failed launch\/review\/proof operations\. Preserve every test and merge requirement\./);
   // `GET master/messages` is where the loop reads it: the peer's message alone carries the mark of its verified token.
   assert.deepEqual((await messages()).map((message): [number, string, boolean] => [message.id, message.from, !!message.peer]).sort((a, b) => a[0] - b[0]),
-    [[verified.id, 'install-a', true], [unverified.id, 'operator', null]]);
+    [[verified.id, 'install-a', true], [unverified.id, 'operator', false]]);
 
   // `lead status` raises both, the trusted one as from install-a's Lead.
   const attention = async () => (await masterStatusReport(root, await loadMasterConfig(root), path => apiOk(url, token(coordinator), path), async () => { throw new Error('no git in the fixture'); })).attention;

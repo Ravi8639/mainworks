@@ -64,11 +64,13 @@ import { blockerSince } from '../model/work.js';
 import { formatAge } from '../model/duration.js';
 import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/project-applications.js';
+import { readConfigWithName } from '../model/repository-policy.js';
+import { currentConfigName } from '../model-boundary/repository-policy.js';
 import { backedOffProfiles, readDispatchCursor, standingHostCauses, type DispatchCursor } from '../dispatch/cursor.js';
 import { liveReviewRequest } from '../model/dispatch.js';
 import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
 import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
-import { builderSessionCounts } from '../remote-session.js';
+import { builderSessionCounts, loadWaitPhrase } from '../remote-session.js';
 import { readReviewLedger, staleReviewReason, type ReviewRecord } from '../reviewer.js';
 import { allowanceSentence, allowanceWarning } from '../model/allowance.js';
 import { benchResultsPath, benchStatus, readBenchResults } from '../bench.js';
@@ -112,7 +114,8 @@ export function itemLine(item: Work, now: number, launched: AttemptLaunch | null
   const lease = item.lease && Date.parse(item.lease.expiresAt) > now ? item.lease : null;
   const stage = plainStage(item, now);
   const failures = activeContainedFailures(item);
-  const slotWait = dispatch?.state === 'waiting' && isSlotWait(dispatch.detail) ? slotWaitLine(dispatch.detail) : null;
+  const loadWait = dispatch?.state === 'waiting' && dispatch.detail.includes(loadWaitPhrase) ? dispatch.detail.slice(dispatch.detail.indexOf(loadWaitPhrase)) : null;
+  const slotWait = loadWait ?? (dispatch?.state === 'waiting' && isSlotWait(dispatch.detail) ? slotWaitLine(dispatch.detail) : null);
   return { key: item.key, title: item.title, stage, ...(item.horizon && item.horizon !== 'now' ? { horizon: item.horizon } : {}), ...(slotWait ? { waiting: slotWait } : stage === 'Waiting' ? { waiting: waitingReason(item) } : {}), attempt: attemptLabel(item.epoch, launched), owner: lease?.owner ?? null, humanOwner: item.owner ?? null, head: short(item.candidate?.sha),
     blocker: item.blocker ?? (item.humanRequest && !item.humanRequest.answer ? `waits on a human: ${item.humanRequest.needed}` : null),
     ...(failures.length ? { containedFailures: failures } : {}) };
@@ -203,9 +206,11 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // a declaration that does not parse is named, never read as no applications.
   const git = (args: readonly string[]) => Promise.resolve(run('git', ['-C', root, ...args])).then(String);
   let declared: ReturnType<typeof loadProjectDelivery>['applications'] = [], declarationError: string | null = null;
+  let declarationFile: string = currentConfigName(root);
   try {
-    const text = report.main ? await git(['show', `${report.main}:graphyard.json`]).catch(() => null) : undefined;
-    declared = text === undefined ? loadProjectDelivery({}, root).applications : text === null ? [] : parseProjectDelivery(text, `graphyard.json on ${master.baseBranch}`).applications;
+    const shown = report.main ? await readConfigWithName(file => git(['show', `${report.main}:${file}`])).catch(() => null) : undefined;
+    if (shown) declarationFile = shown.file;
+    declared = shown === undefined ? loadProjectDelivery({}, root).applications : shown === null ? [] : parseProjectDelivery(shown.value, `repository config on ${master.baseBranch}`).applications;
   } catch (error) { declarationError = error instanceof Error ? error.message : String(error); }
   const observed = await observeApplications(declared, report.main, git);
   // GY-3434: first, where the app runs — main's app.url with its machine, serving commit and deploy time, or the setting to add.
@@ -354,6 +359,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const held = formatHeldLines(heldItems);
   // GY-3850: one line while no owner is named; commits are then authored 'Mainworks'.
   const ownerAttention = unreachable ? [] : await Promise.resolve().then(() => masterApi('owner')).then(body => body && 'owner' in body && !body.owner ? [{ subject: 'commit author', text: ownerAttentionLine, next: 'It clears once the owner is named' }] : [], () => []);
+  // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load.
+  const loadWait = Object.values(state?.actions ?? {}).filter(action => action.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitPhrase)).sort((a, b) => b.at.localeCompare(a.at))[0];
+  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWait.detail.slice(loadWait.detail.indexOf(loadWaitPhrase) + loadWaitPhrase.length + 2)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
   const overloadAttention = overloaded(state?.sessions ?? [], now).map(session => ({ subject: session.name ?? session.unit, text: `Overload: ${overloadAlarm(session, now)}`, next: 'The session is only held to its share, not stopped; see what it runs on the Workers page' }));
   // GY-3757: the slowest database query of the last 10 minutes, by name, when it ran past 3 s.
   // GY-4490: with the server's last reconciliation tick duration, flagged when over 10 s.
@@ -418,7 +426,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     }),
     // GY-3095: the pipeline has stopped where a role cannot launch; each line names the role, the refusal, how long it has lasted and the next command.
     // GY-3204: and each application whose versionUrl lags main or fails to answer.
-    attention: [...cycleFailureAttention, ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...staleHoldAttention(open, now), ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...gateHostCauseAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...brokenShellAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix graphyard.json delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
+    attention: [...cycleFailureAttention, ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...staleHoldAttention(open, now), ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...gateHostCauseAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...brokenShellAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix ${declarationFile} delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...loadWaitAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
       // GY-4070: observation polling slowed at the share of the hourly GitHub limit.
       ...(github?.slowed ? [{ subject: 'GitHub API', text: github.detail!, next: 'Nothing is owed: polling speeds up as the hour drains. To give this install more of the token, mainworks lead config githubCallSharePercent=N; the rest stays for whoever shares it' }] : []), ...(report.onboarding.fault ? [{ subject: 'e2e.serve', text: `${report.onboarding.fault} Master fault: ${master.repository} is not onboarded.`, next: 'The Master must declare the real application serve and feature map on main.' }] : [])] as (Partial<StoppedRole> & Pick<StoppedRole, 'subject' | 'text' | 'next'>)[],
     // GY-3199: the control plane's own update record — the Mainworks commit this install runs, its

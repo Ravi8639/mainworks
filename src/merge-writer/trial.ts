@@ -1,3 +1,4 @@
+import { configFile, configFiles } from '../model/repository-policy.js';
 import { trialCpuLines, trialCpuMonitor, trialOverloadFault, type TrialCpuReading } from './trial-cpu.js';
 // Concern: the merge writer's trial merge — the exact merge commit of a head onto main, and its build and affected tests in a credential-free checkout.
 import { existsSync } from 'node:fs';
@@ -693,11 +694,12 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
-    if (await holds('graphyard.json')) {
-      const declared = declaredPreMerge(await readCheckoutFile('graphyard.json', remoteTrial !== null));
+    const declaration = await holds(configFiles[0]) ? configFiles[0] : await holds(configFile) ? configFile : null;
+    if (declaration) {
+      const declared = declaredPreMerge(await readCheckoutFile(declaration, remoteTrial !== null), declaration);
       if ('refusal' in declared) {
         log.push(declared.refusal);
-        return finish('pass', { passed: 0, failed: ['graphyard.json'], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
+        return finish('pass', { passed: 0, failed: [declaration], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
       }
       preMerge = declared.preMerge;
     }

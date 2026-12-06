@@ -248,11 +248,11 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
   };
-  // GY-5135: a recheck reads the snapshot, status and board together, and the page changes once all
-  // three have answered; on a loaded host that outlasted the 5 s an expect allows. Each click waits for
-  // its own reads, so the expect after it covers only the render (GY-4922).
+  // GY-5135: a recheck reads the snapshot, status and board together, and the page changes once they have
+  // answered; on a loaded host that outlasted the 5 s an expect allows. Each click waits for the two reads
+  // the page requires (it drops a failed board read), so the expect after it covers only the render (GY-4922).
   const recheck = async (button: 'Check connection' | 'Refresh status') => {
-    const reads = Promise.all([answered(page, 'work-snapshot', query => !query.has('view') && !query.has('since')), answered(page, 'status'), answered(page, 'board')]);
+    const reads = Promise.all([answered(page, 'work-snapshot', query => !query.has('view') && !query.has('since')), answered(page, 'status')]);
     await page.getByRole('button', { name: button, exact: true }).click();
     await reads;
   };

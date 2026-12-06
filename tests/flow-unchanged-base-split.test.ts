@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { flowNumbers } from '../src/flow-numbers.js';
-import { flowItems, readFlow } from '../src/server/flow.js';
+import { flowItems, readFlow, flowLedgerSql, flowKinds, forgetFlow } from '../src/server/flow.js';
 import { useTestStore } from './helpers/test-store.js';
 import type { Store } from '../src/store.js';
 import type { Engine } from '../src/engine.js';
@@ -43,6 +43,9 @@ const token = 'operator-' + 't'.repeat(32);
 useTestStore('flow-unchanged-base-split', { credentials: [{ ...operator, token }] }, ctx => { ({ store, engine, url } = ctx); });
 
 test('unit:flow-unchanged-base-split — real submissions record failures, merges reach /api/flow and lead status, and unreconciled work stays out', async () => {
+  const api = (path: string) => apiOk(url, token, path);
+  assert.deepEqual((await api('flow'))['6h'].unchangedBaseFailures, { affected: group(0, 0), unaffected: group(0, 0) });
+  let since: Date;
   for (const [index, affected] of [true, false, true].entries()) {
     let work = await lifecycle(engine, operator, { type: 'chore', title: `Flow ${index}`, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:flow-unchanged-base-split', 'e2e:fixture'] }] }, { claim: worker, workspace: {} });
     if (index === 0) {
@@ -53,9 +56,13 @@ test('unit:flow-unchanged-base-split — real submissions record failures, merge
     const outcome = { case: 'unit:unrelated', file: 'tests/unrelated.test.ts', line: 1, durationMs: 10 };
     work = await engine.execute(worker, 'submit', work.id, { epoch: work.epoch, pr: index + 1, ...(affected ? { baseFailures: [outcome] } : { flaked: [outcome] }) }, randomUUID());
     work = await engine.observe(work.id, work.revision, itemObservation(work, String(index + 1).repeat(40), 'b'.repeat(40), { source: 'control-plane', files: ['src/app.ts'], scopeFiles: [{ path: 'src/app.ts', status: 'modified', sha: null, additions: 1, deletions: 0, binary: false }] }));
+    if (index === 0) since = new Date();
     if (index < 2) await mergeDelivered(engine, work);
   }
-  const api = (path: string) => apiOk(url, token, path);
+  // Even when a submission predates the ledger window, its merged item's outcome is retained.
+  const historical = await store.pool.query(flowLedgerSql, [since!, flowKinds]);
+  assert.ok(historical.rows.some(row => row.kind === 'complete.base-failure' && row.created_at <= since! && row.base_failure));
+  forgetFlow(store);
   const report = await api('flow');
   const expected = { affected: group(1, 2), unaffected: group(1, 1) };
   for (const window of ['6h', '24h']) assert.deepEqual(report[window].unchangedBaseFailures, expected);

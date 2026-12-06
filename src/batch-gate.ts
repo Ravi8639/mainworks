@@ -24,7 +24,7 @@ import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js';
 import { hostCause } from './dispatch/host-cause.js';
-import { TrialTimeoutError } from './merge-writer/trial.js';
+import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
 import { bisectCapLine, gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 

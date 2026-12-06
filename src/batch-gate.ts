@@ -157,7 +157,8 @@ export interface GatePorts {
     knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]>): Promise<{ revertSha: string; knownRed?: string[] } | { held: string } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
   /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. */
   seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure> };
-  file(input: { title: string; description: string; key: string; refile?: string }): Promise<{ item: string | null } | void>;
+  /** `host`: the host cause a filing is for — the operator's fix and the sentence saying where it was hit — which the port routes as a Mainworks fault (GY-5085). */
+  file(input: { title: string; description: string; key: string; refile?: string; host?: { fix: string; found: string } }): Promise<{ item: string | null } | void>;
   faultDedup?(key: string): boolean;
   open?(item: string): boolean;
   flaky?(check: string): string | null;
@@ -193,7 +194,7 @@ const checkFailure = (kind: 'flake' | 'known-red' | 'diagnostic', check: string,
 });
 
 /** Files the item owning one gate failure once per key, refiling when the recorded item is closed (GY-3147, GY-3973). */
-async function fileFailure(ports: Pick<GatePorts, 'file' | 'faultDedup' | 'open'>, record: Pick<GateRecord, 'filed' | 'notes'>, at: string, input: { title: string; description: string; key: string }) {
+async function fileFailure(ports: Pick<GatePorts, 'file' | 'faultDedup' | 'open'>, record: Pick<GateRecord, 'filed' | 'notes'>, at: string, input: Failure) {
   const recorded = record.filed?.[input.key]?.item, refile = recorded && ports.open && !ports.open(recorded) ? recorded : null;
   if (!refile && !ports.faultDedup?.(input.key) && input.key in (record.filed ?? {})) { clearGateNote(record, input.key); return; }
   let item: string | null = null;
@@ -220,10 +221,13 @@ async function fileWithHostCauses(
   failures: (rest: readonly string[]) => Failure[], hostTail: (hit: readonly string[]) => string = () => '',
 ) {
   const { groups, rest } = partitionChecks(checks, check => { const cause = hostCause(textFor(check)); return cause ? { key: cause.key, value: cause } : null; });
-  for (const input of [...failures(rest), ...groups.map(({ value: cause, checks: hit }) => ({
-    key: `host-cause:${cause.key}`, title: `Host cause: ${cause.key}`,
-    description: `next: operator — ${cause.fix}\n\n${context} hit one host cause (${cause.key}) across ${hit.length} case${hit.length === 1 ? '' : 's'}: ${hit.join(', ')}. This is a host fault, not a code bug; do not dispatch to a worker.${hostTail(hit)}`,
-  }))]) await fileFailure(ports, record, at(), input);
+  for (const input of [...failures(rest), ...groups.map(({ value: cause, checks: hit }) => {
+    const found = `${context} hit one host cause (${cause.key}) across ${hit.length} case${hit.length === 1 ? '' : 's'}: ${hit.join(', ')}.`;
+    return {
+      key: `host-cause:${cause.key}`, title: `Host cause: ${cause.key}`, host: { fix: cause.fix, found },
+      description: `next: operator — ${cause.fix}\n\n${found} This is a host fault, not a code bug; do not dispatch to a worker.${hostTail(hit)}`,
+    };
+  })]) await fileFailure(ports, record, at(), input);
 }
 
 const sharedBuildStep = (detail: string | null | undefined): string | null =>
@@ -408,7 +412,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         const testChecks = rerun.filter(check => check.startsWith('test:')), others = rerun.filter(check => !check.startsWith('test:'));
         return [...others.length ? await run(tip, others) : [], ...testChecks.length ? await run(tip, testChecks, true) : []];
       }) : []];
-      const seenAssertion = (check: string) => ports.seen?.assertions[check] ?? (check.startsWith('test:') ? ports.seen?.assertions[check.slice(5)] : undefined) ?? '';
+      // A test file's assertion, else an E2E case's failing step on the tip (GY-5085), is the text that names a failure the host's.
+      const seenAssertion = (check: string) => ports.seen?.assertions[check] ?? (check.startsWith('test:') ? ports.seen?.assertions[check.slice(5)] : stepAt(tip, check)) ?? '';
       flakes = rerun.filter(check => !again.includes(check));
       for (const check of flakes) if (check.startsWith('test:')) noteFlake(check.slice(5));
       await fileWithHostCauses(ports, record, at, flakes, seenAssertion, `The batch gate on ${short(tip)}`, rest => {

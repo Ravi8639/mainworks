@@ -10,7 +10,7 @@ import { record } from './effects.js';
 import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
-import { detectLoggedOut } from '../master/runtime-prompt.js';
+import { detectLoggedOut, detectPaneLoggedOut } from '../master/runtime-prompt.js';
 export { earlyExitKey };
 /** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
 export const silentLaunchMs = 5 * 60_000;
@@ -45,7 +45,9 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   }
   const screen = await Promise.resolve().then(() => effects.sessionScreen?.(session)).catch(() => null) ?? '';
   const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
-  const login = exit && exit[2] !== '0' ? detectLoggedOut(screen) : null;
+  // A clean exit is read from its last lines only: a sign-out it printed while working stays in its tail.
+  const cleanExit = exit?.[2] === '0';
+  const login = !exit ? null : cleanExit ? detectPaneLoggedOut(screen)?.reason ?? null : detectLoggedOut(screen);
   if (login) {
     await effects.holdSignedOutWorker?.(session, login, end?.endedAt ? Date.parse(end.endedAt) : clock);
     if (epoch === item.epoch) recovered();
@@ -68,21 +70,37 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     return reason;
   }
   if (epoch !== item.epoch) return null;
+  // GY-5026: a session that exits 0 with its lease live stopped before submitting (44 of 49 in 24 h were
+  // Muse Builders ending their one task mid-change). Record what it last said as the ending and keep its
+  // runtime off this item, so the next attempt runs elsewhere instead of relaunching the same stop.
+  if (cleanExit) {
+    const said = maskedTail(screen, profile?.environment, 3).split('\n').map(line => line.trim()).filter(Boolean).join(' / ');
+    const reason = `${item.key} epoch ${epoch}: the ${runtime ?? 'Builder'} session stopped (code 0) without submitting${said ? `; it last said: ${said}` : ''}`.slice(0, 500);
+    recordLaunchFailure(state, runtime, item, reason, clock);
+    await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
+      attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);
+    return reason;
+  }
   if (age >= resumeExitWindowMs) return recovered();
   const space = item.workspaces.find(space => space.epoch === epoch && space.host === config.hostId);
   const reading = space && session.initialHead ? await Promise.resolve().then(() => effects.worktreeState?.(space)).catch(() => null) : null;
   if (reading?.head && reading.head !== session.initialHead) return recovered();
   // A release, blocker, lease expiry, successful exit or unreadable inventory is not proof of a crash.
-  if (!ended || age < 0 || !exit || exit[2] === '0') return recovered();
-  // Mask full values before taking a tail or bounding it: cutting a secret first can leak a prefix.
-  let safe = screen;
-  for (const [name, value] of Object.entries({ ...process.env, ...profile?.environment })) {
-    if (value && /token|password|passwd|secret|api[_-]?key|authorization/i.test(name)) safe = safe.split(value).join('[redacted]');
-  }
-  const tail = redactString(safe.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').slice(-20).join('\n')).trim();
+  if (!ended || age < 0 || !exit) return recovered();
+  const tail = maskedTail(screen, profile?.environment, 20);
   const reason = `${item.key} epoch ${epoch}: worker exited unsuccessfully (${exit[1]}) within ${resumeExitWindowMs / 1000}s without submitting or committing${tail ? `: ${tail}` : ''}`.slice(0, 500);
   recordLaunchFailure(state, runtime, item, reason, clock);
   await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
     attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);
   return reason;
+}
+
+/** The last LINES lines of a session's screen, credentials masked. */
+function maskedTail(screen: string, environment: Record<string, string> | undefined, lines: number) {
+  // Mask full values before taking a tail or bounding it: cutting a secret first can leak a prefix.
+  let safe = screen;
+  for (const [name, value] of Object.entries({ ...process.env, ...environment })) {
+    if (value && /token|password|passwd|secret|api[_-]?key|authorization/i.test(name)) safe = safe.split(value).join('[redacted]');
+  }
+  return redactString(safe.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').filter(line => line.trim()).slice(-lines).join('\n')).trim();
 }

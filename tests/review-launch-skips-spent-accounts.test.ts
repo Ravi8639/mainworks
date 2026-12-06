@@ -80,8 +80,9 @@ test('unit:review-launch-skips-spent-accounts — first reviewer exhausted, brok
   await fx.registry.mutate(productReviewCoordinator, 'apply', {
     runtimes: proposedRuntimes.filter(r => r.name === 'claude'),
     models: [{ name: 'opus', id: 'opus', provider: 'anthropic', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
+    // Two separate logins: claude-a on its own login home, claude-b on the runtime default (GY-5004).
     accounts: [
-      { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: fx.hostId, home: null } },
+      { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: fx.hostId, home: `${fx.root}/logins/claude-a` } },
       { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: fx.hostId, home: null } },
     ],
     roles: [{ name: 'reviewer', accounts: ['claude-a', 'claude-b'], concurrency: 4 }],

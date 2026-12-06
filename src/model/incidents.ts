@@ -197,7 +197,7 @@ export function releaseCheckSince(gate: { verifiedAt: string | null; inFlight: {
 
 
 /** One recovery line per signed-out login home, shared by Status and Home, naming the one command that signs it in; removed by a fresh successful login. */
-export function signedOutLines(fleet: { runtimes?: { name: string; launch: { kind: string } }[]; accounts?: StatusAccount[]; roles?: { role: string; live: number; next?: string | null }[] } | null | undefined) {
+export function signedOutLines(fleet: { runtimes?: { name: string; launch: { kind: string; login?: string | null } }[]; accounts?: StatusAccount[]; roles?: { role: string; live: number; next?: string | null }[] } | null | undefined) {
   const accounts = fleet?.accounts ?? [], lead = fleet?.roles?.find(role => role.role === 'master');
   const homes = new Map<string, { login: AccountLoginHome; accounts: StatusAccount[] }>();
   for (const account of accounts.filter(entry => entry.enabled !== false && entry.roles.length && entry.loggedIn === false)) {
@@ -207,10 +207,10 @@ export function signedOutLines(fleet: { runtimes?: { name: string; launch: { kin
   }
   return [...homes.values()].map(({ login, accounts: signedOut }) => {
     const runtime = login.kind === 'claude' ? 'Claude' : login.kind === 'codex' ? 'Codex' : login.kind === 'cursor' ? 'Cursor' : login.kind || 'Agent';
-    const names = signedOut.map(account => account.name);
+    const names = signedOut.map(account => account.name), registered = fleet?.runtimes?.find(runtime => runtime.name === signedOut[0]!.runtime)?.launch.login;
     const noLead = signedOut.some(account => account.roles.some(role => role.role === 'master')) && lead?.live === 0 && lead.next === null;
     const expired = signedOut.some(account => /expired|please run .{0,20}login/i.test(account.reason ?? ''));
-    return { account: names[0]!, accounts: names, text: `${runtime} sign-in ${expired ? 'expired' : 'needed'} on ${login.host} (${names.join(', ')}): run ${loginHomeCommand(login)} there${noLead ? '; Lead has no eligible account' : ''}` };
+    return { account: names[0]!, accounts: names, text: `${runtime} sign-in ${expired ? 'expired' : 'needed'} on ${login.host} (${names.join(', ')}): run ${loginHomeCommand(login, registered)} there${noLead ? '; Lead has no eligible account' : ''}` };
   });
 }
 

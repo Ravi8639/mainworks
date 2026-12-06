@@ -3,17 +3,11 @@
 // share its sign-in state, and a signed-out home shows one line naming the one command to run.
 import type { AgentRegistry, FleetAccount } from './registry.js';
 
-/** The runtime default login home, relative to the host's home, when an account names none. */
-const defaultHomes: Record<string, { variable: string; dir: string }> = {
-  claude: { variable: 'CLAUDE_CONFIG_DIR', dir: '.claude' },
-  codex: { variable: 'CODEX_HOME', dir: '.codex' },
-  cursor: { variable: 'CURSOR_CONFIG_DIR', dir: '.cursor' },
-  opencode: { variable: 'XDG_DATA_HOME', dir: '.local/share' },
-};
-const loginCommands: Record<string, string> = { claude: 'claude auth login', codex: 'codex login', cursor: 'agent login', opencode: 'opencode auth login' };
+/** The runtime default login home relative to the user home; mirrors each runtime adapter's home default (master/runtimes.ts). */
+const defaultHomes: Record<string, string> = { claude: '.claude', codex: '.codex', cursor: '.cursor', opencode: '.local/share' };
 
 /** `~/<dir>` for a runtime with a known default login home, else null. */
-export const runtimeDefaultHome = (kind: string) => defaultHomes[kind] ? `~/${defaultHomes[kind]!.dir}` : null;
+export const runtimeDefaultHome = (kind: string) => defaultHomes[kind] ? `~/${defaultHomes[kind]}` : null;
 
 export interface AccountLoginHome { host: string; kind: string; home: string }
 
@@ -34,10 +28,5 @@ export function signedOutSibling(registry: Pick<AgentRegistry, 'runtimes' | 'acc
   return registry.accounts.find(other => other.name !== account.name && other.enabled && other.quota.loggedIn === false && sameHome(accountLoginHome(registry, other), home)) ?? null;
 }
 
-/** The one command that signs a runtime into its login home: the home variable set when the home is not the runtime's own default. */
-export function loginHomeCommand(login: AccountLoginHome): string {
-  const known = defaultHomes[login.kind], command = loginCommands[login.kind] ?? `${login.kind} login`;
-  // cursor-agent reads its sign-in from $XDG_CONFIG_HOME/cursor/auth.json, so its home is applied there too, default or not (GY-3329).
-  if (!known || (login.kind !== 'cursor' && login.home === `~/${known.dir}`)) return command;
-  return `${known.variable}=${login.home}${login.kind === 'cursor' ? ` XDG_CONFIG_HOME=${login.home}` : ''} ${command}`;
-}
+/** The one command that signs a runtime into its login home: the runtime's registered login with `{home}` filled in. */
+export const loginHomeCommand = (login: AccountLoginHome, registered?: string | null) => registered ? registered.replaceAll('{home}', login.home) : `${login.kind} login`;

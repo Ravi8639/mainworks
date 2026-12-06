@@ -11,8 +11,8 @@ import { runCases } from '../src/e2e/runner.js';
 
 // GY-3378, GY-3978: the tests-page E2E case follows the Tests page as it renders. GY-5094: a render of
 // TestsView alone let the case go stale unseen — the seven-destination shell moved the Tests tab under
-// Delivery and folded its runs — and the post-verify sweep failed it at `click button "Tests"` on every
-// run while that render still passed. So the pin runs the shipped case for real: the built dashboard this
+// Delivery and folded its runs — and the post-verify sweep failed the case at `click button "Tests"`
+// while that render still passed. So the pin runs the shipped case for real: the built dashboard this
 // server serves, Chromium, the runner the merge trial uses and its 30 s step timeout.
 
 const operator: Principal = { id: 'operator', role: 'admin' };

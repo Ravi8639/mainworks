@@ -18,6 +18,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import type { Principal } from '../src/model.js';
+import { queueWorkspace } from './helpers/architecture-rulings-fixture.js';
 
 // GY-4976: the loop's architecture step maps the base tip after each merge: a new tip gets a graph,
 // a merge touching only tests/ and docs/ maps to the previous revision's document without reading a
@@ -181,6 +182,30 @@ test('integration:architecture-loop-step — the production step on an install w
   assert.ok(!lines.some(line => line.includes('architecture step failed')), lines.join('\n'));
   assert.deepEqual(posted.map(entry => entry.path), ['architecture/graphs']);
   assert.match(posted[0].key ?? '', /^architecture:owner\/project:[0-9a-f]{40}:whole$/);
+});
+
+test('integration:architecture-loop-step — a failing investigate pass still runs overlays and reports the step failure, and once a revision files no asks the loop stops repeating it', async () => {
+  const { repo } = await standIn(queueWorkspace('rev 1\n'));
+  let overlays = 0, investigateCalls = 0, shouldThrow = true;
+  const { effects } = await architecture(repo.root, {
+    postOverlays: async () => { overlays += 1; },
+    investigate: async () => {
+      investigateCalls += 1;
+      if (shouldThrow) throw new Error('Mainworks refused architecture/investigate (404): No architecture map');
+      return { asks: [] };
+    },
+  });
+  const state = loopState(loopConfig());
+  const work = [item({ id: 'w1', key: 'GY-1', lease: { epoch: 1, owner: 'w1', expiresAt: iso(start + 60_000) }, workspaces: [{ epoch: 1, host: loopConfig().hostId, path: repo.root }] })];
+  const lines: string[] = [];
+  await runCycle(loopConfig(), state, loopEffects({ snapshot: async () => ({ work, now: iso(start) }), architecture: effects }), () => start, undefined, line => lines.push(line));
+  assert.equal(investigateCalls, 1);
+  assert.equal(overlays, 1, 'overlayPass still ran after investigate threw');
+  assert.ok(lines.some(line => line.includes('No architecture map')), lines.join('\n'));
+  shouldThrow = false;
+  await runCycle(loopConfig(), state, loopEffects({ snapshot: async () => ({ work, now: iso(start) }), architecture: effects }), () => start);
+  await runCycle(loopConfig(), state, loopEffects({ snapshot: async () => ({ work, now: iso(start) }), architecture: effects }), () => start);
+  assert.equal(investigateCalls, 2, 'once investigate returns no asks for the revision, subsequent cycles stop calling it');
 });
 
 test('unit:loop-step-bounded — a slow architecture upload does not hold the cycle, duplicate the pass, or lose a late failure and retry', async t => {

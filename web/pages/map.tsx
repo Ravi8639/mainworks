@@ -1,3 +1,4 @@
+import './map.css';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ArchitectureDocument, Component, Edge } from '../../src/architecture/extract';
 import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';

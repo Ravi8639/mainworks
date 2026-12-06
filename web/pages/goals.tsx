@@ -1,3 +1,4 @@
+import './goals.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import { goalName } from '../../src/model/project-memory';
 import { isClosed, type Work } from '../../src/model';

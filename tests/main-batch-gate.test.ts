@@ -14,7 +14,6 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import { deployOnce, deployRecordPath } from '../src/deploy-watch.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { ServeLanding } from '../src/merge-writer/serve-revert.js';
-import { batchGateCauses } from '../src/daemon/master-stalled-delivery.js';
 import { checkoutRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Work } from '../src/model.js';
 import { deployPorts } from './helpers/deploy-ports.js';

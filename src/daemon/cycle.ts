@@ -13,6 +13,7 @@ import { reconcileMasterMemory } from '../model/project-memory.js';
 import { leftoversStep } from './leftovers.js';
 import { yardAlertStep } from './yard-alerts.js';
 import { deliveryAlertStep } from './delivery-alerts.js';
+import { sreAfterStep } from './sre-after.js';
 import { controlPlaneStep } from './control-plane.js';
 import { leadRepairStep } from './lead-repair.js';
 import { type DaemonEffects } from './effects.js';
@@ -193,6 +194,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
     if (!config.forPerson) {
       await yardAlertStep(cycle);
       await deliveryAlertStep(cycle);
+      await sreAfterStep(cycle).catch(error => log(`[mainworks-master] SRE action after values were not recorded and are tried again next cycle: ${message(error)}`));
       await leadRepairStep(cycle, { background: true });
       await controlPlaneStep(cycle, stalled);
       await leftoversStep(state, clock, effects.leftoverDisk, log);

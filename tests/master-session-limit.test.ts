@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { type DaemonState, masterSummary, daemonStatePath } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import type { MasterConfig } from '../src/master/profiles.js';
@@ -10,10 +14,14 @@ import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { readSessionScreen } from '../src/master/prompt-delivery.js';
 import { masterProfile } from '../src/master/master-session.js';
 import { recordObservedExhaustion } from '../src/master/environments.js';
-import { selectFleetSession } from '../src/fleet.js';
+import { checkAccountLive, selectFleetSession } from '../src/fleet.js';
+import { hostAccountCheck, hostAccountsVariable } from '../src/host-accounts.js';
+import { localLoginHome } from '../src/model/login-homes.js';
 import { proposedRuntimes, type FleetSession } from '../src/model/registry.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { memoryRegistry } from './helpers/registry-fixture.js';
+import { patchEnv } from './helpers/env.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 /**
  * GY-2949: a master session that stops on its runtime's usage or session limit used to sit adopted
@@ -299,4 +307,44 @@ for (const [name, visible, failsOver] of [
     assert.equal(state.master.account, 'claude-c');
     assert.equal(state.master.pane, 'pM');
   }
+});
+
+/**
+ * GY-5130: the daily run failed this file only inside a merge trial. Every trial shard runs in its own
+ * container, so its pids start over, while the one run directory is mounted in each: `file-<pid>`, the
+ * directory the suite's runner (tests/helpers/file-host-accounts.cjs) hands a test file for its host
+ * account records, was one directory for whichever files of other shards carried that pid. A file that
+ * had left a failed live check for the codex login home made this file's failover launch read it — codex
+ * read as held, the launch refused — and the file failed. Two files of two containers with one pid are
+ * two runs of the preload in this process.
+ */
+test('unit:master-session-limit-pinned — a failed live check that another shard container\'s file left for the codex login home under the same pid never holds this file\'s failover launch', async t => {
+  const preload = fileURLToPath(new URL('./helpers/file-host-accounts.cjs', import.meta.url)), load = createRequire(import.meta.url);
+  // What the runner hands a test file: the run's one host-accounts directory, not yet the file's own.
+  const suite = join(await temporaryDirectory('master-limit-host'), 'host-accounts');
+  const restore = patchEnv({ NODE_TEST_CONTEXT: 'child-v8', [hostAccountsVariable]: suite, GRAPHYARD_HOST_ACCOUNTS_FILE: undefined }, t);
+  const isolated = () => { delete load.cache[load.resolve(preload)]; load(preload); return process.env[hostAccountsVariable]!; };
+  const { client } = registryFixture(), document = await client.document();
+  const codex = document.accounts.find(account => account.name === 'codex')!, codexHome = localLoginHome('codex', codex.credential.home, homedir())!;
+  try {
+    // Another shard's file ran first, in its own container with this pid: its codex account's live request failed.
+    isolated();
+    const failed = await checkAccountLive(codex, document.runtimes.find(runtime => runtime.name === 'codex')!, { now: () => clock, smoke: async () => ({ ok: false, error: `Usage limit reached; resets at ${iso(clock + 3_600_000)}` }) });
+    assert.equal(failed.state, 'exhausted');
+    assert.ok(hostAccountCheck(codexHome), 'the other file left its failed check in its directory');
+    // This file then runs in its own container, with the same pid.
+    patchEnv({ [hostAccountsVariable]: suite, GRAPHYARD_HOST_ACCOUNTS_FILE: undefined });
+    isolated();
+    assert.equal(hostAccountCheck(codexHome), null, 'a file of another container with the same pid keeps a different directory');
+    const master = await config(), registry = registryFixture(), observed = fixture();
+    observed.screen = limitScreen;
+    const agents = [{ name: MASTER, pane_id: 'pM', agent_status: 'working' }];
+    const state = loopState(master);
+    state.master = { ...state.master, agentName: MASTER, pane: 'pM', runtime: 'claude', account: 'claude-c', session: 'session-claude-c', startedAt: iso(clock - 3_600_000) };
+    await runCycle(master, state, await effectsFor(master, agents, observed, registry), () => clock);
+    assert.deepEqual(observed.closed, ['pM'], 'the spent pane is closed');
+    assert.equal(observed.launched.length, 1, 'the failover launch takes codex: the other container\'s failed check does not hold it');
+    assert.equal(state.master.account, 'codex');
+    assert.deepEqual(registry.live(), ['codex']);
+  } finally { restore(); }
 });

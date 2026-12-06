@@ -1,5 +1,6 @@
-import { featureMapCaseId } from '../app-feature-check.js';
 // One main gate and scheduled diagnostics beside the cycle, using the merge writer's trial runner and git.
+import { configFile, readConfig, readConfigWithName } from '../model/repository-policy.js';
+import { featureMapCaseId } from '../app-feature-check.js';
 import type { Work } from '../model.js';
 import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateLimitMs, type DiagnosePort, gateOutcomeReason, gateRecordPath, mergeFilings, readGateRecord, runDiagnostics, runGate, writeGateRecord, type CheckFailure, type GatePorts, type GateRecord } from '../batch-gate.js';
 import { mainworksRepository } from '../scenarios.js';
@@ -139,14 +140,17 @@ async function gateEnvironments(reads: MergeWriterReads, commit: string, cases: 
     if (name !== localEnvironment) wanted.set(name, [...wanted.get(name) ?? [], `e2e:${path.slice('e2e/cases/'.length, -'.json'.length)}`]);
   }
   if (!wanted.size) return none;
-  const show = (at: string) => git(['show', `${at}:graphyard.json`]).catch(() => null);
-  const definitions = base ? declaredEnvironments(await show(base)) : {};
-  const atCommit = declaredEnvironments(await show(commit));
+  const show = (at: string) => readConfigWithName(file => git(['show', `${at}:${file}`])).catch(() => null);
+  const baseShown = base ? await show(base) : null;
+  const commitShown = await show(commit);
+  const declarationFile = commitShown?.file ?? baseShown?.file ?? configFile;
+  const definitions = baseShown ? declaredEnvironments(baseShown.value) : {};
+  const atCommit = declaredEnvironments(commitShown?.value ?? null);
   const result = { ...none, named: new Map<string, string[]>(), definitions };
   for (const [name, proofs] of wanted) {
     if (definitions[name]) result.named.set(name, proofs);
     else if (atCommit[name]) result.untrusted.push(...proofs);
-    else for (const proof of proofs) result.unknown[proof] = `case ${proof.slice(4)} names environment "${name}", which graphyard.json e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local`;
+    else for (const proof of proofs) result.unknown[proof] = `case ${proof.slice(4)} names environment "${name}", which ${declarationFile} e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local`;
   }
   if (result.named.size) {
     result.cwd = await trustedCheckout(git, gate.root, base!);
@@ -254,7 +258,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     catalog,
     core: async commit => {
       try {
-        const config = JSON.parse(await git(['show', `${commit}:graphyard.json`]));
+        const config = JSON.parse(await readConfig(file => git(['show', `${commit}:${file}`])));
         return [...new Set([...(config.e2e?.serve || config.featureMap ? [featureMapCaseId] : []), ...(config.gate?.core ?? [])])];
       } catch { return []; }
     },

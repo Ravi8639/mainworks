@@ -157,6 +157,7 @@ test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with hos
   assert.match(needsYouHtml, /1 action waits on you/, 'Needs-you header counts the entry');
   assert.equal((homeHtml.match(/data-host-owner-add=/g) ?? []).length, 1, 'exactly one Needs-you entry on HomePage');
   assert.ok(homeHtml.includes('mainworks host add vish@vish-msi-compute'), 'HomePage Needs-you entry names the exact host add command');
+  assert.match(homeHtml, /hidden=""[^>]*>.*data-host-owner-add/, 'machine commands stay behind Details');
 
   // Pass 2 & 3 (2 hours and 4 hours later — past the 1-hour retry window): NO further update attempts.
   clock += 2 * 3_600_000;

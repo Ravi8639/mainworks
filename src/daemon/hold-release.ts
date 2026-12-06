@@ -3,11 +3,22 @@
 import type { HoldUntil, Work } from '../model.js';
 import type { GitRunner } from '../merge-writer/local-observation.js';
 
-/** `served` when it is `sha` or descends from it in `git`'s checkout, else null. */
-export async function commitServed(sha: string, served: string | null | undefined, git: GitRunner): Promise<string | null> {
+/**
+ * `served` when it is `sha` or descends from it, else null. GY-5021: each checkout in `gits` is asked in
+ * turn — the loop's own may lack a served commit the deploy fetched — and one that answers decides;
+ * when none can resolve both commits, the error names them and git's words, and the hold stays.
+ */
+export async function commitServed(sha: string, served: string | null | undefined, gits: readonly GitRunner[]): Promise<string | null> {
   if (!served) return null;
   if (served.startsWith(sha)) return served;
-  return (await git(['merge-base', '--is-ancestor', sha, served])).status === 0 ? served : null;
+  const errors: string[] = [];
+  for (const git of gits) {
+    const result = await git(['merge-base', '--is-ancestor', sha, served]);
+    if (result.status === 0) return served;
+    if (result.status === 1) return null;
+    errors.push(result.stderr.trim() || `git exited ${result.status}`);
+  }
+  throw new Error(`git could not compare ${sha.slice(0, 12)} with the served commit ${served.slice(0, 12)}: ${errors.join('; ')}`);
 }
 
 type Deployed = (sha: string) => Promise<string | null>;
@@ -26,13 +37,13 @@ export async function holdCleared(until: HoldUntil, work: readonly Work[], now: 
   return deployed && await deployed(until.sha) ? `${until.sha.slice(0, 12)} is deployed` : null;
 }
 
-/** The held items whose condition holds, with the reason each is released. */
+/** The held items whose condition holds, with the reason each is released, and those whose check failed. */
 export async function clearedHolds(work: readonly Work[], now: number, deployed?: Deployed) {
-  const cleared: { item: Work; reason: string }[] = [];
+  const cleared: { item: Work; reason: string }[] = [], failed: { item: Work; error: string }[] = [];
   for (const item of work) {
     if (!item.hold || !item.holdUntil || item.stage === 'done') continue;
-    const reason = await holdCleared(item.holdUntil, work, now, deployed).catch(() => null);
+    const reason = await holdCleared(item.holdUntil, work, now, deployed).catch(error => { failed.push({ item, error: error instanceof Error ? error.message : String(error) }); return null; });
     if (reason) cleared.push({ item, reason: `Hold cleared: ${reason}` });
   }
-  return cleared;
+  return { cleared, failed };
 }

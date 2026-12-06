@@ -30,8 +30,8 @@ export function showChecklist() {
   try { localStorage.setItem(KEY, 'shown'); } catch { /* no storage: shown on this page only */ }
 }
 
-export default function FirstTimeChecklist() {
-  const [hidden, setHidden] = useState(() => !checklistShown());
+export default function FirstTimeChecklist({ force = false }: { force?: boolean }) {
+  const [hidden, setHidden] = useState(() => !force && !checklistShown());
   if (hidden) return null;
   return <section className="panel first-time" aria-label="First time here?">
     <h2>First time here?</h2>

@@ -279,7 +279,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
-    deployed: sha => commitServed(sha, readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip, gitRunnerFor(worktreeRoot(root, current()))),
+    // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.
+    deployed: sha => commitServed(sha, readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip, [root, join(installDirectory(installIdFor(current().repository)), 'deploy', 'build')].map(gitRunnerFor)),
     // GY-3348: the host's CPU before every launch, and its hottest sensor (GY-3373); each null where unreadable.
     cpuPressure: async () => {
       const read = (path: string) => readFile(path, 'utf8').then(text => text, () => null);

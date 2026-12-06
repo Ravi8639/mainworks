@@ -1,0 +1,425 @@
+import { test, expect } from '@playwright/test';
+import { openLivePlane, signIn } from './signed-in';
+
+test('e2e:ui-overview — real Overview opens state details and unfinished onboarding', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(15_000);
+  const plane = await openLivePlane(context, 'ui-overview');
+  let visits = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/home-visit') visits++; });
+  try {
+    await signIn(page, '#overview', 'test-human-operator');
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await expect.poll(() => visits).toBe(1);
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toHaveCount(0);
+    for (const label of ['Building', 'In review', 'Queued', 'Held', 'Awaiting release']) {
+      await page.getByRole('button', { name: new RegExp(`^0 ${label}$`) }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText(label);
+    }
+    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    await page.route('**/api/work-snapshot?view=closed', route => route.fulfill({ status: 503, json: { error: 'History unavailable' } }));
+    await page.getByRole('button', { name: '0 Awaiting release', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Could not load work.');
+    await page.getByRole('button', { name: '0 Held', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('No changes.');
+    await page.unroute('**/api/work-snapshot?view=closed');
+    await page.locator('.overview-more summary').click();
+    const guide = page.getByRole('button', { name: 'Manager guide', exact: true });
+    expect(await guide.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await page.locator('.overview-stations button').first().evaluate(el => getComputedStyle(el).backgroundColor));
+    await page.getByText('Onboarding', { exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Onboarding', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-first-run-step]')).toBeVisible();
+  } finally { await plane.close(); }
+});
+
+import { overviewWorkload, verifyOverviewDelivery } from './overview-workload';
+import { api, apiOk } from '../tests/helpers/api';
+
+test('e2e:ui-overview — full workload, operator and viewer controls, failure and recovery', async ({ page, context }, testInfo) => {
+  test.setTimeout(1_800_000);
+  page.setDefaultTimeout(15_000);
+  const plane = await openLivePlane(context, 'ui-overview-workload', { principals: [
+    { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+    { id: 'viewer', role: 'reader', token: 'test-viewer' },
+  ] });
+  try {
+    const workload = await overviewWorkload(plane.engine);
+    const verification = await verifyOverviewDelivery(plane.engine, workload.recent);
+    expect((await verification.observe(false)).verification.status).not.toBe('verified');
+    const snapshot = await apiOk(plane.url, 'test-human-operator', 'work-snapshot', { headers: { 'X-Graphyard-View': 'dashboard' } });
+    expect(snapshot.counts.delivered).toBe(4000);
+    for (const token of ['test-human-operator', 'test-viewer']) {
+      await workload.heartbeat();
+      await apiOk(plane.url, token, 'home-visit');
+      const obsolete = await apiOk(plane.url, 'test-human-operator', 'work', { body: { type: 'chore', title: 'Retire an old request', why: 'Remove work the owner no longer needs', simplest: 'Close the obsolete request', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] } });
+      await apiOk(plane.url, 'test-human-operator', `work/${obsolete.id}/close`, { body: { kind: 'obsolete', reason: 'The original request no longer applies' } });
+      await signIn(page, '#overview', token);
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: '5 Held', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: '25 Queued', exact: true })).toBeVisible();
+      await expect(page.locator('[data-overview-alert]')).toHaveCount(1);
+      await expect(page.locator('[data-overview-alert]')).toContainText('Lead');
+      await expect(page.locator('[data-overview-alert]')).toContainText(/Work held · \d+[mhd]/);
+      await expect(page.locator('[data-goal="Reliable delivery"]')).toContainText('0 of 4031 verified live');
+      for (const [width, height] of [[1280, 800], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        const bottom = await page.getByRole('region', { name: 'Active goals', exact: true }).evaluate(el => el.getBoundingClientRect().bottom);
+        expect(bottom).toBeLessThan(height);
+        await page.screenshot({ path: testInfo.outputPath(`overview-${token}-${width}.png`), fullPage: true });
+      }
+      for (const label of ['Building', 'In review', 'Queued', 'Held', 'Awaiting release']) {
+        await page.getByRole('button', { name: new RegExp(`^\\d+ ${label}$`) }).click();
+        await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText(label);
+        const expectedRows: Record<string, number> = { Building: 1, 'In review': 0, Queued: 25, Held: 5, 'Awaiting release': 4000 };
+        const panel = page.getByRole('region', { name: 'Details', exact: true });
+        await expect(panel.locator('.overview-items > li')).toHaveCount(Math.min(5, expectedRows[label]));
+        if (expectedRows[label] > 5) {
+          for (const [width, height] of [[1280, 800], [390, 844]]) {
+            await page.setViewportSize({ width, height });
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+            await page.screenshot({ path: testInfo.outputPath(`overview-list-${label}-${token}-${width}.png`), fullPage: true });
+          }
+          await panel.getByRole('button', { name: `Show ${expectedRows[label] - 5} more`, exact: true }).click();
+          await expect(panel.locator('.overview-items > li')).toHaveCount(expectedRows[label]);
+          await panel.getByRole('button', { name: 'Show fewer', exact: true }).click();
+          await expect(panel.locator('.overview-items > li')).toHaveCount(5);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      await page.locator('[data-goal="Reliable delivery"]').click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
+      await page.getByRole('button', { name: 'Show 4026 more', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(4031);
+      await page.locator('[data-overview-alert]').click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Recovery ownerLead');
+      await page.getByRole('button', { name: 'Open affected work', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
+      await page.locator('.overview-more summary').click();
+      await expect(page.getByRole('button', { name: 'Onboarding', exact: true })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Incidents and health' }).click();
+      await expect(page.getByRole('region', { name: 'Factory health' })).toBeVisible();
+      await page.getByRole('button', { name: 'Activity since last visit' }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).getByRole('region', { name: 'Since you last looked' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Activity since last visit' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: 'Incidents and health' })).toHaveAttribute('aria-pressed', 'false');
+      for (const [width, height] of [[1280, 800], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`overview-activity-${token}-${width}.png`), fullPage: true });
+      }
+      const form = page.getByRole('form', { name: 'Tell the Lead' });
+      if (token === 'test-human-operator') {
+        await page.getByRole('button', { name: 'Ask why', exact: true }).first().click();
+        await expect(form.getByRole('textbox')).toHaveValue('Why did you close “Retire an old request”?');
+        await page.getByRole('button', { name: 'Do it differently', exact: true }).first().click();
+        await expect(form.getByRole('textbox')).toHaveValue('Instead of closing “Retire an old request”, ');
+        await form.getByRole('textbox').fill('Keep release recovery first.');
+        await form.getByRole('button', { name: 'Send', exact: true }).click();
+        await expect(form).toContainText('Sent to the Lead.');
+        const messages = await apiOk(plane.url, token, 'master/messages');
+        expect(messages.messages.some((message: { text: string }) => message.text === 'Keep release recovery first.')).toBe(true);
+      } else {
+        await expect(form).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Ask why', exact: true })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Do it differently', exact: true })).toHaveCount(0);
+        expect((await api(plane.url, token, 'master/messages', { body: { text: 'Forbidden steering' } })).status).toBe(403);
+        expect((await api(plane.url, token, `work/${workload.held[0].id}/ready`, { body: {} })).status).toBe(403);
+      }
+      await page.getByRole('button', { name: 'Manager guide', exact: true }).click();
+      await expect(page.getByRole('link', { name: /claude.ai\/artifact/ })).toHaveAttribute('target', '_blank');
+      for (const [href, heading] of [['#home', 'Overview'], ['#needs-you', 'Needs you'], ['#work', 'Work'], ['#lead', 'Lead'], ['#product', 'Lead']]) {
+        await page.getByRole('region', { name: 'First time here?', exact: true }).locator(`a[href="${href}"]`).first().click();
+        await expect(page.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible();
+        if (href === '#product') await expect(page.getByRole('tabpanel', { name: 'Product', exact: true })).toBeVisible();
+        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+        const disclosure = page.locator('.overview-more');
+        if ((await disclosure.getAttribute('open')) === null) await disclosure.locator('summary').click();
+        await page.getByRole('button', { name: 'Manager guide', exact: true }).click();
+      }
+      await page.getByRole('button', { name: 'Got it', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'First time here?' })).toHaveCount(0);
+      await page.locator('[data-overview-alert]').click();
+      await page.getByRole('button', { name: 'Open Lead', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.getByRole('region', { name: 'Human decisions', exact: true }).getByRole('button').click();
+      await expect(page.getByRole('heading', { name: 'Needs you', exact: true, level: 1 })).toBeVisible();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.locator('.overview-more summary').click();
+      await page.getByRole('button', { name: 'Work lists', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
+      await page.getByRole('button', { name: 'Show 26 more', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(31);
+      await page.getByRole('button', { name: 'Show fewer', exact: true }).click();
+      await page.getByRole('button', { name: 'View active work', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.locator('.overview-more summary').click();
+      await page.getByRole('button', { name: 'Work lists', exact: true }).click();
+      await page.getByRole('button', { name: 'Open blocked work', exact: true }).click();
+      await expect(page).toHaveURL(/filter=blocked#work/);
+      await page.getByLabel('Account menu').click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    }
+    expect((await verification.observe(true)).verification.status).toBe('verified');
+    // The inverse action is a real ready write; a refused reader write above did not clear it.
+    await workload.heartbeat();
+    await workload.step('ready', workload.held[0], { reason: 'Recovery completed' });
+    await signIn(page, '#overview', 'test-human-operator');
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.locator('[data-goal="Reliable delivery"]')).toContainText('1 of 4031 verified live');
+    await expect(page.getByRole('button', { name: '4 Held', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '26 Queued', exact: true })).toBeVisible();
+    await page.route('**/api/status', route => route.fulfill({ status: 503, json: { error: 'Offline' } }));
+    await expect(page.locator('header.main-top-bar')).toContainText('Reconnecting', { timeout: 20_000 });
+    await expect(page.getByRole('button', { name: '4 Held', exact: true })).toBeVisible();
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`overview-stale-${width}.png`), fullPage: true });
+    }
+    await page.unroute('**/api/status');
+    await expect(page.locator('header.main-top-bar')).not.toContainText('Reconnecting', { timeout: 20_000 });
+    // Failed transport leaves the last known state visible; retry recovers without fabricated data.
+    await page.route('**/api/work-snapshot?view=closed', route => route.fulfill({ status: 503, json: { error: 'Temporary read failure' } }));
+    await page.getByRole('button', { name: /^3999 Awaiting release$/ }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Could not load work.');
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`overview-failed-read-${width}.png`), fullPage: true });
+    }
+    await page.unroute('**/api/work-snapshot?view=closed');
+    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    await page.getByRole('button', { name: /^3999 Awaiting release$/ }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Delivered change');
+  } finally { await plane.close(); }
+});
+
+import { randomUUID } from 'node:crypto';
+import { lifecycle } from '../tests/helpers/work-lifecycle';
+import { requestHumanDecision } from '../src/server/waits';
+import type { Services } from '../src/server/routes';
+import { operator } from './overview-workload';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy';
+
+test('e2e:ui-overview — a real human decision opens for both roles and only the operator answers', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  page.setDefaultTimeout(15_000);
+  setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  const plane = await openLivePlane(context, 'overview-human', { principals: [
+    { ...operator, token: 'test-human-operator' }, { id: 'viewer', role: 'reader', token: 'test-viewer' },
+  ] });
+  try {
+    const worker = { id: 'builder', role: 'worker' as const };
+    const item = await lifecycle(plane.engine, operator, { type: 'chore', title: 'Connect error tracking', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] }, { claim: worker });
+    const parked = await requestHumanDecision({ engine: plane.engine } as Services, worker, item.id, { epoch: item.epoch, kind: 'money-or-accounts', needed: 'A paid plan on the error-tracking vendor', reason: 'The integration needs a paid plan', ask: 'Upgrade the error-tracking account.', recommendation: 'Approve the paid plan', why: 'The free plan has no API access.', choices: [{ id: 'upgrade', label: 'Approve the paid plan', outcome: 'provided', input: 'none' }, { id: 'decline', label: 'Keep the free plan', outcome: 'declined', input: 'none' }] }, randomUUID());
+    for (const token of ['test-viewer', 'test-human-operator']) {
+      await signIn(page, '#overview', token);
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.getByRole('region', { name: 'Human decisions', exact: true }).getByRole('button', { name: /Upgrade the error-tracking account/ }).click();
+      await expect(page.getByRole('heading', { name: 'Connect error tracking', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: `Copy ${item.key}`, exact: true }).first().click();
+      await expect(page.getByRole('button', { name: `Copied ${item.key}`, exact: true })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(item.key);
+      if (token === 'test-viewer') {
+        await expect(page.getByRole('button', { name: /Approve the paid plan$/ })).toHaveCount(0);
+        expect((await api(plane.url, token, `work/${item.id}/answer`, { body: { request: parked.humanRequest!.id, choice: 'upgrade' } })).status).toBe(403);
+      } else {
+        await page.getByRole('button', { name: /Approve the paid plan$/ }).click();
+        await expect.poll(async () => (await plane.store.workItem(item.id))?.humanRequest ?? null).toBeNull();
+        expect((await plane.store.workItem(item.id))?.humanRequests?.at(-1)?.answer?.outcome).toBe('provided');
+      }
+      await page.getByLabel('Account menu').click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    }
+    await signIn(page, '#overview', 'test-human-operator');
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Human decisions', exact: true })).toContainText('0 open');
+  } finally { await plane.close(); }
+});
+
+import { loopPresenceHeader, loopFetchRefusalHeader, loopHostsHeader } from '../src/model/loop-presence';
+import { proposedRuntimes } from '../src/model/registry';
+
+for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboarding and configured accounts remain reachable as ${role}`, async ({ page, context }, testInfo) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(15_000);
+  setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  const plane = await openLivePlane(context, `overview-onboarding-${role}`, { principals: [
+    { ...operator, token: 'test-human-operator' }, { id: 'viewer', role: 'reader', token: 'test-viewer' },
+    { id: 'loop', role: 'coordinator', token: 'test-loop' },
+  ] });
+  const token = role === 'admin' ? 'test-human-operator' : 'test-viewer';
+  const onboarding = async () => {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await page.locator('.overview-more summary').click();
+    await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
+  };
+  try {
+    await apiOk(plane.url, 'test-loop', 'work-snapshot', { headers: { [loopPresenceHeader]: '5', [loopFetchRefusalHeader]: 'Repository access failed.' } });
+    await signIn(page, '#overview', token);
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    await page.locator('.overview-more summary').click();
+    await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
+    await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '1');
+    await page.locator('[data-terminal-equivalent] summary').click();
+    await expect(page.locator('[data-terminal-equivalent]')).toContainText('mainworks up --repo fixture/shop');
+    await page.getByRole('button', { name: 'Check connection', exact: true }).click();
+    await expect(page.locator('.first-run')).toContainText('Repository access failed.');
+    await expect(page.getByRole('button', { name: 'Check connection', exact: true })).toBeEnabled();
+    await apiOk(plane.url, 'test-loop', 'work-snapshot', { headers: { [loopPresenceHeader]: '5' } });
+    await page.getByRole('button', { name: 'Check connection', exact: true }).click();
+    await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '2');
+    await page.getByRole('button', { name: 'Connect Builder account', exact: true }).click();
+    await expect(page).toHaveURL(/#connect$/);
+    await onboarding();
+    const since = new Date(Date.now() - 3_600_000).toISOString();
+    await apiOk(plane.url, 'test-loop', 'work-snapshot', { headers: { [loopPresenceHeader]: '5', [loopHostsHeader]: encodeURIComponent(JSON.stringify([
+      { host: 'test-away', away: true, since },
+      { host: 'test-update', away: true, update: true, since },
+      { host: 'test-owner-add', away: false, updateError: 'MAINWORKS_SIGNERS is unset', updateFailedAt: since, login: 'owner@test-owner-add' },
+    ])) } });
+    await page.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Machine setup', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Machine setup', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('[data-host-action="test-update"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Machine setup', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`overview-machines-${role}-${width}.png`), fullPage: true });
+    }
+    await expect(page.locator('[data-host-action="test-update"]')).toContainText('mainworks host add YOU@test-update');
+    await expect(page.locator('[data-host-owner-add]')).toContainText('mainworks host add owner@test-owner-add');
+    await page.getByRole('button', { name: 'Incidents and health' }).click();
+    await page.locator('[data-incident="machine-away"]').getByRole('button', { name: 'Open machines', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Workers', exact: true, level: 1 })).toBeVisible();
+    await onboarding();
+    await apiOk(plane.url, 'test-human-operator', 'agent-registry/apply', { body: {
+      runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')!], models: [{ name: 'opus', id: 'claude-opus-5-5' }],
+      accounts: [{ name: 'builder', runtime: 'claude', model: 'opus', credential: { host: 'build-host', home: '/home/builder' } }],
+      roles: [{ name: 'worker', accounts: ['builder'], concurrency: 1 }], reason: 'Connect test Builder',
+    } });
+    await apiOk(plane.url, 'test-loop', 'agent-registry/observe', { body: { host: 'build-host', observations: [{ account: 'builder', quota: { loggedIn: true, state: 'broken', usage: [], resetsAt: null, reason: 'Account rejected.' }, smoke: { result: 'fail', reason: 'Account rejected.' } }] } });
+    await page.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await expect(page.locator('.first-run')).toContainText('Account rejected.');
+    // Diagnostics retains the configured account incident and its route for both roles.
+    await page.getByRole('button', { name: 'Incidents and health' }).click();
+    await page.locator('[data-incident="accounts"]').getByRole('button', { name: 'Open accounts' }).click();
+    await expect(page.getByRole('heading', { name: 'Accounts', exact: true, level: 1 })).toBeVisible();
+    await expect(page.locator('[data-setting="agents"]')).toContainText('Account rejected.');
+    await onboarding();
+    await apiOk(plane.url, 'test-loop', 'first-run/issues', { body: { issues: [{ number: 1, title: 'Fix the About typo', body: 'Correct teh to the.', labels: ['small'], url: 'https://github.com/fixture/shop/issues/1' }] } });
+    await apiOk(plane.url, 'test-loop', 'agent-registry/observe', { body: { host: 'build-host', observations: [{ account: 'builder', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null }, smoke: { result: 'pass', reason: null } }] } });
+    await page.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '3');
+    await page.getByLabel('Or describe a change').fill('Correct the footer spelling');
+    if (role === 'reader') {
+      await page.getByRole('button', { name: 'Start task', exact: true }).click();
+      await expect(page.locator('.first-run [role="alert"]')).toBeVisible();
+      expect(await plane.store.list()).toHaveLength(0);
+    }
+    await page.getByRole('list', { name: 'Small issues' }).getByRole('button', { name: 'Start', exact: true }).click();
+    if (role === 'reader') {
+      await expect(page.locator('.first-run [role="alert"]')).toBeVisible();
+      expect(await plane.store.list()).toHaveLength(0);
+    } else {
+      await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '4');
+      expect((await plane.store.list())[0].title).toBe('Fix the About typo');
+      await page.getByRole('button', { name: 'Open the task', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Fix the About typo', exact: true })).toBeVisible();
+      const first = (await plane.store.list())[0];
+      await apiOk(plane.url, token, `work/${first.id}/close`, { body: { kind: 'obsolete', reason: 'Replace the issue with the owner’s typed request' } });
+      await page.reload();
+      await onboarding();
+      await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '3');
+      await page.getByLabel('Or describe a change').fill('Correct the footer spelling');
+      await page.getByRole('button', { name: 'Start task', exact: true }).click();
+      await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '4');
+      expect((await plane.store.list()).some(item => item.title === 'Correct the footer spelling' && item.stage !== 'done')).toBe(true);
+    }
+    const active = (await plane.store.list()).find(item => item.stage !== 'done') ?? await lifecycle(plane.engine, operator, { type: 'chore', title: 'Watch the first build', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+    const builder = { id: 'builder', role: 'worker' as const };
+    const claimed = await plane.engine.execute(builder, 'claim', active.id, {}, randomUUID());
+    await plane.engine.execute(builder, 'session', active.id, { id: `builder:${claimed.epoch}`, kind: 'implementation', epoch: claimed.epoch, runtime: 'claude', host: 'build-host', transcript: `run:${randomUUID()}`, subject: active.key, state: 'running' }, randomUUID());
+    await page.reload();
+    await onboarding();
+    await expect(page.locator('.first-run-body .steps-bar')).toBeVisible();
+    await expect(page.locator('.first-run-body')).toContainText('session on build-host, read-only.');
+    await page.locator('[data-terminal-equivalent] summary').click();
+    await expect(page.locator('[data-terminal-equivalent]')).toContainText(`mainworks status ${active.key}`);
+    await page.getByRole('button', { name: 'Open the task', exact: true }).click();
+    await expect(page.getByRole('heading', { name: active.title, exact: true })).toBeVisible();
+  } finally { await plane.close(); }
+});
+
+import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { itemObservation } from '../tests/helpers/observation-fixture';
+import { head, base } from './overview-workload';
+import { mergeIntent } from '../tests/helpers/merge-ledger';
+import { recordMergeEvent } from '../src/server/merge-record';
+
+test('e2e:ui-overview — diagnostic change, Lead and recovery links open for both roles', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
+  const plane = await openLivePlane(context, 'overview-incident-links', { principals: [
+    { ...operator, token: 'test-human-operator' }, { id: 'viewer', role: 'reader', token: 'test-viewer' },
+  ] });
+  try {
+    setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+    const builder = { id: 'incident-builder', role: 'worker' as const };
+    const input = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+    let approved = await lifecycle(plane.engine, operator, input('Push the approved change'), { claim: builder, workspace: { path: await temporaryDirectory('overview-approved') }, submit: { pr: 1 } });
+    approved = await plane.engine.observe(approved.id, approved.revision, itemObservation(approved, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
+    approved = await mergeIntent(plane.engine, approved);
+    expect(approved.stage).toBe('merge');
+    const diagnostics = async (token: string, width: number) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      if (await page.getByLabel('Account menu').isVisible()) {
+        await page.getByLabel('Account menu').click();
+        await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      }
+      await signIn(page, '#overview', token);
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.locator('.overview-more summary').click();
+      await page.getByRole('button', { name: 'Incidents and health' }).click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    };
+    // Advance only the snapshot clock; the approved item itself came through real writes.
+    await page.route('**/api/work-snapshot*', async route => {
+      const { pathname, search } = new URL(route.request().url());
+      const response = await route.fetch({ url: plane.url + pathname + search });
+      const snapshot = await response.json();
+      await route.fulfill({ response, json: { ...snapshot, now: new Date(Date.now() + 31 * 60_000).toISOString() } });
+    });
+    for (const token of ['test-human-operator', 'test-viewer']) for (const width of [1280, 390]) {
+      await diagnostics(token, width);
+      await page.locator('[data-incident="not-pushed"]').getByRole('button', { name: 'Open the change', exact: true }).click();
+      await expect(page.getByRole('heading', { name: approved.title, exact: true })).toBeVisible();
+    }
+    await page.unroute('**/api/work-snapshot*');
+    for (let index = 0; index < 3; index++) {
+      let item = await lifecycle(plane.engine, operator, input(`Investigate failed build ${index}`), { claim: builder, workspace: { path: await temporaryDirectory('overview-failed-trial') }, submit: { pr: index + 2 } });
+      item = await plane.engine.observe(item.id, item.revision, itemObservation(item, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
+      item = await mergeIntent(plane.engine, item);
+      await recordMergeEvent({ engine: plane.engine } as Services, { id: 'merge-writer', role: 'coordinator' }, item.id, { kind: 'refused', head, cause: 'trial-failed', reason: 'Compiler service unavailable' }, randomUUID());
+    }
+    for (const token of ['test-human-operator', 'test-viewer']) {
+      await diagnostics(token, 390);
+      await page.locator('[data-incident="repeated-failure"]').getByRole('button', { name: 'Ask the Lead', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible();
+    }
+    const recovery = await lifecycle(plane.engine, operator, input('Repair Compiler service unavailable'));
+    for (const token of ['test-human-operator', 'test-viewer']) for (const width of [1280, 390]) {
+      await diagnostics(token, width);
+      await page.locator('[data-incident="repeated-failure"]').getByRole('button', { name: 'Open the item', exact: true }).click();
+      await expect(page.getByRole('heading', { name: recovery.title, exact: true })).toBeVisible();
+    }
+  } finally { await plane.close(); }
+});

@@ -822,7 +822,13 @@ const dispatchWriting = new WeakMap<DaemonState['actions'], Set<string>>();
 async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: string; role: 'operator-agent' } | undefined) {
   const { config, state, effects, snapshot, clock } = cycle;
   // GY-4917: release each typed hold whose condition now holds.
-  if (effects.release) for (const { item, reason } of await clearedHolds(snapshot.work, clock, effects.deployed)) {
+  const holds = effects.release ? await clearedHolds(snapshot.work, clock, effects.deployed) : { cleared: [], failed: [] };
+  // GY-5021: a check that cannot answer is noted once per item and revision; the hold stays.
+  for (const { item, error } of holds.failed) {
+    const key = `hold-check:${item.id}:${item.revision}`;
+    if (!state.actions[key]) await note(cycle, key, 'judgement', item.key, 'failed', `Could not check ${item.key}'s hold: ${error}`.slice(0, 1900), config.operatorAgent?.id ?? null);
+  }
+  for (const { item, reason } of holds.cleared) {
     await tryNote(cycle, `hold-release:${item.id}:${item.revision}`, 'judgement', item.key, async () => {
       const released = await effects.release!(item, reason) as Work | undefined;
       const index = snapshot.work.findIndex(entry => entry.id === item.id);

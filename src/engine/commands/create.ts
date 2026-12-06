@@ -18,7 +18,7 @@ export async function open(c: Omit<Ctx, 'work'> & { work?: Work }): Promise<Work
     "SELECT i.key FROM work_index i JOIN work_items w ON w.id = i.id WHERE i.stage <> 'done' AND lower(btrim(w.document->>'title')) = $1 ORDER BY i.number LIMIT 1",
     [titleKey],
   )).rows[0] as { key: string } | undefined;
-  if (duplicate) throw new Refusal(`An open item already has this title: ${duplicate.key}`, 409, { code: duplicateTitleCode });
+  if (duplicate) throw new Refusal(`An open item already has this title: ${duplicate.key}`, 409, { code: duplicateTitleCode, key: duplicate.key });
   const dependencies = resolveDependencies(data.dependencies, all);
   const rawCriteria = data.criteria.length
     ? data.criteria

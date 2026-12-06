@@ -19,9 +19,13 @@ export async function goalReviewStep(cycle: Pick<Cycle, 'config' | 'state' | 'ef
     // What this deploy newly serves. The first served commit the loop reads bounds no range: a goal it
     // already serves live is found by its items merged this week, the window the Goals page keeps one open.
     const range = cursor.served ? [`${cursor.served}..${served}`] : ['--since', new Date(clock - goalReviewLookbackMs).toISOString(), served];
-    const newly = new Set((await reads.git(['rev-list', ...range]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean));
-    cursor.pending = [...new Set([...cursor.pending, ...goalsMadeLive(snapshot.work, newly)])].slice(-100);
-    cursor.served = served;
+    const listed = await reads.git(['rev-list', ...range]).catch(() => null);
+    // A checkout that has not fetched the served commit answers nothing: that deploy is read again next cycle, not crossed off.
+    if (listed !== null) {
+      const newly = new Set(listed.split('\n').map(line => line.trim()).filter(Boolean));
+      cursor.pending = [...new Set([...cursor.pending, ...goalsMadeLive(snapshot.work, newly)])].slice(-100);
+      cursor.served = served;
+    }
   }
   const { due, settled } = goalReviewsOwed(snapshot.work, cursor.pending, clock);
   cursor.pending = cursor.pending.filter(goal => !settled.includes(goal));
@@ -30,6 +34,6 @@ export async function goalReviewStep(cycle: Pick<Cycle, 'config' | 'state' | 'ef
   if (!next || running.size) return [];
   running.add(next.goal);
   log(`[mainworks-master] cycle ${state.cycle}: goal review of "${next.goal}" launched`);
-  return [launch(next).catch(error => log(`[mainworks-master] goal review of "${next.goal}" failed: ${error instanceof Error ? error.message : String(error)}`))
+  return [Promise.resolve().then(() => launch(next)).catch(error => log(`[mainworks-master] goal review of "${next.goal}" failed: ${error instanceof Error ? error.message : String(error)}`))
     .finally(() => running.delete(next.goal))];
 }

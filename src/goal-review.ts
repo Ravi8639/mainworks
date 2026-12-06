@@ -1,9 +1,9 @@
 // Concern: GY-5104 — one goal review run: record it running, capture the goal's pages on the install's
-// running dashboard at both viewports, have a model judge them against the goal's outcome, file each
-// shortfall as an item under the goal, and record the verdict with its screenshots.
+// running dashboard at both viewports, have a model judge them against the goal's outcome, record the
+// verdict with its screenshots, then file each shortfall as an item under the goal.
 import { readFile } from 'node:fs/promises';
 import type { Work } from './model/work.js';
-import { goalPages, goalReviewPrompt, goalShortfallItem, parseGoalReviewAnswer, type GoalReview } from './model/goal-review.js';
+import { goalPages, goalReviewPrompt, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer, type GoalReview } from './model/goal-review.js';
 
 export interface GoalReviewInput { goal: string; anchor: Work; items: Work[] }
 /** One screenshot of a goal page; `note` is what the capture measured of that page, such as a sideways scroll. */
@@ -26,6 +26,7 @@ export async function runGoalReview(input: GoalReviewInput, ports: GoalReviewPor
   const { goal, anchor, items } = input, run = now().toISOString(), keys = items.map(item => item.key);
   const record = (body: Record<string, unknown>, step: string) => ports.record(anchor, { goal, items: keys, ...body }, `goal-review:${anchor.key}:${run}:${step}`);
   await record({ state: 'running' }, 'running');
+  let verdict: Pick<GoalReview, 'state' | 'shortfalls' | 'screenshots'>;
   try {
     const outcome = anchor.why?.trim() || anchor.description?.trim() || null;
     const shots = await ports.capture({ goal, pages: goalPages(goal, outcome, items) });
@@ -33,14 +34,21 @@ export async function runGoalReview(input: GoalReviewInput, ports: GoalReviewPor
     const answer = await ports.judge(goalReviewPrompt({ goal, outcome, items, url: ports.url, shots }));
     const shortfalls = parseGoalReviewAnswer(answer, shots.map(shot => shot.name));
     const screenshots = await Promise.all(shots.map(async shot => ({ name: shot.name, mediaType: 'image/png', bytes: (await readFile(shot.path)).toString('base64') })));
-    for (const [index, shortfall] of shortfalls.entries())
-      shortfall.key = (await ports.createWork(goalShortfallItem(goal, anchor, shortfall), `goal-review:${anchor.key}:${run}:${index}`)).key;
-    const state = shortfalls.length ? 'shortfalls' : 'delivered';
-    await record({ state, shortfalls, screenshots }, state);
-    return { state, shortfalls, screenshots: shots.map(shot => shot.name) };
+    // The verdict stands with its screenshots before anything is filed: a run cut off before this filed nothing, and is simply run again.
+    verdict = { state: shortfalls.length ? 'shortfalls' : 'delivered', shortfalls, screenshots: shots.map(shot => shot.name) };
+    await record({ state: verdict.state, shortfalls, screenshots }, verdict.state);
   } catch (error) {
     const reason = firstLine(error);
     await record({ state: 'could-not-run', reason }, 'could-not-run');
     return { state: 'could-not-run', shortfalls: [], screenshots: [], reason };
   }
+  if (!verdict.shortfalls.length) return verdict;
+  try {
+    for (const [index, shortfall] of verdict.shortfalls.entries())
+      shortfall.key = (await ports.createWork(goalShortfallItem(goal, anchor, shortfall), `goal-review:${anchor.key}:${run}:${index}`).catch(error => { const filed = itemAlreadyFiled(error); if (!filed) throw error; return filed; })).key;
+  } finally {
+    // The verdict stands whatever a filing did; this keeps the item of each shortfall filed so far. A filing the plane refused is the loop's to log.
+    await record({ state: verdict.state, shortfalls: verdict.shortfalls }, 'filed');
+  }
+  return verdict;
 }

@@ -146,6 +146,7 @@ export const workRoutes = defineRoutes('work', [
   {
     method: 'POST', path: /^\/api\/work\/([^/]+)\/goal-review$/,
     async handle(context, [id]) {
+      await refuseLead(context, id, 'goal-review');
       return recordGoalReview(context.services, context.actor, decodeURIComponent(id), await parseJson(context, goalReviewBodyLimit), context.idempotencyKey());
     },
   },

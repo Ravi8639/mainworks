@@ -5,6 +5,7 @@
 import type { Work } from './work.js';
 import { isClosed } from './closure.js';
 import { goalName } from './project-memory.js';
+import { duplicateTitleCode } from './refusal.js';
 
 export const goalReviewStates = ['running', 'delivered', 'shortfalls', 'could-not-run'] as const;
 export type GoalReviewState = typeof goalReviewStates[number];
@@ -127,4 +128,13 @@ export function goalShortfallItem(goal: string, anchor: Pick<Work, 'id' | 'key'>
     // The operator agent that files it must state why, as every mutation of its does.
     reason: `The goal review of "${goal}" found this shortfall on the live dashboard`,
   };
+}
+
+/**
+ * The open item a shortfall's filing was refused for already holding its title (src/engine/commands/create.ts) —
+ * the item of a finding worded alike filed just before — else null: the item was filed, or the plane refused for any other reason.
+ */
+export const itemAlreadyFiled = (error: unknown): { key: string } | null => {
+  const body = (error as { body?: { code?: unknown; key?: unknown } } | null)?.body;
+  return body?.code === duplicateTitleCode && typeof body.key === 'string' ? { key: body.key } : null;
 }

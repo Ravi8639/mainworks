@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
-import { apiOk } from './helpers/api.js';
+import { api, apiOk } from './helpers/api.js';
+import { RefusedResponse } from '../src/model/refusal.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
@@ -13,12 +14,14 @@ import { workFixture } from './helpers/work-fixture.js';
 import type { ChildRun } from '../src/child-runner.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 import type { Cycle } from '../src/daemon/cycle.js';
+import { runCycle } from '../src/daemon/cycle.js';
 import { daemonStateSchema } from '../src/daemon/state.js';
 import { goalReviewStep } from '../src/daemon/goal-review.js';
-import type { GoalReviewInput } from '../src/goal-review.js';
+import type { GoalReviewInput, GoalReviewPorts } from '../src/goal-review.js';
+import { runGoalReview } from '../src/goal-review.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { goalReviewOnInstall } from '../src/master/goal-review.js';
-import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalShotName, parseGoalReviewAnswer } from '../src/model/goal-review.js';
+import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer } from '../src/model/goal-review.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
@@ -85,7 +88,8 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   // The stood-in browser and model, each doing what the real one does at its boundary: the capture writes
   // every page at both viewports and reports what it measured; the judge answers from the prompt it was given.
   const captures: { url: string; pages: string[]; viewports: string[] }[] = [], prompts: string[] = [], lines: string[] = [];
-  let hold: Promise<void> | null = null, release: (() => void) | undefined, captured = () => {}, dashboardDown = false, refusals = 0, skew = 0;
+  const held = new Set(['Quiet alerts']);
+  let hold: Promise<void> | null = null, release: (() => void) | undefined, captured = () => {}, dashboardDown = false, gitDown = false, refusals = 0, refuseVerdict = false, skew = 0;
   let answer = (prompt: string) => /"(?:Quiet alerts|Clear deploys)"/.test(prompt) ? JSON.stringify({ shortfalls: [] })
     : `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding, screenshot: goalShotName('map', 1280) }] })}`;
   const run: ChildRun = async (command, args) => {
@@ -95,7 +99,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
     assert.equal((await readFile(arg('--token-file'), 'utf8')).trim(), tokenOf(coordinator), 'signed in with the loop\'s own credential');
     const pages = arg('--pages').split(','), out = arg('--out');
     captures.push({ url: arg('--url'), pages, viewports: arg('--viewports').split(',') });
-    if (arg('--goal') === 'Quiet alerts') { captured(); await hold; }
+    if (held.has(arg('--goal'))) { captured(); await hold; }
     if (dashboardDown) throw new Error('node scripts/goal-review-pages.mjs exited with code 1: Target page, context or browser has been closed');
     const shots: string[] = [], notes: Record<string, string> = {};
     for (const page of pages) for (const { width } of goalReviewViewports) {
@@ -114,9 +118,17 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
   const mutate = async (path: string, body: unknown, requestId?: string) => {
     if (refusals > 0) { refusals--; throw new Error(`Mainworks refused ${path} (503)`); }
+    if (refuseVerdict && (body as { state?: string }).state === 'shortfalls') { refuseVerdict = false; throw new Error(`Mainworks refused ${path} (503)`); }
     return apiOk(url, tokenOf(coordinator), path, { body, key: requestId });
   };
-  const createWork = (body: unknown, requestId: string) => apiOk(url, operatorToken, 'work', { body, key: requestId });
+  // As the loop's own operator-agent call answers: the item, or the plane's refusal itself (src/daemon/effects-production.ts asOperatorAgent).
+  const createWork = async (body: Record<string, unknown>, requestId: string) => {
+    const refused = await api(url, operatorToken, 'work', { body, key: requestId });
+    if (refused.status !== 200) throw new RefusedResponse(`Mainworks refused work (${refused.status}): ${refused.body?.error ?? ''}`, refused.status, refused.body);
+    return refused.body;
+  };
+  const reads = () => mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => { if (gitDown) throw new Error(`fatal: bad object ${args.at(-1)}`); return git(root, ...args); }, gate: { root, repository: config.repository } });
+  const ports = { run, headless, select, mutate, createWork };
 
   const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' });
   const state = loopState(config);
@@ -126,12 +138,18 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
     const effects = loopEffects({
       persist: async () => {},
       servingCommit: () => served,
-      goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return goalReviewOnInstall(root, config, input, { run, headless, select, mutate, createWork }); },
-      mergeWriter: mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => git(root, ...args), gate: { root, repository: config.repository } }),
+      goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return goalReviewOnInstall(root, config, input, ports); },
+      mergeWriter: reads(),
     } as unknown as Partial<import('../src/daemon/effects.js').DaemonEffects>);
     const runs = await goalReviewStep({ config, state, effects, snapshot: { work: snapshot.work, now: snapshot.now }, clock: Date.parse(snapshot.now) + skew, log: (line: string) => lines.push(line) } as unknown as Cycle);
     return wait ? Promise.all(runs) : runs;
   };
+
+  // The checkout has not fetched what is served yet: the deploy is read again next cycle, not crossed off.
+  gitDown = true;
+  await cycle(base);
+  assert.deepEqual([launched, state.goalReview.served], [[], null], 'a deploy the checkout cannot list yet launches nothing and stays to be read again');
+  gitDown = false;
 
   // The loop's first read of what is served owes one review to each goal it already serves live, merged
   // this week — one at a time — and none to one merged before this week.
@@ -190,6 +208,9 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.deepEqual([filed.stage, filed.ready, filed.criteria], ['backlog', false, []], 'a draft the Lead writes criteria for');
   assert.deepEqual((await events(filed.id)).map(event => [event.actor, event.kind]), [['master-operator-agent', 'create']], 'filed as the master\'s operator-agent identity, which states its reason');
   assert.deepEqual((await events(anchor.id)).slice(-2).map(event => [event.actor, event.kind]), [['graphyard-master', 'goal-review.recorded'], ['graphyard-master', 'goal-review.recorded']], 'the review is history on the goal, recorded as the coordinator');
+  // The plane files that title once while the item is open, and its refusal names the item: what a finding worded alike links.
+  const twice = await api(url, operatorToken, 'work', { body: goalShortfallItem(goal, anchor, { text: finding, screenshot: goalShotName('map', 1280) }) });
+  assert.deepEqual([twice.status, twice.body.code, twice.body.key, itemAlreadyFiled(new RefusedResponse('refused', twice.status, twice.body))], [409, 'duplicate-title', filed.key, { key: filed.key }]);
 
   // Not delivered while a shortfall stands; another deploy launches nothing more for the goal while its item is open.
   assert.equal(goalDelivered(goalItems(await all(), goal)), false);
@@ -237,6 +258,70 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   await cycle(fastSha);
   assert.deepEqual(launched.slice(5), ['Fast search', 'Fast search'], 'and never again for the same items');
   assert.deepEqual(state.goalReview.pending, [], 'settled once its review stands');
+
+  // A review whose verdict the plane refuses files nothing and says so; run again an hour later with the same
+  // finding, it files its one item, keeps its screenshots and settles.
+  const againFinding = 'The Releases page lists a failed release as live.';
+  const again = other('GY-30', 'Quiet releases', commit('GY-30'));
+  await insert(again);
+  skew = 0;
+  answer = (prompt: string) => /"Quiet releases"/.test(prompt) ? `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding: againFinding, screenshot: goalShotName('releases', 390) }] })}` : JSON.stringify({ shortfalls: [] });
+  const titled = async () => (await all()).filter(work => work.title === `Goal review: ${againFinding}`);
+  refuseVerdict = true;
+  await cycle(again.delivery!.mergeSha);
+  assert.deepEqual(launched.slice(7), ['Quiet releases'], 'one launch for the deploy that made it live');
+  const cut = (await stored(again.id)).goalReview!;
+  assert.deepEqual([cut.state, cut.reason, cut.screenshots, (await titled()).length], ['could-not-run', `Mainworks refused work/${again.id}/goal-review (503)`, [], 0], 'it filed nothing, and says why its verdict is not recorded');
+  assert.deepEqual(state.goalReview.pending, ['Quiet releases'], 'the goal stays owed on the cursor');
+  await cycle(again.delivery!.mergeSha);
+  assert.equal(launched.length, 8, 'and is not run again within the hour');
+  assert.deepEqual(state.goalReview.pending, ['Quiet releases'], 'and stays owed meanwhile');
+  skew = 3_600_000;
+  await cycle(again.delivery!.mergeSha);
+  assert.deepEqual(launched.slice(7), ['Quiet releases', 'Quiet releases'], 'run again an hour later without a new deploy');
+  const rerun = (await stored(again.id)).goalReview!, open = await titled();
+  assert.deepEqual([rerun.state, rerun.reason, rerun.shortfalls.map(entry => [entry.text, entry.key, entry.screenshot]), open.length, open[0]!.stage, rerun.screenshots],
+    ['shortfalls', undefined, [[againFinding, open[0]!.key, goalShotName('releases', 390)]], 1, 'backlog', ['goals', 'releases'].flatMap(page => [1280, 390].map(width => goalShotName(page, width)))],
+    'the shortfall names the one item filed for it, with its screenshot; the screenshots are kept on the goal');
+  const kept = await fetch(`${url}/api/work/${again.id}/product-review/screenshots/${goalShotName('releases', 390)}`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}` } });
+  assert.deepEqual([kept.status, Buffer.from(await kept.arrayBuffer())], [200, png], 'the review\'s screenshots are served on the goal');
+  await cycle(again.delivery!.mergeSha);
+  assert.deepEqual([launched.length, state.goalReview.pending], [9, []], 'settled once its review stands, and never run again for the same items');
+  assert.equal(goalReviewLine(goalItems(await all(), 'Quiet releases')), null, 'the open item keeps the goal open');
+
+  // The loop's own cycle: the step runs in its persist step, launches the review beside the cycle and keeps
+  // the cursor; a loop serving one person's checkout launches none.
+  const late = other('GY-40', 'Late pages', commit('GY-40'));
+  await insert(late);
+  const lateSha = late.delivery!.mergeSha;
+  answer = () => JSON.stringify({ shortfalls: [] });
+  const loopLines: string[] = [], persisted: { served: string | null; pending: string[] }[] = [];
+  let inFlight: Promise<unknown> | undefined;
+  const loop = () => loopEffects({
+    snapshot: coordination,
+    servingCommit: () => lateSha,
+    persist: async next => { persisted.push(structuredClone(next.goalReview)); },
+    goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return inFlight = goalReviewOnInstall(root, config, input, ports); },
+    mergeWriter: reads(),
+  } as unknown as Partial<import('../src/daemon/effects.js').DaemonEffects>);
+  const personal = loopState(loopConfig({ url, credentialFile, cliPath: '/bin/graphyard', forPerson: 'Vish' }));
+  await runCycle(loopConfig({ url, credentialFile, cliPath: '/bin/graphyard', forPerson: 'Vish' }), personal, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  assert.deepEqual([launched.slice(9), personal.goalReview], [[], { served: null, pending: [] }], "a loop for one person's checkout launches no goal review");
+
+  held.clear(); held.add('Late pages');
+  hold = new Promise<void>(resolve => { release = resolve; });
+  const capturingLate = new Promise<void>(resolve => { captured = resolve; });
+  const install = loopState(config);
+  await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  await capturingLate;
+  assert.deepEqual([launched.slice(9), install.goalReview.served], [['Late pages'], lateSha], "the cycle launches the goal's review beside itself and returns before the review settles");
+  assert.ok(loopLines.some(line => line.includes('goal review of "Late pages" launched')), 'and logs the launch');
+  assert.ok(persisted.some(cursor => cursor.served === lateSha), 'the cursor the cycle keeps names the deploy');
+  release!(); hold = null;
+  await inFlight;
+  assert.equal((await stored(late.id)).goalReview?.state, 'delivered');
+  await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  assert.deepEqual([launched.length, install.goalReview], [10, { served: lateSha, pending: [] }], 'and never again for the same items');
 });
 
 test('unit:goal-review-on-live-install — a judge that answers no JSON fails its review, one that names a screenshot never taken gets the first, and a goal naming no page is reviewed on the Goals page alone', () => {
@@ -247,4 +332,37 @@ test('unit:goal-review-on-live-install — a judge that answers no JSON fails it
     [{ text: 'Cramped.', screenshot: 'goal-review-map-390.png' }, { text: 'Unreadable.', screenshot: 'goal-review-goals-1280.png' }], 'the last answer counts, a blank finding is dropped, and a screenshot never taken falls back to the first');
   assert.deepEqual(goalPages('Quiet deploys', 'Ship without noise', [{ title: 'Ship it' }]), ['goals']);
   assert.deepEqual(goalPages('Map and settings', null, [{ title: 'Read the map' }]), ['goals', 'map', 'settings']);
+});
+
+test('unit:goal-review-on-live-install — the verdict is recorded with its screenshots before anything is filed; two findings worded alike file one item between them, and a filing the plane refuses leaves the verdict standing', async () => {
+  const scratch = await temporaryDirectory('goal-review-run');
+  const shot = join(scratch, 'goal-review-goals-1280.png'), png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+  await writeFile(shot, png);
+  const anchor = workFixture({ key: 'GY-1', title: 'Readable map', stage: 'done' }), goal = 'Readable map';
+  const alike = ['Cramped.', 'Cramped.', 'Unreadable.'];
+  const records: { state: string; screenshots: unknown[]; shortfalls: { key?: string }[] }[] = [];
+  /** One review run over one captured page and three findings, the first two worded alike; `createWork` stands in for the loop's operator-agent call. */
+  const review = (createWork: GoalReviewPorts['createWork']) => runGoalReview({ goal, anchor, items: [anchor] }, {
+    url: 'http://127.0.0.1:4000', capture: async () => [{ name: 'goal-review-goals-1280.png', path: shot }],
+    judge: async () => JSON.stringify({ shortfalls: alike.map(finding => ({ finding, screenshot: 'goal-review-goals-1280.png' })) }),
+    createWork, record: async (_anchor, body) => { records.push(structuredClone(body) as never); },
+  });
+  const filed: string[] = []; let calls = 0;
+  const outcome = await review(async (_body, requestId) => {
+    // The plane files a title once while that item is open (src/engine/commands/create.ts); a finding worded as the one before it meets that item.
+    calls++;
+    if (calls === 2) throw new RefusedResponse('Mainworks refused work (409): An open item already has this title: GY-51', 409, { code: 'duplicate-title', key: 'GY-51', error: 'An open item already has this title: GY-51' });
+    filed.push(requestId); return { key: `GY-${50 + filed.length}` };
+  });
+  assert.deepEqual([outcome.state, outcome.shortfalls.map(entry => entry.key), outcome.screenshots], ['shortfalls', ['GY-51', 'GY-51', 'GY-52'], ['goal-review-goals-1280.png']], 'the verdict names the item of each shortfall; two worded alike share one');
+  assert.deepEqual([records.map(entry => entry.state), records[1]!.shortfalls.map(entry => entry.key), records[1]!.screenshots, records[2]!.screenshots, records[2]!.shortfalls.map(entry => entry.key)], [['running', 'shortfalls', 'shortfalls'], [undefined, undefined, undefined], [{ name: 'goal-review-goals-1280.png', mediaType: 'image/png', bytes: png.toString('base64') }], undefined, ['GY-51', 'GY-51', 'GY-52']],
+    'the verdict is recorded with its screenshots before the items are filed, then once more with their keys and no screenshot again');
+
+  // The plane refuses the second filing outright: the run fails so the loop logs it, and the verdict stands with the first item linked.
+  records.length = 0; filed.length = 0; calls = 0;
+  await assert.rejects(review(async (_body, requestId) => {
+    if (++calls === 2) throw new RefusedResponse('Mainworks refused work (503)', 503, { error: 'Startup validation has not completed' });
+    filed.push(requestId); return { key: `GY-${60 + filed.length}` };
+  }), /Mainworks refused work \(503\)/);
+  assert.deepEqual(records.map(entry => [entry.state, (entry.shortfalls ?? []).map(shortfall => shortfall.key)]), [['running', []], ['shortfalls', [undefined, undefined, undefined]], ['shortfalls', ['GY-61', undefined, undefined]]], 'no could-not-run is recorded over the verdict, and the item filed before the refusal stays linked');
 });

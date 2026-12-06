@@ -85,7 +85,7 @@ test('integration:typed-hold-auto-release e2e:typed-hold-auto-release — typed 
   const effects = loopEffects({
     snapshot: async () => { const snapshot = await call(token(coordinator.id), 'GET', 'work-snapshot'); return { work: snapshot.work as Work[], now: new Date(clock).toISOString() }; },
     release: (work, reason) => call(agentToken, 'POST', `work/${work.id}/ready`, { expectedRevision: work.revision, reason, by: 'loop' }),
-    deployed: sha => commitServed(sha, served, gitRunnerFor(checkout)),
+    deployed: sha => commitServed(sha, served, [gitRunnerFor(checkout)]),
   });
   const state = emptyDaemonState(config);
   const heldKeys = async () => (await Promise.all([onItem, onDeploy, onTime, plain].map(item => reload(item.id)))).filter(item => item.hold).map(item => item.key);

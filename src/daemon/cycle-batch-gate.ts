@@ -1,5 +1,6 @@
-import { featureMapCaseId } from '../app-feature-check.js';
 // One main gate and scheduled diagnostics beside the cycle, using the merge writer's trial runner and git.
+import { configFile, readConfig, readConfigWithName } from '../model/repository-policy.js';
+import { featureMapCaseId } from '../app-feature-check.js';
 import type { Work } from '../model.js';
 import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateLimitMs, type DiagnosePort, gateOutcomeReason, gateRecordPath, hostLoadFor, type HostLoad, mergeFilings, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type CheckFailure, type GatePorts, type GateRecord } from '../batch-gate.js';
 import type { FlakeBurstMachine } from '../model/flake-burst.js';
@@ -31,18 +32,30 @@ import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readTrialRunSpec, trialRunsDirectory, type TrialRunHandle } from '../merge-writer/trial-run.js';
+import { readOutcome, readTrialRunSpec, trialRunsDirectory, type TrialRunHandle } from '../merge-writer/trial-run.js';
 import { runFiles } from '../runner/pi.js';
 
 /** Diagnostics job identity; keep the historic digest for runs without e2e cases, and separate reruns from first runs (GY-5101). */
 const trialInput = (proofs: readonly string[], files: readonly string[], e2e: readonly string[], rerun = false) =>
   createHash('sha256').update(JSON.stringify(rerun ? ['rerun', proofs, files, e2e] : e2e.length ? [proofs, files, e2e] : [proofs, files])).digest('hex');
 
-/** Adopt this diagnostics job from the record, then unfinished disk runs oldest first (GY-3811, GY-3974). */
-async function adoptDiagnosticsTrial(file: string, root: string, job: { proofs: readonly string[]; files: readonly string[]; e2e: readonly string[]; rerun?: boolean },
+/**
+ * GY-5099: whether a run recorded for another verified commit may stand in for this sweep's job.
+ * One still going is adopted (GY-3811), and so is one whose recorded verdict passed; one that
+ * failed belongs to the commit that ran it, and filed against this one it names a fault this
+ * commit never had.
+ */
+async function replayable(directory: string): Promise<boolean> {
+  const outcome = await readOutcome(directory);
+  return !outcome || outcome.ok && outcome.run.build !== 'fail' && !outcome.run.e2e?.some(caseFailed) && !outcome.run.tests.failed.length;
+}
+
+/** Adopt this diagnostics job for `commit` from the record, then unfinished disk runs oldest first (GY-3811, GY-3974). */
+async function adoptDiagnosticsTrial(file: string, root: string, commit: string, job: { proofs: readonly string[]; files: readonly string[]; e2e: readonly string[]; rerun?: boolean },
   adopt: NonNullable<MergeWriterReads['adoptTrialRun']>): Promise<{ handle: TrialRunHandle; commit: string; fromDisk: boolean } | null> {
   const latest = readGateRecord(file), input = trialInput(job.proofs, job.files, job.e2e, job.rerun);
-  const earlier = latest?.diagnosticsTrials?.find(run => run.input === input);
+  const recorded = latest?.diagnosticsTrials?.find(run => run.input === input);
+  const earlier = recorded && (recorded.commit === commit || await replayable(recorded.directory)) ? recorded : undefined;
   const runsRoot = trialRunsDirectory(root), wanted = JSON.stringify([job.proofs, job.files, job.e2e]);
   const onDisk: { commit: string; directory: string; startedAt: string; fromDisk: boolean }[] = [];
   for (const entry of await readdir(runsRoot).catch(() => [] as string[])) {
@@ -143,14 +156,17 @@ async function gateEnvironments(reads: MergeWriterReads, commit: string, cases: 
     if (name !== localEnvironment) wanted.set(name, [...wanted.get(name) ?? [], `e2e:${path.slice('e2e/cases/'.length, -'.json'.length)}`]);
   }
   if (!wanted.size) return none;
-  const show = (at: string) => git(['show', `${at}:graphyard.json`]).catch(() => null);
-  const definitions = base ? declaredEnvironments(await show(base)) : {};
-  const atCommit = declaredEnvironments(await show(commit));
+  const show = (at: string) => readConfigWithName(file => git(['show', `${at}:${file}`])).catch(() => null);
+  const baseShown = base ? await show(base) : null;
+  const commitShown = await show(commit);
+  const declarationFile = commitShown?.file ?? baseShown?.file ?? configFile;
+  const definitions = baseShown ? declaredEnvironments(baseShown.value) : {};
+  const atCommit = declaredEnvironments(commitShown?.value ?? null);
   const result = { ...none, named: new Map<string, string[]>(), definitions };
   for (const [name, proofs] of wanted) {
     if (definitions[name]) result.named.set(name, proofs);
     else if (atCommit[name]) result.untrusted.push(...proofs);
-    else for (const proof of proofs) result.unknown[proof] = `case ${proof.slice(4)} names environment "${name}", which graphyard.json e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local`;
+    else for (const proof of proofs) result.unknown[proof] = `case ${proof.slice(4)} names environment "${name}", which ${declarationFile} e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local`;
   }
   if (result.named.size) {
     result.cwd = await trustedCheckout(git, gate.root, base!);
@@ -259,7 +275,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     catalog,
     core: async commit => {
       try {
-        const config = JSON.parse(await git(['show', `${commit}:graphyard.json`]));
+        const config = JSON.parse(await readConfig(file => git(['show', `${commit}:${file}`])));
         return [...new Set([...(config.e2e?.serve || config.featureMap ? [featureMapCaseId] : []), ...(config.gate?.core ?? [])])];
       } catch { return []; }
     },
@@ -518,7 +534,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       const recordLane = (commit: string, directory: string) => updateRecord(gated, latest => ({
         diagnosticsTrials: [...(latest?.diagnosticsTrials ?? []).filter(entry => entry.input !== lane), { commit, input: lane, directory }] }));
       return detachedTrial(async () => {
-        const adopted = await adoptDiagnosticsTrial(file, gate.root, { proofs, files, e2e, rerun }, adoptTrialRun!);
+        const adopted = await adoptDiagnosticsTrial(file, gate.root, sha, { proofs, files, e2e, rerun }, adoptTrialRun!);
         if (adopted?.fromDisk) await recordLane(adopted.commit, adopted.handle.directory);
         return adopted?.handle ?? null;
       }, handle => recordLane(sha, handle.directory));

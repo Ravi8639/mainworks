@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test';
-import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signInWithLink, signIn, answered } from './signed-in';
 
 test('e2e:ui-delivery — Delivery defaults to Releases with three independent facts', async ({ page, context }) => {

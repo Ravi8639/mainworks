@@ -1,16 +1,14 @@
 import { gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { defaultChildRun } from '../child-runner.js';
 // Concern: GY-3835, GY-4297 — one headless planner run on an empty board: gathers the brief, 6-hour and
-// 24-hour flow numbers, rework causes, 7-day growing source files (from origin/main), daily diagnostics
-// and trial critical-path test files, runs a headless session, and files at most three unreleased draft
+// 24-hour flow numbers, rework causes, 7-day growing source files (from origin/main) and daily
+// diagnostics, runs a headless session, and files at most three unreleased draft
 // items with why and simplest only (no criteria).
 import {
   parseGrowingSourceFiles,
   parsePlannerDrafts,
   plannerPrompt,
   plannerResult,
-  plannerTestSelection,
-  plannerTrialCriticalPath,
   recentlyClosedDrafts,
   recentlyClosedItems,
   recentlyDeliveredTitles,
@@ -121,16 +119,14 @@ export async function runPlanner(
     const closedItems = input.closedItems?.length
       ? input.closedItems
       : Array.isArray(snap?.work) ? recentlyClosedItems(snap.work, snapNow) : [];
-    const trialCriticalPath = plannerTrialCriticalPath(root);
     const growingSourceFiles = deps.growingSourceFiles ? await deps.growingSourceFiles() : await growingSourceFilesInRepo(root, config.baseBranch ?? 'main');
-    const testSelection = plannerTestSelection(root);
     const needStarved = (flowReport?.['6h'] && flowReport['6h'].starvedShare === undefined && input.starvedShare6h === undefined)
       || (flowReport?.['24h'] && flowReport['24h'].starvedShare === undefined && input.starvedShare24h === undefined);
     const daemonState = needStarved ? await readDaemonState(root, config).catch(() => null) : null;
     const starvedNow = Date.now();
     const withStarved = (window: FlowNumbers | undefined, hours: number, fromInput: number | null | undefined): FlowNumbers | null =>
       window ? { ...window, starvedShare: window.starvedShare !== undefined ? window.starvedShare : fromInput !== undefined ? fromInput : starvedShare(daemonState?.supplyHistory ?? [], hours, starvedNow) } : null;
-    const prompt = plannerPrompt({ main: readGateRecord(gateRecordPath(root)), brief, flow6h: withStarved(flowReport?.['6h'], 6, input.starvedShare6h), flow24h: withStarved(flowReport?.['24h'], 24, input.starvedShare24h), trialCriticalPath, growingSourceFiles, testSelection, openTitles: input.openTitles, deliveredTitles, closedDrafts, closedItems, freeSlots: input.freeSlots });
+    const prompt = plannerPrompt({ main: readGateRecord(gateRecordPath(root)), brief, flow6h: withStarved(flowReport?.['6h'], 6, input.starvedShare6h), flow24h: withStarved(flowReport?.['24h'], 24, input.starvedShare24h), growingSourceFiles, openTitles: input.openTitles, deliveredTitles, closedDrafts, closedItems, freeSlots: input.freeSlots });
 
     let captured = '';
     const baseExec = deps.headless ?? defaultHeadlessExec();

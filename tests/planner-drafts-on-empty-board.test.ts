@@ -5,7 +5,6 @@ import { stallAlarmKey } from '../src/daemon/stall-alarm.js';
 import { runPlanner } from '../src/master/planner.js';
 import type { FlowReport } from '../src/server/flow.js';
 import type { Work } from '../src/model.js';
-import { recordTrialTimings } from '../src/merge-writer/trial-timings.js';
 import { makeWork as sharedMakeWork, plannerCycleFixture, plannerMasterStatus } from './helpers/planner-fixture.js';
 
 const proof = 'integration:planner-drafts-on-empty-board';
@@ -88,21 +87,12 @@ async function fixture(options: {
     workers: options.workers,
     createWork: options.createWork,
   });
-  // GY-3838, GY-4297: the planner reads the critical-path files from stored trial timings.
-  const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((name, index) => [`tests/${name}.test.ts`, (index + 1) * 1000]));
-  await recordTrialTimings(f.directory, {
-    at: new Date().toISOString(),
-    run: 'merge trial',
-    commit: 'a'.repeat(40),
-    files,
-    lastShard: { shard: 1, machine: 'local', durationMs: 21_000, files },
-  });
   return f;
 }
 
 const status = plannerMasterStatus;
 
-test(`${proof} — empty board with free builder slots launches one planner session with brief, 6h flow, rework causes and 5 slowest trial test files; files at most min(freeSlots + 2, 8) unreleased drafts with why/simplest and no criteria; listed in master status attention`, async () => {
+test(`${proof} — empty board with free builder slots launches one planner session with brief, 6h flow and rework causes; files at most min(freeSlots + 2, 8) unreleased drafts with why/simplest and no criteria; listed in master status attention`, async () => {
   const f = await fixture({ work: [], workers: 4 });
 
   // At 15 min: empty-board alarm raises and the low-water trigger launches one planner session immediately.
@@ -116,8 +106,6 @@ test(`${proof} — empty board with free builder slots launches one planner sess
   assert.match(prompt, /2\.0\s*merges\/h|merges.*12/i, 'prompt contains 6-hour flow numbers');
   assert.match(prompt, /merge trial:\s*4/i, 'prompt contains rework causes');
   assert.match(prompt, /base moved:\s*3/i, 'prompt contains rework causes');
-  const testFileMatches = prompt.match(/tests\/[\w./-]+\.test\.ts/g) ?? [];
-  assert.ok(new Set(testFileMatches).size >= 5, `prompt names the five slowest trial test files (found ${new Set(testFileMatches).size})`);
 
   // Cap of min(4 + 2, 8) = 6, each with why and simplest, reason for operator-agent mutation, no criteria, left unreleased.
   assert.equal(f.createdPayloads.length, 6, 'files at most six items for four free slots despite seven returned');

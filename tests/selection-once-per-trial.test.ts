@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runMergeTrial } from '../src/merge-writer/executor.js';
-import { readTestSelections, testSelectionSummary } from '../src/merge-writer/test-selection.js';
 import { runTrial } from '../src/merge-writer/trial.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -68,7 +67,7 @@ process.exit(status);
 }
 
 test(`${proof} — a trial whose flaky test reruns and whose proof runs on the base tip selects once, within 3 s of the selector, holding no container slot`, { timeout: 300_000 }, async () => {
-  const { root, common, timings, children, selected } = await fixture();
+  const { common, timings, children, selected } = await fixture();
   const trial = await runMergeTrial({ ...common, proofs: [proof], proofFiles: ['tests/t0.test.ts'], reproduce: true });
   assert.deepEqual(trial.tests.failed, [], trial.logTail);
   assert.deepEqual(trial.flaked?.files, ['tests/t1.test.ts'], 'the flaky file reran on the merge commit');
@@ -80,10 +79,6 @@ test(`${proof} — a trial whose flaky test reruns and whose proof runs on the b
   assert.equal(steps.length, 1, 'the record shows one selection timing');
   // The launcher waits for a container slot only under a load; a nested trial has no launcher.
   if (!existsSync('/etc/graphyard-trial')) assert.equal(JSON.parse(selector[0]!.wrapper.at(-1)!).load, undefined, 'the selector starts without waiting for a container slot');
-
-  // The status line: the share of every test file beside the share of the reachable ones.
-  assert.deepEqual(testSelectionSummary(readTestSelections(root)), { trials: 1, medianShareSelected: '75%', medianShareOfAllSelected: '50%', medianShareOfAll: { before: '50%', after: null } });
-  assert.deepEqual(testSelectionSummary([{ at: 'x', selected: 1, reachable: 2 }]), { trials: 1, medianShareSelected: '50%', medianShareOfAllSelected: null, medianShareOfAll: { before: null, after: null } }, 'a trial recorded before this counted only the reachable files');
 });
 
 test(`${proof} — a retried trial reuses the first attempt's selection`, { timeout: 300_000 }, async () => {

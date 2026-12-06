@@ -528,7 +528,7 @@ function configuredDeploy(root: string | null | undefined, repository: string) {
   return { record, configured: !!record && sameRepo(record.repository, repository) };
 }
 
-async function readMainAndPending(root: string | null | undefined, baseBranch: string, commit: string | null, read: ((args: readonly string[]) => Promise<string | null>) | null, quiet = false) {
+export async function readMainAndPending(root: string | null | undefined, baseBranch: string, commit: string | null, read: ((args: readonly string[]) => Promise<string | null>) | null, quiet = false) {
   if (!root || !read) return { main: null, pending: null };
   let main: string | null = null, pending: number | null = null;
   const safeRead = async (args: readonly string[]) => { try { return (await read(args))?.trim() ?? null; } catch { return null; } };
@@ -599,12 +599,25 @@ export async function servingReport(root: string | null | undefined, repository:
   };
 }
 
-let health: { url: string; at: number; commit: string | null } | null = null;
+let health: { url: string; at: number; commit: string | null; observed: { commit: string; at: string } | null } | null = null;
 async function healthCommit(url: string, now: number, fetcher: typeof fetch): Promise<string | null> {
-  const ask = () => servedCommit(url, fetcher).catch(() => null);
-  if (health?.url !== url) { const entry = health = { url, at: now, commit: null as string | null }; return entry.commit = await ask(); }
-  if (now - health.at >= 60_000) { const entry = health; entry.at = now; void ask().then(commit => { entry.commit = commit; }); }
+  const ask = async (entry: NonNullable<typeof health>) => {
+    entry.commit = await servedCommit(url, fetcher).catch(() => null);
+    if (entry.commit) entry.observed = { commit: entry.commit, at: new Date(now).toISOString() };
+    return entry.commit;
+  };
+  if (health?.url !== url) { const entry = health = { url, at: now, commit: null, observed: null }; return ask(entry); }
+  if (now - health.at >= 60_000) { health.at = now; void ask(health); }
   return health.commit;
+}
+
+/** The health endpoint's own observation, without the deploy/build fallbacks used by liveRelease. */
+export async function observedServing(root: string | null | undefined, now = Date.now()) {
+  const url = root ? readJsonRecord<{ app?: { healthUrl?: string } }>(join(root, 'graphyard.json'))?.app?.healthUrl : null;
+  if (!url || !/^https?:\/\//.test(url)) return null;
+  await healthCommit(url, now, fetch);
+  const observed = health?.url === url ? health.observed : null;
+  return observed ? { ...observed, stale: !health?.commit || now - Date.parse(observed.at) > 120_000 } : null;
 }
 
 export interface LiveRelease { commit: string; waiting: string[] }

@@ -31,6 +31,7 @@ const pageSheets: readonly { css: string; importers: readonly string[]; prefixes
   { css: 'web/pages/create-work.css', importers: ['web/pages/create-work.tsx'], prefixes: ['.criteria-fields', '.criterion-row'] },
   { css: 'web/pages/product.css', importers: ['web/pages/product.tsx'], prefixes: ['.product-brief'] },
   { css: 'web/pages/human-requests.css', importers: ['web/pages/human-requests.tsx'], prefixes: ['.human-request', '.human-steps', '.human-why', '.human-kind', '.agent-details'] },
+  { css: 'web/pages/delivery.css', importers: ['web/pages/delivery.tsx'], prefixes: ['.delivery-page', '.delivery-facts', '.delivery-row', '.delivery-actions'] },
   { css: 'web/scenarios.css', importers: ['web/scenarios.tsx', 'web/releases.tsx'], prefixes: ['.scenario-'] },
 ];
 

@@ -71,10 +71,10 @@ export function clearLaunchFailures(state: DaemonState, runtime: string, item: P
  * for 15 minutes, and its third such failure within an hour marks it broken until its live check passes.
  */
 export const quickExitMs = 120_000, launchCooldownMs = 15 * 60_000, brokenAfterLaunchFailures = 3;
-/** Records one launch failure (once per attempt) and returns how many the account had on the host in the last hour. */
+/** Records one launch failure (once per attempt, so a retried cycle counts it once) and returns how many the account had on the host in the last hour. */
 export function recordLaunchCooldown(state: DaemonState, failure: { account: string; host: string; attempt: string; reason: string }, now: number) {
   const key = `${failure.account}@${failure.host}`, previous = state.launchCooldowns[key];
-  if (previous?.failures.some(entry => entry.attempt === failure.attempt)) return null;
+  if (previous?.failures.some(entry => entry.attempt === failure.attempt)) return previous.failures.length;
   const failures = [...(previous?.failures ?? []).filter(entry => now - Date.parse(entry.at) < 3_600_000), { attempt: failure.attempt, at: new Date(now).toISOString() }].slice(-20);
   state.launchCooldowns[key] = { account: failure.account, host: failure.host, reason: boundReason(failure.reason), until: new Date(now + launchCooldownMs).toISOString(), failures };
   return failures.length;

@@ -66,7 +66,7 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     const said = maskedTail(screen, profile?.environment, 3).split('\n').map(line => line.trim()).filter(Boolean).join(' / ');
     const reason = `the ${runtime ?? 'Builder'} session on ${account} ended ${Math.round(age / 1000)}s after launch (${exit![1]}) with no commit and no Mainworks call${said ? `; it last said: ${said}` : ''}`.slice(0, 500);
     const failures = recordLaunchCooldown(state, { account, host: config.hostId, attempt: `${item.key}:${epoch}`, reason }, clock);
-    if (failures !== null && failures >= brokenAfterLaunchFailures) await effects.markAccountBroken?.(account, said || reason, clock);
+    if (failures >= brokenAfterLaunchFailures) await effects.markAccountBroken?.(account, said || reason, clock);
     await effects.persist(state);
     if (epoch === item.epoch) recovered();
     return `${item.key} epoch ${epoch}: ${reason}`;

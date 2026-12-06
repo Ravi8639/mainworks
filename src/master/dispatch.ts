@@ -277,8 +277,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   const loaded: string[] = [];
   const rawHost = await (remoteHost ? remoteHost(launch.kind!, launch.account ?? null) : remoteSessionHost(launch.kind!, () => liveSessionHosts(root), defaultChildRun, undefined, { account: launch.account ?? undefined, homes: loginHomes, hasLoginHome: Boolean(launch.loginHome), loaded })).catch(() => null);
   const host = rawHost && !failedHosts?.has(rawHost) ? rawHost : null;
-  // The Lead's own load counts only once a build machine was turned away for load: an install with no busy build machine launches as before.
-  const lead = !host && loaded.length ? leadLoad?.() : undefined;
+  // With no build machine taking it, the Builder starts on the Lead, so the Lead's own load must be under its core count too.
+  const lead = host ? undefined : leadLoad?.();
   if (lead && overCores(lead.load, lead.cores)) {
     const wait = `${loadWaitText}: ${[...loaded, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ')}`;
     throw Object.assign(new Error(wait), { roleAtCapacity: wait });

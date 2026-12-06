@@ -26,7 +26,7 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 const proof = 'unit:launch-needs-load-headroom';
 const busy = 'gy-compute@busy-host', idle = 'gy-compute@idle-host';
 const added = '2026-12-01T00:00:00.000Z';
-const probeLines = (cores: number, load: number) => [`shim ${hostShimDigest}`, `verbs ${hostShimVerbs.join(' ')}`, 'user 1001 gy-compute', `cores ${cores}`, `load ${load.toFixed(2)}`, 'temp-median 50', 'cpu 100 0 100 800 0 0 0 0 0 0', 'runs 0', 'launch-check claude-a pass'].join('\n');
+const probeLines = (cores: number, load: number, celsius = 50) => [`shim ${hostShimDigest}`, `verbs ${hostShimVerbs.join(' ')}`, 'user 1001 gy-compute', `cores ${cores}`, `load ${load.toFixed(2)}`, `temp-median ${celsius}`, 'cpu 100 0 100 800 0 0 0 0 0 0', 'runs 0', 'launch-check claude-a pass'].join('\n');
 
 async function fixture(hosts: Record<string, { cores: number; load: number }>) {
   const root = await temporaryDirectory('launch-needs-load-headroom');
@@ -38,7 +38,7 @@ async function fixture(hosts: Record<string, { cores: number; load: number }>) {
   await mkdir(bin, { recursive: true });
   const loads = join(root, 'loads');
   await mkdir(loads, { recursive: true });
-  const setLoad = async (target: string, cores: number, load: number) => writeFile(join(loads, target), probeLines(cores, load));
+  const setLoad = async (target: string, cores: number, load: number, celsius?: number) => writeFile(join(loads, target), probeLines(cores, load, celsius));
   for (const [target, { cores, load }] of Object.entries(hosts)) await setLoad(target, cores, load);
   // The stub answers each host from its loads file and logs every remote command, so the test sees nothing but probes ran.
   await writeFile(join(bin, 'ssh'), `#!/bin/sh
@@ -118,11 +118,28 @@ test(`${proof} — both hosts and the Lead over their core counts: the launch wa
   assert.equal(host.host, idle);
 });
 
-test(`${proof} — with no build machine turned away for load, the Builder starts on the Lead as before, whatever the Lead's load`, async () => {
+test(`${proof} — with no added hosts, the Lead at or over its core count waits a cycle and under it starts the Builder`, async () => {
   const none = await fixture({});
-  const run = await none.launch({ load: 43, cores: 24 });
-  assert.equal(run.error, null, String(run.error));
-  assert.equal(run.host, 'lead');
+  const run = await none.launch({ load: 24, cores: 24 });
+  const wait = capacityRefusal(run.error);
+  assert.ok(wait, `the Lead over its core count refuses the launch: ${String(run.error)}`);
+  assert.equal(wait, 'no machine has load headroom for a new Builder: lead-host load 24.00 on 24 cores');
+  assert.equal(run.claims, 0);
+  assert.equal(run.launched, false);
+  const under = await none.launch({ load: 23.5, cores: 24 });
+  assert.equal(under.error, null, String(under.error));
+  assert.equal(under.host, 'lead');
+});
+
+test(`${proof} — an added host turned away for heat, not load, still leaves the Lead's own load to decide`, async () => {
+  const yard = await fixture({ [idle]: { cores: 8, load: 1 } });
+  await yard.setLoad(idle, 8, 1, 95);
+  const run = await yard.launch({ load: 10, cores: 8 });
+  assert.equal(capacityRefusal(run.error), 'no machine has load headroom for a new Builder: lead-host load 10.00 on 8 cores');
+  assert.equal(run.claims, 0);
+  const under = await yard.launch({ load: 2, cores: 8 });
+  assert.equal(under.error, null, String(under.error));
+  assert.equal(under.host, 'lead');
 });
 
 test(`${proof} — the wait touches no running session, and the batch gate and merge writer keep placing on a host at its core count`, async () => {

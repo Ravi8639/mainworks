@@ -136,15 +136,15 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     const local = dealCases(here, Math.min(lanesHere, Math.max(1, Math.ceil(here.length / laneCases))), weighs, provisioned).filter(group => group.length);
     const shards = dealCases(roaming, lanes.length, weighs);
     if (sandboxLanes.length) dealCases(sandboxed, sandboxLanes.length, weighs).forEach((group, index) => shards[sandboxLanes[index]!]!.push(...group));
-    const dropped = new Map<string, string>(), started = reads.now();
+    const dropped = new Set<string>(), started = reads.now();
     const shard = (host: string, group: readonly string[], run: CatalogRun) => ({ host, cases: group.length, ms: reads.now() - started, ...run });
     const failure = (detail: string): CatalogRun => ({ failed: ['e2e-catalog'], details: { 'e2e-catalog': detail }, outputs: {} });
     const onHost = async (index: number) => {
-      const group = shards[index]!, reasons: string[] = [];
+      const group = shards[index]!;
       const sandbox = group.some(proof => sandboxed.includes(proof));
       for (const host of [lanes[index]!, ...ready.filter(other => other !== lanes[index] && (other.sandbox || !sandbox))]) {
-        // A host a sibling shard dropped keeps the reason it was dropped for.
-        if (dropped.has(host.name)) { reasons.push(dropped.get(host.name)!); continue; }
+        // A host a sibling shard dropped is not tried again.
+        if (dropped.has(host.name)) continue;
         try {
           // A case the trial leaves out (a Compose preview or the fixture's own application) returns no
           // result, here as on this machine; the daily served run proves it.
@@ -152,13 +152,11 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
           return shard(host.name, group, { failed: failing.map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing) });
         } catch (error) {
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
-          dropped.set(host.name, error.message);
-          reasons.push(error.message);
+          dropped.add(host.name);
         }
       }
-      // GY-4160: when every remote host dropped the shard for a missing-image / pull-denied fault, run it locally in the same gate instead of failing the gate.
-      if (reasons.length && reasons.every(reason => /\bmissing image \S/.test(reason))) return shard('local', group, await runHere(group));
-      return shard('none', group, failure(`no test machine took shard ${index + 1} of ${group.length} cases: ${reasons.join('; ')}`));
+      // GY-4160 / GY-5090: a host fault is not a case failure, so a shard every test machine dropped runs on this machine in the same gate.
+      return shard('local', group, await runHere(group));
     };
     const ran = await Promise.all([
       ...shards.map((group, index) => group.length ? onHost(index) : shard('none', group, { failed: [], details: {}, outputs: {} })),

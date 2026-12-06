@@ -43,6 +43,7 @@ export interface MergeWriterReads extends MergePorts {
   parallel?: number;
   cores?: number;
   revertStartMs?: number;
+  revertWatchMs?: number;
   /** GY-3545: records `text` as a note on `item` under `idempotencyKey`. */
   note?(item: Pick<Work, 'id' | 'key'>, text: string, idempotencyKey: string): Promise<unknown>;
   /** GY-4436: current machine load and reachability readings for flake-burst reporting. */

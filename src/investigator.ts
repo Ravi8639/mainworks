@@ -163,7 +163,9 @@ function investigate(kind: string, program: string, args: string[], request: str
 }
 
 export async function runInvestigator(input: {
-  work: { key: string; title: string };
+  /** The item the ask is about, or null with `repository` for an architecture map's inferred link (GY-4980). */
+  work: { key: string; title: string } | null;
+  repository?: string | null;
   head: string;
   question: string;
   candidates: InvestigatorCandidate[];
@@ -184,7 +186,8 @@ export async function runInvestigator(input: {
       : (explicitKind ? [explicitKind] : Object.keys(investigatorReadOnlyArgs)).map(kind => ({ account: null, runtime: kind, kind, home: null, homeVariable: null, environment: {} })),
     baseEnv,
   );
-  const request = `You are a read-only investigator on a copy of ${input.work.key} (${input.work.title}) at ${input.head}. Read the files here to answer one question; change nothing. Question: ${input.question}\nEnd with one JSON object: {"summary": "the plain answer in at most five sentences", "evidence": ["path/file.ts:LINE"]}.`;
+  const subject = input.repository ? `repository ${input.repository}` : input.work ? `${input.work.key} (${input.work.title})` : 'the repository';
+  const request = `You are a read-only investigator on a copy of ${subject} at ${input.head}. Read the files here to answer one question; change nothing. Question: ${input.question}\nEnd with one JSON object: {"summary": "the plain answer in at most five sentences", "evidence": ["path/file.ts:LINE"]}.`;
   const checkout = mkdtempSync(join(tmpdir(), 'mainworks-ask-'));
   const runDir = mkdtempSync(join(tmpdir(), 'mainworks-ask-run-'));
   try {

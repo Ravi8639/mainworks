@@ -7,8 +7,8 @@ import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEven
 import { deriveNotMoving, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
 
 interface Queryable { query: (text: string, values: unknown[]) => Promise<{ rows: any[] }> }
-export const flowKinds = ['rework', 'merge.intent', 'merge.trial', 'merge.refused', 'merge.serve-revert', 'blocked', 'unblock', 'hold', 'ready'];
-/** GY-3763: the longest window the flow reports; nothing older is read. */
+export const flowKinds = ['rework', 'merge.intent', 'merge.trial', 'merge.refused', 'merge.serve-revert', 'blocked', 'unblock', 'hold', 'ready', 'complete.base-failure'];
+/** The longest merge window; cohort outcomes also read older attempts of those merged items. */
 const readSpanMs = 7 * 24 * 3_600_000;
 const columns = `work_id, kind, created_at, seq, stage,
     CASE WHEN kind = 'rework' THEN COALESCE(payload->'details'->>'reason', payload->'details'->'intent'->>'reason')
@@ -20,6 +20,7 @@ const columns = `work_id, kind, created_at, seq, stage,
     CASE WHEN kind = 'merge.trial' THEN payload->>'durationMs' END AS duration_ms,
     CASE WHEN kind = 'merge.trial' THEN payload ? 'flaked' END AS flaked,
     CASE WHEN kind = 'merge.trial' THEN jsonb_build_object('flaked', payload->'flaked', 'failed', payload->'tests'->'failed', 'assertions', payload->'tests'->'assertions') END AS trial,
+    CASE WHEN kind = 'complete.base-failure' THEN jsonb_array_length(payload->'details'->'cases') > 0 END AS base_failure,
     CASE WHEN kind = 'merge.serve-revert' THEN payload->>'outcome' = 'reverted' END AS reverted`;
 /**
  * GY-3763: the window's rows, each half a range scan on insertion time: the whole-document rows
@@ -29,6 +30,9 @@ const columns = `work_id, kind, created_at, seq, stage,
  */
 export const flowLedgerSql = `SELECT ${columns} FROM events WHERE work_id IS NOT NULL AND created_at > $1 AND payload ? 'work'
   UNION ALL SELECT ${columns} FROM events WHERE work_id IS NOT NULL AND created_at > $1 AND kind = ANY($2::text[]) AND stage IS NULL
+  UNION ALL SELECT ${columns} FROM events WHERE created_at <= $1
+    AND work_id IN (SELECT id FROM work_index WHERE merged_at > $1)
+    AND kind IN ('complete.base-failure', 'merge.trial', 'merge.refused', 'merge.intent')
   ORDER BY seq`;
 
 /**
@@ -90,11 +94,13 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
       unanswered.delete(row.work_id);
       const reason = String(row.reason ?? ''), cause = row.cause ?? null;
       if (trial && trial.head === row.head && (cause ? cause === 'host-fault' : reason.startsWith('base failure'))) { trial.flaky = true; delete trial.failures; }
+      if (trial && trial.head === row.head && reason.startsWith('base failure:')) trial.unchangedBaseFailure = true;
       if ((!cause || cause === 'ahead-of-review') && /acceptance gate awaits .*manual:/.test(reason))
         list.push({ kind: row.kind, at, reason: row.reason ?? null, cause, head: row.head ?? null });
     } else {
       const flakes = row.flakes ?? row.trial?.flaked, failed = row.trial?.failed, assertions = row.trial?.assertions;
       const event: FlowEvent = { kind: row.kind, at, stage: row.stage ?? null, reason: row.reason ?? null, binding: row.binding ?? null, head: row.head ?? null, base: row.base_tip ?? null,
+        ...(row.base_failure ? { unchangedBaseFailure: true } : {}),
         durationMs: row.duration_ms == null ? null : Number(row.duration_ms), flaky: !!row.flaked,
         ...(flakes ? { flakes: (flakes.files as string[]).map(file => ({ file, at, assertion: flakes.assertions?.[file] ?? null })) } : {}),
         ...(Array.isArray(failed) && failed.length ? { failures: (failed as string[]).map(file => ({ file, at, assertion: assertions?.[file] ?? null })) } : {}), reverted: !!row.reverted };

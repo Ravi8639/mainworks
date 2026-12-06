@@ -97,12 +97,18 @@ test('e2e:planner-global-wip-cap — running test install skips planner above de
 
     let activeConfig = config;
     let clock = now;
+    let resolvePersistedSkip!: () => void;
+    const persistedSkip = new Promise<void>(resolve => { resolvePersistedSkip = resolve; });
     const effects = loopEffects({
       snapshot: async () => ({ ...(await masterApi('work-snapshot')), now: new Date(clock).toISOString() }),
       agents: () => [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }],
       herdr: () => ({ agents: [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }], available: true }),
       credentials: async () => Object.fromEntries(workers.map(w => [w.name, { available: true, reason: null }])),
-      persist: (next: DaemonState) => writeDaemonState(activeConfig, next),
+      persist: async (next: DaemonState) => {
+        const skipped = next.planner?.result.startsWith('Skipped:');
+        await writeDaemonState(activeConfig, next);
+        if (skipped) resolvePersistedSkip();
+      },
       masterSession: {
         wake: async () => {},
         launch: async () => ({
@@ -137,6 +143,7 @@ test('e2e:planner-global-wip-cap — running test install skips planner above de
     assert.match(state.planner?.result ?? '', /^Skipped:.*26.*25/, `records clear skip reason (got: ${state.planner?.result})`);
 
     const { root: repoRoot } = await gitRepo({ label: 'planner-wip-status' });
+    await persistedSkip;
     const status = await masterStatusReport(
       repoRoot,
       activeConfig,

@@ -40,10 +40,8 @@ async function e2e(context: CliContext) {
     const file = options.positional[0];
     if (!file) throw new Error(e2eUsage);
     const report: E2eReport = JSON.parse(await readFile(resolve(file), 'utf8'));
-    const cases = (await loadCases(root)).filter(entry => report.cases.some(outcome => outcome.id === entry.definition.id));
-    const synced = await syncCases(api, cases);
-    await recordRuns(api, cases, report);
-    print({ synced, recorded: report.cases.map(outcome => ({ id: outcome.id, outcome: outcome.outcome, recorded: outcome.recorded })) });
+    await recordRuns(api, [], report);
+    print({ recorded: report.cases.map(outcome => ({ id: outcome.id, outcome: outcome.outcome, recorded: outcome.recorded })) });
     if (report.cases.some(outcome => outcome.recorded && 'error' in outcome.recorded)) process.exitCode = 1;
     return;
   }

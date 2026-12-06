@@ -41,7 +41,7 @@ test('unit:merge-queue-ages — equal effective priority falls back to oldest fi
   assert.deepEqual(queue.map(entry => [entry.waitingMs, entry.priority]), [[70 * minute, 1], [10 * minute, 1], [0, 1]]);
 });
 
-test('unit:merge-queue-ages-pinned — a queued head (push still owed, its e2e proof judged on main by the batch gate) is a wait on the merge writer that goes stale only after 2 hours', () => {
+test('unit:merge-queue-ages — a queued head (push still owed, its e2e proof judged on main by the batch gate) is a wait on the merge writer that goes stale only after 2 hours', () => {
   const base = head(1, 2, start);
   const item = { ...base, observation: { ...base.observation!, reviews: [] }, stage: 'review', epoch: 1, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], policy: { checks: [], review: true } } as Work, sha = item.candidate!.sha.slice(0, 12);
   // GY-5129: the acceptance gate is the real one. No trial runs a head before it lands, so an e2e: proof never refuses acceptance

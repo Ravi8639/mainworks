@@ -351,6 +351,7 @@ export async function recordCaseRun(store: Store, actor: Principal, id: string, 
       : (await db.query('SELECT document FROM scenarios WHERE id=$1 ORDER BY revision DESC LIMIT 1', [id])).rows[0]?.document;
     if (definition) {
       const versions: Scenario[] = (await db.query('SELECT document FROM scenarios WHERE id=$1 ORDER BY revision DESC', [id])).rows.map(row => row.document);
+      if (recorder && versions[0]) repositoryCase(versions[0].runner);
       const revision = registeredRevision(versions, definition);
       scenario = versions.find(version => version.revision === revision);
       if (!scenario) {

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { api, apiOk } from './helpers/api.js';
@@ -68,8 +70,27 @@ test('unit:case-run-records-without-registration — all run recorders store com
   const older = await request('scenarios/fresh/runs', { ...body, runId: 'older', sha: repo.head });
   assert.equal(older.scenarioRevision, 1);
   assert.equal((await library()).revisions.length, 2);
+  // Importing an old report through the CLI must read the report's commit, even with an invalid checkout file.
+  await writeFile(join(repo.root, 'e2e/cases/fresh.json'), '{ invalid checkout');
+  const reportFile = join(repo.root, 'old-report.json');
+  await writeFile(reportFile, JSON.stringify({ ...report, runId: 'imported-old-report' }));
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS_|GRAPHYARD_)/.test(name)));
+  const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+  const imported = await promisify(execFile)(process.execPath, [cli, 'e2e', 'record', reportFile], {
+    cwd: repo.root, env: { ...inherited, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: token, GRAPHYARD_REPOSITORY_ROOT: repo.root }, timeout: 120_000,
+  });
+  assert.equal(JSON.parse(imported.stdout).recorded[0].recorded.revision, 1);
+  assert.equal((await library()).runs.count, 5);
+  assert.equal((await library()).revisions.length, 2);
   const missing = await api(url, token, 'scenarios/missing/runs', { body });
   assert.equal(missing.status, 404);
   assert.doesNotMatch(missing.body.error, /e2e sync/);
   assert.equal((await request('tests/missing/runs')).runs.length, 0);
+});
+
+test('unit:case-run-records-without-registration — recording messages never require a sync', async () => {
+  for (const path of ['src/e2e/runner.ts', 'src/scenarios.ts', 'src/cli/scenarios.ts', 'web/pages/tests.tsx']) {
+    const text = await readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /run mainworks e2e sync|register it with/, path);
+  }
 });

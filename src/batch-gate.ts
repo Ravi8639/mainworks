@@ -502,8 +502,9 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         if ('held' in revertedOut) return hold(revertedOut.held);
         // GY-5046: main already carries a revert of this culprit — record only it, then verify that tip.
         if ('alreadyRevertedAt' in revertedOut) {
-          record.merges = pushBounded(record.merges.filter(merge => merge.sha !== culprit.sha), [{ sha: culprit.sha, item: culprit.item.key, reverted: true }], revertRateWindow);
-          record.reverts = pushBounded(record.reverts, [{ item: culprit.item.key, at: at() }], 50);
+          const found = culprit!;
+          record.merges = pushBounded(record.merges.filter(merge => merge.sha !== found.sha), [{ sha: found.sha, item: found.item.key, reverted: true }], revertRateWindow);
+          record.reverts = pushBounded(record.reverts, [{ item: found.item.key, at: at() }], 50);
           record.attempt = { ...record.attempt, recuts: record.attempt.recuts + 1 };
           throw new SwitchTip(revertedOut.alreadyRevertedAt);
         }

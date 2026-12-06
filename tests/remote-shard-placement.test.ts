@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { HostDroppedError, readRemoteShardRuns, readShardHosts, realFreeCores, remoteShardSummary, runShardsOnHosts, type HostReading, type PlacedHost } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { trialHotCelsius } from '../src/merge-writer/trial-load.js';
 import { hostShimDigest } from '../src/host-shim.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

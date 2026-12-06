@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { heavyTrial } from '../src/daemon/cycle-merge-writer.js';
 import { slotHolders, slotsDirectoryVariable, writeMachines } from '../src/master/verification-slots.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { readShardHosts } from '../src/merge-writer/remote-shards.js';
 import { shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

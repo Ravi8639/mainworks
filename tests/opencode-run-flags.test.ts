@@ -20,9 +20,9 @@ for a in "$@"; do
   esac
 done
 case "$1" in
-  run) echo '{"type":"step_start"}';;
-  auth) echo "standalone=$seen Z.AI Coding Plan  API key";;
-  models) echo "standalone=$seen zai-coding-plan/glm-5.3";;
+  run) echo '{"type":"step_start"}';
+  auth) echo "standalone=$seen Z.AI Coding Plan  API key";
+  models) echo "standalone=$seen zai-coding-plan/glm-5.3";
 esac
 `);
   return bin;

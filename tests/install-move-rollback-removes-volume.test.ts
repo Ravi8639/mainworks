@@ -44,11 +44,11 @@ const targetDocker = `echo "docker $*" >> "$FAKE_TARGET_LOG"
 case "$1" in
   info)
     exit 0
-    ;;
+    ;
   image)
     [ "$2" = "inspect" ] && exit 0
     exit 0
-    ;;
+    ;
   run)
     if [ "$FAKE_FAIL_RESTORE" = "1" ]; then
       for arg in "$@"; do
@@ -59,7 +59,7 @@ case "$1" in
       done
     fi
     exit 0
-    ;;
+    ;
   volume)
     sub="$2"
     vol="$3"
@@ -72,12 +72,12 @@ case "$1" in
         fi
         echo "Error: no such volume: $vol" >&2
         exit 1
-        ;;
+        ;
       create)
         touch "$FAKE_TARGET_VOLUMES/$vol"
         echo "$vol"
         exit 0
-        ;;
+        ;
       rm)
         if [ -f "$FAKE_TARGET_CONTAINERS" ]; then
           echo "Error response from daemon: remove $vol: volume is in use - [standin-container]" >&2
@@ -90,12 +90,12 @@ case "$1" in
         rm -f "$FAKE_TARGET_VOLUMES/$vol"
         echo "$vol"
         exit 0
-        ;;
+        ;
       *)
         exit 1
-        ;;
+        ;
     esac
-    ;;
+    ;
   compose)
     shift
     while [ "$1" = "--project-directory" ]; do
@@ -105,29 +105,29 @@ case "$1" in
       version)
         echo "Docker Compose version v2.29.7"
         exit 0
-        ;;
+        ;
       up)
         echo "running" > "$FAKE_TARGET_CONTAINERS"
         exit 0
-        ;;
+        ;
       stop)
         if [ -f "$FAKE_TARGET_CONTAINERS" ]; then
           echo "stopped" > "$FAKE_TARGET_CONTAINERS"
         fi
         exit 0
-        ;;
+        ;
       down)
         rm -f "$FAKE_TARGET_CONTAINERS"
         exit 0
-        ;;
+        ;
       *)
         exit 1
-        ;;
+        ;
     esac
-    ;;
+    ;
   *)
     exit 0
-    ;;
+    ;
 esac`;
 
 const readLines = async (file: string) => (await readFile(file, 'utf8').catch(() => '')).split(/\r?\n/).map(line => line.trim()).filter(Boolean);

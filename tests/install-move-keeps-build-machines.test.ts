@@ -16,7 +16,7 @@ import { atomicPrivateText, atomicPrivateWrite } from '../src/master/config.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { slotsDirectoryVariable } from '../src/master/verification-slots.js';
 import { readShardHosts } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { remoteSessionHost } from '../src/remote-session.js';
 import { withEnv } from './helpers/env.js';
 import { fakeHosts, ownerLogin } from './helpers/fake-hosts.js';

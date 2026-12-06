@@ -8,7 +8,7 @@ import { main } from '../src/cli/index.js';
 import { hostShimDigest, hostShimScript, hostShimVerbs, trialVerbs } from '../src/host-shim.js';
 import { addHost, probeHost, shareHost } from '../src/hosts.js';
 import { readShardHosts, warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { slotsDirectoryVariable } from '../src/master/verification-slots.js';
 import { patchEnv, withEnv } from './helpers/env.js';
 import { fakeHosts } from './helpers/fake-hosts.js';

@@ -10,7 +10,7 @@ import { dispatchWork } from '../src/master/dispatch.js';
 import { type WorkerProfile } from '../src/master/profiles.js';
 import { preservePartialWork } from '../src/master/launch.js';
 import { recordLoopOwner } from '../src/check-in-author.js';
-import { mergeSubject, trialMerge, trialAuthor } from '../src/merge-writer/trial.js';
+import {mergeSubject, trialMerge, trialAuthor} from '../src/merge-writer/trial.js';
 import { revertMergeCommit } from '../src/merge-writer/serve-revert.js';
 import { completePreflight } from '../src/cli/complete.js';
 import type { Work } from '../src/model.js';

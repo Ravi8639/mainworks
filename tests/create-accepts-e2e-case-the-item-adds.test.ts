@@ -12,7 +12,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import type { Store } from '../src/store.js';
 import type { Engine } from '../src/engine.js';
 import { runMergeTrial, trialFailureReason } from '../src/merge-writer/executor.js';
-import { trialMerge } from '../src/merge-writer/trial.js';
+import {trialMerge} from '../src/merge-writer/trial.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { Principal, Work } from '../src/model.js';

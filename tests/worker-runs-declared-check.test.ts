@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { runWorkerCheck } from '../src/merge-writer/worker-check.js';
 import { workerVerificationPump } from '../src/daemon/worker-verification.js';
 import { listen } from './helpers/http-server.js';
@@ -40,8 +40,8 @@ test('e2e:worker-runs-declared-check — a leased worker gets its declared check
   const stub = await temporaryDirectory('docker', root);
   writeFileSync(join(stub, 'docker'), `#!/bin/sh
 case "$*" in
-  *" config "*) printf '%s' '{"services":{"db":{"image":"postgres:16-alpine"}}}' ;;
-  "ps --quiet --filter"*) echo 0123456789ab ;;
+  *" config "*) printf '%s' '{"services":{"db":{"image":"postgres:16-alpine"}}}' ;
+  "ps --quiet --filter"*) echo 0123456789ab ;
 esac
 `, { mode: 0o755 });
   symlinkSync(execPath, join(stub, 'node'));

@@ -27,7 +27,7 @@ if [ -z "$MAINWORKS_SHIM" ]; then
 fi
 case "$SSH_ORIGINAL_COMMAND" in
   probe)
-    printf 'shim ${oldDigest}\\nverbs ${hostShimVerbs.map(verb => (verb === 'update-shim:2' ? 'update-shim:1' : verb)).join(' ')}\\nuser 1001 gy-compute\\ncompose 2.fixture\\ncores 8\\nload 0.25\\nruns 0\\n' ;;
+    printf 'shim ${oldDigest}\\nverbs ${hostShimVerbs.map(verb => (verb === 'update-shim:2' ? 'update-shim:1' : verb)).join(' ')}\\nuser 1001 gy-compute\\ncompose 2.fixture\\ncores 8\\nload 0.25\\nruns 0\\n' ;
   update-shim\\ *)
     exec python3 -I -c "
 import hashlib, os, sys, tempfile
@@ -36,8 +36,8 @@ if hashlib.sha256(content).hexdigest() != os.environ['SSH_ORIGINAL_COMMAND'].spl
 os.makedirs(os.path.dirname(own), exist_ok=True)
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as file: file.write(content)
 os.replace(file.name, own)
-" ;;
-  *) exit 1 ;;
+" ;
+  *) exit 1 ;
 esac
 `;
 

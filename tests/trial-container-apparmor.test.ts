@@ -31,8 +31,8 @@ async function host(enabled: boolean) {
   await writeFile(join(bin, 'docker'), `#!/bin/sh
 echo "$*" >> '${log}'
 case " $* " in
-  *" create "*) case " $* " in *apparmor=${trialAppArmorProfile}*) [ -f '${loaded}' ] || { echo "docker: Error response from daemon: AppArmor enabled on system but the ${trialAppArmorProfile} profile could not be loaded." >&2; exit 125; } ;; esac ;;
-  *" start "*) [ -n "$STUB_SANDBOX_ERROR" ] && { echo "$STUB_SANDBOX_ERROR" >&2; exit 1; } ;;
+  *" create "*) case " $* " in *apparmor=${trialAppArmorProfile}*) [ -f '${loaded}' ] || { echo "docker: Error response from daemon: AppArmor enabled on system but the ${trialAppArmorProfile} profile could not be loaded." >&2; exit 125; } ;; esac ;
+  *" start "*) [ -n "$STUB_SANDBOX_ERROR" ] && { echo "$STUB_SANDBOX_ERROR" >&2; exit 1; } ;
 esac
 exit 0
 `);

@@ -8,7 +8,7 @@ import { renderHelp } from '../src/cli/index.js';
 import { guideList, guideText, guideTopicList } from '../src/guide.js';
 import { masterGuide } from '../src/master/guide.js';
 import { authorLine, ownerAttentionLine, workerCommitterEnvironment } from '../src/check-in-author.js';
-import { trialAuthor } from '../src/merge-writer/trial.js';
+import {trialAuthor} from '../src/merge-writer/trial.js';
 import { deployKeyTitle } from '../src/install/deploy-key.js';
 import { mainworksGitIdentity } from '../src/up.js';
 import { managedInstructions } from '../src/repository-setup.js';

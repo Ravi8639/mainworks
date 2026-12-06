@@ -257,8 +257,8 @@ WantedBy=multi-user.target
 GRAPHYARD_UNIT
       systemctl daemon-reload
       systemctl enable --now mainworks-turbo-off
-      echo "$name: off now and at every boot" ;;
-    *) echo "$name: left as it is" ;;
+      echo "$name: off now and at every boot" ;
+    *) echo "$name: left as it is" ;
   esac
 fi
 # Tailscale SSH on port 22 ignores authorized_keys, so the shim: give $user its own OpenSSH on port ${computePort}.

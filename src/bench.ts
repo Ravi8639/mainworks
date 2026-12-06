@@ -14,7 +14,7 @@ import { worktreeRoot } from './install/worktree-root.js';
 import { loadStoredMasterConfig } from './master/config.js';
 import { mergeQueue } from './merge-writer/executor.js';
 import { cpuCelsius } from './merge-writer/trial-load.js';
-import { runTrial, type RunTrialInput, type TrialRunMetrics } from './merge-writer/trial.js';
+import {runTrial, type RunTrialInput, type TrialRunMetrics} from './merge-writer/trial.js';
 import { cliCommit } from './protocol-version.js';
 import type { Work } from './model.js';
 import type { MergeLedgerState } from './model/merge-ledger.js';

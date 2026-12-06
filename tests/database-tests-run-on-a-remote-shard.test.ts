@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { liveServersUnder } from '../src/postgres-stop.js';
 import { remoteableTestFile, type HostReading } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-writer-cycle.js';

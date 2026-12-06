@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { hostBench } from '../src/hosts.js';
 import { readShardHosts, warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
-import { runTrial } from '../src/merge-writer/trial.js';
+import {runTrial} from '../src/merge-writer/trial.js';
 import { heldSlots, slotsDirectoryVariable, testMergeLabel, tryTakeHostTrialSlot, withTrialHeavyJob, writeMachines, type Machine } from '../src/master/verification-slots.js';
 import { patchEnv } from './helpers/env.js';
 import { dockerCreates, shardHosts, shardRepository } from './helpers/shard-hosts.js';

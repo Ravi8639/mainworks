@@ -56,8 +56,8 @@ test('unit:tests/job-end-cleanup.test.ts — the sweep closes a Mainworks pane w
 const fakeDocker = (log: string) => `#!/bin/sh
 echo "$*" >> ${JSON.stringify(log)}
 case "$3" in
-  start) if [ -n "$FAKE_EXIT" ]; then exit "$FAKE_EXIT"; fi; echo $$ > ${JSON.stringify(log + '.client')}; exec sleep 60 ;;
-  rm) kill "$(cat ${JSON.stringify(log + '.client')})" 2>/dev/null; exit 0 ;;
+  start) if [ -n "$FAKE_EXIT" ]; then exit "$FAKE_EXIT"; fi; echo $$ > ${JSON.stringify(log + '.client')}; exec sleep 60 ;
+  rm) kill "$(cat ${JSON.stringify(log + '.client')})" 2>/dev/null; exit 0 ;
 esac
 exit 0
 `;

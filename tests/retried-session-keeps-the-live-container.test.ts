@@ -21,11 +21,11 @@ test(`${proof} — a retried run-session for a live container leaves it running`
   await writeFile(join(bin, 'docker'), `#!/bin/sh
 C='${containers}'
 case "$1" in
-  info) echo '[]' ;;
+  info) echo '[]' ;
   create) for a; do [ "$prev" = --name ] && name="$a"; prev="$a"; done
-    [ ! -e "$C/$name" ] || { echo "Conflict. The container name /$name is already in use" >&2; exit 1; }; : > "$C/$name" ;;
-  start) for name; do :; done; cat >/dev/null ;;
-  rm) for name; do :; done; rm -f "$C/$name" ;;
+    [ ! -e "$C/$name" ] || { echo "Conflict. The container name /$name is already in use" >&2; exit 1; }; : > "$C/$name" ;
+  start) for name; do :; done; cat >/dev/null ;
+  rm) for name; do :; done; rm -f "$C/$name" ;
 esac
 `);
   await chmod(join(bin, 'docker'), 0o755);

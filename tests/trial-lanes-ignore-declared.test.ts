@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { timingsFixtureRepo } from './helpers/merge-writer-cycle.js';
 import { until } from './helpers/until.js';
 import { othersDeclaredFiles, slotsDirectoryVariable } from '../src/master/verification-slots.js';
-import { runTrial, trialAffordableFiles, trialShardBreadth } from '../src/merge-writer/trial.js';
+import {runTrial, trialAffordableFiles, trialShardBreadth} from '../src/merge-writer/trial.js';
 import { launchTrialRun, trialRunsDirectory, type TrialRunSpec } from '../src/merge-writer/trial-run.js';
 
 // GY-3184: a trial's shards are sized by the host's memory alone. Workers' test runs declare their

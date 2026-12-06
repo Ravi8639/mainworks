@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { runTrialAttempt } from '../src/merge-writer/trial.js';
+import {runTrialAttempt} from '../src/merge-writer/trial.js';
 import type { HostReading, ShardSshSession } from '../src/merge-writer/remote-shards.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

@@ -123,8 +123,8 @@ test(`${proof} — sendImagePipe compresses streams with gzip and host-shim rece
   const docker = join(bin, 'docker');
   await writeFile(docker, `#!/bin/sh
 case "$1" in
-  save) exec cat '${payloadFile}' ;;
-  load) cat > '${loadedFile}' && exit 0 ;;
+  save) exec cat '${payloadFile}' ;
+  load) cat > '${loadedFile}' && exit 0 ;
   image)
     if [ "$2" = inspect ]; then
       if [ -f '${loadedFile}' ]; then
@@ -133,8 +133,8 @@ case "$1" in
       fi
       exit 1
     fi
-    exit 0 ;;
-  images) exit 0 ;;
+    exit 0 ;
+  images) exit 0 ;
 esac
 exit 0
 `, { mode: 0o755 });

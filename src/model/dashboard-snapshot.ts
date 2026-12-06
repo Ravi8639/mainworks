@@ -2,6 +2,7 @@ import type { Work } from './work.js';
 import { isClosed } from './closure.js';
 import { mergedAt, releasedAt } from './board.js';
 import { noRelease, type ReleaseView } from './release.js';
+import { goalName } from './project-memory.js';
 
 export interface DashboardCounts {
   open: number; delivered: number; closed: number; mergedToday: number; merged6h: number; mergedWeek: number;
@@ -22,7 +23,7 @@ export function dashboardCounts(work: Work[], now: number, dayStart: number, rel
   const middle = Math.floor(durations.length / 2);
   const goals: DashboardCounts['goals'] = {};
   for (const w of work) if (w.goal && !isClosed(w)) {
-    const goal = goals[w.goal] ??= { shipped: 0, total: 0, verifiedLive: 0 }; goal.total++; if (w.stage === 'done') {
+    const goal = goals[goalName(w.goal)] ??= { shipped: 0, total: 0, verifiedLive: 0 }; goal.total++; if (w.stage === 'done') {
       goal.shipped++;
       if (verifiedLive(w, release.environment)) goal.verifiedLive!++;
     }

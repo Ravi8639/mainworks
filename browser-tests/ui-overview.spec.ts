@@ -17,14 +17,14 @@ test('e2e:ui-overview — real Overview opens state details and unfinished onboa
       await page.getByRole('button', { name: new RegExp(`^0 ${label}$`) }).click();
       await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText(label);
     }
-    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    await page.locator('.overview-more summary').click();
+    await expect(page.getByRole('region', { name: 'Details', exact: true })).toHaveCount(0);
     await page.route('**/api/work-snapshot?view=closed', route => route.fulfill({ status: 503, json: { error: 'History unavailable' } }));
     await page.getByRole('button', { name: '0 Awaiting release', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Could not load work.');
     await page.getByRole('button', { name: '0 Held', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('No changes.');
     await page.unroute('**/api/work-snapshot?view=closed');
-    await page.locator('.overview-more summary').click();
     const guide = page.getByRole('button', { name: 'Manager guide', exact: true });
     expect(await guide.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await page.locator('.overview-stations button').first().evaluate(el => getComputedStyle(el).backgroundColor));
     await page.getByText('Onboarding', { exact: true }).click();
@@ -59,10 +59,9 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: '5 Held', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: '25 Queued', exact: true })).toBeVisible();
-      await expect(page.locator('[data-overview-alert]')).toHaveCount(1);
-      await expect(page.locator('[data-overview-alert]')).toContainText('Lead');
-      await expect(page.locator('[data-overview-alert]')).toContainText(/Work held · \d+[mhd]/);
-      await expect(page.locator('[data-goal="Reliable delivery"]')).toContainText('0 of 4031 verified live');
+      // The five held changes are the Lead's deliberate holds, not blockers: no banner.
+      await expect(page.locator('[data-overview-alert]')).toHaveCount(0);
+      await expect(page.locator('[data-goal="Reliable delivery"]')).toContainText('of 4031 merged · 0 live-verified');
       for (const [width, height] of [[1280, 800], [390, 844]]) {
         await page.setViewportSize({ width, height });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -93,11 +92,6 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
       await page.getByRole('button', { name: 'Show 4026 more', exact: true }).click();
       await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(4031);
-      await page.locator('[data-overview-alert]').click();
-      await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Recovery ownerLead');
-      await page.getByRole('button', { name: 'Open affected work', exact: true }).click();
-      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
-      await page.locator('.overview-more summary').click();
       await expect(page.getByRole('button', { name: 'Onboarding', exact: true })).toHaveCount(0);
       await page.getByRole('button', { name: 'Incidents and health' }).click();
       await expect(page.getByRole('region', { name: 'Factory health' })).toBeVisible();
@@ -141,10 +135,6 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       }
       await page.getByRole('button', { name: 'Got it', exact: true }).click();
       await expect(page.getByRole('region', { name: 'First time here?' })).toHaveCount(0);
-      await page.locator('[data-overview-alert]').click();
-      await page.getByRole('button', { name: 'Open Lead', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible();
-      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
       await page.getByRole('region', { name: 'Human decisions', exact: true }).getByRole('button').click();
       await expect(page.getByRole('heading', { name: 'Needs you', exact: true, level: 1 })).toBeVisible();
       await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
@@ -170,7 +160,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
     await workload.step('ready', workload.held[0], { reason: 'Recovery completed' });
     await signIn(page, '#overview', 'test-human-operator');
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
-    await expect(page.locator('[data-goal="Reliable delivery"]')).toContainText('1 of 4031 verified live');
+    await expect(page.locator('[data-goal="Reliable delivery"]')).toContainText('of 4031 merged · 1 live-verified');
     await expect(page.getByRole('button', { name: '4 Held', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '26 Queued', exact: true })).toBeVisible();
     await page.route('**/api/status', route => route.fulfill({ status: 503, json: { error: 'Offline' } }));
@@ -193,7 +183,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await page.screenshot({ path: testInfo.outputPath(`overview-failed-read-${width}.png`), fullPage: true });
     }
     await page.unroute('**/api/work-snapshot?view=closed');
-    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: /^3999 Awaiting release$/ }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Delivered change');
   } finally { await plane.close(); }

@@ -1,4 +1,4 @@
-import { isClosed, type Work } from '../src/model';
+import { isClosed, type HoldUntil, type Work } from '../src/model';
 import { assignment } from '../src/model/assignment';
 import { mergeWriterTrialPattern, unobservedCandidateRefusal } from '../src/model/gates';
 import { parkedOnHuman } from '../src/model/human-request';
@@ -37,8 +37,18 @@ const hasRefusedHead = (item: Work) => {
   return !ledger.refusal?.cause || isReworkCause(ledger.refusal.cause);
 };
 
+/** "Waiting for GY-N", "Waiting for deploy", "Held until 16:30" (a date first when not today), or "Held" without a condition. */
+function holdLabel(until: HoldUntil | undefined, now: number): string {
+  if (until?.kind === 'item') return `Waiting for ${until.key}`;
+  if (until?.kind === 'deployed') return 'Waiting for deploy';
+  const at = until ? new Date(until.at) : null;
+  if (!at || Number.isNaN(at.getTime())) return 'Held';
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  return at.toDateString() === new Date(now).toDateString() ? `Held until ${time}` : `Held until ${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
+}
+
 export interface WorkState {
-  /** True only for the intervention state: a recorded blocker, a hold, or a refused head with no Builder working on it. */
+  /** True only for the intervention state: a recorded blocker, the rework cap, or a refused head with no Builder working on it. */
   blocked: boolean;
   /** The one plain label for the Work table and Task page badge. */
   label: string;
@@ -60,9 +70,11 @@ export function workState(
   if (group === 'needs-you' || parkedOnHuman(item)) return { blocked: false, label: 'Needs you' };
 
   // GY-4949: an item held at the rework cap waits on the Lead, so it is Blocked too.
-  if (item.blocker || item.hold || reworkCapHeld(item) || (hasRefusedHead(item) && !builderWorking(item, now))) {
+  if (item.blocker || reworkCapHeld(item) || (hasRefusedHead(item) && !builderWorking(item, now))) {
     return { blocked: true, label: 'Blocked' };
   }
+  // A Lead's hold is deliberate, not a fault: it names what it waits for and reads as a normal wait.
+  if (item.hold) return { blocked: false, label: holdLabel(item.holdUntil, now) };
 
   const handedIn = Boolean(item.submission) && !item.reworkRequested;
   if (handedIn) {

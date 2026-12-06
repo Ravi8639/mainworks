@@ -28,7 +28,7 @@ function cellText(row: string, col: string): string {
   return match[1]!.replace(/<[^>]+>/g, '').trim();
 }
 
-test('integration:work-row-status-short — Lead-parked and attempt-cap items show Blocked, merge-trial queued shows Queued for testing; none shows Stuck, and Now is age only', () => {
+test('integration:work-row-status-short — a Lead-parked item shows Held, an attempt-cap item Blocked, merge-trial queued shows Queued for testing; none shows Stuck, and Now is age only', () => {
   const heldItem = workFixture({
     id: '00000000-0000-4000-8000-000000000001',
     key: 'GY-101',
@@ -145,8 +145,8 @@ test('integration:work-row-status-short — Lead-parked and attempt-cap items sh
   })));
 
   for (const [key, expectedState] of [
-    // GY-4652: a hold and the rework cap are intervention states, so both read Blocked; the trial wait reads Queued for testing.
-    ['GY-101', 'Blocked'],
+    // A Lead's hold is a deliberate wait (Held); the rework cap is an intervention state (Blocked); the trial wait reads Queued for testing.
+    ['GY-101', 'Held'],
     ['GY-102', 'Blocked'],
     ['GY-103', 'Testing'],
     ['GY-104', 'Queued for testing'],
@@ -160,8 +160,8 @@ test('integration:work-row-status-short — Lead-parked and attempt-cap items sh
     assert.doesNotMatch(row, /the master picks the next step|;/, `${key} row must not contain sentences or semicolons`);
   }
 
-  for (const key of ['GY-101', 'GY-102']) assert.match(rowHtml(markup, key), /data-stuck="true"/, `${key} is marked blocked`);
-  for (const key of ['GY-104']) {
+  for (const key of ['GY-102']) assert.match(rowHtml(markup, key), /data-stuck="true"/, `${key} is marked blocked`);
+  for (const key of ['GY-101', 'GY-104']) {
     const row = rowHtml(markup, key);
     assert.match(row, /data-stuck="false"/, `${key} must not be marked stuck/blocked`);
     assert.notEqual(cellText(row, 'state'), 'Stuck');

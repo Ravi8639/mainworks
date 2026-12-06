@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { goalName } from '../../src/model/project-memory';
 import { isClosed, type Work } from '../../src/model';
 import { formatDuration } from '../../src/model/duration';
 import { plainStage } from '../../src/model/plain-stage';
@@ -32,10 +33,10 @@ export default function GoalsPage(dashboard: Dashboard) {
   const [open, setOpen] = useState<string | null>(null);
   const release = releaseView(status);
   const tally = (goal: string) => {
-    const all = work.filter(w => w.goal === goal && !isClosed(w));
+    const all = work.filter(w => w.goal && goalName(w.goal) === goal && !isClosed(w));
     return counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length, verifiedLive: all.filter(w => verifiedLive(w, release.environment)).length };
   };
-  const goals = [...new Set(work.flatMap(w => w.goal && w.stage !== 'done' && !isClosed(w) ? [w.goal] : []))].sort((a, b) => a.localeCompare(b));
+  const goals = [...new Set(work.flatMap(w => w.goal && w.stage !== 'done' && !isClosed(w) ? [goalName(w.goal)] : []))].sort((a, b) => a.localeCompare(b));
   if (open && goals.includes(open)) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={tally(open)} onBack={() => setOpen(null)}/>;
   const admin = status?.actor?.role === 'admin';
   return <>
@@ -70,7 +71,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   const { work, status, observedAt, api, setSelected, setQuery, setView } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status);
-  const items = work.filter(w => w.goal === goal && !isClosed(w)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const items = work.filter(w => w.goal && goalName(w.goal) === goal && !isClosed(w)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   // The item Delegate goal filed carries the success criterion as its why; it is the goal's first item titled as the goal.
   const first = items.find(w => w.title === goal) ?? items[0];
   const [target, setTarget] = useState<string | null>(null);

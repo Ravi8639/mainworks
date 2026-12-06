@@ -218,7 +218,7 @@ for (const role of ['admin', 'reader'] as const) {
       for (const [path, tab, closedRow, retry] of [
         ['delivery', 'releases', 'Release history and reverts', 'Retry loading releases'],
         ['tests', 'tests', 'Latest test runs', 'Retry loading tests'],
-        ['scenarios', 'scenarios', null, 'Retry loading test cases'],
+        ['scenarios/library', 'scenarios', null, 'Retry loading test cases'],
       ] as const) {
         await go(page, 'work');
         await page.route(`**/api/${path}`, route => route.abort('connectionrefused'));
@@ -312,7 +312,7 @@ test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop an
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
       for (const tab of ['releases', 'tests', 'scenarios']) {
-        const loaded = answered(page, tab === 'releases' ? 'delivery' : tab);
+        const loaded = answered(page, tab === 'releases' ? 'delivery' : tab === 'scenarios' ? 'scenarios/library' : tab);
         await go(page, tab);
         await loaded;
         await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();

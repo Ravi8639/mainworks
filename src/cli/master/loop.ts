@@ -102,6 +102,8 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
       // GY-4070: the merge writer's GitHub API calls are counted on this loop's cursor.
       github: { state } }),
       reportCycleFailure: async () => { await coordinationSnapshot(5_000).catch(() => {}); },
+      // GY-5078: and records each SRE action's after value once its 6-hour window elapsed.
+      sreActions: { read: () => masterApi('sre-actions', masterToken), flow: () => masterApi('flow', masterToken), record: (action: number, after: number) => masterMutation('sre-actions/after', { action, after }) },
     };
     // GY-1603: a stopped loop's process exits within its unit's stop bound, whatever handle is left open.
     const exit = exitWhenStopped();

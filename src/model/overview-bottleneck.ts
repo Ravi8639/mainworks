@@ -24,7 +24,7 @@ export interface Bottleneck {
 }
 
 /** The Lead is woken once a bottleneck has stood this long. */
-export const bottleneckWakeMs = 30 * 60_000;
+const bottleneckWakeMs = 30 * 60_000;
 
 const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 

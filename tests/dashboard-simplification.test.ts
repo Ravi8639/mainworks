@@ -14,7 +14,7 @@ import { classify } from '../web/groups.js';
 import WorkersPage from '../web/pages/workers.js';
 import { glossary } from '../web/glossary.js';
 import { probeFeatures, unknownFeatures, type Features } from '../web/features.js';
-import { primaryEntries, sections, views, visibleViews } from '../web/pages/index.js';
+import { firstViewOfSection, sections, views, visibleViews } from '../web/pages/index.js';
 import SettingsPage from '../web/pages/settings.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
 import WorkPage from '../web/pages/work.js';
@@ -132,7 +132,8 @@ test('unit:plain-status-copy — every stage and every gate reason reads as one 
 });
 
 test('integration:dashboard-navigation — six destinations (Overview, Work, Goals, Delivery, Lead, Settings); every other page sits under one; admin-only and unconfigured pages hidden', async () => {
-  const labels = (d: Dashboard) => primaryEntries(d).map(entry => entry.label);
+  // Each destination opens its first visible page; the top bar labels it with the destination.
+  const labels = (d: Dashboard) => sections.filter(section => firstViewOfSection(d, section.id)).map(section => section.label);
   // GY-3600: Now and Shipped are filters of Work, not pages of their own.
   assert.deepEqual(sections.map(section => section.label), ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']);
   for (const role of ['admin', 'reader', 'worker', 'coordinator', 'operator-agent']) assert.equal(labels(dashboard({}, role)).length, 6, role);

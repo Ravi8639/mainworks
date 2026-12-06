@@ -22,16 +22,52 @@ const conversationPath = (name: string) => !name.split('/').some(part => part ==
   && conversationPaths.some(root => name === root || name.startsWith(`${root}/`));
 const conversationHome = (home: string, conversation: string) => join(home, '.mainworks-conversations', createHash('sha256').update(conversation).digest('hex'));
 
-function readConversationFiles(home: string): Record<string, string> {
-  const files: Record<string, string> = {};
+function conversationSizes(home: string): Record<string, number> {
+  const sizes: Record<string, number> = {};
   const visit = (name: string) => {
     const path = join(home, name), stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat?.isDirectory()) for (const child of readdirSync(path)) visit(`${name}/${child}`);
-    else if (stat?.isFile()) files[name] = readFileSync(path).toString('base64');
+    else if (stat?.isFile()) sizes[name] = stat.size;
   };
   for (const name of conversationPaths) visit(name);
-  return files;
+  return sizes;
 }
+const readConversationFiles = (home: string): Record<string, string> =>
+  Object.fromEntries(Object.keys(conversationSizes(home)).map(name => [name, readFileSync(join(home, name)).toString('base64')]));
+
+/** GY-5122: conversation files are lent only up to this many bytes in all; a larger history stays on the login home. */
+export const conversationLendLimitBytes = 256 * 1024 * 1024;
+const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+export const sha256Hex = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+/** The conversation part of a lend: whole files with each one's size and hash, or why none were lent. */
+function lendConversation(dir: string): Pick<LendResponse, 'conversationFiles' | 'conversationDigests' | 'conversationSkipped'> {
+  const total = Object.values(conversationSizes(dir)).reduce((sum, size) => sum + size, 0);
+  if (total > conversationLendLimitBytes) return { conversationFiles: {}, conversationSkipped: `its conversation files are ${megabytes(total)}, over the ${megabytes(conversationLendLimitBytes)} lending limit` };
+  const conversationFiles = readConversationFiles(dir);
+  const conversationDigests = Object.fromEntries(Object.entries(conversationFiles).map(([name, data]) => {
+    const bytes = Buffer.from(data, 'base64');
+    return [name, { size: bytes.length, sha256: sha256Hex(bytes) }];
+  }));
+  return { conversationFiles, conversationDigests };
+}
+/** The lent conversation files whose bytes differ from the size and hash the login home sent; empty when all arrived whole. */
+export const incompleteConversationFiles = (lent: Pick<LendResponse, 'conversationFiles' | 'conversationDigests'>): string[] =>
+  Object.entries(lent.conversationDigests ?? {}).filter(([name, digest]) => {
+    const data = lent.conversationFiles?.[name], bytes = typeof data === 'string' ? Buffer.from(data, 'base64') : null;
+    return !bytes || bytes.length !== digest.size || sha256Hex(bytes) !== digest.sha256;
+  }).map(([name]) => name);
+
+/** Lend a login, lending again once when a conversation file arrived incomplete; the second miss is an unavailable login, never a strike. */
+export async function lendWhole(client: LoginHomeClient, request: LendRequest): Promise<LendResponse> {
+  for (let attempt = 1; ; attempt++) {
+    const lent = await client.lend(request), broken = incompleteConversationFiles(lent);
+    if (!broken.length) return lent;
+    if (lent.canRefresh && lent.leaseId) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
+    if (attempt >= 2) throw new LoginUnavailableError(`no usable login for ${request.account}: ${broken.join(', ')} arrived incomplete from login home ${client.host}`);
+  }
+}
+/** The session-log line for a lend whose conversation stayed home. */
+export const conversationSkippedLine = (account: string, reason: string) => `${account}: ${reason}, so they stay home and this session starts a fresh conversation store.\n`;
 
 function writePrivateFile(path: string, base64: string) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -116,7 +152,8 @@ function stripRefreshTokens(data: Buffer, fileName: string): Buffer {
 }
 
 type LendRequest = { account: string; home: string; sessionId: string; holder: string; conversation?: string; factory?: string; ttlMs?: number };
-type LendResponse = { ok: true; account: string; home: string; files: Record<string, string>; conversationFiles?: Record<string, string>; canRefresh: boolean; leaseId: string | null; expiresAt: string | null };
+type ConversationDigest = { size: number; sha256: string };
+type LendResponse = { ok: true; account: string; home: string; files: Record<string, string>; conversationFiles?: Record<string, string>; conversationDigests?: Record<string, ConversationDigest>; conversationSkipped?: string; canRefresh: boolean; leaseId: string | null; expiresAt: string | null };
 type ReturnRequest = { account: string; home: string; leaseId: string; files: Record<string, string>; conversation?: string; conversationFiles?: Record<string, string> };
 type ReturnResponse = { ok: true; accepted: boolean; written: string[]; reason?: string };
 type RefreshLease = { leaseId: string; account: string; holder: string; sessionId: string; expiresAt: number };
@@ -204,8 +241,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
         : null;
       if (grant) leases.set(account, grant);
       const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens);
-      const conversationFiles = typeof body.conversation === 'string' ? readConversationFiles(conversationHome(onDisk(home), body.conversation)) : undefined;
-      return [200, { ok: true, account, home, files, conversationFiles, canRefresh: Boolean(grant), leaseId: grant?.leaseId ?? null, expiresAt: grant ? new Date(grant.expiresAt).toISOString() : null } satisfies LendResponse];
+      const conversation = typeof body.conversation === 'string' ? lendConversation(conversationHome(onDisk(home), body.conversation)) : {};
+      return [200, { ok: true, account, home, files, ...conversation, canRefresh: Boolean(grant), leaseId: grant?.leaseId ?? null, expiresAt: grant ? new Date(grant.expiresAt).toISOString() : null } satisfies LendResponse];
     },
     '/renew': (body, _req, now) => {
       const existing = matchingLease(field(body.account), field(body.leaseId), now);
@@ -321,9 +358,10 @@ export async function withBorrowedLogin<T>(
   client: LoginHomeClient,
   request: LendRequest,
   fn: (borrowed: { memoryHome: string; files: Record<string, string>; canRefresh: boolean; leaseId: string | null }) => Promise<T>,
-  options: { memoryRoot?: string } = {},
+  options: { memoryRoot?: string; log?: (line: string) => void } = {},
 ): Promise<T> {
-  const lent = await client.lend(request);
+  const lent = await lendWhole(client, request);
+  if (lent.conversationSkipped) (options.log ?? (line => process.stderr.write(line)))(conversationSkippedLine(request.account, lent.conversationSkipped));
   if (!Object.keys(lent.files).length) {
     if (lent.canRefresh && lent.leaseId) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
     throw new LoginUnavailableError(`no usable login files for ${request.account} from login home ${client.host}`);
@@ -344,7 +382,7 @@ export async function withBorrowedLogin<T>(
     try {
       if (prepared) {
         const changed = Object.fromEntries(Object.entries(lent.canRefresh ? readLoginFiles(memoryHome, request.home) : {}).filter(([path, data]) => data !== lent.files[path]));
-        const conversationFiles = request.conversation ? readConversationFiles(memoryHome) : undefined;
+        const conversationFiles = request.conversation && !lent.conversationSkipped ? readConversationFiles(memoryHome) : undefined;
         if (Object.keys(changed).length || conversationFiles) {
           returned = (await client.returnFiles({ account: request.account, home: request.home, leaseId: lent.leaseId ?? '', files: changed, conversation: request.conversation, conversationFiles })).accepted;
         }

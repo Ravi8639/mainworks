@@ -44,20 +44,23 @@ export const goalItems = (work: readonly Work[], goal: string) =>
 export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title === goalName(item.goal)) ?? items[0];
 /** Whether a review stands for a goal's items: it walked every one of them. An item closed since it ran takes nothing from it; an item added since is not one it judged. */
 const covers = (review: GoalReview, items: readonly Work[]) => items.every(item => review.items.includes(item.key));
+/** The item keeping the goal's latest review: the goal's first item when the review ran, whichever of them was closed since. */
+export const goalReviewOn = (work: readonly Work[], goal: string) => work.filter(item => item.goalReview?.goal === goal).sort((a, b) => b.goalReview!.at.localeCompare(a.goalReview!.at))[0];
 
 /** Delivered: every item merged and a goal review that walked each of them found no shortfall. */
-export function goalDelivered(items: readonly Work[]): boolean {
-  const review = items.length ? goalAnchor(items)?.goalReview : null;
-  return !!review && review.state === 'delivered' && items.every(item => item.stage === 'done') && covers(review, items);
+export function goalDelivered(work: readonly Work[], goal: string): boolean {
+  const items = goalItems(work, goal), review = goalReviewOn(work, goal)?.goalReview;
+  return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && covers(review, items);
 }
 
 /**
  * What the Goals page says of a goal whose items are all merged, or null while any is open. Short enough
  * for a row; why a review could not run is the review's own reason (`GoalReview.reason`).
  */
-export function goalReviewLine(items: readonly Work[]): string | null {
+export function goalReviewLine(work: readonly Work[], goal: string): string | null {
+  const items = goalItems(work, goal);
   if (!items.length || items.some(item => item.stage !== 'done')) return null;
-  const review = goalAnchor(items)?.goalReview;
+  const review = goalReviewOn(work, goal)?.goalReview;
   if (!review || !covers(review, items)) return 'Goal review waits for the deploy';
   if (review.state === 'running') return 'Goal review running';
   if (review.state === 'could-not-run') return 'Goal review could not run';
@@ -81,7 +84,8 @@ export function goalReviewsOwed(work: readonly Work[], pending: readonly string[
   for (const goal of pending) {
     const items = goalItems(work, goal), anchor = goalAnchor(items);
     if (!anchor || items.some(item => item.stage !== 'done')) { settled.push(goal); continue; }
-    const review = anchor.goalReview?.goal === goal && covers(anchor.goalReview, items) ? anchor.goalReview : null;
+    const standing = goalReviewOn(work, goal)?.goalReview;
+    const review = standing && covers(standing, items) ? standing : null;
     if (review?.state === 'delivered' || review?.state === 'shortfalls') settled.push(goal);
     else if (!review || now - Date.parse(review.at) >= goalReviewRetryMs) due.push({ goal, anchor, items });
   }

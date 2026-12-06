@@ -178,7 +178,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
 
   // The last item merges and the deploy serving it makes the goal live: one review.
   await deliver(lastItem, last);
-  assert.equal(goalReviewLine(goalItems((await coordination()).work, goal)), 'Goal review waits for the deploy');
+  assert.equal(goalReviewLine((await coordination()).work, goal), 'Goal review waits for the deploy');
   await cycle(last);
   assert.deepEqual(launched, ['Quiet alerts', 'Clear deploys', goal], 'one goal review launch');
   assert.deepEqual(captures.at(-1), { url, pages: ['goals', 'map'], viewports: ['1280x800', '390x844'] }, 'the goal on the Goals page and the page its outcome names, on the install\'s running dashboard, at both viewports');
@@ -213,8 +213,8 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.deepEqual([twice.status, twice.body.code, twice.body.key, itemAlreadyFiled(new RefusedResponse('refused', twice.status, twice.body))], [409, 'duplicate-title', filed.key, { key: filed.key }]);
 
   // Not delivered while a shortfall stands; another deploy launches nothing more for the goal while its item is open.
-  assert.equal(goalDelivered(goalItems(await all(), goal)), false);
-  assert.equal(goalReviewLine(goalItems(await all(), goal)), null, 'the filed item keeps the goal open');
+  assert.equal(goalDelivered(await all(), goal), false);
+  assert.equal(goalReviewLine(await all(), goal), null, 'the filed item keeps the goal open');
   await cycle(commit('unrelated'));
   assert.equal(launched.length, 3, 'still one launch for the goal');
 
@@ -224,9 +224,9 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   dashboardDown = true;
   await cycle(fix);
   assert.deepEqual(launched.slice(3), [goal], 'one review for the deploy that made the fix live');
-  const notRun = [goalReviewLine(goalItems(await all(), goal)), (await stored(anchor.id)).goalReview?.reason] as string[];
+  const notRun = [goalReviewLine(await all(), goal), (await stored(anchor.id)).goalReview?.reason] as string[];
   assert.deepEqual(notRun, ['Goal review could not run', 'node scripts/goal-review-pages.mjs exited with code 1: Target page, context or browser has been closed'], 'a review that could not open the dashboard says so, and why');
-  assert.equal(goalDelivered(goalItems(await all(), goal)), false);
+  assert.equal(goalDelivered(await all(), goal), false);
   assert.ok((state.goalReview.pending as string[]).includes(goal), 'the goal stays owed on the cursor');
   await cycle(fix);
   assert.equal(launched.length, 4, 'and is not run again at once');
@@ -238,7 +238,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   await cycle(fix);
   assert.deepEqual(launched.slice(3), [goal, goal]);
   const items = goalItems(await all(), goal);
-  assert.deepEqual([goalAnchor(items)?.goalReview?.state, goalDelivered(items), goalReviewLine(items)], ['delivered', true, 'Delivered']);
+  assert.deepEqual([goalAnchor(items)?.goalReview?.state, goalDelivered(await all(), goal), goalReviewLine(await all(), goal)], ['delivered', true, 'Delivered']);
   await cycle(fix);
   assert.equal(launched.length, 5, 'and never again for the same items');
 
@@ -287,7 +287,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.deepEqual([kept.status, Buffer.from(await kept.arrayBuffer())], [200, png], 'the review\'s screenshots are served on the goal');
   await cycle(again.delivery!.mergeSha);
   assert.deepEqual([launched.length, state.goalReview.pending], [9, []], 'settled once its review stands, and never run again for the same items');
-  assert.equal(goalReviewLine(goalItems(await all(), 'Quiet releases')), null, 'the open item keeps the goal open');
+  assert.equal(goalReviewLine(await all(), 'Quiet releases'), null, 'the open item keeps the goal open');
 
   // The loop's own cycle: the step runs in its persist step, launches the review beside the cycle and keeps
   // the cursor; a loop serving one person's checkout launches none.
@@ -341,11 +341,13 @@ test('unit:goal-review-on-live-install — a review stands while it walked every
   const closed = { kind: 'obsolete' as const, reason: 'The owner set it aside', ref: null, by: 'human-operator', at: at(30), from: 'backlog' as const };
   const review = (state: 'delivered' | 'shortfalls', items: string[], shortfalls: GoalReview['shortfalls'] = []): GoalReview => ({ goal: 'Readable map', state, at: at(20), items, screenshots: [], shortfalls });
   /** What the Goals page and the loop read of a board: the goal's items, closed ones left out. */
-  const read = (work: Work[], pending = ['Readable map']) => { const items = goalItems(work, 'Readable map'); return [goalDelivered(items), goalReviewLine(items), goalReviewsOwed(work, pending, Date.parse(at(60)))] as const; };
+  const read = (work: Work[], pending = ['Readable map']) => [goalDelivered(work, 'Readable map'), goalReviewLine(work, 'Readable map'), goalReviewsOwed(work, pending, Date.parse(at(60)))] as const;
   const first = under('GY-1', { goalReview: review('delivered', ['GY-1', 'GY-2']) }), second = under('GY-2'), third = under('GY-3');
   assert.deepEqual(read([first, second]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a review that walked every item delivers the goal');
   // The owner closes the second item afterwards: the delivered goal stays delivered.
   assert.deepEqual(read([first, { ...second, closure: closed }]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a closed item takes nothing from a delivered goal');
+  // The item that keeps the review, closed since it ran: the goal stays delivered all the same.
+  assert.deepEqual(read([{ ...first, closure: closed }, second]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a closed item takes nothing from a delivered goal, not even the one keeping its review');
   // An item a review filed, closed by the owner: the finding still stands and the goal is not delivered; nothing is owed again.
   const found = under('GY-1', { goalReview: review('shortfalls', ['GY-1', 'GY-2', 'GY-3'], [{ text: 'Cramped.', screenshot: 'goal-review-map-1280.png', key: 'GY-3' }]) });
   assert.deepEqual(read([found, second, { ...third, closure: closed }]), [false, '1 shortfall found', { due: [], settled: ['Readable map'] }], 'a shortfall still standing keeps the goal from delivery');

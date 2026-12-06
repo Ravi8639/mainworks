@@ -553,13 +553,16 @@ const unresumable = (output: string) => resumeFailure.test(output);
  * GY-5065: whether a failed run's log ends with its runtime's own provider limit notice, judged as the loop
  * judges a stopped session's tail — the last of what the runtime printed, against its runtime's notices — so
  * the attempt ends as the provider's doing (the loop holds the account and keeps the notice), never as the agent's exit.
+ * An unreadable log reads as no notice: it never holds back the release.
  */
 function limitNotice(log: string): boolean {
-  const end = fileSize(log), from = Math.max(0, end - 16_384);
-  const printed = end > from ? logSince(log, from).split('\n').flatMap(line => {
-    try { const entry = JSON.parse(line); return typeof entry.text === 'string' ? [String(entry.text)] : []; } catch { return []; }
-  }).join('\n').slice(-4000) : '';
-  return !!printed && !!detectRuntimeExhaustion(printed, setting('HERDR_AGENT_KIND') ?? null, Date.now());
+  try {
+    const end = fileSize(log), from = Math.max(0, end - 16_384);
+    const printed = end > from ? logSince(log, from).split('\n').flatMap(line => {
+      try { const entry = JSON.parse(line); return typeof entry.text === 'string' ? [String(entry.text)] : []; } catch { return []; }
+    }).join('\n').slice(-4000) : '';
+    return !!printed && !!detectRuntimeExhaustion(printed, setting('HERDR_AGENT_KIND') ?? null, Date.now());
+  } catch { return false; }
 }
 /** The first fatal runtime error the run log's stderr reports after byte FROM, and where the log ends. */
 function fatalRuntimeError(log: string, from: number): { line: string | null; end: number } {

@@ -91,11 +91,15 @@ test('unit:usage-limit-message-marks-exhausted — a Builder run that ends on cu
     assert.equal(attempt?.cause, 'Watch supervisor ended attempt 1: the worker ran out of quota');
     assert.doesNotMatch(attempt?.cause ?? '', /exited \(code/);
     assert.ok(!stopped.sessions!.some(session => /exited at once|exited unsuccessfully|stopped \(code/.test(session.outcome ?? '')), JSON.stringify(stopped.sessions));
+    // The loop's close step judges each of the item's implementation sessions, as the daemon does.
     const config = await loadMasterConfig(workers.root), state = loopState(config);
     const effects = loopEffects({ sessionScreen: async () => runLogTail(workers.root, launched.run!) });
-    const session = { ...stopped.sessions!.find(entry => entry.epoch === 1)!, state: 'finished' as const };
-    assert.equal(await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, stopped, session), null);
-    assert.deepEqual(itemFailures(stopped, state.actions), [], 'the loop charges no strike');
+    const sessions = stopped.sessions!.filter(session => session.kind === 'implementation');
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0]!.id, `worker-a:1`);
+    assert.deepEqual(await Promise.all(sessions.map(session => workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, stopped, session))), [null], 'the loop charges no strike');
+    assert.deepEqual(state.actions, {});
+    assert.deepEqual(itemFailures(stopped, state.actions), []);
     assert.deepEqual(state.launchBackoff, {}, 'the runtime stays usable for this item');
     assert.equal(stopped.blocker, null);
 
@@ -107,5 +111,34 @@ test('unit:usage-limit-message-marks-exhausted — a Builder run that ends on cu
     assert.equal(await readFile(join(workers.homes.get('spent')!, 'starts'), 'utf8'), '1', 'the spent account ran once');
     const submitted = await workers.submitted(work.id, 2);
     assert.equal(submitted.submission?.epoch, 2);
+  } finally { await workers.stop(); }
+});
+
+test('unit:usage-limit-message-marks-exhausted — a Builder that fails on its own words after startup is still ended as its exit and charged the launch failure', { timeout: 120_000 }, async () => {
+  const workers = await headlessWorkers('usage-limit-own-crash', 120, 'builder-crash', false);
+  try {
+    await workers.configure([
+      { name: 'crashing', kind: 'cursor', wait: true, afterWait: `console.error(${JSON.stringify("TypeError: cannot read properties of undefined (reading 'head')")}); process.exit(1);` },
+      { name: 'next', kind: 'cursor' },
+    ]);
+    const work = await createItem(workers, 'Builder crashes after startup');
+    const launched = await workers.dispatch(work, startupOn(account => account === 'crashing' ? join(workers.homes.get(account)!, 'started.json') : null));
+    assert.equal(launched.account?.environment, 'crashing');
+    await writeFile(join(workers.homes.get('crashing')!, 'release'), '');
+    let stopped = await workers.stored(work.id);
+    for (let n = 0; n < 2000 && stopped.lease; n++) { await new Promise(resolve => setTimeout(resolve, 15)); stopped = await workers.stored(work.id); }
+    assert.equal(stopped.lease, null);
+    assert.equal(stopped.pipeline?.attempts.find(entry => entry.epoch === 1)?.cause, 'Watch supervisor ended attempt 1: the agent process exited (code 1) while its lease was live');
+    assert.equal(stopped.capacity?.exhaustions.length ?? 0, 0, 'no account is held for a crash');
+    assert.equal((await workers.registry.snapshot(workers.hostId)).accounts.find(account => account.name === 'crashing')!.eligible, true);
+    const config = await loadMasterConfig(workers.root), state = loopState(config);
+    const effects = loopEffects({ sessionScreen: async () => runLogTail(workers.root, launched.run!) });
+    const sessions = stopped.sessions!.filter(session => session.kind === 'implementation');
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0]!.id, `worker-a:1`);
+    const [judged] = await Promise.all(sessions.map(session => workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, stopped, session)));
+    assert.match(judged ?? '', /exited unsuccessfully \(code 1\)/);
+    assert.equal(itemFailures(stopped, state.actions).length, 1, 'the crash is one launch failure');
+    assert.equal(state.launchBackoff[`cursor:${work.id}`]?.failures, 1, 'the runtime backs off this item');
   } finally { await workers.stop(); }
 });

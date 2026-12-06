@@ -197,6 +197,9 @@ export function requestLimitNoticeCheck(registry: AgentRegistry, notice: { role:
   return foldObservation(account, observed, context) ? account.name : null;
 }
 
+/** GY-5055: the reason prefix of a runtime whose shell failed before running commands; only a live check that runs a shell command clears it. */
+export const shellFailurePrefix = 'shell failed before running commands: ';
+export const shellBroken = (quota: { state?: string; quota?: string; reason?: string | null }) => (quota.state ?? quota.quota) === 'broken' && !!quota.reason?.startsWith(shellFailurePrefix);
 /** A model id as a runtime names it: lower case, no provider prefix, no context suffix (`opus[1m]`). */
 const bareModel = (id: string) => id.toLowerCase().replace(/\[[^\]]*\]$/, '').split('/').pop()!.trim();
 /**

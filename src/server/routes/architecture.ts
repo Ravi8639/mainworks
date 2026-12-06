@@ -87,7 +87,6 @@ export const architectureRoutes = defineRoutes('architecture', [
   { method: 'GET', path: '/api/architecture', async handle({ url, services }) {
     const repository = url.searchParams.get('repository') || services.repository;
     const { servingRoot, read, serving, served, row, graph } = await shownArchitecture(services, repository);
-    const pool = services.engine.store.pool;
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
     const { rulings, asks } = await readRulings(services, repository);

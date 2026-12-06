@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ArchitectureDocument, Component } from '../../src/architecture/extract';
 import type { ArchitectureView, AskView, RuledEdge, Ruling } from '../../src/architecture/rulings';
-import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
+import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, SLOT_SPACING, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
 import type { Figure, Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
@@ -228,14 +228,14 @@ export default function MapPage(dashboard: Dashboard) {
       <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
       <p data-responsibility>{panelData.responsibility.text}</p>
       <section aria-label="Working here"><h3>Working here</h3>
-        {working.length ? <ul className="map-working">{working.map(figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
+        {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
           <strong>{figure.role} {figure.name}</strong>{figure.previous && <> · previously {figure.previous}</>} · {figure.key} {figure.title}
           <br/><small>{figure.counts.map(entry => `${names.get(entry.building) ?? entry.building} ${entry.files}`).join(' · ')}{figure.source === 'planned' ? ' (planned)' : ''}</small>
           {figure.contested.length > 0 && <><br/><small className="contested">Shared file: {figure.contested.join(', ')}</small></>}
-        </li>)}</ul> : <p className="muted">Nobody is changing it now.</p>}
+        </li>}</FirstFive> : <p className="muted">Nobody is changing it now.</p>}
       </section>
       {changed.length > 0 && <section aria-label="Changed since served"><h3>Changed since served</h3>
-        <ul className="map-working">{changed.map(entry => <li key={entry.key} data-changed={entry.key}>{entry.key} {entry.title}</li>)}</ul>
+        <FirstFive items={changed} className="map-working">{entry => <li key={entry.key} data-changed={entry.key}>{entry.key} {entry.title}</li>}</FirstFive>
       </section>}
       <section aria-label="Source paths"><h3>Source</h3>
         <FirstFive items={component.modules.length ? component.modules : component.paths} className="map-sources" data="data-sources">{path => (
@@ -309,7 +309,7 @@ export default function MapPage(dashboard: Dashboard) {
       {panel}
     </div>
     {reply?.graph && overlays && overlays.lobby.length > 0 && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
-      <ul className="map-working">{overlays.lobby.map(entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>)}</ul>
+      <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
     </section>}
   </div>;
 }
@@ -360,19 +360,22 @@ function Building({ building, figures, selected, onSelect }: { building: Compone
   const size = footprint(building.size_class);
   const here = figures.filter(figure => figure.at === building.id);
   const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
-  // Each figure's lines, then the markers, stacked under the name; nothing here changes where the building sits.
-  let y = size.height + 18;
-  const placed = here.map(figure => ({ figure, lines: [`${figure.role} ${figure.name}`, figure.previous && `previously ${figure.previous}`, figure.contested.length ? `Shared file: ${figure.contested.join(', ')}` : null].map(text => text ? { text, y: y += 12 } : null) }));
-  const marked = markers.map(figure => ({ figure, y: y += 12 }));
+  // Keep canvas figure labels inside the building's slot bounds (SLOT_SPACING - 6) so adjacent buildings never overlap.
+  const labelWidth = SLOT_SPACING - 6;
+  const lineCount = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
   return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
     <rect width={size.width} height={size.height} rx="6" className={`map-footprint map-${building.size_class}`}/>
     <text x={size.width / 2} y={size.height + 16} textAnchor="middle" className="map-building-label">{building.name.split('/').pop()}</text>
-    {placed.map(({ figure, lines: [name, previous, contested] }) => <g key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
-      <text x={size.width / 2} y={name!.y} textAnchor="middle">{name!.text}</text>
-      {previous && <text x={size.width / 2} y={previous.y} textAnchor="middle" className="map-figure-note">{previous.text}</text>}
-      {contested && <text x={size.width / 2} y={contested.y} textAnchor="middle" className="map-figure-note contested">{contested.text}</text>}
-    </g>)}
-    {marked.map(({ figure, y: at }) => <text key={`${figure.key}-${figure.role}`} x={size.width / 2} y={at} textAnchor="middle" className="map-marker" data-marker={figure.key}>◆ {figure.key}</text>)}
+    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={size.height + 19} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
+      <div className="map-figures">
+        {here.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
+          <div className="map-figure-line" title={`${figure.role} ${figure.name}`}>{figure.role} {figure.name}</div>
+          {figure.previous && <div className="map-figure-line map-figure-note" title={`previously ${figure.previous}`}>previously {figure.previous}</div>}
+          {figure.contested.length > 0 && <div className="map-figure-line map-figure-note contested" title={`Shared file: ${figure.contested.join(', ')}`}>Shared file: {figure.contested.join(', ')}</div>}
+        </div>)}
+        {markers.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure-line map-marker" data-marker={figure.key} title={`${figure.key} ${figure.title}`}>◆ {figure.key}</div>)}
+      </div>
+    </foreignObject>}
   </g>;
 }
 

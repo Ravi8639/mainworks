@@ -54,6 +54,21 @@ test('e2e:architecture-agent-overlay-handoff — figures at their buildings, mar
     // AC-1: the panel lists all three with counts.
     await expect(panel.locator(`[data-working="${three.key}"]`)).toContainText('src/store 2 · src/server 1 · src/merge-writer 1');
     await expect(panel.locator(`[data-working="${same.key}"]`)).toContainText('Shared file: src/store/b.ts');
+    // Adjacent buildings' canvas figure boxes stay within their slot bounds and never overlap.
+    const boxes = await page.locator('[data-map-canvas] .map-figure-box').evaluateAll(nodes =>
+      nodes.map(node => {
+        const r = node.getBoundingClientRect();
+        return { building: node.closest('[data-building]')?.getAttribute('data-building') ?? '', x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+      }),
+    );
+    expect(boxes.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!, b = boxes[j]!;
+        const overlaps = a.x < b.right && a.right > b.x && a.y < b.bottom && a.bottom > b.y;
+        expect(overlaps, `${a.building} and ${b.building} figure boxes overlap`).toBe(false);
+      }
+    }
     if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: new URL('architecture-overlays-1280.jpg', shots).pathname, fullPage: true, quality: 70 }); }
 
     // AC-3: Ada's lease lapses; Edsger claims the item.

@@ -254,13 +254,20 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const { world } = map;
     try {
       const waiting = await map.unplaced('Rename the lease reader', edsger);
+      // Six items in the lobby so the list shows five and a count that expands.
+      for (const title of ['Rename the lease writer', 'Rename the lease timer', 'Rename the lease index', 'Rename the lease cache', 'Rename the lease guard']) {
+        await map.unplaced(title, edsger);
+      }
       const reviewed = await world.submit('Server answers the lease page', { 'src/server/a.ts': source('page') });
       await map.reviewing(reviewed);
       const next = await world.submit('Store keeps a second lease', { 'src/store/d.ts': source('second') });
 
       await map.signIn(page);
-      // The lobby: the key and the reason.
+      // The lobby: five shown, expanding to all six; the key and the reason.
       const lobby = page.getByRole('region', { name: 'Lobby' });
+      await expect(lobby.locator('[data-lobby]')).toHaveCount(5, { timeout: 15_000 });
+      await lobby.getByRole('button', { name: 'Show 1 more' }).click();
+      await expect(lobby.locator('[data-lobby]')).toHaveCount(6);
       await expect(lobby.locator(`[data-lobby="${waiting.key}"]`)).toContainText(`${waiting.key} Builder Edsger Dijkstra: No files observed: it has not registered a worktree yet`, { timeout: 15_000 });
       await expect(page.locator(`[data-figure="${waiting.key}"]`)).toHaveCount(0);
 

@@ -1,5 +1,6 @@
 import { productBrief } from './tables/product-brief.js';
 import { releaseStage, releaseStageLog } from './tables/release-stage.js';
+import { sreActionLog } from './tables/sre-actions.js';
 import { loopState } from './tables/loop-state.js';
 import type { TableDefinition } from './tables.js';
 import { homeVisits, humanSignInSessions } from './tables/human-sign-in.js';
@@ -27,7 +28,7 @@ import { architectureTables } from './tables/architecture.js';
 export const tables: readonly TableDefinition[] = [
   ...workTables, ...mergesTables, ...workIndexTables, ...delegationTables, ...operatorAgentTables,
   ...validationTables, ...scenarioTables, ...deliveryTables,
-  ...schemaGenerationTables, ...planeLivenessTables, ...registryRefusalTables, sessionUsage, humanSignInSessions, workerIdentities, reporterIdentities, caretakerIdentities, loopState, productBrief, homeVisits, releaseStage, releaseStageLog,
+  ...schemaGenerationTables, ...planeLivenessTables, ...registryRefusalTables, sessionUsage, humanSignInSessions, workerIdentities, reporterIdentities, caretakerIdentities, loopState, productBrief, homeVisits, releaseStage, releaseStageLog, sreActionLog,
   ...architectureTables,
 ];
 

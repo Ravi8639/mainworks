@@ -24,7 +24,8 @@ export interface FlowItem {
   deployedAt?: string | null;
   /** GY-3770: true when this open item in acceptance currently waits only on Lead-attestable manual proofs. */
   awaitingSignoff?: boolean;
-  attempts: { claimedAt: string; endedAt: string | null; end: string | null }[];
+  /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt. */
+  attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string }[];
   events: FlowEvent[];
 }
 /** GY-4069: `lastFailedAt` is kept for the planner prompt, which prints it as an age. */
@@ -45,6 +46,8 @@ export interface FlowNumbers {
   reviewReasons: { label: string; count: number }[];
   /** GY-4842: Lead rework grouped by its recorded reason with item keys and commit ids folded out, largest first, each with up to three item keys. */
   leadReasons?: { reason: string; count: number; keys: string[] }[];
+  /** GY-5019: attempts that ended with neither a merge nor a rework, grouped by their recorded reason, largest first, each with up to three item keys. */
+  endings?: { reason: string; count: number; keys: string[] }[];
   stations: Record<FlowStation, StationWait | null>;
   /** GY-3849: the five test files that most often failed a trial or release check then passed on rerun, with the latest occurrence's first failing assertion line. */
   flakyChecks: CheckCount[];
@@ -145,16 +148,22 @@ function visits(item: FlowItem, now: number): Visit[] {
   return out;
 }
 
-/** How each attempt ended, and when: reworked (with the cause), abandoned, merged, or not yet. */
+/** GY-5019: the cause the watch supervisor recorded on an attempt, without its attempt number, so the same cause on other attempts groups together. */
+export const supervisorCause = (cause: string) => cause.replace(/^Watch supervisor ended attempt \d+: /, '');
+/** GY-5019: why an attempt was released or lapsed. */
+const endingReason = (attempt: FlowItem['attempts'][number]) => (attempt.cause ? supervisorCause(attempt.cause) : null)
+  ?? (attempt.end === 'expired' ? 'the lease lapsed' : 'released with no recorded reason');
+
+/** How each attempt ended, and when: reworked (with the cause), abandoned (with its reason), merged, or not yet. */
 function attemptOutcomes(item: FlowItem) {
   const reworks = item.events.filter(event => event.kind === 'rework');
   const merged = ms(item.mergedAt);
-  return item.attempts.flatMap((attempt, index) => {
+  return item.attempts.flatMap((attempt, index): { at: number; merged: boolean; key: string; ending?: string }[] => {
     const from = ms(attempt.claimedAt), to = index + 1 < item.attempts.length ? ms(item.attempts[index + 1].claimedAt) : Infinity;
     const rework = reworks.find(event => ms(event.at) >= from && ms(event.at) < to);
-    if (rework) return [{ at: ms(rework.at), merged: false }];
-    if (attempt.end === 'released' || attempt.end === 'expired') return [{ at: ms(attempt.endedAt), merged: false }];
-    if (to === Infinity && merged >= from) return [{ at: merged, merged: true }];
+    if (rework) return [{ at: ms(rework.at), merged: false, key: item.key }];
+    if (attempt.end === 'released' || attempt.end === 'expired') return [{ at: ms(attempt.endedAt), merged: false, key: item.key, ending: endingReason(attempt) }];
+    if (to === Infinity && merged >= from) return [{ at: merged, merged: true, key: item.key }];
     return [];
   });
 }
@@ -173,6 +182,14 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     leads.set(reason, group);
   }
   const leadReasons = [...leads.values()].sort((a, b) => b.count - a.count);
+  const endingGroups = new Map<string, { reason: string; count: number; keys: string[] }>();
+  for (const { ending, key } of ended) if (ending) {
+    const group = endingGroups.get(ending) ?? { reason: ending, count: 0, keys: [] };
+    group.count += 1;
+    if (group.keys.length < 3 && !group.keys.includes(key)) group.keys.push(key);
+    endingGroups.set(ending, group);
+  }
+  const endings = [...endingGroups.values()].sort((a, b) => b.count - a.count);
   const rework = Object.fromEntries(reworkCauses.map(cause => [cause, 0])) as Record<ReworkCause, number>;
   const reasons = new Map<string, number>();
   for (const event of events) if (event.kind === 'rework') {
@@ -206,7 +223,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
     hours, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
-    firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, flakyChecks, trialFailures, stations,
+    firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
   };
 }

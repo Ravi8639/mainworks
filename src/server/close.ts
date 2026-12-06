@@ -55,7 +55,7 @@ export async function closeWork(services: Services, caller: Principal, id: strin
     const closure: Closure = { kind: data.kind, reason: data.reason, ref, by: actor.id, at: now.toISOString(), from: work!.stage };
     const settled = settleOpenRequests(work!, closure, now);
     // A lease, lapsed or live, ends here, as released.
-    if (work!.lease) { endAttempt(work!, work!.lease.epoch, 'released', now); work!.lease = null; }
+    if (work!.lease) { endAttempt(work!, work!.lease.epoch, 'released', now, `the item was closed as ${data.kind}`); work!.lease = null; }
     Object.assign(work!, { closure, stage: 'done', stageEnteredAt: now.toISOString(), blocker: null });
     endImplementationSessions(work!, `${work!.key} was closed as ${data.kind}`, now);
     services.engine.evaluate(work!, all, now);

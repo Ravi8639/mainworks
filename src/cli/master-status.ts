@@ -13,7 +13,7 @@ import { type ChildRun, defaultChildRun } from '../child-runner.js';
 import { daemonSummary, pinnedCliLine } from '../daemon/run.js';
 import { cycleFailureIncident } from '../daemon/liveness.js';
 import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
-import { emptyMasterSession, masterSummary, readDaemonState, type DaemonState } from '../daemon/state.js';
+import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction, type DaemonState } from '../daemon/state.js';
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures } from '../daemon/cycle.js';
 import { testQueueStatus, workerGrowthKey } from '../daemon/cycle-dispatch.js';
@@ -41,7 +41,8 @@ import { trialTestGateStatus } from '../merge-writer/trial-environment.js';
 import { benchedHostAttention, connectionResetAttention, heatFallbacksInLastHour, outdatedShimAttention, readHeatFallbacks, readRemoteShardRuns, remoteShardSummary, zeroRemoteShareAttention } from '../merge-writer/remote-shards.js';
 import { attemptLabel, readAttemptLaunch, type AttemptLaunch } from '../master/session-resume.js';
 import { plainStage, waitingReason } from '../model/plain-stage.js';
-import { signoffAttention, stalledDelivery, stalledDeliveryAction } from '../daemon/master-stalled-delivery.js';
+import { isSlotWait, signoffAttention, stalledDelivery, stalledDeliveryAction, slotWaitLine } from '../daemon/master-stalled-delivery.js';
+import { dispatchKey } from '../daemon/reconcile.js';
 import { failureHeld, repeatedFailureCause } from '../daemon/repeated-failure.js';
 import { reworkCapCause, reworkCapHeld } from '../model/rework-ground.js';
 import { alertMinutesOf } from '../daemon/yard-alerts.js';
@@ -105,12 +106,13 @@ async function firstItemLine(api: (path: string) => Promise<any>): Promise<strin
   } catch { return 'First item: timing unavailable; retry status'; }
 }
 
-/** One open item's line: its plain stage (GY-2988; Waiting with its reason, GY-3095), its attempt (and the one it resumed, GY-2971), who holds it, the head it submitted, and what blocks it. */
-export function itemLine(item: Work, now: number, launched: AttemptLaunch | null = null) {
+/** One open item's line: its plain stage (GY-2988; Waiting with its reason, GY-3095; a worker slot wait with its earliest slot or reset, GY-5082), its attempt (and the one it resumed, GY-2971), who holds it, the head it submitted, and what blocks it. `dispatch` is the loop's own record of the item's current dispatch. */
+export function itemLine(item: Work, now: number, launched: AttemptLaunch | null = null, dispatch?: DaemonAction) {
   const lease = item.lease && Date.parse(item.lease.expiresAt) > now ? item.lease : null;
   const stage = plainStage(item, now);
   const failures = activeContainedFailures(item);
-  return { key: item.key, title: item.title, stage, ...(item.horizon && item.horizon !== 'now' ? { horizon: item.horizon } : {}), ...(stage === 'Waiting' ? { waiting: waitingReason(item) } : {}), attempt: attemptLabel(item.epoch, launched), owner: lease?.owner ?? null, humanOwner: item.owner ?? null, head: short(item.candidate?.sha),
+  const slotWait = dispatch?.state === 'waiting' && isSlotWait(dispatch.detail) ? slotWaitLine(dispatch.detail) : null;
+  return { key: item.key, title: item.title, stage, ...(item.horizon && item.horizon !== 'now' ? { horizon: item.horizon } : {}), ...(slotWait ? { waiting: slotWait } : stage === 'Waiting' ? { waiting: waitingReason(item) } : {}), attempt: attemptLabel(item.epoch, launched), owner: lease?.owner ?? null, humanOwner: item.owner ?? null, head: short(item.candidate?.sha),
     blocker: item.blocker ?? (item.humanRequest && !item.humanRequest.answer ? `waits on a human: ${item.humanRequest.needed}` : null),
     ...(failures.length ? { containedFailures: failures } : {}) };
 }
@@ -487,7 +489,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-3634: the latest trial benchmark beside the median of the previous ten on the same file list.
     bench: bench ? { latest: bench.latest, median: bench.median, wallChangePercent: bench.wallChangePercent, cpuChangePercent: bench.cpuChangePercent } : null,
     workerVerifications: snapshot.workerVerifications ?? [],
-    items: open.map((item, index) => itemLine(item, now, launched[index])),
+    items: open.map((item, index) => itemLine(item, now, launched[index], state?.actions[dispatchKey(item)])),
     ...(personalScopes > 0 ? { personalScopes: `${personalScopes} items in personal scopes` } : {}),
     mergeWriter: (({ queue, inFlight, inFlights, lastMergeAt, untrialledLandings, refusals, serveRevert, baseRevert, trials, stepMedians, pushHold }) => ({ queue, inFlight, ...(inFlights ? { inFlights } : {}), lastMergeAt,
       // GY-4020: the pushes a pending batch gate revert holds, and why.

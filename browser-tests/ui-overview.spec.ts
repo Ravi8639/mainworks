@@ -1,6 +1,7 @@
 import { checkBuilderList } from './builder-ui-preflight';
 import { test, expect } from '@playwright/test';
 import { answered, openLivePlane, signIn } from './signed-in';
+import { serveXterm } from './xterm';
 
 test('e2e:ui-overview — real Overview opens state details and unfinished onboarding', async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -44,6 +45,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
     { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
     { id: 'viewer', role: 'reader', token: 'test-viewer' },
   ] });
+  await serveXterm(context);
   try {
     const workload = await overviewWorkload(plane.engine);
     const verification = await verifyOverviewDelivery(plane.engine, workload.recent);
@@ -367,6 +369,7 @@ test('e2e:ui-overview — diagnostic change, Lead and recovery links open for bo
   const plane = await openLivePlane(context, 'overview-incident-links', { principals: [
     { ...operator, token: 'test-human-operator' }, { id: 'viewer', role: 'reader', token: 'test-viewer' },
   ] });
+  await serveXterm(context);
   try {
     setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
     const builder = { id: 'incident-builder', role: 'worker' as const };

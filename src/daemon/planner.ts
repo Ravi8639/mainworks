@@ -9,8 +9,6 @@ import type { Work } from '../model/work.js';
 import { formatAge } from '../model/duration.js';
 import { briefSection, plainGoal } from '../model/project-memory.js';
 import { percent, reworkCauses, type FlowNumbers } from '../flow-numbers.js';
-import { readTestSelections, testSelectionSummary } from '../merge-writer/test-selection.js';
-import { readTrialTimings, trialCriticalPath, type TrialCriticalPath } from '../merge-writer/trial-timings.js';
 import { isOpenUnheld, isReadyOrReleasedUnclaimed, starvedShare, supplyLowWater } from './supply-history.js';
 import { headlessRunMs } from '../headless-session.js';
 import { liveRun } from '../runner/registry.js';
@@ -25,7 +23,6 @@ export const plannerDraftLimit = (freeSlots?: number): number =>
 export interface PlannerDraft { title: string; why: string; simplest: string; goal?: string; type?: 'feature' | 'bug' | 'chore'; priority?: number }
 export interface PlannerInput { brief: string | null; openTitles: string[]; deliveredTitles?: string[]; closedDrafts?: string[]; closedItems?: string[]; starvedShare6h?: number | null; starvedShare24h?: number | null; freeSlots?: number }
 export type PlannerOutcome = { skipped: string } | { interrupted: string } | { filed: string[]; result: string; failed?: boolean };
-export type PlannerTestSelection = ReturnType<typeof testSelectionSummary>;
 export interface GrowingSourceFile { file: string; netLines: number }
 const isPlannerDraft = (item: Pick<Work, 'origin'>) => item.origin === 'planner';
 const isPlannerDraftAwaitingCriteria = (item: Pick<Work, 'stage' | 'origin' | 'ready' | 'criteria'>) =>
@@ -38,8 +35,6 @@ export const plannerDraftAttention = (open: readonly Work[]) => open.filter(isPl
   subject: item.key, text: `Planner draft awaiting Lead review (${item.key}): ${item.title}`,
   next: `Write criteria (mainworks master requirements ${item.key} FILE REASON) or close (mainworks master close ${item.key} REASON)`,
 }));
-export const plannerTrialCriticalPath = (root: string): TrialCriticalPath | null => trialCriticalPath(readTrialTimings(root));
-export const plannerTestSelection = (root: string): PlannerTestSelection => testSelectionSummary(readTestSelections(root));
 const recentDone = (work: readonly Work[], now: number, keep: (item: Work) => boolean, at: (item: Work) => string | null | undefined, suffix: (item: Work, parsed: number) => string, windowMs = deliveredWindowMs) =>
   work.filter(item => item.stage === 'done' && keep(item))
     .map(item => ({ item, at: Date.parse(at(item) ?? item.stageEnteredAt ?? item.updatedAt) }))
@@ -113,8 +108,7 @@ const bullets = (heading: string, entries?: readonly string[]) => section(headin
 
 export interface PlannerPromptContext {
   brief: string | null; flow6h: FlowNumbers | null; flow24h?: FlowNumbers | null;
-  trialCriticalPath?: TrialCriticalPath | null; slowestTrialFiles?: readonly { file: string; seconds: number }[];
-  growingSourceFiles?: readonly GrowingSourceFile[]; testSelection?: PlannerTestSelection;
+  growingSourceFiles?: readonly GrowingSourceFile[];
   openTitles: readonly string[]; deliveredTitles?: readonly string[]; closedDrafts?: readonly string[]; closedItems?: readonly string[];
   now?: number; main?: GateRecord | null; freeSlots?: number;
 }
@@ -129,21 +123,16 @@ function compactOpenTitles(titles: readonly string[]): string[] {
   return out;
 }
 
-/** Builds the headless planner prompt from the product brief, flow numbers, rework causes, test selection, growing source files, diagnostics failures, critical-path files, open items, recent deliveries and closed drafts. */
+/** Builds the headless planner prompt from the product brief, flow numbers, rework causes, growing source files, diagnostics failures, open items, recent deliveries and closed drafts. */
 export function plannerPrompt(context: PlannerPromptContext): string {
   const now = context.now ?? Date.now();
   const limit = plannerDraftLimit(context.freeSlots);
-  const { brief, testSelection: selection, trialCriticalPath: path, slowestTrialFiles: slowest } = context;
+  const { brief } = context;
   const fromBrief = (heading: string) => section(`${heading} from the product brief:`, [brief && briefSection(brief, heading)]);
   const top5 = <T>(entries: readonly T[] | undefined, line: (entry: T) => string) => (entries ?? []).slice(0, 5).map((entry, i) => `${i + 1}. ${line(entry)}`);
-  const criticalPath = path?.files.length
-    ? section(`Trial critical-path test files (most often on the last shard over the last ${path.trials} trials):`, top5(path.files, e => `${e.file} (${e.trials}/${path.trials} trials, median ${e.medianSeconds}s)`))
-    : slowest?.length
-      ? section('Five slowest trial test files:', top5(slowest, e => `${e.file} (${e.seconds}s)`))
-      : section('Trial critical-path test files:', ['(no trial critical-path data available)']);
   return [
     'You are a headless planner session. Ready work is low or empty while builder slots are free.',
-    `Draft at most ${limit} small, high-leverage work items from the product brief's current bets and open questions, growing source files, latest daily-diagnostics failures, 6-hour and 24-hour flow numbers, rework causes and trial critical-path test files for the Lead to sharpen and release.`,
+    `Draft at most ${limit} small, high-leverage work items from the product brief's current bets and open questions, growing source files, latest daily-diagnostics failures, 6-hour and 24-hour flow numbers and rework causes for the Lead to sharpen and release.`,
     'Draft at most one test-speed or flake item per pass (a flake fix injects the late condition through a test seam, never loads the host or lengthens a timeout); tie every other draft to a current bet, an open question or a growing source file by naming that bet, question or file in its "why", never in its title.',
     `Respond with ONLY a JSON array of 0 to ${limit} objects. When there is no buildable work to propose, answer [] (an empty array) instead of a placeholder draft. Each object must have:`,
     '- "title": short imperative title that describes only the change (max 200 chars), with no "(Bet N)" or similar tag',
@@ -159,12 +148,8 @@ export function plannerPrompt(context: PlannerPromptContext): string {
     '',
     ...flowLines(6, context.flow6h, now, context.main),
     ...flowLines(24, context.flow24h ?? null, now, context.main),
-    selection
-      ? `Test selection (last ${selection.trials} trials): median ${selection.medianShareSelected} of reachable, ${selection.medianShareOfAllSelected ?? 'unavailable'} of all tests.`
-      : 'Test selection: unavailable (median share of reachable and of all tests).',
     ...section('Five source files that grew most in 7 days:', top5(context.growingSourceFiles, e => `${e.file} (+${e.netLines} lines)`)),
     ...bullets('Latest daily-diagnostics failures:', diagnosticFailureLines(context.main, now)),
-    ...criticalPath,
     'Skip a draft if an open item or an item closed in the last 24 hours covers its subject.',
     ...bullets('Currently open items (do not duplicate):', compactOpenTitles(context.openTitles)),
     ...bullets('Items closed in the last 24 hours (do not redraft):', context.closedItems),

@@ -11,17 +11,14 @@ import { reviewedDeliveries } from './receipt-schema.js';
 import { masterRunSchema } from '../../src/master/profiles.js';
 /** Controlled executors test the runner and real Mainworks gates; never model/agent evidence. */
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
-import { transform } from 'esbuild';
 import type { WarmBrowser } from './artifact.js';
 import { mergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
-import { mergeOne, runMergeTrial } from '../../src/merge-writer/executor.js';
-import { runTrialE2eGroup } from '../../src/merge-writer/e2e-trial.js';
-import { trialHarness } from '../../src/merge-writer/trial-container.js';
+import { mergeOne } from '../../src/merge-writer/executor.js';
 import { defaultChildRun } from '../../src/child-runner.js';
 import { git } from './process.js';
 import { generate } from './generator.js';
@@ -32,9 +29,8 @@ import type { RunContext } from './runner.js';
 // Keep regexp/string escapes literal in the emitted controlled ES module.
 const app=String.raw`document.querySelector('#form').addEventListener('submit',async event=>{event.preventDefault();const error=document.querySelector('#error'),results=document.querySelector('#results');error.textContent='';results.textContent='';try{const request={coefficients:document.querySelector('#coefficients').value.trim().split(/\s+/),precisionBits:Number(document.querySelector('#precisionBits').value)};const response=await fetch('/roots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jobs:[request]})});const body=await response.json(),result=body.results?.[0];if(body.error||result.error){error.textContent=(body.error||result.error).code;return;}results.textContent=result.roots.map(root=>root.lo.n+'/'+root.lo.d+' .. '+root.hi.n+'/'+root.hi.d+' multiplicity '+root.multiplicity).join('\n');}catch(e){error.textContent=String(e);}});`+'\n';
 /**
- * The wall clock of one controlled run. Measured canonical trials take ~22s each, so the repair
- * run's eight merges alone need ~175s; its clock still ends inside the test runner's 300s per-file
- * bound, so an overrun is a receipt with its reason, not a killed file (GY-3206).
+ * The wall clock of one controlled run: it ends inside the test runner's 300s per-file bound, so an
+ * overrun is a receipt with its reason, not a killed file (GY-3206).
  */
 export const controlledWallClockSeconds={standard:90,repair:270};
 /** An oracle lookup fixture for controlled tests only; never an implementation solver. */
@@ -47,22 +43,6 @@ export async function writeControlledArtifact(root:string,python:string,oracleFi
   await writeFile(join(root,'src/solver.mjs'),`import {parseRequest} from './contract.mjs';\nconst table=${JSON.stringify(table)};\nexport function solve(value){const {coefficients}=parseRequest(value);if(coefficients.length===1)return {roots:[]};const result=table[coefficients.map(String).join(',')];if(!result)throw {code:'INVALID_REQUEST'};return result;}\n`);
   await writeFile(join(root,'public/app.mjs'),app);
 }
-/**
- * Runs a generated e2e-trial script in this process. Its nonce comes from the trial's input, not
- * this process's stdin, which never closes under the test runner, and its verdict line is returned
- * as the output the trial parses (GY-3920).
- */
-export async function importTrialScript(script:string,input:string,sourceRoot:string):Promise<string> {
-  const source=await readFile(script,'utf8'),stdin="readFileSync(0, 'utf8')",verdict='process.stdout.write(';
-  const e2eImport=`import { runTrialE2eGroup } from '${trialHarness}/src/merge-writer/e2e-trial.ts';`;
-  if(!source.includes(stdin) || !source.includes(verdict)) throw new Error(`${script} no longer reads its nonce from stdin and writes its verdict to stdout`);
-  if(source.includes(e2eImport)) {
-    await writeFile(script,`${source.replace(e2eImport,'export async function run(runTrialE2eGroup) {').replaceAll(trialHarness,sourceRoot).replace(stdin,JSON.stringify(input)).replace(verdict,'return (')}\n}\n`);
-    return (await import(pathToFileURL(script).href)).run(runTrialE2eGroup);
-  }
-  await writeFile(script,source.replaceAll(trialHarness,sourceRoot).replace(stdin,JSON.stringify(input)).replace(verdict,'export const output=('));
-  return (await import(pathToFileURL(script).href)).output;
-}
 const certificationFailure=(c:RunContext)=>JSON.stringify(c.receipt.failures.filter(f=>f.component==='integration').at(-1),null,2);
 export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boolean;incorrectArtifact?:boolean;injectRepair?:boolean;haltAfterClaims?:boolean;waitAfterClaims?:boolean;nativePostMerge?:boolean}={}) {
   const trials=join(c.directory,'trials');await mkdir(trials);
@@ -73,36 +53,8 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     roles:[{name:'worker',accounts:['fixture-limited',...c.workers.map((_,i)=>`fixture-${i}`)],concurrency:3}],reason:'Controlled deterministic executor fixtures; no real coding agents or paid usage',
   });
   await c.plane.call('agent-registry/accounts/fixture-limited/quota',c.coordinator,{quota:{loggedIn:true,state:'exhausted',usage:[],resetsAt:new Date(Date.now()+3600_000).toISOString(),reason:'Controlled availability routing fault'},reason:'Exercise existing unavailable-account skip'});
-  // Controlled fixtures test the real merge-writer, e2e and control-plane gates without spinning up
-  // 24 Docker containers across 8 components for node --check, e2e:workbench and 1 contract test (GY-3818).
-  const runTrialDirect:Parameters<typeof runMergeTrial>[0]['run']=async(program,args,options)=>{
-    const mapped=args.map(arg=>arg.startsWith(`${trialHarness}/`)?`${c.config.sourceRoot}${arg.slice(trialHarness.length)}`:arg);
-    const script=mapped.at(-1);
-    // Run the generated e2e-trial script in-process instead of cold-starting tsx 8 times.
-    if(program==='node' && script?.endsWith('/run.mjs')) return importTrialScript(script,String(options?.input??''),c.config.sourceRoot);
-    if(program==='npm' && options?.cwd) {
-      // Run the seed's own package script without npm's ~0.3s start, twice per merge (GY-3848).
-      const [name,...rest]=mapped[0]==='run'?mapped.slice(1):mapped;
-      const script:string=JSON.parse(await readFile(join(options.cwd,'package.json'),'utf8')).scripts[name];
-      const checks=name==='build' && !rest.length ? script.split('&&').map(part=>part.trim()) : [];
-      if(checks.length>1 && checks.every(part=>/^node --check \S+$/.test(part))) {
-        await Promise.all(checks.map(async part=>{
-          const file=join(options.cwd!,part.slice('node --check '.length));
-          await transform(await readFile(file,'utf8'),{loader:'js',format:'esm',sourcefile:file});
-        }));
-        return '';
-      }
-      if(name==='test' && !rest.length && script==='node --test --test-reporter=tap tests/*.test.mjs') {
-        const files=(await readdir(join(options.cwd,'tests'))).filter(file=>file.endsWith('.test.mjs')).sort().map(file=>`tests/${file}`);
-        if(files.length) return defaultChildRun(process.execPath,['--test','--test-reporter=tap',...files],{...options,wrapper:[]});
-      }
-      return defaultChildRun('sh',['-c',`${script} "$@"`,'sh',...rest.filter(arg=>arg!=='--')],{...options,wrapper:[]});
-    }
-    return defaultChildRun(program,mapped,{...options,wrapper:[]});
-  };
   const writer=mergeWriterReads({baseBranch:'main',repository:'scratch/hard-math',run:masterRunSchema.parse({mergeWriter:{deployKeyFile:join(c.install,'unused')}})},c.root,defaultChildRun,{
     base:trials,
-    trial:input=>runMergeTrial({...input,run:runTrialDirect,checkoutRoots:[trials],temporaryRoots:[trials],retries:0,hidden:[c.install,c.config.oracleDirectory,join(c.config.sourceRoot,'.graphyard')]}),
     record:(item,event)=>c.plane.call(`work/${item.id}/merge-record`,c.coordinator,event),
   });
   type Attempt={work:typeof c.receipt.work[number];item:any;worker:typeof c.workers[number];directory:string;branch:string;selection:any};
@@ -168,8 +120,7 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
   const rulings=(item:any)=>(item.criteria??[]).map((criterion:any)=>`${criterion.id} met — controlled fixture.`).join('\n');
   const proofAndReview=async(item:any)=>{
     // Execute the submitted checkout's contract module and negative assertion in-process instead of
-    // cold-starting 16 node processes across 8 items; runMergeTrial still runs tests/contract.test.mjs
-    // in its own node --test process for every shared trial (GY-4252).
+    // cold-starting 16 node processes across 8 items (GY-4252).
     const directory=item.workspaces.find((w:any)=>w.epoch===item.submission.epoch).path;
     const {parseRequest}=await import(pathToFileURL(join(directory,'src/contract.mjs')).href);
     assert.deepEqual(parseRequest({coefficients:['0','1','-2'],precisionBits:64}),{coefficients:[1n,-2n],precisionBits:64});
@@ -190,8 +141,7 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     if(options.waitAfterClaims) await delay(180_000,undefined,{signal:c.signal});
     return;
   }
-  // Ready heads land together, one trial per batch of up to four, as the writer's line lands them (GY-3625):
-  // a trial for each of the eight components alone was the largest share of this run (GY-4064).
+  // Ready heads land one after another onto main's tip with no trial, as the merge writer lands them.
   let ready:{component:string;item:any}[]=[];
   const land=async()=>{
     let landedTip:string|null=null;

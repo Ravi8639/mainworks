@@ -25,21 +25,29 @@ test('e2e:architecture-agent-overlay-handoff — figures at their buildings, mar
   await page.setViewportSize({ width: 1280, height: 800 });
   const map = await architectureWorld(context, 'architecture-overlay-handoff');
   const { world } = map;
+  // GY-5138: BROWSER_BURST_LATE_LOAD_MS holds the page's first overlays read past 5 s, as a loaded trial host does.
+  let late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
+  if (late) await context.route('**/api/architecture/overlays', async route => {
+    if (late) { console.log(`architecture-agent-overlay-handoff: late load ${late} ms`); const hold = late; late = 0; await new Promise(resolve => setTimeout(resolve, hold)); }
+    await route.fallback();
+  });
   try {
     // A first change merges and the deploy watch serves it, so the map has a served revision.
     const loop = worldLoop(world, { gate: false });
     const first = await world.submit('The site says hello', { 'site/index.html': '<!doctype html><title>hello</title>\n' });
     await cycleUntil(loop, 'the first change merges', async () => (await world.work()).find(item => item.id === first.id)?.stage === 'done');
     await deployPass(world);
-    world.engine.leaseSeconds = 3; // Ada's lease lapses on its own; nobody releases it
-    const one = await map.reworkedBy(await world.submit('Merge writer retries a push', { 'src/merge-writer/a.ts': source('retry') }), ada);
-    world.engine.leaseSeconds = 120;
     const three = await map.reworkedBy(await world.submit('Store, server and merge writer share a lease reader', { 'src/store/b.ts': source('lease'), 'src/store/c.ts': source('lease'), 'src/server/b.ts': source('lease'), 'src/merge-writer/b.ts': source('lease') }), grace);
     const same = await map.reworkedBy(await world.submit('Store reads leases in one query', { 'src/store/b.ts': source('query') }), linus);
 
     await map.signIn(page);
     await expect(page.getByRole('heading', { name: 'Map', level: 1 })).toBeVisible({ timeout: 15_000 });
     await map.open(page, 'src/store');
+    // GY-5138: Ada claims last, with the map open and polling: her lease of two polls lapses on its own
+    // (nobody releases it) for the hand-off below, and whatever the host's load, the next poll draws her.
+    world.engine.leaseSeconds = 10;
+    const one = await map.reworkedBy(await world.submit('Merge writer retries a push', { 'src/merge-writer/a.ts': source('retry') }), ada);
+    world.engine.leaseSeconds = 120;
     const panel = page.locator('[data-map-panel="building"]');
     // AC-1: one component: one Builder figure there, under the display name.
     await expect(tile(page, 'src/merge-writer').locator(`[data-figure="${one.key}"]`)).toContainText('Builder Ada Lovelace', { timeout: 15_000 });
@@ -75,7 +83,7 @@ test('e2e:architecture-agent-overlay-handoff — figures at their buildings, mar
     const figure = tile(page, 'src/merge-writer').locator(`[data-figure="${one.key}"]`);
     const corner = async () => { const box = (await figure.boundingBox())!; return [Math.round(box.x), Math.round(box.y)]; };
     const before = { at: await corner(), building: (await tile(page, 'src/merge-writer').boundingBox())! };
-    await expect.poll(() => Date.now() > Date.parse(one.lease!.expiresAt), { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => Date.now() > Date.parse(one.lease!.expiresAt), { timeout: 15_000 }).toBe(true);
     const handed = await map.claimedBy(one, edsger);
     await expect(figure).toContainText('Builder Edsger Dijkstra', onePoll);
     await expect(figure).toContainText('previously Ada Lovelace');

@@ -323,8 +323,8 @@ export async function recordCaseRun(store: Store, actor: Principal, id: string, 
     // GY-5024: the batch gate runs the cases its commit holds; one no e2e sync registered yet is registered as that commit defines it.
     if (!scenario && coordinator && data.scenario?.id === id) {
       scenario = { ...data.scenario, revision: 1, hash: createHash('sha256').update(JSON.stringify(data.scenario)).digest('hex'), createdAt: now.toISOString(), createdBy: actor.id };
-      await db.query('INSERT INTO scenarios(id,revision,document) VALUES($1,$2,$3)', [id, 1, JSON.stringify(scenario)]);
-      await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.defined', JSON.stringify({ scenario })]);
+      const inserted = (await db.query('INSERT INTO scenarios(id,revision,document) VALUES($1,$2,$3) ON CONFLICT (id,revision) DO NOTHING RETURNING id', [id, 1, JSON.stringify(scenario)])).rows[0];
+      if (inserted) await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.defined', JSON.stringify({ scenario })]);
     }
     if (recorder && scenario) repositoryCase(scenario.runner);
     demand(scenario, data.revision !== undefined ? `Scenario ${id} has no revision ${data.revision}; run mainworks e2e sync first` : `Scenario ${id} is not registered; run mainworks e2e sync first`, 404);

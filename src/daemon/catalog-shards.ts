@@ -36,26 +36,28 @@ async function caseAt(git: NonNullable<MergeWriterReads['git']>, commit: string,
 
 /**
  * GY-4732: persist completed batch-gate E2E case runs — the target and time they ran, their step evidence and PNG screenshots; best-effort, it never blocks gating.
- * GY-5024: each run carries its case as the gate commit defines it, so a case no `e2e sync` registered is registered, not refused.
+ * GY-5024: a run of a case no `e2e sync` registered is sent again carrying the case as the gate commit defines it, which registers it.
  */
 export async function recordGateE2eRuns(reads: Pick<MergeWriterReads, 'recordCaseRun' | 'now' | 'git'>, commit: string, entries: readonly TrialE2eCase[] | undefined) {
-  if (!reads.recordCaseRun) return;
-  const scenarios = new Map<string, Awaited<ReturnType<typeof caseAt>>>();
+  const record = reads.recordCaseRun;
+  if (!record) return;
   for (const entry of entries ?? []) {
     if (entry.executed <= 0 || entry.hostFailure || !entry.target) continue;
     const runId = `gate-${commit.slice(0, 12)}-${entry.case}-${reads.now()}`.replace(/[^a-zA-Z0-9._:-]/g, '-').slice(0, 100);
     const failed = entry.failedStep ? { index: entry.failedStep.index, name: entry.failedStep.name.slice(0, 500), reason: entry.failedStep.reason.slice(0, 1000) }
       : entry.failed > 0 ? { index: 0, name: entry.case.slice(0, 500), reason: (entry.failingStep ?? 'failed').slice(0, 1000) } : null;
-    if (reads.git && !scenarios.has(entry.case)) scenarios.set(entry.case, await caseAt(reads.git, commit, entry.case));
-    const scenario = scenarios.get(entry.case);
-    await reads.recordCaseRun(entry.case, {
+    const body = {
       runId, baseUrl: entry.target, sha: commit, environment: 'batch-gate',
       durationMs: Math.max(0, Math.round(entry.durationMs ?? 0)), outcome: entry.failed === 0 ? 'pass' : 'fail',
       executed: entry.executed, failingStep: failed,
       ...(entry.steps?.length ? { steps: entry.steps } : {}),
-      ...(scenario ? { scenario } : {}),
       ...(entry.screenshot ? { screenshots: [{ name: `${entry.case.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80)}.png`, data: entry.screenshot }] } : {}),
-    }, `gate-run:${commit}:${entry.case}:${runId}`).catch((error: unknown) => console.error(`The batch gate could not record the run of ${entry.proof}: ${message(error)}`));
+    }, key = `gate-run:${commit}:${entry.case}:${runId}`;
+    await record(entry.case, body, key).catch(async (error: unknown) => {
+      const scenario = /is not registered/.test(message(error)) && reads.git ? await caseAt(reads.git, commit, entry.case) : undefined;
+      if (!scenario) throw error;
+      return record(entry.case, { ...body, scenario }, key);
+    }).catch((error: unknown) => console.error(`The batch gate could not record the run of ${entry.proof}: ${message(error)}`));
   }
 }
 

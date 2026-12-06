@@ -307,6 +307,8 @@ export const daemonStateSchema = z.object({
   }).strict().default({ stoppedAt: null, lastAlertAt: null }),
   /** GY-3529: the served commit and the failed release candidate last announced to run.alertUrl, so a restart never repeats either. */
   deliveryAlerts: z.object({ served: z.string().max(64).nullable().default(null), uatFailed: z.string().max(64).nullable().default(null) }).strict().default({ served: null, uatFailed: null }),
+  /** GY-5104: the served commit the goal review last read, and the goals a deploy made live whose review has not settled. */
+  goalReview: z.object({ served: z.string().max(64).nullable().default(null), pending: z.array(z.string().max(120)).max(100).default([]) }).strict().default({ served: null, pending: [] }),
   /** Shared project memory (GY-1125): recent decisions and merges. */
   projectMemory: projectMemorySchema.default(() => emptyProjectMemory(new Date().toISOString())),
   /** GY-4070: the GitHub API calls the loop made in the last hour, by source, and the share its observation polling stays under. */

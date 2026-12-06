@@ -376,7 +376,10 @@ export async function reclaimMainworksLeftovers(run: ChildRun, roots: ReclaimRoo
   });
 }
 
-/** Unused trial and warm images (warm only: warm and warm-check); with `protectedImages` every other warm tag goes (GY-5100). Never forced. */
+/**
+ * Unused trial and warm images (warm only: warm and warm-check); with `protectedImages` every other warm tag goes (GY-5100). Never forced.
+ * `bytes` is what the warm removals freed: the drop in Docker's image disk use, which counts the layers a warm image shares with its trial image once.
+ */
 async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages?: readonly string[], warmOnly = false): Promise<{ removed: string[]; bytes: number }> {
   const removed: string[] = [];
   let bytes = 0;
@@ -399,18 +402,26 @@ async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages?:
     // another tag of that image belongs to a container (including a stopped container).
     const containers = await docker(['ps', '--all', '--quiet']);
     const usedIds = new Set(containers.length ? await docker(['inspect', '--format', '{{.Image}}', ...containers]) : []);
+    const imageBytes = async () => {
+      const size = (await docker(['system', 'df', '--format', '{{.Type}}\t{{.Size}}']).catch(() => [])).map(line => line.split('\t')).find(([type]) => type === 'Images')?.[1];
+      return size ? dockerBytes(size) : null;
+    };
+    let before: number | null = null;
     for (const repository of [...(warmOnly ? [] : ['mainworks-trial', 'graphyard-trial']), 'graphyard-warm', 'graphyard-warm-check']) {
+      if (repository === 'graphyard-warm') before = await imageBytes();
       const images = (await docker(['images', repository, '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
         .sort().map(line => line.split('\t').at(-1)!).filter(image => image.startsWith(`${repository}:`) && !image.endsWith(':<none>'));
       for (const image of images) {
         if (protectedBaseNames.has(image) || inUse.has(image)) continue;
         if (repository === 'graphyard-warm' && protectedImages === undefined && [...protectedDigests].some(digest => image.startsWith(`graphyard-warm:${digest}-`))) continue;
-        let id: string | undefined, size: string | undefined;
-        try { [id, size] = ((await docker(['image', 'inspect', '--format', '{{.Id}}\t{{.Size}}', image]))[0] ?? '').split('\t'); } catch { continue; }
+        let id: string | undefined;
+        try { id = (await docker(['image', 'inspect', '--format', '{{.Id}}', image]))[0]; } catch { continue; }
         if (id && (usedIds.has(id) || protectedIds.has(id) || [...inUse].some(warm => warm.startsWith(`graphyard-warm:${id.replace(/^sha256:/, '').slice(0, 12)}-`)))) continue;
-        try { await docker(['image', 'rm', image]); removed.push(`image ${image}`); if (repository !== 'mainworks-trial' && repository !== 'graphyard-trial') bytes += Number(size) || 0; } catch { /* in use, or already gone */ }
+        try { await docker(['image', 'rm', image]); removed.push(`image ${image}`); } catch { /* in use, or already gone */ }
       }
     }
+    const after = before === null ? null : await imageBytes();
+    if (before !== null && after !== null) bytes = Math.max(0, before - after);
   } catch { /* no Docker on this host */ }
   return { removed, bytes };
 }

@@ -28,7 +28,8 @@ test('unit:host-clean-keeps-usable-images — the hourly clean removes exactly t
   patchEnv({ HOME: home, XDG_CONFIG_HOME: home, MAINWORKS_LOCK_ROOT: home, GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: home }, t);
   const GB = 1e9;
   // A Docker that keeps its inventory: removals succeed unless forced or a container uses the image.
-  const images: Record<string, { id: string; size: number; label?: string; ageHours?: number }> = {};
+  // A warm or warm-check image is a commit of a trial-image container: its size includes the trial image's layers.
+  const images: Record<string, { id: string; size: number; parent?: string; label?: string; ageHours?: number }> = {};
   const cache: { id: string; size: number; ageHours: number }[] = [];
   const containers: Record<string, string> = {};
   const calls: string[][] = [];
@@ -64,14 +65,19 @@ test('unit:host-clean-keeps-usable-images — the hourly clean removes exactly t
       for (const entry of [...cache]) if (entry.ageHours > until) { bytes += entry.size; cache.splice(cache.indexOf(entry), 1); }
       return `${a[0] === 'builder' ? 'Total reclaimed space' : 'Total'}: ${bytes}B\n`;
     }
+    if (a[0] === 'system' && a[1] === 'df' && !a.includes('-v')) {
+      // Docker's image disk use counts shared layers once.
+      const total = Object.values(images).reduce((n, i) => n + i.size - (i.parent ? images[i.parent]?.size ?? 0 : 0), 0);
+      return flag('--format').replace('{{.Type}}', 'Images').replace('{{.Size}}', `${total}B`);
+    }
     if (a[0] === 'system' && a[1] === 'df') return JSON.stringify({ Images: [], BuildCache: [] });
     return '';
   };
   const run: ChildRun = (command, args, options) => command === 'docker' ? runDocker(args) : defaultChildRun(command, args, options);
-  const add = (name: string, size: number, label?: string, ageHours?: number) => { images[name] = { id: `sha256:${createHash('sha256').update(name).digest('hex')}`, size, ...(label ? { label, ageHours } : {}) }; };
+  const add = (name: string, size: number, label?: string, ageHours?: number) => { images[name] = { id: `sha256:${createHash('sha256').update(name).digest('hex')}`, size, ...(name.startsWith('graphyard-warm') ? { parent: trialImage() } : {}), ...(label ? { label, ageHours } : {}) }; };
 
   const repo = await gitRepo({ label: 'host-clean', files: { 'package-lock.json': '{}' }, origin: true });
-  add(trialImage(), 1);
+  add(trialImage(), 5 * GB);
   const digest = images[trialImage()]!.id, tag = (commit: string) => warmImageTag(digest, warmLockHash('{}'), commit);
   const deployedSha = repo.head;
   repo.git('commit', '--allow-empty', '-m', 'verified'); const verifiedSha = repo.git('rev-parse', 'HEAD');
@@ -113,5 +119,6 @@ test('unit:host-clean-keeps-usable-images — the hourly clean removes exactly t
   assert.ok(!calls.some(a => a[0] === 'image' && a[1] === 'rm' && Object.values(kept).includes(a[2]!)), 'a usable warm image is never even offered for removal');
 
   const status = diskHeadroomSummary(state.diskHeadroom, state.diskUse) as { lastClean?: string };
-  assert.equal(status.lastClean, 'Last clean freed 20.0 GB of warm images, 2.0 GB of preview images and 16.0 GB of build cache');
+  // Each old warm tag is 7 GB but shares 5 GB with the kept trial image; the unused warm-check frees 1 GB the same way.
+  assert.equal(status.lastClean, 'Last clean freed 5.0 GB of warm images, 2.0 GB of preview images and 16.0 GB of build cache');
 });

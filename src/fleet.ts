@@ -330,7 +330,7 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
     } catch { /* an unreadable record holds nothing */ }
   }
   const loginHomeReachable = await probeRemoteLoginHome(registry, config, host, install, probe);
-  // A live request that passed is a passing smoke test too. GY-5133: not one from before a session's login refusal — the registry's own rule for the quota it reports — because any passing smoke lifts the hold the refusal placed.
+  // A live request that passed is a passing smoke test too. GY-5133: not so for a pass from before a session's login refusal — the registry keeps that refusal over such a quota, and any passing smoke would lift the hold the refusal placed.
   const reported = observations.map(({ account, quota, smoke }) => {
     const held = registry.accounts.find(entry => entry.name === account);
     const passed = !!quota.since && quota.state === 'available' && held?.smoke?.result !== 'pass'

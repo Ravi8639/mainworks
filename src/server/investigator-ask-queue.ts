@@ -8,12 +8,17 @@ import { Refusal } from '../model/refusal.js';
 import { workIdByRef } from '../store/locked-read.js';
 import type { InvestigatorCandidate, InvestigatorNote } from '../investigator.js';
 import { recordInvestigatorNote } from './investigator-note.js';
+import { releaseRunningAsks, settleAsk, takeOpenAsks } from './architecture-rulings.js';
+import type { AskView } from '../architecture/rulings.js';
 import type { Services } from './routes.js';
 
 export interface InvestigatorAskJob {
   id: string;
   host: string;
-  work: { id: string; key: string; title: string };
+  /** The item the ask is about, or null when it is about an architecture map's inferred link (GY-4980). */
+  work: { id: string; key: string; title: string } | null;
+  /** The repository an architecture ask reads its revision from; null for an item ask. */
+  repository: string | null;
   head: string;
   question: string;
   explicitKind: string | null;
@@ -58,7 +63,7 @@ const noteSchema = z.union([
   z.object({ failure: line }).strict(),
 ]);
 
-function activeHost(state: AskState, preferred?: string): string | null {
+export function activeHost(state: AskState, preferred?: string): string | null {
   const now = Date.now();
   for (const [host, seenAt] of state.coordinators) {
     if (now - seenAt > coordinatorTtlMs) state.coordinators.delete(host);
@@ -67,6 +72,14 @@ function activeHost(state: AskState, preferred?: string): string | null {
   const first = state.coordinators.keys().next();
   return first.done ? null : first.value;
 }
+
+/** The host coordinator an ask runs on: the preferred one when it is live, else the first live one, else none yet. */
+export const activeInvestigatorHost = (services: Services, preferred?: string) => activeHost(stateFor(services), preferred);
+
+/** An architecture ask (GY-4980) as the host pump runs it: the same read-only investigator on the revision's exported tree, with no item. */
+const architectureJob = (ask: AskView, host: string, candidates: InvestigatorAskJob['candidates']): InvestigatorAskJob => ({
+  id: ask.id, host: ask.host ?? host, work: null, repository: ask.repository, head: ask.revision, question: ask.question, explicitKind: null, boundSeconds: 600, candidates,
+});
 
 /** Delegate an investigator ask to an active unconfined host coordinator when one is polling; else return `{ delegated: false }` so standalone callers fall back locally. */
 export async function dispatchInvestigatorAsk(services: Services, actor: Principal, id: string, body: unknown) {
@@ -88,6 +101,7 @@ export async function dispatchInvestigatorAsk(services: Services, actor: Princip
     id: randomUUID(),
     host: targetHost,
     work: { id: work!.id, key: work!.key, title: work!.title },
+    repository: null,
     head: input.head,
     question: input.question,
     explicitKind: input.explicitKind ?? null,
@@ -121,7 +135,7 @@ export async function dispatchInvestigatorAsk(services: Services, actor: Princip
   return { delegated: true as const, ...recorded };
 }
 
-export function restartInvestigatorAsks(services: Services, actor: Principal, body: unknown) {
+export async function restartInvestigatorAsks(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator restarts investigator asks', 403);
   const { host } = z.object({ host: z.string().min(1) }).strict().parse(body);
   const state = stateFor(services);
@@ -133,10 +147,11 @@ export function restartInvestigatorAsks(services: Services, actor: Principal, bo
     pending.reject(new Refusal('Investigator interrupted by coordinator restart; retry ask', 409));
     interrupted++;
   }
+  await releaseRunningAsks(services, actor.id);
   return { interrupted };
 }
 
-export function takeInvestigatorAsks(services: Services, actor: Principal, body: unknown) {
+export async function takeInvestigatorAsks(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator runs investigator asks', 403);
   const { host } = z.object({ host: z.string().min(1) }).strict().parse(body);
   const state = stateFor(services);
@@ -147,16 +162,23 @@ export function takeInvestigatorAsks(services: Services, actor: Principal, body:
     pending.executor = actor.id;
     jobs.push(pending.job);
   }
+  // GY-4980: the architecture asks waiting for a host, with the investigator accounts registered for it.
+  const waiting = await takeOpenAsks(services, host, actor.id);
+  if (waiting.length) {
+    const { candidates } = await services.agentRegistry.investigatorCandidates(actor, host);
+    jobs.push(...waiting.map(ask => architectureJob(ask, host, candidates)));
+  }
   return jobs;
 }
 
-export function finishInvestigatorAsk(services: Services, actor: Principal, body: unknown) {
+export async function finishInvestigatorAsk(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator returns investigator asks', 403);
   const input = z.object({ id: z.string().uuid(), note: noteSchema }).strict().parse(body);
   const state = stateFor(services);
   const pending = state.pending.get(input.id);
-  demand(pending && pending.executor === actor.id, 'No investigator ask assigned to this coordinator', 409);
+  if (!pending) { await settleAsk(services, actor, input.id, input.note); return { accepted: true }; }
+  demand(pending.executor === actor.id, 'No investigator ask assigned to this coordinator', 409);
   state.pending.delete(input.id);
-  pending!.resolve(input.note);
+  pending.resolve(input.note);
   return { accepted: true };
 }

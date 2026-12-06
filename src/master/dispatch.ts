@@ -146,6 +146,8 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     throw new Error(`${work.key}'s last worker launches each ended on ${repeatedLimitAccount(work, holdAt)?.account ?? 'one account'}'s limit notice, and the hold that keeps the next launch off it could not be placed: ${failureText(error).slice(0, 300)}; nothing was claimed`, { cause: error });
   });
   const loginUnavailableAccounts: string[] = [];
+  /** GY-5114: each account this dispatch passed over because it could not be borrowed, and why. */
+  const passedOver: { account: string; reason: string }[] = [];
   let lastLoginUnavailable: string | null = null;
   let lastLoginError: LoginUnavailableError | null = null;
   let startError: unknown = null, lastContainedStep: ContainedStepInput | null = null;
@@ -214,6 +216,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
           : new LoginUnavailableError(lastLoginUnavailable, { cause: error });
         if (chosen.account && !loginUnavailableAccounts.includes(chosen.account.name)) {
           loginUnavailableAccounts.push(chosen.account.name);
+          passedOver.push({ account: chosen.account.name, reason: lastLoginUnavailable.slice(0, 300) });
           if (continuing) { fresh = `${continuing.account} could not borrow a login: ${lastLoginUnavailable}`; continuing = null; }
           continue;
         }
@@ -244,6 +247,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     launch: launched?.plan ?? agentLaunchPlan(profile.kind, profile.approvals, profile.agentArgs, profile.environment), ownership: 'worker launcher claimed and is supervising the agent process', harness: result.harness, dependencies: result.dependencies, sandbox: result.sandbox, mergeWriter: result.mergeWriter, pushCredential: result.pushCredential, ...(result.reclaimed.length ? { reclaimed: result.reclaimed } : {}),
     account: selected?.account ? { environment: selected.account.name, kind: selected.account.kind, quota: selected.health?.quota ?? null, skipped: selected.skipped, prefer } : null,
     fallback: selected && startFailures.length ? { failed: startFailures, note: describeStartFailures(startFailures, selected.account?.name ?? null) } : null,
+    ...(passedOver.length ? { passedOver } : {}),
     overlap: concurrent.length ? { concurrent, note: `Dispatched beside ${describeOverlap(concurrent)}; the merge queue orders them and whichever lands second is re-integrated by base refresh, or sent back for a sync on a real conflict` } : null };
 }
 
@@ -404,7 +408,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     }
     try {
       if (loginUnavailable) {
-        const detail = output.trim().slice(-300) || 'no usable login available';
+        // GY-5114: the line that says why names it best, whatever the session printed before.
+        const detail = (output.split('\n').findLast(line => isLoginUnavailableMessage(line)) ?? output.trim()).trim().slice(-300) || 'no usable login available';
         const refusedHome = extractRefusedLoginHome(output);
         throw refusedHome ? new LoginHomeRefusedError(refusedHome, detail) : new LoginUnavailableError(detail);
       }

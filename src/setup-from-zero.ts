@@ -1,3 +1,5 @@
+import { loadStoredMasterConfig } from './master/config.js';
+import { mainworksRepository } from './scenarios.js';
 import { readInstallLoopCode } from './loop-code.js';
 import { access, lstat, readFile, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -47,6 +49,7 @@ export const setupSteps = {
   loopLock: 'run mainworks master restart on that host: it restarts the loop through its unit, or stops the unit before a detached one, so a single loop remains',
   deploySource: 'restart this install\'s deploy unit (mainworks upgrade --watch), which replaces the worktree with a standalone clone at the same commit',
   node: `install Node ${MINIMUM_NODE_MAJOR} or newer (the README prerequisites give the command for your distribution), then rerun doctor with it`,
+  upstream: 'rerun this install\'s mainworks install --apply on the host that runs Mainworks\'s own install; it records that install as upstream',
   serve: 'restart this install\'s deploy unit so it checks main out, builds and serves it again (mainworks upgrade --watch)',
 } as const;
 
@@ -370,6 +373,11 @@ export async function setupFromZeroChecks(input: SetupFromZeroInput): Promise<Se
   const installDir = input.installDir ?? installDirOf(input.root);
   const deploySource = installDir ? await deploySourceCheck(installDir) : null;
   if (deploySource) lines.push(deploySource);
+  // GY-5088: another repository's install reports Mainworks faults to its upstream install.
+  const master = await loadStoredMasterConfig(input.root).catch(() => null);
+  if (master && master.repository.toLowerCase() !== mainworksRepository)
+    lines.push({ id: 'upstream', status: master.upstream ? 'pass' : 'fail', step: setupSteps.upstream,
+      detail: master.upstream ? `Mainworks faults go to ${master.upstream.url}` : 'Mainworks faults on this install have nowhere to go: master.json names no upstream' });
   const serve = await serveCheck(input.root);
   if (serve) lines.push(serve);
   return lines;

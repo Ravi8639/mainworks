@@ -273,7 +273,7 @@ export async function closeStep(cycle: Cycle) {
           const volume = before.find(volume => volume.docker) ?? before[0];
           const after = (await effects.diskVolumes!()).find(entry => entry.path === volume?.path);
           if (volume?.freeBytes != null && after?.freeBytes != null) {
-            const reclaimed = { at: new Date(cycle.now()).toISOString(), bytes: Math.max(0, after.freeBytes - volume.freeBytes), freeBytes: after.freeBytes, removed: [...swept] };
+            const reclaimed = { at: new Date(cycle.now()).toISOString(), bytes: Math.max(0, after.freeBytes - volume.freeBytes), freeBytes: after.freeBytes, removed: [...swept], ...(swept.freed ? { freed: swept.freed } : {}) };
             state.diskUse = { at: reclaimed.at, readings: [], top: [], ...state.diskUse, freeBytes: after.freeBytes, reclaimed };
             await effects.persist(state);
           }

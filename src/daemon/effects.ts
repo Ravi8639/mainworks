@@ -139,7 +139,7 @@ export interface DaemonEffects {
   stopOrphanedProcesses?: () => Promise<string[]>;
   /** Stops running trial containers whose checkout is gone or that outlived twice the trial deadline (GY-3186), answering what was stopped. */
   stopOrphanTrials?: () => Promise<string[]>;
-  /** Takes back what ended jobs left: owner-gone trial and verification scratch, stopped trial containers with their volumes, and trial build cache older than a day (GY-3188), answering what was removed. */
+  /** Takes back what ended jobs left: owner-gone trial and verification scratch, stopped trial containers with their volumes, unused warm and preview images and build cache older than 12 hours (GY-3188, GY-5100), answering what was removed. */
   /** Null when the hourly sweep is not due. */
   reclaimJobLeftovers?: () => Promise<import('./disk-headroom.js').Reclaimed | null>;
   /** Removes the install's CLI release copies nothing uses (GY-3334), answering what went, the bytes freed and the copies left with why. */

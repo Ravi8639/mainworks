@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { checkoutRepositoryPolicy, repositoryPolicy } from '../src/model-boundary/repository-policy';
 import { loadProjectDelivery } from '../src/model-boundary/project-applications';
 import { declaredServe } from '../src/merge-writer/e2e-trial';
-import { trialTestGateStatus } from '../src/merge-writer/trial';
+import { trialTestGateStatus } from '../src/merge-writer/trial-environment';
 import { readAppOnboarding } from '../src/app-feature-check';
 import { declaredBuildArgv, packageManager } from '../src/package-manager';
 import { environmentRows } from '../src/app-environments';

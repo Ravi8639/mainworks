@@ -234,6 +234,9 @@ async function fileWithHostCauses(
 const sharedBuildStep = (detail: string | null | undefined): string | null =>
   /^(the (?:(?:build|install) step .+?|node application's `[^`]+`)) failed(?:\s*\([^)]*\))?:/i.exec(detail?.trim() ?? '')?.[1]?.trim() ?? null;
 const sharedBuildKey = (step: string) => `diagnostic:build:${createHash('sha256').update(step).digest('hex').slice(0, 12)}`;
+const sharedAssertionKey = (assertion: string) => `diagnostic:assertion:${createHash('sha256').update(assertion).digest('hex').slice(0, 12)}`;
+/** A host's 1-minute load average, read after each diagnostics run (GY-5101). */
+export interface HostLoad { host: string; cores: number; load: number }
 
 /** Merges filings of concurrent gate and diagnostics writers so neither resurrects the other's cleared notes. */
 export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null, mine: Pick<GateRecord, 'filed' | 'notes'>, writer: 'gate' | 'diagnostics' = 'gate'): Pick<GateRecord, 'filed' | 'notes'> {
@@ -587,24 +590,31 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
 export type DiagnosePort = (commit: string, since?: string) => Promise<{ failed: string[]; catalogMs: number; shards?: CatalogShard[]; previewCases?: PreviewCaseRun[]; onboarding?: OnboardingRun; details?: Record<string, string>; outputs?: Record<string, string[]> }>;
 
 /** Runs the daily full run, else the post-verify sweep of a newly verified commit, and files failures without blocking the gate. */
-export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run'>> & { diagnose: DiagnosePort }, record: GateRecord): Promise<string[] | null> {
+export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run'>> & { diagnose: DiagnosePort; hostLoad?: () => HostLoad }, record: GateRecord): Promise<string[] | null> {
   const verified = record.verified;
   if (!verified) return null;
   const daily = !record.diagnosticsAt || ports.now() - Date.parse(record.diagnosticsAt) >= diagnosticsIntervalMs;
   const since = !daily && record.swept && record.swept !== verified ? record.swept : null;
   if (!daily && !since) return null;
   const started = ports.now();
-  const { failed: checks, catalogMs, shards, previewCases = [], onboarding, details: found = {}, outputs = {} } = await ports.diagnose(verified, ...since ? [since] : []);
-  const elapsed = ports.now() - started, at = iso(ports.now());
+  const hostLoad = ports.hostLoad ?? (() => ({ host: hostname(), cores: cpus().length, load: loadavg()[0] ?? 0 }));
+  const { failed: firstFailed, catalogMs, shards, previewCases = [], onboarding, details: found = {}, outputs = {} } = await ports.diagnose(verified, ...since ? [since] : []);
+  const elapsed = ports.now() - started, at = iso(ports.now()), firstLoad = hostLoad();
+  // GY-5101: a failing test or case reruns once, as the batch gate's do; one that passes is a flake, and only a second failure is filed, with the host's load in both runs.
+  const rerun = ports.run ? firstFailed.filter(check => /^(test|e2e):/.test(check)) : [];
+  const again = rerun.length ? await ports.run!(verified, rerun, [], gateLimitMs).catch(() => rerun) : [];
+  const rerunLoad = rerun.length ? hostLoad() : null;
+  const flaked = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !flaked.includes(check));
+  record.flakes = pushBounded(record.flakes, flaked.map(check => ({ file: check.startsWith('test:') ? check.slice(5) : check, tip: verified, at, assertion: found[check]?.slice(0, trialAssertionBound) ?? null })), 200);
+  const loadLine = (hit: readonly string[]) => rerunLoad && hit.every(check => rerun.includes(check))
+    ? ` It failed on ${firstLoad.host} at load ${firstLoad.load.toFixed(1)} on ${firstLoad.cores} cores during the first run and ${rerunLoad.load.toFixed(1)} during the rerun.` : '';
   const slowOnboarding = onboarding && onboardingFailure(onboarding), details = slowOnboarding ? { ...found, [onboardingCheck]: slowOnboarding } : found;
   const failed = [...new Set([...checks, ...previewCases.filter(run => run.verdict !== 'passed').map(run => `e2e:${run.case}`), ...(slowOnboarding ? [onboardingCheck] : [])])];
   // A sweep adds its failures to the daily run's; the daily run replaces them all.
   record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: details[check]?.slice(0, trialAssertionBound) ?? null, at }])) };
   record.swept = verified;
-  // A failing E2E case is one of the main journeys: rerun once, one that fails again wakes the Lead.
-  const journeys = checks.filter(check => check.startsWith('e2e:'));
-  record.journeysRed = (journeys.length && ports.run ? await ports.run(verified, journeys, [], gateLimitMs).catch(() => journeys) : [])
-    .filter(check => journeys.includes(check)).map(check => ({ check, commit: verified }));
+  // A failing E2E case is one of the main journeys: one that fails again on its rerun wakes the Lead.
+  record.journeysRed = checks.filter(check => check.startsWith('e2e:') && again.includes(check)).map(check => ({ check, commit: verified }));
   if (!since && record.notes?.length) record.notes = record.notes.filter(note => !isDiagnosticNote(note));
   const formatOutput = (check: string) => outputs[check]?.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${outputs[check]!.join('\n').slice(-12_000)}\n\`\`\`` : '';
   const detailOf = (check: string) => record.diagnosticFailures![check]!.detail;
@@ -612,12 +622,17 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   await fileWithHostCauses(ports, record, () => at, failed, check => [detailOf(check) ?? '', ...(outputs[check] ?? [])].join('\n'), context,
     rest => {
       const { groups, rest: individual } = partitionChecks(rest, check => { const step = sharedBuildStep(detailOf(check)); return step ? { key: step, value: step } : null; }, 2);
-      return individual.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
+      // GY-5101: cases failing on the same assertion share one item.
+      const { groups: shared, rest: alone } = partitionChecks(individual, check => detailOf(check) ? { key: detailOf(check)!, value: detailOf(check)! } : null, 2);
+      return alone.map(check => checkFailure('diagnostic', check, `${context} failed ${check}${detailOf(check) ? `: ${detailOf(check)}` : ''}. It never blocks a gate or a merge; fix it at its cause.${loadLine([check])}${formatOutput(check)}`)).concat(groups.map(({ value: step, checks: hit }) => ({
           key: sharedBuildKey(step), title: `Diagnostic failure on main: ${step} (${hit.length} cases)`,
-          description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${formatOutput(hit[0]!)}`,
+          description: `${context} failed at ${step}, stopping ${hit.length} cases: ${hit.join(', ')}.${detailOf(hit[0]!) ? ` ${detailOf(hit[0]!)}.` : ''} It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
+        })), shared.map(({ value: assertion, checks: hit }) => ({
+          key: sharedAssertionKey(assertion), title: `Diagnostic failure on main: ${hit.length} cases fail one assertion`,
+          description: `${context} failed ${hit.length} cases on one assertion: ${hit.join(', ')}: ${assertion}. It never blocks a gate or a merge; fix it at its cause.${loadLine(hit)}${formatOutput(hit[0]!)}`,
         })));
     },
-    hit => `${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''}${formatOutput(hit[0]!)}`,
+    hit => `${detailOf(hit[0]!) ? ` First failure: ${detailOf(hit[0]!)}.` : ''}${loadLine(hit)}${formatOutput(hit[0]!)}`,
   );
   if (since) return failed;
   record.catalogMs = checks.length ? Math.max(catalogMs, elapsed) : catalogMs;
@@ -651,7 +666,7 @@ export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: bo
     } : null,
     diagnosticFailures: Object.entries(record.diagnosticFailures ?? {}).map(([check, failure]) => {
       const cause = failure.detail ? hostCause(failure.detail) : null, step = sharedBuildStep(failure.detail);
-      return { check, ...failure, item: record.filed?.[`diagnostic:${check}`]?.item ?? (step ? record.filed?.[sharedBuildKey(step)]?.item ?? null : null) ?? (cause ? record.filed?.[`host-cause:${cause.key}`]?.item ?? null : null) };
+      return { check, ...failure, item: record.filed?.[`diagnostic:${check}`]?.item ?? (step ? record.filed?.[sharedBuildKey(step)]?.item ?? null : null) ?? (failure.detail ? record.filed?.[sharedAssertionKey(failure.detail)]?.item ?? null : null) ?? (cause ? record.filed?.[`host-cause:${cause.key}`]?.item ?? null : null) };
     }),
     notes: record.notes ?? [],
     knownFlaky: Object.entries(record.flaky ?? {}).map(([item, failures]) => ({ item, check: failures.at(-1)!.check, failures: failures.length, lastTip: short(failures.at(-1)!.tip) })),

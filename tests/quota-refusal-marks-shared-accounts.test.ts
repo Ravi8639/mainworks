@@ -1,0 +1,201 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { memoryRegistry } from './helpers/registry-fixture.js';
+import { piHome } from './helpers/pi-fixture.js';
+import { loopState, loopEffects } from './helpers/loop-fixture.js';
+import { shellQuote } from '../src/shell-quote.js';
+import { hostAccountsVariable } from '../src/host-accounts.js';
+import { checkAccountLive } from '../src/fleet.js';
+import { recordObservedExhaustion } from '../src/master/environments.js';
+import { detectHeadlessExhaustion } from '../src/master/runtime-prompt.js';
+import { smokeRegistryAccount } from '../src/runner/roles.js';
+import { runLogTail } from '../src/headless-session.js';
+import { loadMasterConfig } from '../src/master/config.js';
+import { applyRegistryMutation } from '../src/model-boundary/registry.js';
+import { accountIneligibility, emptyRegistry, fleetView, proposedRuntimes, type AgentRegistry } from '../src/model/registry.js';
+import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
+import { itemFailures } from '../src/daemon/repeated-failure.js';
+import type { Cycle } from '../src/daemon/cycle.js';
+
+// GY-5124: on 12-06 at 19:00Z GY-5087 epochs 26 and 27 on opencode-a each exited at once on Z.AI's
+// 1308 refusal below, yet the registry still showed opencode-a and pi-a (whose key command reads
+// opencode-a's login file) available: the smoke that followed the notice passed on another model, and a
+// passing check decided the account was fine. A stopped session's own refusal, with the reset it names,
+// is the provider's answer on the model the account works with: it holds the account and every other
+// account on its key until that reset, and costs the item no attempt.
+
+/** The run's last output line, as opencode-a's worker run printed it (run 16b9489f, 2026-12-06T19:00:16.686Z). */
+const recordedEvent = JSON.stringify({ type: 'error', timestamp: 1796583616685, sessionID: 'ses_db3459827ffeWTfna0xZkgeCuN',
+  error: { type: 'provider.quota', message: 'Usage limit reached for 5 hour. Your limit will reset at 2026-12-07 04:39:31', status: 429,
+    response: { body: JSON.stringify({ error: { code: '1308', message: 'Usage limit reached for 5 hour. Your limit will reset at 2026-12-07 04:39:31' } }) } } });
+/** When the run printed it, and the reset it names: 2026-12-07 04:39:31 is Z.AI's own clock, Beijing time. */
+const refusedAt = Date.parse('2026-12-06T19:00:16.686Z'), refused = new Date(refusedAt).toISOString();
+const recordedReset = '2026-12-06T20:39:31.000Z';
+const recordedMessage = 'Usage limit reached for 5 hour. Your limit will reset at 2026-12-07 04:39:31';
+const HOST = 'vishrog';
+const sharedKey = 'zai-fixture-shared-key';
+
+/** The Z.AI event in the recorded shape, naming a reset `ms` from `at` on Z.AI's clock. */
+const refusalAt = (at: number, ms: number) => {
+  const resetAt = new Date(Math.floor((at + ms) / 1000) * 1000);
+  const wall = new Date(resetAt.getTime() + 8 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+  const message = `Usage limit reached for 5 hour. Your limit will reset at ${wall}`;
+  return { resetAt: resetAt.toISOString(), event: JSON.stringify({ type: 'error', timestamp: at, sessionID: 'ses_db3459827ffeWTfna0xZkgeCuN',
+    error: { type: 'provider.quota', message, status: 429, response: { body: JSON.stringify({ error: { code: '1308', message } }) } } }) };
+};
+
+/** OpenCode's login file under a home set as XDG_DATA_HOME. */
+const opencodeLogin = async (home: string, key: string) => { await mkdir(join(home, 'opencode'), { recursive: true }); await writeFile(join(home, 'opencode', 'auth.json'), JSON.stringify({ 'zai-coding-plan': { type: 'api', key } }), { mode: 0o600 }); };
+
+test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusal holds its account, and the Pi account whose key command reads its login, until the stated reset in Beijing time', async () => {
+  process.env[hostAccountsVariable] = await temporaryDirectory('quota-refusal-host');
+  const opencodeA = await temporaryDirectory('opencode-a'), piA = await piHome({ dir: await temporaryDirectory('pi-a') });
+  const piB = await piHome({ dir: await temporaryDirectory('pi-b'), authKey: 'zai-fixture-own-key' }), opencodeB = await temporaryDirectory('opencode-b');
+  await opencodeLogin(opencodeA, sharedKey);
+  // pi-a is set up as the production account is: its zai key is a command reading opencode-a's login file.
+  await writeFile(join(piA, 'auth.json'), JSON.stringify({ zai: { type: 'api_key', key: `!jq -r '."zai-coding-plan".key' ${shellQuote(join(opencodeA, 'opencode', 'auth.json'))}` } }), { mode: 0o600 });
+  await opencodeLogin(opencodeB, 'zai-fixture-other-key');
+  const registry: AgentRegistry = applyRegistryMutation(emptyRegistry(), 'apply', {
+    runtimes: proposedRuntimes.filter(runtime => ['opencode', 'pi', 'codex'].includes(runtime.name)),
+    models: [{ name: 'glm-5.4', id: 'zai-coding-plan/glm-5.4' }, { name: 'codex', id: null }],
+    accounts: [
+      { name: 'opencode-a', runtime: 'opencode', model: 'glm-5.4', credential: { host: HOST, home: opencodeA } },
+      { name: 'pi-a', runtime: 'pi', model: 'glm-5.4', credential: { host: HOST, home: piA } },
+      { name: 'pi-b', runtime: 'pi', model: 'glm-5.4', credential: { host: HOST, home: piB } },
+      { name: 'opencode-b', runtime: 'opencode', model: 'glm-5.4', credential: { host: HOST, home: opencodeB } },
+      { name: 'codex', runtime: 'codex', model: 'codex', credential: { host: HOST, home: null } },
+    ],
+    roles: [{ name: 'worker', accounts: ['opencode-a', 'pi-a', 'pi-b', 'opencode-b', 'codex'], concurrency: 4 }], reason: 'GY-5124 fixture',
+  }, { actor: 'operator', at: refused }).registry;
+  const { client } = memoryRegistry(registry, { now: () => refusedAt });
+  const held = (name: string) => registry.accounts.find(account => account.name === name)!;
+
+  // The runtime's own error event names a reset on Z.AI's clock; an agent's prose about it is work.
+  const notice = detectHeadlessExhaustion(`{"type":"step_start","timestamp":1796583616557,"sessionID":"ses_db3459827ffeWTfna0xZkgeCuN","part":{"type":"step-start"}}\n${recordedEvent}\n`, 'opencode', refusedAt);
+  assert.deepEqual(notice, { reason: recordedMessage, resetsAt: recordedReset });
+  assert.equal(detectHeadlessExhaustion(`I saw "${recordedMessage}" in opencode-a's run and added a test for it.\n`, 'opencode', refusedAt), null);
+
+  // The loop records the refusal as it reads it off the ended run; the account's own smoke would have passed.
+  let smokes = 0;
+  const hold = await recordObservedExhaustion({ credentialFile: '', hostId: HOST }, 'opencode-a', { at: refused, reason: notice!.reason, resetsAt: notice!.resetsAt, role: 'worker', profile: 'builder', work: 'GY-5087' }, refusedAt,
+    { registry: client, smoke: async () => { smokes++; return { ok: true, output: 'OK' }; } });
+  assert.equal(smokes, 0, 'no smoke decides it: the run itself was the request the provider refused');
+  assert.equal(hold.available, false);
+  assert.equal(hold.until, recordedReset);
+  assert.equal(hold.reason, recordedMessage);
+
+  // The account and the other account on its key are held until the reset, with the error as the reason.
+  const at = refusedAt + 60_000;
+  for (const name of ['opencode-a', 'pi-a']) {
+    const quota = held(name).quota;
+    assert.equal(quota.state, 'exhausted', name);
+    assert.equal(quota.resetsAt, recordedReset, name);
+    assert.equal(quota.reason, recordedMessage, name);
+    assert.equal(quota.session, 'named', name);
+    assert.equal(quota.since, refused, name);
+    assert.match(accountIneligibility(registry, held(name), at, HOST)!, new RegExp(`^${name} quota is exhausted until ${recordedReset} \\(${recordedMessage}\\)$`));
+  }
+  // An account on another key, and one with no Z.AI key, are untouched.
+  for (const name of ['pi-b', 'opencode-b', 'codex']) {
+    assert.notEqual(held(name).quota.state, 'exhausted', name);
+    assert.equal(accountIneligibility(registry, held(name), at, HOST), null, name);
+  }
+  const view = fleetView(registry, at, HOST);
+  assert.deepEqual(view.accounts.filter(account => !account.eligible).map(account => [account.name, account.quota, account.resetsAt]), [['opencode-a', 'exhausted', recordedReset], ['pi-a', 'exhausted', recordedReset]]);
+  assert.match(view.accounts.find(account => account.name === 'pi-a')!.ineligible ?? '', /Usage limit reached for 5 hour/);
+
+  // A check that passes on the account's own model clears the hold before the reset; the same check naming no model (OpenCode's json run) does not.
+  const runtime = registry.runtimes.find(entry => entry.name === 'opencode')!;
+  const naming = (ran: string | null) => async () => ({ ok: true, output: ran ? `> build · ${ran}\nOK` : 'OK' });
+  const silent = await checkAccountLive(held('opencode-a'), runtime, { now: () => refusedAt + 10 * 60_000, smoke: naming(null) }, 'zai-coding-plan/glm-5.4');
+  assert.equal(silent.state, 'exhausted', 'a passing OpenCode check that names no model leaves the hold');
+  assert.equal(silent.resetsAt, recordedReset);
+  const ownModel = await checkAccountLive(held('opencode-a'), runtime, { now: () => refusedAt + 10 * 60_000, smoke: naming('glm-5.4') }, 'zai-coding-plan/glm-5.4');
+  assert.equal(ownModel.state, 'available', 'a passing check on the model the account works with clears it');
+  // pi-a's own check reports its model (pi's message_end), so a pass on glm-5.4 is its account's answer.
+  const piRuntime = registry.runtimes.find(entry => entry.name === 'pi')!;
+  assert.equal((await checkAccountLive(held('pi-a'), piRuntime, { now: () => refusedAt + 10 * 60_000, smoke: async () => ({ ok: true, output: JSON.stringify({ type: 'message_end', message: { role: 'assistant', model: 'glm-5.4', content: [{ type: 'text', text: 'OK' }] } }) }) }, 'zai/glm-5.4')).state, 'available');
+});
+
+test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the refusal costs its item no attempt: its account and the other account on its key are held until the reset, a passing flash check leaves the hold, and a pass at the reset ends it', { timeout: 180_000 }, async () => {
+  const workers = await headlessWorkers('quota-refusal-marks', 120, 'quota-refusal', false);
+  try {
+    const { resetAt, event } = refusalAt(Date.now(), 2 * 3_600_000);
+    await workers.configure([{ name: 'opencode-a', kind: 'opencode', printed: event, smokePass: true }, { name: 'pi-a', kind: 'pi' }, { name: 'next', kind: 'codex' }]);
+    const home = (name: string) => workers.homes.get(name)!;
+    // The account works with glm-5.4; its smoke is asked for glm-5.4 and answers on glm-5.3-flash, saying nothing of it — OpenCode's json run.
+    await workers.registry.mutate({ id: 'graphyard-master', role: 'coordinator' }, 'model.set', { model: { name: 'fixture', id: 'zai-coding-plan/glm-5.4' }, reason: 'GY-5124: the account works with glm-5.4' }, randomUUID());
+    const stub = join(home('opencode-a'), 'bin', 'opencode');
+    await writeFile(stub, (await readFile(stub, 'utf8')).replace("console.log('OK'); process.exit(0); }",
+      "fs.appendFileSync(home + '/served', `${args[args.indexOf('--model') + 1]} asked, glm-5.3-flash served\\n`); console.log('OK'); process.exit(0); }"));
+    // opencode-a's key is its OpenCode login; pi-a's key command reads that file, as the production pair does.
+    await opencodeLogin(home('opencode-a'), sharedKey);
+    await writeFile(join(home('pi-a'), 'auth.json'), JSON.stringify({ zai: { type: 'api_key', key: `!jq -r '."zai-coding-plan".key' ${shellQuote(join(home('opencode-a'), 'opencode', 'auth.json'))}` } }), { mode: 0o600 });
+
+    const work = await workers.readyItem('GY-5124');
+    const launched = await workers.dispatch(work);
+    const item = await workers.stored(work.id);
+    // The run moved on at once to another account, under the next epoch.
+    assert.equal(launched.runtime, 'codex');
+    assert.equal(launched.epoch, 2);
+    assert.equal(launched.account?.environment, 'next');
+    // The refusal is on the item's record with the reset it stated, and the account's own smoke never ran.
+    const spent = item.capacity?.exhaustions.find(entry => entry.epoch === 1);
+    assert.equal(spent?.account, 'opencode-a');
+    assert.equal(spent?.resetsAt, resetAt, 'Z.AI names Beijing time; the reset is the instant it names');
+    assert.match(spent?.reason ?? '', /Usage limit reached for 5 hour\. Your limit will reset at /);
+    assert.equal(await readFile(join(home('opencode-a'), 'starts'), 'utf8'), '1', 'the refused account ran once');
+    await assert.rejects(readFile(join(home('opencode-a'), 'served')), 'no smoke decided the hold');
+
+    // Both accounts on the key are held in the registry until the reset, with the error as the reason; the next account takes work.
+    const snapshot = await workers.registry.snapshot(workers.hostId);
+    for (const name of ['opencode-a', 'pi-a']) {
+      const account = snapshot.accounts.find(entry => entry.name === name)!;
+      assert.equal(account.quota, 'exhausted', name);
+      assert.equal(account.eligible, false, name);
+      assert.equal(account.resetsAt, resetAt, name);
+      assert.match(account.ineligible ?? '', /Usage limit reached for 5 hour\. Your limit will reset at /, name);
+    }
+    assert.equal(snapshot.accounts.find(entry => entry.name === 'next')!.eligible, true);
+
+    // No strike: the attempt ended as the provider's doing, the loop charges no launch failure, and the runtime is not backed off this item.
+    const first = item.pipeline?.attempts.find(entry => entry.epoch === 1);
+    assert.equal(first?.end, 'released');
+    assert.match(first?.cause ?? '', /stopped at once on its provider's limit notice/);
+    assert.ok(!item.sessions!.some(session => /exited at once|exited unsuccessfully|stopped \(code/.test(session.outcome ?? '')), JSON.stringify(item.sessions));
+    const config = await loadMasterConfig(workers.root), state = loopState(config);
+    const sessions = item.sessions!.filter(session => session.kind === 'implementation');
+    assert.equal(sessions.length, 2);
+    assert.deepEqual(await Promise.all(sessions.map(session => workerLaunchHealth({ config, state, effects: loopEffects({ sessionScreen: async () => runLogTail(workers.root, session.transcript.slice('run:'.length)) }), clock: Date.now() } as Cycle, item, session))), [null, null], 'no launch failure is charged');
+    assert.deepEqual(itemFailures(item, state.actions), []);
+    assert.deepEqual(state.actions, {});
+    assert.deepEqual(state.launchBackoff, {});
+
+    // GY-5124 AC-4: the account's live check passes, on glm-5.3-flash; the glm-5.4 limit stays in force until its reset.
+    const document = await workers.registry.document({ id: 'graphyard-master', role: 'coordinator' });
+    const opencodeA = document.accounts.find(entry => entry.name === 'opencode-a')!, runtime = document.runtimes.find(entry => entry.name === opencodeA.runtime)!;
+    const smoke = (target: Parameters<typeof smokeRegistryAccount>[0]) => smokeRegistryAccount(target, { command: stub, timeoutMs: 10_000 });
+    const before = await checkAccountLive(opencodeA, runtime, { smoke }, 'zai-coding-plan/glm-5.4');
+    assert.equal(before.state, 'exhausted', JSON.stringify(before));
+    assert.equal(before.resetsAt, resetAt);
+    assert.match(before.reason ?? '', /Usage limit reached for 5 hour/);
+    assert.match(await readFile(join(home('opencode-a'), 'served'), 'utf8'), /zai-coding-plan\/glm-5\.4 asked, glm-5\.3-flash served/, 'the check passed on the flash model');
+    await workers.registry.observe({ id: 'graphyard-master', role: 'coordinator' }, { host: workers.hostId, observations: [{ account: 'opencode-a', quota: before }] }, randomUUID());
+    const kept = (await workers.registry.snapshot(workers.hostId)).accounts.find(entry => entry.name === 'opencode-a')!;
+    assert.equal(kept.quota, 'exhausted');
+    assert.equal(kept.eligible, false);
+    assert.equal(kept.resetsAt, resetAt, 'held until the reset it stated');
+    // At the reset, the same passing check ends the hold.
+    const atReset = await checkAccountLive({ ...opencodeA, quota: { ...before, observedAt: new Date().toISOString() } }, runtime, { now: () => Date.parse(resetAt) + 1000, smoke }, 'zai-coding-plan/glm-5.4');
+    assert.equal(atReset.state, 'available');
+    assert.equal(atReset.resetsAt, null);
+
+    const submitted = await workers.submitted(work.id, 2);
+    assert.equal(submitted.submission?.epoch, 2);
+  } finally { await workers.stop(); }
+});

@@ -10,7 +10,7 @@ import { submittedEpochCode, unknownWorkCode } from './model/refusal.js';
 import { quotaExhaustedEnding } from './model/capacity.js';
 import { maskSecrets } from './redaction.js';
 import { reservedCpuPrefix, reservedCpuProperties } from './reserved-cpus.js';
-import { sessionNice, sessionScopeProperties } from './session-share.js';
+import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './session-share.js';
 import { setting } from './setting.js';
 import { detectRuntimeExhaustion } from './master/runtime-prompt.js';
 
@@ -27,9 +27,12 @@ export interface Containment {
 export function systemdContainment(command: string, args: string[], run: typeof execFileSync = execFileSync, properties = sessionScopeProperties()): Containment {
   run('systemctl', ['--user', 'show-environment'], { stdio: 'ignore' });
   const unit = `graphyard-watch-${process.pid}-${randomUUID()}.scope`;
+  // GY-5059: the session's test runs (node --test through `npm test`, vitest) use no more workers than its CPUQuota allows.
+  const quota = /^CPUQuota=(\d+)%$/.exec(properties.find(word => word.startsWith('CPUQuota=')) ?? '')?.[1], workers = quota ? quotaTestConcurrency(Number(quota)) : null;
+  const testBudget = workers ? ['env', `VITEST_MAX_WORKERS=${workers}`, `PLAYWRIGHT_WORKERS=${workers}`] : [];
   return {
     command: 'systemd-run', unit,
-    args: ['--user', '--scope', '--quiet', `--unit=${unit}`, ...properties, ...reservedCpuProperties(), '--', ...reservedCpuPrefix(), 'nice', '-n', String(sessionNice), command, ...args],
+    args: ['--user', '--scope', '--quiet', `--unit=${unit}`, ...properties, ...reservedCpuProperties(), '--', ...reservedCpuPrefix(), ...testBudget, 'nice', '-n', String(sessionNice), command, ...args],
     signal: signal => { run('systemctl', ['--user', 'kill', '--kill-whom=all', `--signal=${signal}`, unit], { stdio: 'ignore' }); },
     empty: () => {
       const query = ['--user', 'show', '--property=LoadState', '--property=ActiveState', unit];

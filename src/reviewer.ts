@@ -420,7 +420,7 @@ export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<
       + (plane.pageShots ? pageShotsSection(plane.pageShots) : '')
       + `Then judge: ${standards!.product}${standards!.ux}${standards!.pages}Request changes on any violation of this UX standard, with a screenshot of it. `
       + (plane.answer ? readOnlySession + plane.answer
-        : `Post exactly one verdict through Mainworks, the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF, EVENT a verdict choice above. `
+        : `Post exactly one verdict through Mainworks, the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF (--event APPROVE, --event REQUEST_CHANGES, --event REJECT, or --event COULD_NOT_RUN). `
           + screenshotRule('Open the body by naming the head you judged; each screenshot you captured', 'PATH', ' and uploads with your verdict. ')
           + readOnlySession + controlPlanePostNote('it', '. ')
           + `Decide and act on your own: post your verdict without asking a human or waiting on input (record a blocker as a final line starting BLOCKED:). After posting, stop; Mainworks closes this session.`);
@@ -464,7 +464,7 @@ export function productTrialEvidence(work: Work, head: string): string {
 }
 /** A headless session's answer (in place of `review post`): one JSON object the launcher posts as this launch's verdict. */
 export function headlessReviewAnswer(_key: string, product = false, screenshots?: string) {
-  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots} — open the body by naming the head, then each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
+  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots} — open the body naming the head, then each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
   return `Answer in one JSON object, the last thing you print: {"verdict": "APPROVE" or "BLOCKING"${product ? ' or "REJECT" or "COULD_NOT_RUN"' : ''}, "body": "THE REVIEW BODY", "findings": ["${product ? 'SCREEN OR FLOW' : 'PATH:LINE'} — FINDING", …]}. `
     + `Use findings only with BLOCKING (leave findings empty for APPROVE${product ? ', REJECT or COULD_NOT_RUN' : ''}). ${shot}`
     + `Mainworks posts that answer as your verdict, each finding on a BLOCKING: line, so run no review post. ${verdictGuardRule}Decide and act on your own: never ask a human or wait on input.`;

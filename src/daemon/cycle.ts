@@ -736,7 +736,7 @@ async function dispatchStep(cycle: Cycle) {
       || launcher.busy(key) || state.actions[key]?.state === 'done' || item.priority > slotHeldAbove) continue;
     const free = health.filter(entry => entry.busy || taken.has(entry.profile.name)).length < allowed ? health.find(entry => entry.healthy && !taken.has(entry.profile.name)) : undefined;
     if (!free) continue;
-    const held = backedOffAccounts(state, registry, free.profile, item, clock);
+    const held = backedOffAccounts(state, registry, free.profile, item, clock, config.hostId);
     if (held.all) continue;
     taken.add(free.profile.name);
     const canaries = offers;
@@ -797,6 +797,8 @@ async function dispatchStep(cycle: Cycle) {
     const id = key.slice(key.indexOf(':') + 1);
     if (!live.has(id) || Date.parse(entry.until) <= clock && !launching.has(id)) delete state.launchBackoff[key];
   }
+  // GY-5069: a cooldown is kept while it holds or its last launch failure is within the hour it counts.
+  for (const [key, entry] of Object.entries(state.launchCooldowns)) if (Date.parse(entry.until) <= clock && entry.failures.every(failure => clock - Date.parse(failure.at) >= 3_600_000)) delete state.launchCooldowns[key];
   // GY-3432, GY-3835, GY-4334: update stall alarm, supply reading and headless planner when ready work is low.
   if (!config.forPerson) {
     const freeSlots = allowed - runningWorkers();

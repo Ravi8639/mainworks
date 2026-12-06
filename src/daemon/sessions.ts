@@ -65,6 +65,23 @@ export function clearLaunchFailures(state: DaemonState, runtime: string, item: P
   delete state.launchBackoff[backoffKey(runtime, item)];
   delete state.launchBackoff[backoffKey(anyRuntime, item)];
 }
+/**
+ * GY-5069: a Builder session that ended within two minutes of launch with no commit and no CLI call
+ * is a launch failure of its account on its host, not of the item: the account is held off that host
+ * for 15 minutes, and its third such failure within an hour marks it broken until its live check passes.
+ */
+export const quickExitMs = 120_000, launchCooldownMs = 15 * 60_000, brokenAfterLaunchFailures = 3;
+/** Records one launch failure (once per attempt) and returns how many the account had on the host in the last hour. */
+export function recordLaunchCooldown(state: DaemonState, failure: { account: string; host: string; attempt: string; reason: string }, now: number) {
+  const key = `${failure.account}@${failure.host}`, previous = state.launchCooldowns[key];
+  if (previous?.failures.some(entry => entry.attempt === failure.attempt)) return null;
+  const failures = [...(previous?.failures ?? []).filter(entry => now - Date.parse(entry.at) < 3_600_000), { attempt: failure.attempt, at: new Date(now).toISOString() }].slice(-20);
+  state.launchCooldowns[key] = { account: failure.account, host: failure.host, reason: boundReason(failure.reason), until: new Date(now + launchCooldownMs).toISOString(), failures };
+  return failures.length;
+}
+/** The launch cooldowns in force at `now`, optionally on one host. */
+export const liveCooldowns = (state: Pick<DaemonState, 'launchCooldowns'>, now: number, host?: string) => Object.values(state.launchCooldowns ?? {})
+  .filter(entry => Date.parse(entry.until) > now && (!host || entry.host === host));
 /** The back-off holding `runtime` off `item`, or null when it may launch. */
 export function launchBackoff(state: DaemonState, runtime: string, item: Pick<Work, 'id'>, now: number) {
   const live = (key: string) => { const entry = state.launchBackoff[key]; return entry && Date.parse(entry.until) > now ? entry : null; };
@@ -75,11 +92,12 @@ export function launchBackoff(state: DaemonState, runtime: string, item: Pick<Wo
  * whether that is every worker account — then the item waits. Without the registry, the profile's
  * own runtime decides.
  */
-export function backedOffAccounts(state: DaemonState, registry: Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> | null, profile: WorkerProfile, item: Pick<Work, 'id'>, now: number) {
+export function backedOffAccounts(state: DaemonState, registry: Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> | null, profile: WorkerProfile, item: Pick<Work, 'id'>, now: number, host?: string) {
   if (!registry?.accounts.length) return { exclude: [], all: !!launchBackoff(state, profile.kind ?? profile.mode, item, now) };
   const kind = (runtime: string) => registry.runtimes.find(entry => entry.name === runtime)?.launch.kind ?? runtime;
   const workers = registry.roles.find(role => role.name === 'worker')?.accounts ?? registry.accounts.map(account => account.name);
-  const exclude = workers.filter(name => { const account = registry.accounts.find(entry => entry.name === name); return !!account && !!launchBackoff(state, kind(account.runtime), item, now); });
+  const cooled = new Set(host ? liveCooldowns(state, now, host).map(entry => entry.account) : []);
+  const exclude = workers.filter(name => { const account = registry.accounts.find(entry => entry.name === name); return !!account && (cooled.has(name) || !!launchBackoff(state, kind(account.runtime), item, now)); });
   return { exclude, all: exclude.length > 0 && exclude.length === workers.length };
 }
 

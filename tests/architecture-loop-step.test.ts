@@ -209,7 +209,7 @@ test('unit:loop-step-bounded — a slow architecture upload does not hold the cy
   try {
     assert.ok(finished, 'the cycle finishes within the architecture wait, before the step timeout');
     const first = await running;
-    assert.ok(first.result.metrics.steps.includes('persist'));
+    assert.ok(first.result.metrics.steps?.includes('persist'));
     assert.equal(first.state.stepFailures.architecture, undefined);
     assert.equal(first.state.actions['step-running:architecture'], undefined, 'the architecture step settled; it is not left running beside the cycle');
     await cycle(effects, state, false);

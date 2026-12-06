@@ -180,7 +180,9 @@ test("unit:peer-message-trusted-framing — every message one Mainworks agent se
   assert.equal(handed.sender, `from ${sender('Lead')}; ${quoted}`);
 
   // The Lead's handover, and its heartbeat once work can move, name the install's loop.
-  assert.ok(masterHandover({ work: [], cliPath: cli, repository }).startsWith(`Handover from ${sender('loop')}: it relaunches the master when the session is gone`));
+  const handover = masterHandover({ work: [], cliPath: cli, repository });
+  assert.ok(handover.startsWith(`Handover from ${sender('loop')}: it relaunches the master when the session is gone`), handover);
+  assert.ok(handover.includes(quoted), 'the handover keeps what it quotes from outside as data');
   await runCycle(await loadMasterConfig(root), state, effects, () => Date.parse(state.master.lastWake!.at) + 31 * 60_000);
   const heartbeats = inputs.filter(input => input.startsWith('Mainworks coordinator heartbeat'));
   assert.equal(heartbeats.length, 1, JSON.stringify(inputs));

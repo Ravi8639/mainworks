@@ -5,7 +5,6 @@ import { message, type DaemonAction, type DaemonActionKind } from './state.js';
 import type { Cycle } from './cycle.js';
 
 export const iso = (ms: number) => new Date(ms).toISOString();
-/** Shared step-bookkeeping helpers: record/note actions, run fallible per-stage actions, close panes. */
 export const recordAction = (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, extra: { principal?: string | null; epoch?: number | null; attempts?: number; cycle?: number; since?: string } = {}) =>
   record(cycle.state, key, { kind, work, principal: extra.principal ?? null, state: outcome, detail, attempts: extra.attempts ?? (cycle.state.actions[key]?.attempts ?? 0) + 1, ...(extra.epoch !== undefined ? { epoch: extra.epoch } : {}), ...(extra.since ? { since: extra.since } : {}), cycle: extra.cycle ?? cycle.state.cycle }, cycle.now(), cycle.effects.persist);
 export const note = async (cycle: Cycle, key: string, kind: DaemonActionKind, work: string | null, outcome: DaemonAction['state'], detail: string, principal: string | null = null) =>

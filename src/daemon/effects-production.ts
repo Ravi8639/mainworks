@@ -35,7 +35,7 @@ import { inspectWorkerCredentials } from '../master/config.js';
 import { dispatchWork } from '../master/dispatch.js';
 import { removeAttemptWorktree, worktreesDirectory } from '../master/worktrees.js';
 import { stopOrphansOfRemovedWorktrees } from '../session-processes.js';
-import { recordObservedExhaustion } from '../master/environments.js';
+import { recordLoggedOut, recordObservedExhaustion } from '../master/environments.js';
 import { type DaemonState, writeDaemonState } from './state.js';
 import { writeProjectMemory, recordedMasterMemory } from '../project-memory.js';
 import { mergeCandidateHoldCause } from '../merge-writer/executor.js';
@@ -57,7 +57,7 @@ import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
-import { cancelWorkerRun, runHasLog, runLogTail } from '../headless-session.js';
+import { cancelWorkerRun, readWorkerRecord, workerRunsDirectory, runHasLog, runLogTail } from '../headless-session.js';
 import { transcriptRun } from '../model/sessions.js';
 import { refusedBodyDetail, type DaemonEffects } from './effects.js';
 import { composeServer } from './compose-recovery.js';
@@ -180,6 +180,11 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     recordSession: (work, handle) => mutate(`work/${work.id}/session`, handle),
     // A headless worker's screen is the tail of its run log (GY-3259).
     sessionScreen: session => transcriptRun(session.transcript) ? runLogTail(root, transcriptRun(session.transcript)!) : session.pane || session.agentName ? readSessionScreen(session.pane ?? session.agentName!, run) : null,
+    holdSignedOutWorker: async (session, reason, endedAt) => {
+      const id = transcriptRun(session.transcript);
+      const account = id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account;
+      if (account) await recordLoggedOut(current(), account, reason, undefined, endedAt);
+    },
     // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.
     sessionHasLog: session => {
       const id = transcriptRun(session.transcript);

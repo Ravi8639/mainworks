@@ -195,11 +195,12 @@ export function releaseCheckSince(gate: { verifiedAt: string | null; inFlight: {
 
 
 /** One recovery line shared by Status and Home, removed by a fresh successful login. */
-export function signedOutLines(fleet: { accounts?: StatusAccount[]; roles?: { role: string; live: number; next?: string | null }[] } | null | undefined) {
+export function signedOutLines(fleet: { runtimes?: { name: string; launch: { kind: string } }[]; accounts?: StatusAccount[]; roles?: { role: string; live: number; next?: string | null }[] } | null | undefined) {
   const accounts = fleet?.accounts ?? [], lead = fleet?.roles?.find(role => role.role === 'master');
   return accounts.filter(account => account.enabled !== false && account.roles.length && account.loggedIn === false).map(account => {
-    const runtime = account.runtime === 'claude' ? 'Claude' : account.runtime === 'codex' ? 'Codex' : account.runtime ?? 'Agent';
-    const login = account.runtime === 'claude' ? '/login' : account.runtime === 'codex' ? 'codex login' : account.runtime === 'cursor' ? 'agent login' : account.runtime === 'opencode' ? 'opencode auth login' : `${account.runtime ?? 'agent'} login`;
+    const kind = fleet?.runtimes?.find(runtime => runtime.name === account.runtime)?.launch.kind ?? account.runtime;
+    const runtime = kind === 'claude' ? 'Claude' : kind === 'codex' ? 'Codex' : kind ?? 'Agent';
+    const login = kind === 'claude' ? '/login' : kind === 'codex' ? 'codex login' : kind === 'cursor' ? 'agent login' : kind === 'opencode' ? 'opencode auth login' : `${kind ?? 'agent'} login`;
     const noLead = account.roles.some(role => role.role === 'master') && lead?.live === 0 && lead.next === null;
     return { account: account.name, text: `${runtime} sign-in ${/expired|please run .{0,20}login/i.test(account.reason ?? '') ? 'expired' : 'needed'} on ${account.host ?? 'its machine'} (${account.name}): run ${login} there${noLead ? '; Lead has no eligible account' : ''}` };
   });

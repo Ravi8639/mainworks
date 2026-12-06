@@ -26,8 +26,13 @@ export interface ArchitectureEffects {
   investigate?: (body: { repository: string; revision: string }) => Promise<unknown>;
 }
 
-export type GraphPost = { repository: string; revision: string }
-  & ({ document: ArchitectureDocument } | { sameAs: string } | { partial: true; counts: { blobs: number; read: number; remaining: number } });
+export type GraphPost = { repository: string; revision?: string }
+  & (
+    | { revision: string; document: ArchitectureDocument }
+    | { revision: string; sameAs: string }
+    | { revision: string; partial: true; counts: { blobs: number; read: number; remaining: number } }
+    | { error: string }
+  );
 export interface Overlay { work: string; key: string; host: string; paths: string[]; components: { id: string; name: string }[] }
 export interface OverlayPost { repository: string; host: string; overlays: Overlay[] }
 
@@ -114,7 +119,11 @@ async function architecturePass(cycle: Cycle) {
   const saved = await readSaved(file);
   let next = saved, failure: unknown = null;
   try { next = await graphPass(effects, saved, gitFor(effects.repo)); }
-  catch (error) { failure = error; }
+  catch (error) {
+    failure = error;
+    const message = error instanceof Error ? error.message : String(error);
+    await effects.postGraph({ repository: effects.repository, error: message.slice(0, 2000) }).catch(() => {});
+  }
   if (next !== saved) await writeSaved(effects.cacheDir, file, next);
   if (effects.investigate && next.document && investigatedRevision.get(effects) !== next.document.revision && next.document.edges.some(edge => edge.confidence === 'inferred')) {
     try {

@@ -21,6 +21,8 @@ type ArchitectureReply = {
   rolledBackFrom: string | null;
   main: string | null;
   graph: ArchitectureDocument | null;
+  readError?: string | null;
+  emptyReason?: string | null;
   rulings?: Ruling[];
   asks?: AskView[];
   view?: ArchitectureView | null;
@@ -83,11 +85,18 @@ function shortRev(sha: string) {
 
 /** Header line for what the map shows vs what serves; empty while no map is shown. */
 export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'>): string {
-  if (!reply.shown) return reply.pending ? `update pending for ${shortRev(reply.pending)}` : '';
+  if (!reply.shown) return '';
   const shown = shortRev(reply.shown);
   if (reply.pending) return `map of ${shown} · update pending for ${shortRev(reply.pending)}`;
   if (reply.rolledBackFrom) return `map of ${shown} · rolled back from ${shortRev(reply.rolledBackFrom)}`;
   return `map of ${shown}`;
+}
+
+/** Plain empty-state explanation when no graph exists for the repository yet. */
+export function mapEmptyMessage(reply: Pick<ArchitectureReply, 'emptyReason' | 'readError'>): string {
+  if (reply.emptyReason) return reply.emptyReason;
+  if (reply.readError) return `Reading the main branch failed: ${reply.readError}`;
+  return 'The map appears here once the main branch has been read.';
 }
 
 /** A list over five rows shows five and a count that expands. */
@@ -276,7 +285,7 @@ export default function MapPage(dashboard: Dashboard) {
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
       actions={zoom.kind === 'district' && <button type="button" onClick={() => go({ kind: 'campus' }, null)}>Campus</button>}/>
     <div className="map-stage" data-map-stage>
-      {reply && !reply.graph && <EmptyState title="No map yet">The map appears here once the main branch has been read.</EmptyState>}
+      {reply && !reply.graph && <EmptyState title="No map yet">{mapEmptyMessage(reply)}</EmptyState>}
       {layout && view && <CampusCanvas
         layout={layout}
         graph={view}

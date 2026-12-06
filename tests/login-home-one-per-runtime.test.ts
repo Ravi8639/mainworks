@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { selectFleetSession } from '../src/fleet.js';
+import { checkAccountLive, observeAccount, selectFleetSession } from '../src/fleet.js';
+import type { FleetLaunchAccount } from '../src/fleet.js';
+import { registryHeadlessLaunch } from '../src/runner/roles.js';
 import { accountLoginHome } from '../src/model/login-homes.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { withEnv } from './helpers/env.js';
@@ -46,6 +48,24 @@ test('unit:login-home-one-per-runtime — every runtime account resolves to one 
     const remote = (await selectFleetSession({ credentialFile: tokenFile, hostId: 'host-b', loginHome: { url: 'http://127.0.0.1:9', tokenFile } }, 'worker', { name: 'worker-1' }, { registry: mem.client, quota: false, cacheMs: 0, loginHomeProbe: async (_url, host) => ({ host, reachable: true, error: null }) }))!;
     assert.equal(remote.account.loginHome?.home, '~/.claude');
     assert.equal(remote.account.loginHome?.host, 'host-a');
+    // The borrowing session names that home absolutely, so its runtime variable is set and a build machine can bind it.
+    assert.equal(remote.account.home, join(leadHome, '.claude'));
+    assert.equal(registryHeadlessLaunch(remote.account).environment.CLAUDE_CONFIG_DIR, join(leadHome, '.claude'));
     await remote.release('done');
+
+    // The live check and the observation of a default-home account read that same home: a Cursor account signed in with
+    // the Lead status command (CURSOR_CONFIG_DIR=~/.cursor XDG_CONFIG_HOME=~/.cursor agent login) is checked there.
+    const cursor = mem.current().accounts.find(account => account.name === 'cursor-a')!, cursorRuntime = mem.current().runtimes.find(runtime => runtime.name === 'cursor')!;
+    const checked: FleetLaunchAccount[] = [];
+    const smoke = async (target: FleetLaunchAccount) => { checked.push(target); return { ok: true, error: null }; };
+    await observeAccount({ ...cursor, quota: { ...cursor.quota, source: 'operator', observedAt: new Date().toISOString() } }, cursorRuntime, { smoke, quota: false, cacheMs: 0 });
+    await checkAccountLive(cursor, cursorRuntime, { smoke });
+    assert.equal(checked.length, 2);
+    for (const target of checked) {
+      assert.equal(target.home, join(leadHome, '.cursor'));
+      const { environment } = registryHeadlessLaunch(target);
+      assert.equal(environment.CURSOR_CONFIG_DIR, join(leadHome, '.cursor'));
+      assert.equal(environment.XDG_CONFIG_HOME, join(leadHome, '.cursor'));
+    }
   });
 });

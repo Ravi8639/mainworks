@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { loggedOutAttention } from '../src/cli/master-status.js';
 import { selectFleetSession } from '../src/fleet.js';
 import { remoteSessionWords } from '../src/headless-session.js';
-import { createLoginHomeClient, startLoginHomeServer, withBorrowedLogin } from '../src/login-home.js';
+import { borrowedEnvironment, createLoginHomeClient, startLoginHomeServer, withBorrowedLogin } from '../src/login-home.js';
+import { borrowedSessionHome } from '../src/remote-session.js';
+import { registryHeadlessLaunch } from '../src/runner/roles.js';
 import { accountLaunch } from '../src/master/environments.js';
 import { fleetView, proposedRuntimes } from '../src/model/registry.js';
 import { withEnv } from './helpers/env.js';
@@ -33,8 +35,8 @@ test('e2e:login-home-once — one sign-in into a runtime login home starts Build
     accounts: [{ name: 'codex-owner', runtime: 'codex', model: 'gpt', credential: { host: 'lead-a', home: null } }],
     roles: [{ name: 'worker', accounts: ['codex-owner'], concurrency: 4 }], reason: 'the owner login, on the runtime default home',
   });
-  // The provider's live check is outside the test: it answers from whether the login home holds a login.
-  const probe = { registry: mem.client, quota: false, cacheMs: 0, smoke: async () => existsSync(join(ownerHome, '.codex', 'auth.json')) ? { ok: true, error: null } : { ok: false, error: 'Not logged in. Please run codex login' } } as const;
+  // The provider's live check is outside the test: it answers from whether the home the check was given holds a login.
+  const probe = { registry: mem.client, quota: false, cacheMs: 0, smoke: async (target: { home: string | null }) => target.home && existsSync(join(target.home, 'auth.json')) ? { ok: true, error: null } : { ok: false, error: 'Not logged in. Please run codex login' } } as const;
   const profile = { kind: 'codex', approvals: 'auto' as const, agentArgs: [], environment: {} };
 
   await withEnv({ HOME: ownerHome }, async () => {
@@ -67,8 +69,19 @@ test('e2e:login-home-once — one sign-in into a runtime login home starts Build
       const remote = (await selectFleetSession({ credentialFile: tokenFile, hostId: 'lead-b', loginHome: { url: server.url, tokenFile } }, 'worker', { name: 'builder' }, probe))!;
       const handover = remote.account.loginHome!;
       const client = createLoginHomeClient({ url: handover.url, host: handover.host, token: 'login-home-token' });
-      const borrowed = await withBorrowedLogin(client, handover, async ({ memoryHome }) => readFile(join(memoryHome, 'auth.json'), 'utf8'));
+      const environment = registryHeadlessLaunch(remote.account).environment;
+      // Run on that Lead itself, the session's runtime variable points at the in-memory copy of the borrowed home.
+      const borrowed = await withBorrowedLogin(client, handover, async ({ memoryHome }) => {
+        assert.equal(borrowedEnvironment(environment, handover.home, memoryHome).CODEX_HOME, memoryHome);
+        return readFile(join(memoryHome, 'auth.json'), 'utf8');
+      });
       assert.match(borrowed, /signed-in-once/);
+      // Sent on to a build machine, the borrowed home is an absolute path the host binds, holding the login, named by CODEX_HOME.
+      const lent = await client.lend({ account: handover.account, home: handover.home, sessionId: handover.sessionId, holder: handover.holder });
+      const onHost = borrowedSessionHome(handover.home, lent, environment);
+      assert.match(onHost.home, /^\/[A-Za-z0-9._/@+-]{1,400}$/);
+      assert.equal(onHost.env.CODEX_HOME, onHost.home);
+      assert.match(Buffer.from(Object.fromEntries(onHost.entries)[join(onHost.home, 'auth.json')]!, 'base64').toString(), /signed-in-once/);
       await remote.release('done');
     } finally { await server.close(); }
   });

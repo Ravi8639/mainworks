@@ -98,6 +98,17 @@ export function selectServeCulprit(commits: readonly ServeRangeCommit[], work: r
  * fast-forward every commit the head brought), committed by the merge writer, authored by the owner (GY-3850). A conflicted revert names
  * its paths instead — the loop holds it, since no trial can judge a commit that was never made.
  */
+/**
+ * Whether `tip`'s first-parent history since `mergeSha` already holds a commit that reverts it
+ * (`This reverts commit <sha>.`), as the gate and base-failure revert both need (GY-5046).
+ */
+export async function tipRevertsMerge(git: ServeRevertGit, tip: string, mergeSha: string): Promise<boolean> {
+  const sha = mergeSha.toLowerCase(), at = tip.toLowerCase();
+  if (sha === at) return false;
+  const since = await git(['log', '--first-parent', '--format=%B', `${sha}..${at}`]).catch(() => '');
+  return since.includes(`This reverts commit ${sha}.`);
+}
+
 export async function revertMergeCommit(git: ServeRevertGit, input: { mergeSha: string; before: string; baseTip: string; subject: string }): Promise<{ revertSha: string } | { conflict: string[] }> {
   const mergeSha = input.mergeSha.toLowerCase(), before = input.before.toLowerCase(), baseTip = input.baseTip.toLowerCase();
   if (![mergeSha, before, baseTip].every(sha => fullSha.test(sha))) throw new Error('A serve revert names the landing, the tip before it and the base tip by their full 40-hex shas');

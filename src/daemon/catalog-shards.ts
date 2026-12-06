@@ -1,5 +1,6 @@
 // Concern: the daily catalog's placement (GY-3874, GY-3974): its cases dealt into shards across the
 // ready test machines and lanes on this machine, each shard's failures read back as gate checks.
+import { readConfig } from '../model/repository-policy.js';
 import type { CatalogShard } from '../batch-gate.js';
 import { declaredServeFromText, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, servedApplication, type HostReading } from '../merge-writer/remote-shards.js';
@@ -83,7 +84,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     // GY-3542's timing baseline: a case weighs its start and the recorded time of the tests it names, as a trial's shards weigh their files.
     let durations: Record<string, number> = {};
     const [configRaw, baselineRaw, treeRaw] = await Promise.all([
-      reads.git(['show', `${commit}:graphyard.json`]).catch(() => ''),
+      readConfig(file => reads.git(['show', `${commit}:${file}`])).catch(() => ''),
       reads.git(['show', `${commit}:tests/helpers/timing-baseline.json`]).catch(() => ''),
       reads.git(['ls-tree', '-r', '--name-only', commit, '--', 'e2e/cases/']).catch(() => ''),
     ]);

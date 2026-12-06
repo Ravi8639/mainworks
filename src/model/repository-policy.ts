@@ -77,10 +77,25 @@ export const globSurface = (pattern: string) => {
 
 /** The deployment variable the control plane reads the policy from, as compact JSON of graphyard.json's `risk`, `e2e` and `release`. */
 export const repositoryPolicyVariable = 'GRAPHYARD_REPOSITORY_POLICY' as const;
-/** The committed file the policy is read from when the variable is unset. */
+/** The committed file the policy is read from when the variable is unset (mainworks.json first, GY-5075). */
 export const configFile = 'graphyard.json';
+/** GY-5075: the committed declaration files in reading order; the first a repository has is its declaration. */
+export const configFiles = ['mainworks.json', configFile] as const;
+export type ConfigFileName = typeof configFiles[number];
+/** The declaration file name in force for `root`: mainworks.json when present, else graphyard.json. */
+export const configName = (fs: { existsSync: (p: string) => boolean }, path: { join: (...parts: string[]) => string }, root: string): ConfigFileName =>
+  configFiles.find(name => fs.existsSync(path.join(root, name))) ?? configFile;
+/** The path of `root`'s declaration file: mainworks.json when present, else graphyard.json (present or not). */
+export const configPath = (fs: any, path: any, root: string): string =>
+  path.join(root, configName(fs, path, root));
+/** The declaration text `read` returns for mainworks.json, else for graphyard.json; rejects when neither reads. */
+export const readConfig = <T>(read: (file: string) => T | Promise<T>): Promise<T> => Promise.resolve().then(() => read(configFiles[0])).catch(() => read(configFile));
+/** Like `readConfig`, also returning which declaration file was read. */
+export const readConfigWithName = <T>(read: (file: string) => T | Promise<T>): Promise<{ file: ConfigFileName; value: T }> =>
+  Promise.resolve().then(async () => ({ file: configFiles[0], value: await read(configFiles[0]) }))
+    .catch(async () => ({ file: configFile, value: await read(configFile) }));
 
-export type Source = 'environment' | 'graphyard.json' | 'default';
+export type Source = 'environment' | ConfigFileName | 'default';
 
 /** The `risk`, `e2e`, `release` and `product` sections of a parsed graphyard.json. */
 export const policySections = (config: Record<string, unknown> | null | undefined) =>

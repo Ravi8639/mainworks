@@ -8,11 +8,11 @@ import { proposedRuntimes } from '../src/model/registry';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 
-// e2e:ui-shell-six-destinations — GY-4953 (Factory UI 1/7): one shell with six destinations,
+// e2e:ui-shell-six-destinations — GY-4953 + GY-4978: one shell with seven destinations (Map added),
 // a left sidebar at 1280 px and a bottom bar at 390 px, every old route under one of them, each
 // role's controls as before, and the layout over a crowded project with failed and stale states.
 
-const destinations = ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'] as const;
+const destinations = ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings'] as const;
 type Destination = typeof destinations[number];
 
 /** Every route the old shell served (inventoried in the GY-4953 commit) and the destination it opens under. */
@@ -21,6 +21,7 @@ const routes: [hash: string, destination: Destination][] = [
   ['#work', 'Work'], ['#now', 'Work'], ['#shipped', 'Work'], ['#needs-you', 'Work'],
   ['#goals', 'Goals'],
   ['#delivery', 'Delivery'], ['#releases', 'Delivery'], ['#tests', 'Delivery'], ['#scenarios', 'Delivery'],
+  ['#map', 'Map'],
   ['#lead', 'Lead'], ['#master', 'Lead'], ['#product', 'Lead'],
   ['#settings', 'Settings'], ['#agents', 'Settings'], ['#workers', 'Settings'], ['#costs', 'Settings'], ['#slack', 'Settings'],
   ['#release', 'Settings'], ['#setup', 'Settings'], ['#environments', 'Settings'], ['#guide', 'Settings'], ['#automation', 'Settings'],
@@ -36,10 +37,10 @@ async function noSideScroll(page: Page, label: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
-/** Exactly the six destinations, the current one marked, laid out as a left sidebar (1280) or a bottom bar (390). */
+/** Exactly the seven destinations, the current one marked, laid out as a left sidebar (1280) or a bottom bar (390). */
 async function assertShell(page: Page, current: Destination, width: number) {
   const links = nav(page).getByRole('link');
-  await expect(links).toHaveCount(6);
+  await expect(links).toHaveCount(7);
   expect((await links.allTextContents()).map(text => text.replace(/\s+\d+$/, '').trim())).toEqual([...destinations]);
   await expect(destination(page, current)).toHaveAttribute('aria-current', 'page');
   const box = (await nav(page).boundingBox())!, header = (await page.locator('header.main-top-bar').boundingBox())!, viewport = page.viewportSize()!;
@@ -47,7 +48,7 @@ async function assertShell(page: Page, current: Destination, width: number) {
     expect(box.x, 'the sidebar sits at the left edge').toBeLessThanOrEqual(1);
     expect(box.width, 'the sidebar is a narrow column').toBeLessThan(260);
     expect(box.y, 'the sidebar starts under the header').toBeGreaterThanOrEqual(header.y + header.height - 1);
-    expect(box.height, 'the sidebar stacks the six destinations').toBeGreaterThan(6 * 30);
+    expect(box.height, 'the sidebar stacks the seven destinations').toBeGreaterThan(7 * 30);
     const main = (await page.locator('main.main').boundingBox())!;
     expect(main.x, 'the page sits right of the sidebar').toBeGreaterThanOrEqual(box.x + box.width - 1);
   } else {
@@ -305,6 +306,7 @@ test('e2e:ui-shell-six-destinations — AC-6: the owner design handoff is in the
   };
   for (const [file, digest] of Object.entries(handoff)) expect(createHash('sha256').update(readFileSync(`docs/design/factory-ui/${file}`)).digest('hex'), file).toBe(digest);
   const html = readFileSync('docs/design/factory-ui/index.html', 'utf8');
-  for (const name of destinations) expect(html).toContain(`data-view="${name}"`);
+  // The handoff predates Map (GY-4978), the seventh destination.
+  for (const name of destinations.filter(name => name !== 'Map')) expect(html).toContain(`data-view="${name}"`);
   expect(readFileSync('docs/design/factory-ui/BUILD.md', 'utf8')).toContain('Keep the desktop sidebar and compact phone navigation.');
 });

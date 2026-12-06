@@ -12,7 +12,7 @@ import { openLivePlane } from './signed-in';
 
 // e2e:single-compact-top-bar — GY-4762: one global bar, at most 56 px tall on desktop, holds the
 // brand, the repository pill with the live commit, one status pill and Pause
-// team (GY-4953 moved the six destinations to a sidebar); this week's reverts and the release line sit in Work's own page header, never in the bar.
+// team (GY-4953 moved the destinations to a sidebar); this week's reverts and the release line sit in Work's own page header, never in the bar.
 // Every page stays within two clicks of the bar and old hash routes still land, with no sideways
 // scroll at 1280 or 390 px. Over a real control plane managing a repository whose deploy serves
 // the commit before main and whose batch gate reverted one change this week.
@@ -91,7 +91,7 @@ for (const width of [1024, 1280, 390]) {
       await expect(bar.locator('.brand-name')).toHaveText(/mainworks/i);
       await expect(bar.locator('.repo-pill .project-name')).toHaveText('fixture/shop');
       await expect(bar.locator('.repo-pill .repo-sha')).toHaveText(live.slice(0, 8), { timeout: 15_000 });
-      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(6);
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(7);
       await expect(bar.locator('.caretaker-pill')).toContainText(/Caretaker/);
       await expect(bar.locator('.caretaker-pill .activity-strip')).toHaveAttribute('data-on-shift', '0');
       await expect(bar.getByRole('button', { name: /Pause team|Resume team/ })).toBeVisible();
@@ -112,7 +112,7 @@ for (const width of [1024, 1280, 390]) {
 
       // Every page: a destination, then its tab — two clicks; Advanced pages are one click in the menu.
       const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-      for (const label of ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']) {
+      for (const label of ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']) {
         await place(page, label).click();
         await expect(place(page, label)).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.week-line')).toHaveCount(label === 'Work' ? 1 : 0);

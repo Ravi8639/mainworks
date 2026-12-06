@@ -131,7 +131,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     refreshTyped();
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
     void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => setLedger(Array.isArray(body) ? body : []), () => {});
-    void api('sre-actions').then(setSre, () => {});
+    void api('sre-actions').then(body => setSre(Array.isArray(body?.actions) ? body : null), () => {});
     void api('agent-registry/history?limit=60').then(body => setRegistry(Array.isArray(body) ? body : []), () => setRegistry([]));
     void api('not-moving').then(body => {
       setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : []);

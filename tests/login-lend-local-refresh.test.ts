@@ -1,8 +1,8 @@
 // GY-5114: a login lent to a remote session never goes stale because a local session on the same account
 // refreshed it. The build machine is a stand-in for the shim's container: `ssh` runs the session boot
 // exactly as the container does (the handover's argv and environment, in its working directory), without
-// isolation. The account names a `~/` home, which the login home and the build machine each read under
-// their own user, as a container's tmpfs copy is its own.
+// isolation. Each account reads its runtime's default `~/` home, which the login home and the build machine
+// each read under their own user, as a container's tmpfs copy is its own.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -148,7 +148,7 @@ before(async () => {
   bin = join(dir, 'bin');
   await mkdir(bin);
   await writeFile(join(bin, 'package.json'), JSON.stringify({ type: 'module' }));
-  await executable(join(bin, 'claude'), claudeRuntime);
+  for (const program of ['claude', 'opencode']) await executable(join(bin, program), claudeRuntime);
   await executable(join(bin, 'ssh'), sshStandIn);
   await executable(join(bin, 'docker'), dockerStandIn);
   cli = join(dir, 'cli', 'graphyard.mjs');
@@ -159,18 +159,16 @@ before(async () => {
   repository.git('worktree', 'add', '-q', '-b', 'graphyard/gy-9-1', worktree);
   repository.git('update-ref', 'refs/remotes/origin/main', repository.head);
   git(worktree, 'config', 'user.name', 'Worker'); git(worktree, 'config', 'user.email', 'worker@example.com');
-  // The build machine reads a `~/` home under its own user, the login home under hers.
   const buildUser = join(dir, 'build-user');
-  await mkdir(join(buildUser, '.coding_agents'), { recursive: true, mode: 0o700 });
   restore = patchEnv({ HOME: buildUser, PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.2' });
 });
 after(() => restore?.());
 
-const credentials = (home: string) => join(loginUser, home.slice(2), '.credentials.json');
-async function accountWithLogin(name: string) {
-  const home = `~/.coding_agents/${name}`;
-  await mkdir(join(loginUser, home.slice(2)), { recursive: true, mode: 0o700 });
-  await writeFile(credentials(home), JSON.stringify({ claudeAiOauth: { accessToken: 'access-1', refreshToken: 'refresh-1' } }), { mode: 0o600 });
+const credentials = (home: string) => join(loginUser, home.slice(2), home === '~/.claude' ? '.credentials.json' : 'opencode/auth.json');
+/** An account's login on the login-home machine: Claude's at its default home, OpenCode's at its own. */
+async function accountWithLogin(home: string) {
+  await mkdir(dirname(credentials(home)), { recursive: true, mode: 0o700 });
+  await writeFile(credentials(home), JSON.stringify(home === '~/.claude' ? { claudeAiOauth: { accessToken: 'access-1', refreshToken: 'refresh-1' } } : { zai: { type: 'api_key', key: 'secret-opencode-b' } }), { mode: 0o600 });
   return home;
 }
 const storedLogin = async (home: string) => JSON.parse(await readFile(credentials(home), 'utf8')).claudeAiOauth;
@@ -181,18 +179,18 @@ async function remoteSession(loginHome: NonNullable<RemoteSession['loginHome']>,
   await writeFile(cli, cliCopy);
   const output: string[] = [];
   const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
-  const code = await runRemoteSession({ target, worktree, homes: [], cli, syncSeconds: 0.2, loginHome, argv: [join(bin, 'claude')], env: { PATH: process.env.PATH!, CLAUDE_CONFIG_DIR: loginHome.home, ...env }, output: sink, errors: sink })
+  const code = await runRemoteSession({ target, worktree, homes: [], cli, syncSeconds: 0.2, loginHome, argv: [join(bin, 'claude')], env: { PATH: process.env.PATH!, CLAUDE_CONFIG_DIR: loginHome.home, TOKEN_SERVER_URL: process.env.TOKEN_SERVER_URL ?? '', ...env }, output: sink, errors: sink })
     .catch((error: Error) => { output.push(`mainworks: ${error.message}\n`); return -1; });
   return { code, output: output.join('') };
 }
 
 /** A session on the login-home machine through the real `host login-home run` entrypoint. */
-async function localSession(url: string, tokenFile: string, account: string, session: string, tag: string) {
+async function localSession(url: string, tokenFile: string, account: string, home: string, session: string, tag: string) {
   const previous = process.exitCode;
   process.exitCode = undefined;
   try {
-    await hostCommands.find(command => command.name === 'host')!.run({ id: 'login-home', args: ['run', '--url', url, '--host', 'lead-a', '--account', account, '--home', `~/.coding_agents/${account}`, '--token-file', tokenFile,
-      '--session-id', session, '--holder', 'lead-a', '--home-var', 'CLAUDE_CONFIG_DIR', '--', join(bin, 'claude')] } as any, undefined as any);
+    await withEnv({ TAG: tag }, () => hostCommands.find(command => command.name === 'host')!.run({ id: 'login-home', args: ['run', '--url', url, '--host', 'lead-a', '--account', account, '--home', home, '--token-file', tokenFile,
+      '--session-id', session, '--holder', 'lead-a', '--home-var', 'CLAUDE_CONFIG_DIR', '--', join(bin, 'claude')] } as any, undefined as any));
     return Number(process.exitCode ?? 0);
   } finally { process.exitCode = previous; }
 }
@@ -201,9 +199,9 @@ for (const holder of ['remote', 'local'] as const) {
   const other = holder === 'remote' ? 'local' : 'remote';
   const title = holder === 'remote' ? 'while a login is lent to a remote session, a local session on the account' : 'while a local session holds the lease, a remote session lent the login';
   test(`${proof} — AC-1: ${title} obtains a fresh token through the lease service, and both sessions keep authenticating on single-use refresh tokens`, { timeout: 120_000 }, async () => {
-    const account = `claude-${holder === 'remote' ? 'a' : 'b'}`, home = await accountWithLogin(account);
+    const account = 'claude-a', home = await accountWithLogin('~/.claude');
     const tokens = await startSingleUseTokenServer();
-    const tokenFile = join(dir, `${account}.token`);
+    const tokenFile = join(dir, `${holder}.token`);
     const { token } = ensureLoginHomeTokenFile(tokenFile);
     const loginHome = await startLoginHomeServer({ host: 'lead-a', token, allowedHomes: [join(loginUser, home.slice(2))], home: loginUser, leaseTtlMs: 60_000 });
     const client = createLoginHomeClient({ url: loginHome.url, host: 'lead-a', token });
@@ -211,15 +209,15 @@ for (const holder of ['remote', 'local'] as const) {
       await withEnv({ TOKEN_SERVER_URL: tokens.url }, async () => {
         // Whichever session starts first holds the refresh lease; the other borrows without the refresh token.
         const remote = (tag: string) => remoteSession({ client, account, home, sessionId: 'remote-session', holder: 'lead-a', homeVariable: 'CLAUDE_CONFIG_DIR' }, { TAG: tag });
-        const local = async (tag: string) => ({ code: await localSession(loginHome.url, tokenFile, account, 'local-session', tag), output: '' });
+        const local = async (tag: string) => ({ code: await localSession(loginHome.url, tokenFile, account, home, 'local-session', tag), output: '' });
         const start = (side: 'remote' | 'local', role: 'holder' | 'follower') => (side === 'remote' ? remote : local)(`${side}-${role}`);
         const holderRun = start(holder, 'holder');
         await until(() => loginHome.activeLease(account)?.sessionId === `${holder}-session`, `the ${holder} session to take the lease`);
         const [holderEnd, followerEnd] = await Promise.all([holderRun, start(other, 'follower')]);
 
-        assert.equal(JSON.parse(tokens.signals[`${other}-started`]!).refreshToken, null, `the ${other} session never held the refresh token the ${holder} session holds`);
         assert.equal(followerEnd.code, 0, `the ${other} session authenticated on the ${holder} session's refreshed token${followerEnd.output.slice(-1500)}`);
         assert.equal(holderEnd.code, 0, `the ${holder} session kept working after the ${other} session did${holderEnd.output.slice(-1500)}`);
+        assert.equal(JSON.parse(tokens.signals[`${other}-started`]!).refreshToken, null, `the ${other} session never held the refresh token the ${holder} session holds`);
         assert.equal(tokens.signals[`${other}-done`], 'access-2', `the ${other} session read the refreshed access token in its borrowed home`);
         assert.equal(tokens.signals[`${holder}-done`], holder === 'remote' ? '1' : 'access-2', `the ${holder} session authenticated after the ${other} session did`);
         // A remote lease holder refreshes once for the local session and once more after it; a local one refreshes once for the remote session.
@@ -233,46 +231,50 @@ for (const holder of ['remote', 'local'] as const) {
 }
 
 test(`${proof} — AC-2: an account with a live session outside the lease is not lent to a remote host; dispatch picks another eligible account and says why`, { timeout: 180_000 }, async () => {
-  const homeA = await accountWithLogin('claude-a'), homeB = await accountWithLogin('claude-b');
+  const homeA = await accountWithLogin('~/.claude'), homeB = await accountWithLogin('~/.local/share');
   const tokenFile = join(dir, 'login-home.token');
   const { token } = ensureLoginHomeTokenFile(tokenFile);
   const loginHome = await startLoginHomeServer({ host: 'lead-a', token, allowedHomes: [join(loginUser, homeA.slice(2)), join(loginUser, homeB.slice(2))], home: loginUser, leaseTtlMs: 60_000 });
   const client = createLoginHomeClient({ url: loginHome.url, host: 'lead-a', token });
   // The Lead's own session runs claude-a straight from its login home, outside the lease.
   const outside = spawn(join(bin, 'claude'), [], { env: { ...process.env, TAG: 'hold', CLAUDE_CONFIG_DIR: join(loginUser, homeA.slice(2)) }, stdio: ['ignore', 'pipe', 'ignore'] });
-  await once(outside.stdout!, 'data');
-  const registry = memoryRegistry();
-  registry.mutate('apply', {
-    runtimes: [{ name: 'claude', launch: { kind: 'claude', args: [], environment: { TAG: 'noop' }, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: '.credentials.json' } }],
-    models: [{ name: 'opus', id: 'claude-opus-4-6' }],
-    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', maxSessions: 2, credential: { host: 'lead-a', home: homeA } }, { name: 'claude-b', runtime: 'claude', model: 'opus', maxSessions: 2, credential: { host: 'lead-a', home: homeB } }],
-    roles: [{ name: 'worker', accounts: ['claude-a', 'claude-b'], concurrency: 2 }],
-    reason: 'two accounts on the login home',
-  });
-  const workerToken = join(dir, 'worker.token');
-  await writeFile(workerToken, `worker-${'t'.repeat(40)}\n`, { mode: 0o600 });
-  const worker: WorkerProfile = { name: 'worker-1', agentName: 'worker-1', principal: 'worker-1', credentialFile: workerToken, mode: 'launch', approvals: 'auto', agentArgs: [], environment: {} };
-  const config = { version: 1, url: 'http://127.0.0.1:1', hostId: 'lead-a', masterAgentName: 'master-a', repository: 'owner/project', baseBranch: 'main', credentialFile: workerToken, cliPath: cli,
-    workers: [worker], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 }, loginHome: { url: loginHome.url, tokenFile } } as unknown as MasterConfig;
-  await mkdir(join(root, '.graphyard'), { recursive: true, mode: 0o700 });
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify(config), { mode: 0o600 });
-  /** The supervisor's stand-in: the `host session` words dispatch built, run as the real CLI and logged as the supervisor logs a run. */
-  const sessions: { account: string; exit: number | string | null }[] = [];
-  const headless: HeadlessExec = async (command, args, options) => {
-    const at = args.findIndex((word, index) => word === 'host' && args[index + 1] === 'session');
-    assert.ok(at > 0, `expected the host session words in ${args.join(' ')}`);
-    await writeFile(cli, cliCopy);
-    sessions.push({ account: args[args.indexOf('--login-home-account', at) + 1]!, exit: null });
-    const child = execFile(process.execPath, [args[at - 1]!, ...args.slice(at)], { cwd: options.cwd, env: options.env, maxBuffer: 64 * 1024 * 1024 });
-    child.stdout && runLogLines(child.stdout, 'stdout', options.env.GRAPHYARD_RUN_LOG!);
-    child.stderr && runLogLines(child.stderr, 'stderr', options.env.GRAPHYARD_RUN_LOG!);
-    return child.then(() => { sessions.at(-1)!.exit = 0; return ''; }, (error: { code: number | string | null; stdout?: string; stderr?: string }) => {
-      sessions.at(-1)!.exit = error.code;
-      throw Object.assign(new Error(`${command} exited with code ${error.code}: ${(error.stderr ?? '').trim().slice(-400)}`), { output: `${(error.stdout ?? '').slice(-4000)}\n${error.stderr ?? ''}` });
-    });
-  };
-  const work = workFixture({ id: 'w-5114', key: 'GY-9114', title: 'Lend a login', stage: 'build', criteria: [{ id: 'AC-1', text: 'works', proofs: [] }] });
   try {
+    await once(outside.stdout!, 'data');
+    const registry = memoryRegistry();
+    registry.mutate('apply', {
+      runtimes: [
+        { name: 'claude', launch: { kind: 'claude', args: [], environment: { TAG: 'noop' }, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: '.credentials.json' } },
+        { name: 'opencode', launch: { kind: 'opencode', args: [], environment: { TAG: 'noop' }, homeVariable: 'XDG_DATA_HOME', modelFlag: '--model', login: null, loginFile: 'opencode/auth.json' } },
+      ],
+      models: [{ name: 'opus', id: 'claude-opus-4-6' }],
+      accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', maxSessions: 2, credential: { host: 'lead-a', home: null } }, { name: 'opencode-b', runtime: 'opencode', model: 'opus', maxSessions: 2, credential: { host: 'lead-a', home: null } }],
+      roles: [{ name: 'worker', accounts: ['claude-a', 'opencode-b'], concurrency: 2 }],
+      reason: 'two accounts on the login home',
+    });
+    const workerToken = join(dir, 'worker.token');
+    await writeFile(workerToken, `worker-${'t'.repeat(40)}\n`, { mode: 0o600 });
+    const worker: WorkerProfile = { name: 'worker-1', agentName: 'worker-1', principal: 'worker-1', credentialFile: workerToken, mode: 'launch', approvals: 'auto', agentArgs: [], environment: {} };
+    const config = { version: 1, url: 'http://127.0.0.1:1', hostId: 'lead-a', masterAgentName: 'master-a', repository: 'owner/project', baseBranch: 'main', credentialFile: workerToken, cliPath: cli,
+      workers: [worker], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 }, loginHome: { url: loginHome.url, tokenFile } } as unknown as MasterConfig;
+    await mkdir(join(root, '.graphyard'), { recursive: true, mode: 0o700 });
+    await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify(config), { mode: 0o600 });
+    /** The supervisor's stand-in: the `host session` words dispatch built, run as the real CLI and logged as the supervisor logs a run. */
+    const sessions: { account: string; exit: number | string | null }[] = [];
+    const headless: HeadlessExec = async (command, args, options) => {
+      const at = args.findIndex((word, index) => word === 'host' && args[index + 1] === 'session');
+      assert.ok(at > 0, `expected the host session words in ${args.join(' ')}`);
+      await writeFile(cli, cliCopy);
+      sessions.push({ account: args[args.indexOf('--login-home-account', at) + 1]!, exit: null });
+      const child = execFile(process.execPath, [args[at - 1]!, ...args.slice(at)], { cwd: options.cwd, env: options.env, maxBuffer: 64 * 1024 * 1024 });
+      child.stdout && runLogLines(child.stdout, 'stdout', options.env.GRAPHYARD_RUN_LOG!);
+      child.stderr && runLogLines(child.stderr, 'stderr', options.env.GRAPHYARD_RUN_LOG!);
+      return child.then(() => { sessions.at(-1)!.exit = 0; return ''; }, (error: { code: number | string | null; stdout?: string; stderr?: string }) => {
+        sessions.at(-1)!.exit = error.code;
+        throw Object.assign(new Error(`${command} exited with code ${error.code}: ${(error.stderr ?? '').trim().slice(-400)}`), { output: `${(error.stdout ?? '').slice(-4000)}\n${error.stderr ?? ''}` });
+      });
+    };
+    const work = workFixture({ id: 'w-5114', key: 'GY-9114', title: 'Lend a login', stage: 'build', criteria: [{ id: 'AC-1', text: 'works', proofs: [] }] });
+
     // A remote lend of claude-a is refused with the reason and takes no lease; a local session on it still borrows through the lease.
     const refusal = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'remote-a', holder: 'lead-a', remote: true }).then(() => null, (error: Error) => error.message);
     assert.match(refusal ?? '', /claude-a has a live session outside the lease on lead-a/, 'the login home refuses to lend claude-a to another host');
@@ -282,15 +284,15 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
     assert.equal(local.canRefresh, true, 'a local session still borrows claude-a through the lease');
     await client.release({ account: 'claude-a', leaseId: local.leaseId! });
 
-    // Dispatch to a remote host passes claude-a over and launches on claude-b, saying why.
+    // Dispatch to a remote host passes claude-a over and launches on opencode-b, saying why.
     const result = await dispatchWork(root, work, worker, {
       probe: { registry: registry.client, quota: false, cacheMs: 0 }, remoteHost: async () => target,
       prepare: async () => ({ epoch: 1, path: worktree, branch: 'graphyard/gy-9-1', base: git(worktree, 'rev-parse', 'HEAD') }), release: async () => {}, headless,
     }) as { account: { environment: string } | null; passedOver?: { account: string; reason: string }[] };
-    assert.deepEqual(sessions.map(entry => entry.account), ['claude-a', 'claude-b'], 'dispatch tried claude-a on the build machine, then claude-b');
+    assert.deepEqual(sessions.map(entry => entry.account), ['claude-a', 'opencode-b'], 'dispatch tried claude-a on the build machine, then opencode-b');
     assert.notEqual(sessions[0]!.exit, 0, 'claude-a\'s session on the build machine did not start');
-    assert.equal(sessions[1]!.exit, 0, 'claude-b\'s session ran on the build machine');
-    assert.equal(result.account?.environment, 'claude-b');
+    assert.equal(sessions[1]!.exit, 0, 'opencode-b\'s session ran on the build machine');
+    assert.equal(result.account?.environment, 'opencode-b');
     assert.deepEqual(result.passedOver?.map(entry => entry.account), ['claude-a'], 'dispatch says which account it passed over');
     assert.match(result.passedOver?.[0]?.reason ?? '', /claude-a has a live session outside the lease on lead-a/, 'dispatch says why it passed claude-a over');
 
@@ -300,19 +302,19 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
       snapshot: async () => ({ now: new Date().toISOString(), work: [cycleWork] }) as never,
       persist: async () => {}, herdr: async () => ({ available: true, agents: [] }),
       credentials: async () => [{ name: 'worker-1', ok: true, principal: 'worker-1', role: 'worker' }],
-      workerHealth: async () => ({ available: true, reason: null, accounts: [{ environment: 'claude-b', healthy: true, reason: null, quota: 'available', resetsAt: null }], running: 0, failover: null }),
-      dispatch: async () => ({ run: 'run-1', epoch: 1, runtime: 'claude', account: { environment: 'claude-b' }, passedOver: result.passedOver }),
+      workerHealth: async () => ({ available: true, reason: null, accounts: [{ environment: 'opencode-b', healthy: true, reason: null, quota: 'available', resetsAt: null }], running: 0, failover: null }),
+      dispatch: async () => ({ run: 'run-1', epoch: 1, runtime: 'claude', account: { environment: 'opencode-b' }, passedOver: result.passedOver }),
     } as never);
     const line = cycle.actions.find(action => action.kind === 'dispatch' && action.state === 'done')?.detail ?? '';
-    assert.match(line, /Dispatched GY-9114 to claude-b \(claude\)/);
+    assert.match(line, /Dispatched GY-9114 to opencode-b \(claude\)/);
     assert.match(line, /claude-a was passed over: .*claude-a has a live session outside the lease on lead-a/, line);
   } finally {
     outside.kill();
-    await once(outside, 'exit');
+    await once(outside, 'exit').catch(() => {});
+    await loginHome.close();
   }
   // With that session gone, claude-a is lent to the build machine again.
   const again = await remoteSession({ client, account: 'claude-a', home: homeA, sessionId: 'remote-again', holder: 'lead-a', homeVariable: 'CLAUDE_CONFIG_DIR' }, { TAG: 'noop' });
   assert.equal(again.code, 0, `claude-a is lent to a remote host once no session reads it outside the lease: ${again.output.slice(-800)}`);
   assert.deepEqual(await storedLogin(homeA), { accessToken: 'access-1', refreshToken: 'refresh-1' }, 'an untouched login returns as it was lent');
-  await loginHome.close();
 });

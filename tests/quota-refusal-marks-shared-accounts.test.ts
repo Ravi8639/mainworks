@@ -1,16 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { headlessWorkers } from './helpers/headless-workers.js';
+import { builderFixture } from './helpers/builder-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { memoryRegistry } from './helpers/registry-fixture.js';
 import { piHome } from './helpers/pi-fixture.js';
 import { loopState, loopEffects } from './helpers/loop-fixture.js';
+import { workFixture } from './helpers/work-fixture.js';
 import { shellQuote } from '../src/shell-quote.js';
+import { failureText } from '../src/disk-space.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
-import { checkAccountLive } from '../src/fleet.js';
+import { capacityRefusal, checkAccountLive } from '../src/fleet.js';
+import { dispatchWork } from '../src/master/dispatch.js';
 import { recordObservedExhaustion } from '../src/master/environments.js';
 import { detectHeadlessExhaustion } from '../src/master/runtime-prompt.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
@@ -21,6 +26,7 @@ import { accountIneligibility, emptyRegistry, fleetView, proposedRuntimes, type 
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { itemFailures } from '../src/daemon/repeated-failure.js';
 import type { Cycle } from '../src/daemon/cycle.js';
+import type { Work } from '../src/model.js';
 
 // GY-5124: on 12-06 at 19:00Z GY-5087 epochs 26 and 27 on opencode-a each exited at once on Z.AI's
 // 1308 refusal below, yet the registry still showed opencode-a and pi-a (whose key command reads
@@ -202,3 +208,95 @@ test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the r
     assert.equal(submitted.submission?.epoch, 2);
   } finally { await workers.stop(); }
 });
+
+// GY-5124 AC-5, AC-6: the worker role is a Builder's fence. A rework returns to its previous account only while
+// that account is in the role and not exhausted; no dispatch path — a first launch, the failover after a profile's
+// account failed, a rework or a resume — launches outside the role or on a held account, and with nothing able in
+// the role the launch waits for capacity instead of taking a fleet account.
+
+async function reworkScenario(label: string) {
+  const yard = await builderFixture(label);
+  const path = join(yard.root, '.graphyard', 'worktrees', 'GY-1-1');
+  await mkdir(path, { recursive: true });
+  let claims = 0;
+  const dispatch = (item: unknown) => dispatchWork(yard.root, item as Work, yard.profile, { allWork: [item as Work], prepare: async () => ({ epoch: ++claims, path, base: 'c'.repeat(40) }), release: async () => {}, headless: yard.exec, probe: yard.probe(), startupMs: 2_000 });
+  const item = workFixture({ id: 'work-1', key: 'GY-1', title: 'Widgets', priority: 1, lane: 'low', pipeline: { reworkRounds: 0, attempts: [] }, criteria: [{ id: 'AC-1', text: 'Two widgets', proofs: ['unit:rework-continues-the-builders-session'] }], createdAt: '', updatedAt: '', stageEnteredAt: '' } as never) as never as Work;
+  const sentBack = () => ({ ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'graphyard/gy-1-1' },
+    pipeline: { reworkRounds: 1, attempts: [], submittedAt: new Date(Date.now() - 60_000).toISOString() }, lastRework: { reason: 'trial failed: tests/widget.test.ts expected 2 widgets, got 1', binding: null, at: new Date().toISOString() } }) as unknown as Work;
+  await dispatch(item);
+  const resumed = await dispatch(sentBack());
+  const previous = yard.runs.at(-1)!.account!;
+  assert.equal(resumed.continued?.account, previous, 'the rework first returns to the previous account while it can serve');
+  return { yard, dispatch, sentBack, previous };
+}
+
+for (const [change, apply, why] of [
+  ['removed from the worker role', async (yard: Awaited<ReturnType<typeof builderFixture>>, account: string) => yard.role(['claude-a', 'claude-b'].filter(name => name !== account)), /is not available: No healthy agent account for worker profile .*: no eligible account for worker/],
+  ['marked exhausted until a reset', async (yard: Awaited<ReturnType<typeof builderFixture>>, account: string) => {
+    const config = await loadMasterConfig(yard.root);
+    await recordObservedExhaustion(config, account, { at: new Date().toISOString(), resetsAt: new Date(Date.now() + 3_600_000).toISOString(), reason: recordedMessage, role: 'worker', profile: yard.profile.name, work: 'GY-1' }, Date.now(), { registry: yard.client, smoke: async () => ({ ok: true, error: null, output: 'OK' }) });
+  }, /is not available: No healthy agent account for worker profile .*: no eligible account for worker: claude-a quota is exhausted until .*Usage limit reached for 5 hour/],
+] as const) test(`unit:quota-refusal-marks-shared-accounts — a rework whose previous account was ${change} launches on another account of the role, fresh, with the reason recorded`, { timeout: 60_000 }, async () => {
+  const { yard, dispatch, sentBack, previous } = await reworkScenario(`quota-rework-${change.startsWith('removed') ? 'role' : 'held'}`);
+  await apply(yard, previous);
+  const next = await dispatch(sentBack());
+  const run = yard.runs.at(-1)!;
+  assert.equal(next.continued, null, 'the previous account is not resumed');
+  assert.match(next.fresh ?? '', why);
+  assert.ok(!run.runtime.includes('--resume'), 'the launch is fresh');
+  assert.notEqual(run.account, previous, 'another account serves');
+  assert.ok((await yard.client.document()).roles.find(role => role.name === 'worker')!.accounts.includes(run.account!), 'an account of the role');
+});
+
+test('unit:quota-refusal-marks-shared-accounts — no dispatch path launches outside the worker role or on a held account: a failed first account moves the launch to an eligible account of the role, and with none able the launch waits', { timeout: 240_000 }, async () => {
+  const workers = await headlessWorkers('quota-role-fence', 120, 'quota-fence', false);
+  try {
+    await workers.configure([
+      { name: 'opencode-a', kind: 'opencode', failure: 'TypeError: cannot read properties of undefined (reading "head")' },
+      { name: 'opencode-b', kind: 'opencode' }, { name: 'opencode-c', kind: 'opencode' }, { name: 'next', kind: 'codex' }, { name: 'outsider', kind: 'claude' },
+    ]);
+    const home = (name: string) => workers.homes.get(name)!;
+    const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+    const started = async (name: string) => existsSync(join(home(name), 'starts')) ? (await readFile(join(home(name), 'starts'), 'utf8')).length : 0;
+    // opencode-b leaves the worker role; the outsider is in none. The other accounts of the role stay.
+    const role = (await workers.registry.document(coordinator)).roles.find(entry => entry.name === 'worker')!;
+    await workers.registry.mutate(coordinator, 'role.set', { role: { ...role, accounts: role.accounts.filter(name => name !== 'opencode-b' && name !== 'outsider') }, reason: 'GY-5124: opencode-b leaves the worker role' }, randomUUID());
+    // opencode-c is held until a reset, as a session's refusal holds it.
+    const config = await loadMasterConfig(workers.root);
+    const notice = refusalAt(Date.now(), 3_600_000), noticeMessage = JSON.parse(notice.event).error.message as string;
+    const hold = (account: string) => recordObservedExhaustion(config, account, { at: new Date().toISOString(), resetsAt: notice.resetAt, reason: noticeMessage, role: 'worker', profile: config.workers[0]!.name, work: 'GY-5125' }, Date.now(), { smoke: async () => ({ ok: true, error: null, output: 'OK' }) });
+    await hold('opencode-c');
+
+    // The first launch takes the role's first able account, which fails to start at once: that attempt ends as its exit (a
+    // start failure is a fault of the runtime, not the provider's), and nothing launches outside the role for it.
+    const work = await workers.readyItem('GY-5125');
+    const failed = await workers.dispatch(work).then(() => null, (error: Error) => error);
+    assert.match(failureText(failed), /the opencode worker exited at once: [\s\S]*TypeError: cannot read properties of undefined \(reading "head"\)/);
+    for (const name of ['opencode-b', 'outsider']) assert.equal(await started(name), 0, `${name} never ran`);
+    let item = await workers.stored(work.id);
+    assert.equal(item.pipeline?.attempts.find(entry => entry.epoch === 1)?.end, 'released');
+
+    // The next profile has no eligible account of its own to fail on again: the first account is held too, so the launch
+    // moves past the held accounts to the role's able one — never to the account that left the role or the one in no role.
+    await hold('opencode-a');
+    const launched = await workers.dispatch(item, 5000, { agentName: 'quota-fence-second' });
+    assert.equal(launched.epoch, 2, 'the next claim after the failed one');
+    assert.equal(launched.account?.environment, 'next', 'the launch lands on an eligible account of the role');
+    for (const name of ['opencode-b', 'outsider']) assert.equal(await started(name), 0, `${name} never ran`);
+
+    // With nothing able in the role, the next launch waits for capacity rather than taking an account outside the role.
+    await hold('next');
+    const other = await workers.readyItem('GY-5126');
+    const refusal = await workers.dispatch(other, 5000, { agentName: 'quota-fence-third' }).then(() => null, (error: Error) => error);
+    assert.ok(refusal, 'the launch is refused');
+    assert.match(capacityRefusal(refusal) ?? '', /^no eligible account for worker: opencode-a quota is exhausted until /, 'a wait for capacity, not a fault: the loop retries it when an account frees');
+    for (const name of ['opencode-a', 'opencode-c', 'next']) assert.match(refusal.message, new RegExp(`${name} quota is exhausted until ${notice.resetAt} \\(${noticeMessage}\\)`));
+    assert.doesNotMatch(refusal.message, /opencode-b|outsider/, 'accounts outside the role are not even considered');
+    for (const name of ['opencode-b', 'outsider']) assert.equal(await started(name), 0, `${name} never ran`);
+    assert.equal((await workers.stored(other.id)).lease, null, 'nothing was claimed for the refused launch');
+
+    const submitted = await workers.submitted(work.id, 2);
+    assert.equal(submitted.submission?.epoch, 2);
+  } finally { await workers.stop(); }
+});
+

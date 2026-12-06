@@ -399,8 +399,8 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   });
   const running = roleLive.length;
   const full = running >= roleLimit(definition) ? `role ${role} is at its concurrency limit (${running} of ${roleLimit(definition)} live)` : null;
-  // With none of its own accounts healthy, the role still launches when another registry account can serve it (GY-3092).
-  const failover = definition.accounts.length && !accounts.some(account => account.healthy) ? fleetOrder(fleet.registry, definition, null).find(name => {
+  // With none of its own accounts healthy, the role still launches when another registry account can serve it (GY-3092) — except the worker role, a Builder's fence (GY-5124).
+  const failover = role !== 'worker' && definition.accounts.length && !accounts.some(account => account.healthy) ? fleetOrder(fleet.registry, definition, null).find(name => {
     const account = fleet.registry.accounts.find(entry => entry.name === name)!;
     return !ineligible(account) && !roleAccountLimit(account) && !roleUnsupported(fleet.registry, definition, name);
   }) : undefined;

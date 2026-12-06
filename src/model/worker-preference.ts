@@ -45,8 +45,9 @@ export function roleUnsupported(registry: { accounts: { name: string; runtime: s
 }
 /**
  * The accounts a role fails over to once its own are all spent (GY-3092): every other registry
- * account, in registry order. The role's list is a preference, not a fence; a `strong` worker
- * preference still never takes a Pi account (GY-1746).
+ * account, in registry order. The role's list is a preference, not a fence — except the worker role's,
+ * which is one (GY-5124: a Builder never launches outside it, so the worker role asks for none here).
+ * A `strong` worker preference still never takes a Pi account (GY-1746).
  */
 export function fleetOrder(registry: AgentRegistry, role: Pick<FleetRole, 'name' | 'accounts'>, prefer: 'fast' | 'strong' | null): string[] {
   const pi = (name: string) => { const account = registry.accounts.find(entry => entry.name === name); return registry.runtimes.find(entry => entry.name === account?.runtime)?.launch.kind === 'pi'; };

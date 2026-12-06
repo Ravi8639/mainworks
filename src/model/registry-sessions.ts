@@ -351,7 +351,11 @@ export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRe
     return roleRunning >= role.concurrency ? `${account.name} is at its ${role.name} session limit (${roleRunning} of ${role.concurrency} live)` : null;
   };
   let ownExcluded = false;
-  for (const [isOwn, candidates] of [[true, trial], [false, planSpreadOrder(registry, fleetOrder(registry, role, request.prefer ?? null), request.hostSessions)]] as const) {
+  // GY-5124: a Builder never leaves the worker role — the owner issues worker credentials for the accounts the
+  // role names — so with none of its own able to serve, the choice is refused (a wait for capacity, GY-5082),
+  // never a fleet account outside the role. The other roles keep the fleet failover (GY-3092).
+  const fleet = role.name === 'worker' ? [] : planSpreadOrder(registry, fleetOrder(registry, role, request.prefer ?? null), request.hostSessions);
+  for (const [isOwn, candidates] of [[true, trial], [false, fleet]] as const) {
     if (!isOwn && ownExcluded) break;
     for (const name of candidates) {
       const account = registry.accounts.find(entry => entry.name === name);

@@ -295,10 +295,6 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
-    // GY-5104: the goal review of a goal a deploy just made live, on this install's own running dashboard;
-    // its shortfalls are filed as the master's operator-agent identity, its verdict as the coordinator.
-    goalReview: input => goalReviewOnInstall(root, current(), input, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, mutate,
-      createWork: async (body, key) => asOperatorAgent('work', body, key) as Promise<{ key: string }> }),
     // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.
     deployed: sha => commitServed(sha, readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip, [root, join(installDirectory(installIdFor(current().repository)), 'deploy', 'build')].map(gitRunnerFor)),
     // GY-3348: the host's CPU before every launch, and its hottest sensor (GY-3373); each null where unreadable.
@@ -382,7 +378,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // GY-3593: the install's caretaker pass, every 30 minutes (daemon/caretaker.ts).
     caretaker: () => runCaretaker(root, current(), { headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }),
     // GY-3835: one headless planner pass when the empty-board alarm holds for 30 minutes (daemon/planner.ts);
-    // exists only while the live configuration names the master's operator-agent identity.
+    // exists only while the live configuration names the master's operator-agent identity, which files its drafts —
+    // and the goal review's shortfall items (GY-5104), so it exists under the same condition.
     get planner() {
       return current().operatorAgent
         ? (input: import('./planner.js').PlannerInput) => runPlanner(root, current(), input, {
@@ -390,6 +387,14 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
             coordinatorRoot: deps.coordinatorRoot,
             createWork: (body, key) => asOperatorAgent('work', body, key),
           })
+        : undefined;
+    },
+    // GY-5104: the goal review of a goal a deploy just made live, on this install's own running dashboard;
+    // its shortfalls are filed as the master's operator-agent identity, its verdict as the coordinator.
+    get goalReview() {
+      return current().operatorAgent
+        ? (input: import('../goal-review.js').GoalReviewInput) => goalReviewOnInstall(root, current(), input, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, mutate,
+            createWork: async (body, key) => asOperatorAgent('work', body, key) as Promise<{ key: string }> })
         : undefined;
     },
     growWorkers: (config, allowed) => growWorkerPool(root, config, allowed, id => fleetRequest(config as Parameters<typeof fleetRequest>[0], 'worker-identities', { body: { id } })),

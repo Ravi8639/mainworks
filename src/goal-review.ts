@@ -6,7 +6,8 @@ import type { Work } from './model/work.js';
 import { goalPages, goalReviewPrompt, goalShortfallItem, parseGoalReviewAnswer, type GoalReview } from './model/goal-review.js';
 
 export interface GoalReviewInput { goal: string; anchor: Work; items: Work[] }
-export interface GoalShot { name: string; path: string }
+/** One screenshot of a goal page; `note` is what the capture measured of that page, such as a sideways scroll. */
+export interface GoalShot { name: string; path: string; note?: string }
 export interface GoalReviewPorts {
   /** The install's running dashboard. */
   url: string;
@@ -31,9 +32,9 @@ export async function runGoalReview(input: GoalReviewInput, ports: GoalReviewPor
     if (!shots.length) throw new Error('no page of the running dashboard was captured');
     const answer = await ports.judge(goalReviewPrompt({ goal, outcome, items, url: ports.url, shots }));
     const shortfalls = parseGoalReviewAnswer(answer, shots.map(shot => shot.name));
+    const screenshots = await Promise.all(shots.map(async shot => ({ name: shot.name, mediaType: 'image/png', bytes: (await readFile(shot.path)).toString('base64') })));
     for (const [index, shortfall] of shortfalls.entries())
       shortfall.key = (await ports.createWork(goalShortfallItem(goal, anchor, shortfall), `goal-review:${anchor.key}:${run}:${index}`)).key;
-    const screenshots = await Promise.all(shots.map(async shot => ({ name: shot.name, mediaType: 'image/png', bytes: (await readFile(shot.path)).toString('base64') })));
     const state = shortfalls.length ? 'shortfalls' : 'delivered';
     await record({ state, shortfalls, screenshots }, state);
     return { state, shortfalls, screenshots: shots.map(shot => shot.name) };

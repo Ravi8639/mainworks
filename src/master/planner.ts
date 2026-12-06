@@ -77,8 +77,8 @@ async function growingSourceFilesInRepo(root: string, baseBranch = 'main'): Prom
   return [];
 }
 
-/** One headless model run on the selected account (the planner's, the goal review's): its end and everything it printed. */
-export async function headlessRun(root: string, config: MasterConfig, selected: Awaited<ReturnType<typeof selectAccount>>, run: { name: string; subject: string; prompt: string; headless?: HeadlessExec; coordinatorRoot?: string; timeoutMs?: number; startupMs?: number }): Promise<{ ended: PlannerRunEnd; captured: string }> {
+/** One headless model run on the selected account (the planner's, the goal review's): its end and everything it printed. `name` is its registry name, one run at a time; `work` is what it is filed under. */
+export async function headlessRun(root: string, config: MasterConfig, selected: Awaited<ReturnType<typeof selectAccount>>, run: { name: string; work?: string; subject: string; prompt: string; headless?: HeadlessExec; coordinatorRoot?: string; timeoutMs?: number; startupMs?: number }): Promise<{ ended: PlannerRunEnd; captured: string }> {
   const prompt = run.prompt;
   let captured = '';
   const baseExec = run.headless ?? defaultHeadlessExec();
@@ -105,7 +105,7 @@ export async function headlessRun(root: string, config: MasterConfig, selected: 
     });
     const started = await startHeadlessWorker({
       name: run.name,
-      work: run.name,
+      work: run.work ?? run.name,
       subject: run.subject,
       epoch: 1,
       principal: run.name,

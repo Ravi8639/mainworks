@@ -3,11 +3,11 @@
 // The goals a deploy made live stay on the cursor until a review of them settles, so a review whose
 // launch failed is tried again rather than lost with the deploy that owed it.
 import type { Cycle } from './cycle.js';
-import { goalReviewsOwed, goalsMadeLive } from '../model/goal-review.js';
+import { goalReviewLookbackMs, goalReviewsOwed, goalsMadeLive } from '../model/goal-review.js';
 
 const running = new Set<string>();
 
-/** Launches the goal reviews this cycle owes, beside the cycle; answers the launched runs. */
+/** Launches the goal review this cycle owes, beside the cycle (one at a time: each spends a browser and a model run); answers the launched run. */
 export async function goalReviewStep(cycle: Pick<Cycle, 'config' | 'state' | 'effects' | 'snapshot' | 'clock' | 'log'>): Promise<Promise<unknown>[]> {
   const { config, state, effects, snapshot, clock, log } = cycle;
   const reads = effects.mergeWriter, launch = effects.goalReview;
@@ -16,20 +16,20 @@ export async function goalReviewStep(cycle: Pick<Cycle, 'config' | 'state' | 'ef
   const before = JSON.stringify(cursor);
   const served = (await reads.serveRecord?.().catch(() => null))?.commit ?? (await Promise.resolve(effects.servingCommit?.()).catch(() => null)) ?? null;
   if (served && served !== cursor.served) {
-    // The first served commit the loop sees is only remembered: it says nothing about what this deploy made live.
-    if (cursor.served) {
-      const newly = new Set((await reads.git(['rev-list', `${cursor.served}..${served}`]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean));
-      cursor.pending = [...new Set([...cursor.pending, ...goalsMadeLive(snapshot.work, newly)])].slice(-100);
-    }
+    // What this deploy newly serves. The first served commit the loop reads bounds no range: a goal it
+    // already serves live is found by its items merged this week, the window the Goals page keeps one open.
+    const range = cursor.served ? [`${cursor.served}..${served}`] : ['--since', new Date(clock - goalReviewLookbackMs).toISOString(), served];
+    const newly = new Set((await reads.git(['rev-list', ...range]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean));
+    cursor.pending = [...new Set([...cursor.pending, ...goalsMadeLive(snapshot.work, newly)])].slice(-100);
     cursor.served = served;
   }
   const { due, settled } = goalReviewsOwed(snapshot.work, cursor.pending, clock);
   cursor.pending = cursor.pending.filter(goal => !settled.includes(goal));
   if (JSON.stringify(cursor) !== before) await effects.persist(state);
-  return due.filter(({ goal }) => !running.has(goal)).map(input => {
-    running.add(input.goal);
-    log(`[mainworks-master] cycle ${state.cycle}: goal review of "${input.goal}" launched`);
-    return launch(input).catch(error => log(`[mainworks-master] goal review of "${input.goal}" failed: ${error instanceof Error ? error.message : String(error)}`))
-      .finally(() => running.delete(input.goal));
-  });
+  const next = due[0];
+  if (!next || running.size) return [];
+  running.add(next.goal);
+  log(`[mainworks-master] cycle ${state.cycle}: goal review of "${next.goal}" launched`);
+  return [launch(next).catch(error => log(`[mainworks-master] goal review of "${next.goal}" failed: ${error instanceof Error ? error.message : String(error)}`))
+    .finally(() => running.delete(next.goal))];
 }

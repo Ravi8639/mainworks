@@ -26,9 +26,9 @@ async function reopenedFromHelp(page: Page) {
   const line = page.getByRole('link', { name: 'Read the factory manager guide', exact: true });
   await expect(line).toHaveAttribute('href', guide);
   await expect(line).toHaveAttribute('target', '_blank');
-  await expect(page.locator('main .page-heading')).toContainText('New to running a factory?');
+  await expect(page.locator('[data-setting="guide"] .page-heading')).toContainText('New to running a factory?');
   const { lineBottom, navTop } = await page.evaluate(() => ({
-    lineBottom: document.querySelector('main .page-heading .summary')!.getBoundingClientRect().bottom,
+    lineBottom: document.querySelector('[data-setting="guide"] .page-heading .summary')!.getBoundingClientRect().bottom,
     navTop: document.querySelector('nav[aria-label="On this page"]')!.getBoundingClientRect().top,
   }));
   expect(lineBottom, 'the guide link line comes before everything else on the page').toBeLessThanOrEqual(navTop);

@@ -175,7 +175,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
 
   // The review and its screenshots are kept on the goal; the shortfall is an item under the goal with its screenshot.
   const reviewed = (await stored(anchor.id)).goalReview!;
-  assert.deepEqual([reviewed.state, reviewed.goal, [...reviewed.screenshots].sort(), [...reviewed.items].sort()], ['shortfalls', goal, [...names].sort(), ['GY-1', 'GY-2']]);
+  assert.deepEqual([reviewed.state, reviewed.goal, [...reviewed.screenshots].sort(), [...reviewed.items].sort()] as unknown[], ['shortfalls', goal, [...names].sort(), ['GY-1', 'GY-2']]);
   for (const name of names) {
     const shot = await fetch(`${url}/api/work/${anchor.id}/product-review/screenshots/${name}`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}` } });
     assert.equal(shot.status, 200, `${name} is served on the goal`);
@@ -203,8 +203,10 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   dashboardDown = true;
   await cycle(fix);
   assert.deepEqual(launched.slice(3), [goal], 'one review for the deploy that made the fix live');
-  assert.match(goalReviewLine(goalItems(await all(), goal))!, /^Goal review could not run: node scripts\/goal-review-pages\.mjs exited with code 1: Target page, context or browser has been closed$/);  assert.equal(goalDelivered(goalItems(await all(), goal)), false);
-  assert.ok(state.goalReview.pending.includes(goal), 'the goal stays owed on the cursor');
+  const notRun = [goalReviewLine(goalItems(await all(), goal)), (await stored(anchor.id)).goalReview?.reason] as string[];
+  assert.deepEqual(notRun, ['Goal review could not run', 'node scripts/goal-review-pages.mjs exited with code 1: Target page, context or browser has been closed'], 'a review that could not open the dashboard says so, and why');
+  assert.equal(goalDelivered(goalItems(await all(), goal)), false);
+  assert.ok((state.goalReview.pending as string[]).includes(goal), 'the goal stays owed on the cursor');
   await cycle(fix);
   assert.equal(launched.length, 4, 'and is not run again at once');
 

@@ -6,7 +6,7 @@ import { formatDuration } from '../../src/model/duration';
 import { plainStage } from '../../src/model/plain-stage';
 import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { releaseView } from '../../src/model/release';
-import { goalAnchor, goalDelivered, goalItems, goalReviewLine } from '../../src/model/goal-review';
+import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs } from '../../src/model/goal-review';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { ProductScreenshot } from './work-details';
 import type { Dashboard } from './dashboard';
@@ -40,11 +40,11 @@ export default function GoalsPage(dashboard: Dashboard) {
     return counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length, verifiedLive: all.filter(w => verifiedLive(w, release.environment)).length };
   };
   // GY-5104: a goal stays open until its goal review on the live install finds no shortfall; one merged
-  // within the week, or one a review has looked at, waits for its review, while older unreviewed goals rest.
+  // within the week the loop reviews (goalReviewLookbackMs), or one a review has looked at, waits for its
+  // review, while older unreviewed goals rest as they did before.
   const now = Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;
   const all = [...new Set(work.flatMap(w => w.goal && !isClosed(w) ? [goalName(w.goal)] : []))].sort((a, b) => a.localeCompare(b));
-  const recent = (items: Work[]) => items.some(w => now - Date.parse(w.delivery?.mergedAt ?? w.stageEnteredAt ?? w.updatedAt) < 7 * 24 * 3_600_000);
-  const goals = all.filter(goal => { const items = goalItems(work, goal); return items.some(w => w.stage !== 'done') || (!goalDelivered(items) && (!!goalAnchor(items)?.goalReview || recent(items))); });
+  const goals = all.filter(goal => goalOpen(goalItems(work, goal), now));
   const delivered = all.filter(goal => goalDelivered(goalItems(work, goal)));
   if (open && (goals.includes(open) || delivered.includes(open))) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={tally(open)} onBack={() => setOpen(null)}/>;
   const admin = status?.actor?.role === 'admin';
@@ -59,6 +59,13 @@ export default function GoalsPage(dashboard: Dashboard) {
       : <EmptyState title="No open goals." action={admin && <button type="button" onClick={() => setDelegating(true)}>Delegate goal</button>}/>}
     {delivered.length > 0 && <><h2 className="goal-heading">Delivered</h2><ShortList items={delivered} label="Delivered goals" render={row}/></>}
   </>;
+}
+
+/** GY-5104: open while an item is, and after the last merge until the goal review delivers it — unless it merged before the week the loop reviews. */
+function goalOpen(items: Work[], now: number): boolean {
+  if (items.some(w => w.stage !== 'done')) return true;
+  if (goalDelivered(items)) return false;
+  return !!goalAnchor(items)?.goalReview || items.some(w => now - Date.parse(w.delivery?.mergedAt ?? w.stageEnteredAt ?? w.updatedAt) < goalReviewLookbackMs);
 }
 
 type Outcome = 'Not measured' | 'Pending' | 'Failing' | 'Met';
@@ -82,9 +89,8 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   const { work, status, observedAt, api, setSelected, setQuery, setView } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status);
-  const items = work.filter(w => w.goal && goalName(w.goal) === goal && !isClosed(w)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  // The item Delegate goal filed carries the success criterion as its why; it is the goal's first item titled as the goal.
-  const first = items.find(w => w.title === goal) ?? items[0];
+  // The goal's items and its first — the item Delegate goal filed, titled as the goal — are the loop's own (src/model/goal-review.ts).
+  const items = goalItems(work, goal), first = goalAnchor(items);
   const [target, setTarget] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -96,7 +102,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     return () => { active = false; };
   }, [first?.key, api]);
   const outcome = outcomeCheck(items, target);
-  const review = first?.goalReview;
+  const line = goalReviewLine(items);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
   const ordered = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, panelCap);
@@ -111,7 +117,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
         <dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd>
       </dl>
     </section>
-    {review && <GoalReviewPanel dashboard={dashboard} anchor={first!} line={goalReviewLine(items)}/>}
+    {first && (first.goalReview || line) && <GoalReviewPanel dashboard={dashboard} anchor={first} line={line}/>}
     <section className="panel goal-rows" aria-label="Goal items"><ul>{listed.map(w => {
       const since = Date.parse(w.stageEnteredAt ?? w.updatedAt);
       return <li key={w.id}><button type="button" className="goal-row" data-item={w.key} onClick={() => setSelected(w.id)}>
@@ -129,17 +135,18 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
 function GoalReviewPanel({ dashboard, anchor, line }: { dashboard: Dashboard; anchor: Work; line: string | null }) {
   const { token, work, setSelected, observedAt, status } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const review = anchor.goalReview!;
-  const byKey = (key?: string) => key ? work.find(w => w.key === key) : undefined;
+  const review = anchor.goalReview;
+  const found = review?.shortfalls.length ?? 0;
   return <section className="panel goal-review" aria-label="Goal review">
     <h2>Goal review</h2>
-    <p data-fact="goal-review">{line ?? (!review.shortfalls.length ? 'Reviewed again once every item is live' : review.shortfalls.length === 1 ? '1 shortfall found; its item is open' : `${review.shortfalls.length} shortfalls found; their items are open`)}</p>
-    {review.shortfalls.length > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = byKey(shortfall.key);
+    <p data-fact="goal-review">{line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
+    {review?.state === 'could-not-run' && review.reason && <p className="muted">{review.reason}</p>}
+    {review && found > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
       return <li key={`${index}:${shortfall.text}`}>
         <span>{shortfall.text}</span>
         {filed ? <button type="button" className="text-button" data-item={filed.key} onClick={() => setSelected(filed.id)}>Its item: {plainStage(filed, now, releaseView(status))} ›</button> : null}
         <small className="muted">Seen in {shortfall.screenshot}</small>
       </li>; })}</ul>}
-    {review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={anchor} name={name} token={token} label="Goal review screenshot"/>)}</div>}
+    {review && review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={anchor} name={name} token={token} label="Goal review screenshot"/>)}</div>}
   </section>;
 }

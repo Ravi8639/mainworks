@@ -49,13 +49,16 @@ export function goalDelivered(items: readonly Work[]): boolean {
   return !!review && review.state === 'delivered' && items.every(item => item.stage === 'done') && sameItems(review, items);
 }
 
-/** What the Goals page says of a goal whose items are all merged, or null while any is open. */
+/**
+ * What the Goals page says of a goal whose items are all merged, or null while any is open. Short enough
+ * for a row; why a review could not run is the review's own reason (`GoalReview.reason`).
+ */
 export function goalReviewLine(items: readonly Work[]): string | null {
   if (!items.length || items.some(item => item.stage !== 'done')) return null;
   const review = goalAnchor(items)?.goalReview;
   if (!review || !sameItems(review, items)) return 'Goal review waits for the deploy';
   if (review.state === 'running') return 'Goal review running';
-  if (review.state === 'could-not-run') return `Goal review could not run: ${review.reason ?? 'unknown reason'}`;
+  if (review.state === 'could-not-run') return 'Goal review could not run';
   if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
   return 'Delivered';
 }

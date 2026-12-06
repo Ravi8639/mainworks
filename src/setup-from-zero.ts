@@ -49,7 +49,7 @@ export const setupSteps = {
   loopLock: 'run mainworks master restart on that host: it restarts the loop through its unit, or stops the unit before a detached one, so a single loop remains',
   deploySource: 'restart this install\'s deploy unit (mainworks upgrade --watch), which replaces the worktree with a standalone clone at the same commit',
   node: `install Node ${MINIMUM_NODE_MAJOR} or newer (the README prerequisites give the command for your distribution), then rerun doctor with it`,
-  upstream: 'rerun mainworks up from this checkout on the host running Mainworks\'s own install; it records that install as upstream',
+  upstream: 'rerun this install\'s mainworks install --apply on the host that runs Mainworks\'s own install; it records that install as upstream',
   serve: 'restart this install\'s deploy unit so it checks main out, builds and serves it again (mainworks upgrade --watch)',
 } as const;
 

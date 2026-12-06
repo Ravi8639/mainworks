@@ -93,7 +93,7 @@ test('e2e:install-records-upstream-peer — installing a project beside Mainwork
   const doctorLines = async () => JSON.parse((await exec(process.execPath, [launcher, 'doctor'], { cwd: fixture.root, env, timeout: 180_000 })).stdout).setupFromZero.lines as string[];
   const failing = (await doctorLines()).filter(line => /^(PASS|FAIL) upstream:/.test(line));
   assert.equal(failing.length, 1, `doctor prints exactly one upstream line: ${failing.join(' | ')}`);
-  assert.match(failing[0]!, /^FAIL upstream: .*\(fix: .*mainworks up.*\)$/);
+  assert.match(failing[0]!, /^FAIL upstream: .*\(fix: rerun this install's mainworks install --apply on the host that runs Mainworks's own install.*\)$/);
 
   // Mainworks's install runs on this host: the next install --apply (the fix doctor names) records it as upstream and peers both sides.
   registerMainworksLoop();

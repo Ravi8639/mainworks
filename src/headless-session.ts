@@ -28,6 +28,7 @@ import { noteRunUsage } from './usage-capture.js';
 import { stateDirectory } from './install/layout.js';
 import { remoteFallbackExit, remoteRuntimes } from './remote-session.js';
 import type { LoginHomeHandover } from './fleet.js';
+import { loginHomeRunPrefix } from './login-home.js';
 
 /** One child run: command line, cwd/env and run directory on disk; returns stdout or throws why it failed. */
 export type HeadlessExec = (command: string, args: string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal; run: string; detached: AbortSignal; stdin?: string; transcript?: string }) => Promise<string>;
@@ -158,16 +159,6 @@ export interface HeadlessSession<T> {
 export type HeadlessAccountLaunch = Pick<HeadlessSession<unknown>, 'kind' | 'account' | 'args' | 'environment' | 'contract' | 'credentialMask' | 'role'> & {
   loginHome?: LoginHomeHandover & { cliPath: string };
 };
-
-function loginHomeRunPrefix(loginHome: LoginHomeHandover & { cliPath: string }): string[] {
-  return [
-    process.execPath, loginHome.cliPath, 'host', 'login-home', 'run',
-    '--url', loginHome.url, '--host', loginHome.host, '--account', loginHome.account,
-    '--home', loginHome.home, '--token-file', loginHome.tokenFile, '--session-id', loginHome.sessionId, '--holder', loginHome.holder,
-    ...(loginHome.factory ? ['--factory', loginHome.factory] : []), ...(loginHome.conversation ? ['--conversation', loginHome.conversation] : []),
-    ...(loginHome.homeVariable ? ['--home-var', loginHome.homeVariable] : []), '--',
-  ];
-}
 
 /** Confined launch on one account; `ownGitHubCredential` is false for workers (GY-1523). */
 async function prepareHeadlessRun(on: HeadlessAccountLaunch, prompt: string, directory: string, coordinatorRoot: string | undefined, ownGitHubCredential: boolean, cores?: number) {

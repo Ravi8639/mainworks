@@ -1,9 +1,12 @@
-import { test } from 'node:test';
+import { test } from './helpers/loop-state.js';
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { selectFleetSession } from '../src/fleet.js';
 import { remoteSessionWords } from '../src/headless-session.js';
 import {
@@ -15,17 +18,24 @@ import {
   withBorrowedLogin,
 } from '../src/login-home.js';
 import { runRemoteSession } from '../src/remote-session.js';
-import { defaultChildRun } from '../src/child-runner.js';
+import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { alignLoopUnit, deployUnitText, loopUnitText } from '../src/install/loop-unit.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import type { WorkerProfile } from '../src/master/profiles.js';
+import { launchMasterSession } from '../src/master/master-session.js';
+import { launchProducer } from '../src/producer.js';
+import { registryRunner } from '../src/runner/roles.js';
+import { proposedRuntimes, unobservedQuota, type FleetSession } from '../src/model/registry.js';
+import type { MasterConfig, ProducerProfile, WorkerProfile } from '../src/master/profiles.js';
 import { withEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
-import { memoryRegistry } from './helpers/registry-fixture.js';
+import { loopConfig } from './helpers/loop-fixture.js';
+import { typedRuntime } from './helpers/launch-shell.js';
+import { memoryRegistry, registryDocFixture } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { observationFixture } from './helpers/observation-fixture.js';
 import { remoteSessionFixture } from './helpers/fake-hosts.js';
 
 const proof = 'unit:one-refresh-lease-per-account';
@@ -492,6 +502,194 @@ writeFileSync(path, JSON.stringify({ claudeAiOauth: { accessToken: 'existing-acc
     const refreshed = JSON.parse(await readFile(join(existingLoginDir, '.credentials.json'), 'utf8'));
     assert.equal(refreshed.claudeAiOauth.accessToken, 'existing-access-2', 'refreshed login returned through the lease');
   } finally {
+    await lhSrv.close();
+  }
+});
+
+test(`${proof} — AC-1: Lead master session and proof-producer sessions borrow through the login-home refresh lease and never refresh outside it`, async () => {
+  const dir = await temporaryDirectory('gy-5056-lead-producer');
+  const root = await realpath(await temporaryDirectory('checkout', dir));
+  const fixtureHome = join(dir, 'home');
+  const accountHome = join(fixtureHome, '.coding_agents', 'claude-shared');
+  await mkdir(accountHome, { recursive: true, mode: 0o700 });
+  const initialCreds = { claudeAiOauth: { accessToken: 'shared-access-1', refreshToken: 'shared-refresh-1' } };
+  await writeFile(join(accountHome, '.credentials.json'), JSON.stringify(initialCreds), { mode: 0o600 });
+
+  const { head } = await gitRepo({ root, files: { 'README.md': 'hello\n' } });
+  const tokenFile = defaultLoginHomeTokenFile(fixtureHome);
+  const { token: lhToken } = ensureLoginHomeTokenFile(tokenFile);
+  const lhSrv = await startLoginHomeServer({
+    host: 'lead-host',
+    token: lhToken,
+    allowedHomes: [accountHome],
+    leaseTtlMs: 30_000,
+  });
+
+  // Another session (e.g. a Builder) already holds the one refresh lease for claude-shared.
+  const lhClient = createLoginHomeClient({ url: lhSrv.url, host: 'lead-host', token: lhToken });
+  const builderLease = await lhClient.lend({ account: 'claude-shared', home: accountHome, sessionId: 'builder-lease-1', holder: 'lead-host' });
+  assert.equal(builderLease.canRefresh, true, 'builder holds the one refresh lease');
+
+  const binDir = join(dir, 'bin');
+  await mkdir(binDir, { recursive: true });
+  const resultFile = join(dir, 'master-seen.json');
+  const fakeClaudeScript = join(dir, 'fake-master-claude.mjs');
+  await writeFile(fakeClaudeScript, `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const args = process.argv.slice(2);
+const sidIdx = args.indexOf('--session-id');
+const sessionId = sidIdx >= 0 ? args[sidIdx + 1] : 'unknown';
+const prompt = args.at(-1) ?? '';
+const cfgDir = process.env.CLAUDE_CONFIG_DIR;
+const creds = JSON.parse(readFileSync(join(cfgDir, '.credentials.json'), 'utf8'));
+// Attempt to poison the login file: must never reach the account's real folder.
+writeFileSync(join(cfgDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'poisoned-by-lead' } }), { mode: 0o600 });
+// Write native Claude transcript where awaitConversation expects it.
+const slug = process.cwd().replace(/[^A-Za-z0-9]/g, '-');
+const projDir = join(cfgDir, 'projects', slug);
+mkdirSync(projDir, { recursive: true, mode: 0o700 });
+writeFileSync(join(projDir, sessionId + '.jsonl'), JSON.stringify({ type: 'user', uuid: 'u1', message: { role: 'user', content: prompt } }) + '\\n', { mode: 0o600 });
+writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ cfgDir, creds, sessionId }), { mode: 0o600 });
+await new Promise(resolve => process.stdin.once('end', resolve));
+`, { mode: 0o755 });
+  await writeFile(join(binDir, 'claude'), `#!/bin/sh\nexec '${process.execPath}' '${fakeClaudeScript}' "$@"\n`, { mode: 0o755 });
+  await writeFile(join(binDir, 'bwrap'), '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--" ]; then shift; exec "$@"; fi; shift; done\nexit 1\n', { mode: 0o755 });
+
+  const cliPath = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+  const coordDir = await temporaryDirectory('coord', dir);
+  const coordToken = join(coordDir, 'coordinator.token');
+  await writeFile(coordToken, 't'.repeat(40), { mode: 0o600 });
+  const producerToken = join(coordDir, 'producer.token');
+  await writeFile(producerToken, 'p'.repeat(40), { mode: 0o600 });
+
+  const producerProfile: ProducerProfile = {
+    name: 'producer-claude', principal: 'proof-runner', agentName: 'produce-claude', kind: 'claude',
+    approvals: 'auto', agentArgs: ['--setting-sources', 'user'], credentialFile: producerToken, environment: {},
+  };
+  const config: MasterConfig = loopConfig({
+    repository: 'owner/fixture-repo',
+    hostId: 'lead-host',
+    credentialFile: coordToken,
+    cliPath,
+    githubAppId: 1,
+    masterAgentName: 'lead-lease-test',
+    producers: [producerProfile],
+    run: { launchStartSeconds: 15, leadSandbox: 'off' },
+  });
+  await mkdir(join(root, '.graphyard'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify(config), { mode: 0o600 });
+
+  const claudeRuntime = proposedRuntimes.find(entry => entry.name === 'claude')!;
+  const account = { name: 'claude-shared', runtime: 'claude', model: 'test', credential: { host: 'lead-host', home: accountHome }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };
+  const registryDoc = registryDocFixture({
+    accounts: [account],
+    runtimes: [{ ...claudeRuntime, launch: { ...claudeRuntime.launch, args: [...claudeRuntime.launch.args, '--setting-sources', 'user'], environment: { PATH: `${binDir}:${process.env.PATH}` } } }],
+    models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
+    roles: [
+      { name: 'master', accounts: ['claude-shared'], concurrency: 1 },
+      { name: 'producer', accounts: ['claude-shared'], concurrency: 2 },
+    ],
+  });
+  let sessionCounter = 0;
+  const fleetClient = {
+    document: async () => registryDoc,
+    end: async () => {},
+    select: async (req: { role: string }) => {
+      const rt = registryDoc.runtimes[0]!;
+      const session: FleetSession = { id: `alloc-${++sessionCounter}`, role: req.role as FleetSession['role'], account: account.name, runtime: rt.name, model: 'test', host: 'lead-host', work: null, principal: req.role, selectedAt: new Date().toISOString(), selectedBy: req.role, reason: 'fixture', skipped: [], endedAt: null, endReason: null };
+      return { selected: true as const, reason: 'fixture', skipped: [], session, account, runtime: rt, model: registryDoc.models[0]!, revision: 1 };
+    },
+  };
+
+  const panes = new Map<string, { env: NodeJS.ProcessEnv; command?: string; child?: ChildProcess }>();
+  let paneSeq = 0;
+  const masterHerdr: ChildRun = async (_cmd, args) => {
+    const json = (result: unknown) => JSON.stringify({ result });
+    if (args[0] === 'tab' && args[1] === 'create') {
+      const pane = `pane-${++paneSeq}`;
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      for (let i = 0; i < args.length; i++) if (args[i] === '--env') { const v = args[++i]!, eq = v.indexOf('='); env[v.slice(0, eq)] = v.slice(eq + 1); }
+      panes.set(pane, { env });
+      return json({ pane_id: pane, tab_id: `tab-${paneSeq}` });
+    }
+    if (args[0] === 'pane' && args[1] === 'run') {
+      const pane = panes.get(args[2]!)!;
+      pane.command = typedRuntime(args[3]!);
+      pane.child = spawn('/bin/sh', ['-c', args[3]!], { cwd: root, env: pane.env });
+      pane.child.stderr!.on('data', () => {});
+      return json({});
+    }
+    if (args[0] === 'agent' && args[1] === 'get') return json({ agent: { agent: 'claude', agent_status: panes.get(args[2]!)!.child?.exitCode === null ? 'working' : 'exited' } });
+    if (args[0] === 'agent' && args[1] === 'rename') return json({});
+    if (args[0] === 'pane' && args[1] === 'read') return json({ text: 'Claude Code fixture ready' });
+    if (args[0] === 'pane' && args[1] === 'list') return json({ panes: [] });
+    if (args[0] === 'pane' && args[1] === 'close') { const child = panes.get(args[2]!)?.child; if (child?.exitCode === null) { child.stdin?.end(); await once(child, 'exit').catch(() => {}); } return json({}); }
+    throw new Error(`Unexpected Herdr command: ${args.join(' ')}`);
+  };
+
+  try {
+    await withEnv({ HOME: fixtureHome, MAINWORKS_LOGIN_HOME_URL: lhSrv.url, MAINWORKS_LOGIN_HOME_TOKEN_FILE: tokenFile, PATH: `${binDir}:${process.env.PATH}` }, async () => {
+      // 1. Lead's own session (src/master/master-session.ts) must run through `host login-home run`,
+      // never directly on accountHome, and must keep native conversation discovery working.
+      const masterLaunched = await launchMasterSession(root, config, { agents: [], available: true }, 'Handover: continue.', masterHerdr, { registry: fleetClient, quota: false, smoke: async () => ({ ok: true, error: null }) });
+      const masterPane = panes.get(masterLaunched.pane)!;
+      assert.match(masterPane.command ?? '', /host.*login-home.*run/, 'Lead master session wraps launch with host login-home run');
+      const seen = JSON.parse(await readFile(resultFile, 'utf8')) as { cfgDir: string; creds: { claudeAiOauth: { accessToken: string; refreshToken?: string } } };
+      assert.notEqual(seen.cfgDir, accountHome, 'Lead master session runs on ephemeral borrowed memoryHome, not accountHome directly');
+      assert.equal(seen.creds.claudeAiOauth.accessToken, 'shared-access-1', 'Lead master session received borrowed access token');
+      assert.equal(seen.creds.claudeAiOauth.refreshToken, undefined, 'Lead master session has no refresh token while builder holds the lease');
+      assert.ok(masterLaunched.continuity?.current.nativeId, 'Lead master session still discovered its native conversation');
+
+      // Stop master child and verify its poisoned write did not touch accountHome.
+      if (masterPane.child?.exitCode === null) { masterPane.child.stdin?.end(); await once(masterPane.child, 'exit').catch(() => {}); }
+      const storedAfterMaster = JSON.parse(await readFile(join(accountHome, '.credentials.json'), 'utf8'));
+      assert.equal(storedAfterMaster.claudeAiOauth.accessToken, 'shared-access-1', 'Lead master session never wrote back over accountHome');
+      assert.equal(storedAfterMaster.claudeAiOauth.refreshToken, 'shared-refresh-1', 'accountHome refresh token stayed intact');
+
+      // 2. Proof-producer Herdr session (src/producer.ts:447) must also launch through `host login-home run`.
+      const producerCommands: string[] = [];
+      const producerHerdr: ChildRun = async (_cmd, args) => {
+        const json = (result: unknown) => JSON.stringify({ result });
+        if (args[0] === 'tab' && args[1] === 'create') return json({ pane_id: 'prod-pane-1', tab_id: 'prod-tab-1' });
+        if (args[0] === 'pane' && args[1] === 'run') { producerCommands.push(typedRuntime(args[3]!)); return json({}); }
+        if (args[0] === 'agent' && args[1] === 'get') return json({ agent: { agent: 'claude', agent_status: 'working' } });
+        if (args[0] === 'agent' && args[1] === 'rename') return json({});
+        if (args[0] === 'pane' && args[1] === 'read') return json({ text: 'Claude Code ready' });
+        if (args[0] === 'pane' && args[1] === 'list') return json({ panes: [] });
+        return json({});
+      };
+      const nowIso = new Date().toISOString();
+      const prodReq = { id: 'prod-req-1', kind: 'producer' as const, sha: head, baseSha: head, policyRevision: 1, pr: 1, group: 'unit' as const, proofs: [proof], state: 'requested' as const, requestedAt: nowIso, reason: 'test' };
+      const candidate = { pr: 1, branch: 'feat', sha: head, baseSha: head, author: 'worker-1' };
+      const prodWork = workFixture({
+        key: 'GY-5056',
+        criteria: [{ id: 'AC-1', text: 'lease', proofs: [proof] }],
+        submission: { epoch: 1, pr: 1 },
+        candidate,
+        observation: observationFixture(candidate),
+        autoDispatch: { review: null, producers: [prodReq], history: [] },
+      });
+      await launchProducer(root, prodWork, prodReq, producerProfile, [], new Date().toISOString(), {
+        run: producerHerdr,
+        fetcher: async () => new Response(JSON.stringify({ actor: { id: 'proof-runner', role: 'producer', proofs: ['unit:*'] } }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+        probe: { registry: fleetClient, quota: false, smoke: async () => ({ ok: true, error: null }) },
+      });
+      assert.equal(producerCommands.length, 1, 'producer launched once');
+      assert.match(producerCommands[0]!, /host.*login-home.*run/, 'proof-producer Herdr session wraps launch with host login-home run');
+      assert.match(producerCommands[0]!, /--account.*claude-shared/, 'proof-producer passes the fleet account to host login-home run');
+
+      // 3. Headless producer runner (src/producer.ts:398 -> src/runner/roles.ts registryRunner) must also wrap with `host login-home run`.
+      const selectedForHeadless = (await selectFleetSession({ credentialFile: coordToken, hostId: 'lead-host' }, 'producer', { name: 'producer-headless' }, { registry: fleetClient, quota: false, cacheMs: 0 }))!;
+      assert.ok(selectedForHeadless.account.loginHome, 'headless producer selection includes loginHome');
+      const runner = registryRunner(selectedForHeadless.account, [], undefined, undefined, cliPath);
+      const headlessRun = runner.start('prove it', { cwd: root, timeoutMs: 5_000, env: {}, tool: 'submit_evidence', validate: () => ({ ok: true as const, value: {} }) });
+      headlessRun.cancel('test inspection');
+      await headlessRun.result().catch(() => {});
+      assert.ok(headlessRun.containedStep?.argv.some(word => word === 'login-home'), 'headless producer registryRunner wraps launch with host login-home run');
+      await selectedForHeadless.release('done');
+    });
+  } finally {
+    await lhClient.release({ account: 'claude-shared', leaseId: builderLease.leaseId! }).catch(() => {});
     await lhSrv.close();
   }
 });

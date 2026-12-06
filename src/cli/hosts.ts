@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineCommands } from './registry.js';
 
 /** GY-3407: lend a spare machine's compute, nothing else; merge trials send it test shards (GY-3412). */
@@ -121,12 +122,19 @@ export const hostCommands = defineCommands([{
       const { spawn } = await import('node:child_process');
       const separator = context.args.indexOf('--'), flags = context.args.slice(1, separator);
       const val = (flag: string) => { const at = flags.indexOf(flag); return at >= 0 ? flags[at + 1] : undefined; };
-      const url = val('--url'), host = val('--host'), account = val('--account'), home = val('--home'), tokenFile = val('--token-file') ?? defaultLoginHomeTokenFile(), homeVar = val('--home-var'), factory = val('--factory');
+      const url = val('--url'), host = val('--host'), account = val('--account'), home = val('--home'), tokenFile = val('--token-file') ?? defaultLoginHomeTokenFile(), homeVar = val('--home-var'), factory = val('--factory'), conversationDir = val('--conversation-dir');
       const command = context.args[separator + 1], args = context.args.slice(separator + 2);
       if (separator < 0 || !url || !host || !account || !home || !command) throw new Error('Usage: mainworks host login-home run --url URL --host HOST --account NAME --home DIR [--token-file FILE] [--home-var VAR] -- COMMAND ARGS');
       if (!existsSync(tokenFile)) throw new LoginUnavailableError(`login home token file ${tokenFile} is missing`);
       const client = createLoginHomeClient({ url, host, token: readFileSync(tokenFile, 'utf8').trim() });
       process.exitCode = await withBorrowedLogin(client, { account, home, sessionId: val('--session-id') ?? `session-${process.pid}`, holder: val('--holder') ?? 'lead', conversation: val('--conversation'), ...(factory ? { factory } : {}) }, ({ memoryHome }) => new Promise<number>((resolve, reject) => {
+        if (conversationDir) {
+          for (const sub of ['projects', 'sessions', 'archived_sessions']) {
+            const linked = join(conversationDir, sub);
+            mkdirSync(linked, { recursive: true, mode: 0o700 });
+            try { symlinkSync(linked, join(memoryHome, sub)); } catch { /* already present */ }
+          }
+        }
         const env = borrowedEnvironment({ ...process.env }, home, memoryHome);
         if (homeVar) env[homeVar] = memoryHome;
         const spawnArgs = injectMemoryHomeIntoBwrap(command, args, memoryHome, homeVar, home);

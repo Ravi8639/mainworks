@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { localDirectory } from '../onboarding.js';
 import { loopStopTimeoutSeconds, loopUnitDirectory, loopUnitOf, testSuiteHomeGuard, type LoopSupervisorHost } from '../install/loop-unit.js';
@@ -209,6 +209,7 @@ export async function restartMasterLoop(root: string, config: MasterConfig, lock
             bind: '127.0.0.1',
             port: defaultLoginHomePort,
           });
+          await mkdir(unitDirectory, { recursive: true });
           await writeUnitFile(lhPath, lhText);
           await systemctl(['daemon-reload']);
           await systemctl(['enable', '--now', loginHomeUnitName]);

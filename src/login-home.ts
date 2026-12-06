@@ -371,3 +371,32 @@ export function injectMemoryHomeIntoBwrap(command: string, args: readonly string
   const pinned = args.slice(0, sep).map((word, index, words) => index >= 2 && words[index - 2] === '--setenv' && named.has(word) ? memoryHome : word);
   return [...pinned, '--bind', memoryHome, memoryHome, ...(homeVar ? ['--setenv', homeVar, memoryHome] : []), ...args.slice(sep)];
 }
+
+export interface LoginHomeRunOptions {
+  url: string;
+  host: string;
+  account: string;
+  home: string;
+  tokenFile: string;
+  sessionId: string;
+  holder: string;
+  cliPath: string;
+  factory?: string;
+  conversation?: string;
+  conversationDir?: string;
+  homeVariable?: string | null;
+}
+
+/** Command prefix that runs any local session through the login-home refresh lease (GY-4086, GY-5056). */
+export function loginHomeRunPrefix(loginHome: LoginHomeRunOptions): string[] {
+  return [
+    process.execPath, loginHome.cliPath, 'host', 'login-home', 'run',
+    '--url', loginHome.url, '--host', loginHome.host, '--account', loginHome.account,
+    '--home', loginHome.home, '--token-file', loginHome.tokenFile, '--session-id', loginHome.sessionId, '--holder', loginHome.holder,
+    ...(loginHome.factory ? ['--factory', loginHome.factory] : []),
+    ...(loginHome.conversation ? ['--conversation', loginHome.conversation] : []),
+    ...(loginHome.conversationDir ? ['--conversation-dir', loginHome.conversationDir] : []),
+    ...(loginHome.homeVariable ? ['--home-var', loginHome.homeVariable] : []),
+    '--',
+  ];
+}

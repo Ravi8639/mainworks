@@ -163,9 +163,12 @@ test('unit:capacity-wait-no-wake — a dispatch refused only by session limits, 
     return masterStatusReport(root, config, async (path: string) => path === 'work-snapshot' ? { work: [item], now: new Date(now).toISOString() } : ok(path, coordinator),
       async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [{ name: config.masterAgentName, pane_id: 'master-pane', agent_status: 'working' }] }) : 'Idle.') : `${'b'.repeat(40)}\n`);
   };
-  const line = (await status()).items.find(entry => entry.key === 'GY-9001')!;
+  const report = await status();
+  const line = report.items.find(entry => entry.key === 'GY-9001')!;
   assert.equal(line.stage, 'Not started', 'a ready item nobody has taken is not started');
   assert.match(String(line.waiting), new RegExp(`^waits for a worker slot \\(${hint.source}\\)$`));
+  // The registry's own view still names the role nothing can launch on, with the reason and the first reset.
+  assert.ok(report.attention.some(entry => /^Stopped: role worker cannot launch — no eligible account for worker: .*claude-a is at its session limit \(3 of 3 live\)/.test(entry.text) && /wait for the first quota reset at/.test(entry.text)), report.attention.map(entry => entry.text).join('\n'));
 
   // AC-2: a logged-out account is a fault the master can act on: the same dispatch fails and wakes with the reason.
   claudeB = 'Not logged in';

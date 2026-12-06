@@ -42,6 +42,11 @@ const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(rea
 export const remoteCleanMs = 30_000, heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
 const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;
+/** GY-5049: a timed-out remote shard's filed detail names the bound (and a stderr tail), not the printf request. */
+export const remoteRunTimeoutError = (kind: 'shard' | 'step', stepTimeoutMs: number, failed: { stderr?: unknown }) => {
+  const stderr = String(failed.stderr ?? '').trim().replace(/\s+/g, ' ').slice(-500);
+  return new Error(`remote ${kind} timed out after ${Math.max(1, Math.round(stepTimeoutMs))} ms${stderr ? `: ${stderr}` : ''}`);
+};
 const sleepMs = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, ms);
   signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -358,7 +363,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     } catch (error) {
       if (watcher?.reason() != null) throw new HostDroppedError(target, watcher.reason()!);
       const failed = error as { status?: number | null; stdout?: unknown; stderr?: unknown; timedOut?: boolean };
-      if (failed.timedOut) throw error;
+      if (failed.timedOut) throw remoteRunTimeoutError(kind, stepTimeoutMs, failed);
       end = { ok: false, out: `${String(failed.stdout ?? '')}${String(failed.stderr ?? '')}`, status: failed.status ?? null };
     } finally { watcher?.stop(); }
     if (!end.ok && /graphyard-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);

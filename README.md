@@ -45,6 +45,7 @@ Mainworks surrounds the agent:
 4. **Merge** — lands on latest main; the batch gate tests main and reverts a change that breaks it.
 5. **Deploy** — verified main runs `delivery.deploy.uat`, UAT cases, then `delivery.deploy.production` (`~/.config/mainworks/<install>/deploy.env`, mode 0600).
 6. **Watch** — failed releases roll back and reopen.
+7. **Goal review** — once a goal's last change is live, a reviewer walks the finished goal on your dashboard and files each shortfall.
 
 ## Release check without smoke
 

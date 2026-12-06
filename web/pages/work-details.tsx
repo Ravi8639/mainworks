@@ -38,6 +38,8 @@ import TaskKey from '../components/task-key';
 import { RequestCard } from './human-requests';
 import type { Dashboard } from './dashboard';
 import type { ItemPreview, ItemPreviewState } from '../../src/project-previews';
+import { buildingForItem } from './map';
+import type { ArchitectureDocument } from '../../src/architecture/extract';
 
 const marker: Record<string, { symbol: string; word: string; tone: string }> = {
   passed: { symbol: '✓', word: 'passed', tone: 'pass' }, failed: { symbol: '×', word: 'failed', tone: 'fail' }, revoked: { symbol: '×', word: 'withdrawn', tone: 'fail' },
@@ -328,6 +330,11 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
         <span data-task-state>{badgeGroup && <StatusBadge group={badgeGroup}>{state.label}</StatusBadge>}{showStep && <> <strong>{stepText}</strong></>}{inState && <> · <StatusAge held={inState}/></>}</span>
         {builderName && <span data-builder title={builder!}>Builder {builderName}</span>}
         {files && files.length > 0 && <span className="mono" data-diff-stats>+{add} −{del} · {files.length} {files.length === 1 ? 'file' : 'files'}</span>}
+        {/* GY-4978: the map at this item's building when its files fall in one, else the lobby. */}
+        <span data-map-row>Map · <button type="button" className="text-button" data-open-map onClick={() => {
+          void api('architecture').then((body: { graph: ArchitectureDocument | null }) => buildingForItem(item, body.graph), () => null)
+            .then(building => { location.hash = building ? `#map/building/${encodeURIComponent(building)}` : '#map/lobby'; });
+        }}>Open on Map</button></span>
       </div>
       {lead !== item.title && <p className="item-title-full" data-lead-sentence data-why={whySentence ? 'true' : 'false'} data-plain-summary={!whySentence && plainSentence ? 'true' : 'false'}>{lead}</p>}
     </div>

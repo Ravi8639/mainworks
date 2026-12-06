@@ -797,7 +797,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .lead-summary{border-top:1px solid var(--border);padding:6px 0;font-size:var(--type-small)}
 .lead-summary>summary{cursor:pointer;font-weight:600}
 .lead-summary .lead-rows{margin-top:4px}
-/* GY-4953: six destinations — a left sidebar on desktop, a fixed bottom bar under 575 px (docs/design/factory-ui). */
+/* GY-4953 + GY-4978: seven destinations — a left sidebar on desktop, a fixed bottom bar under 575 px. */
 .shell-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:168px minmax(0,1fr)}
 .shell-body>.main-nav{position:sticky;top:0;align-self:start;height:calc(100vh - 48px);display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:2px;padding:12px 8px;border-right:1px solid var(--border)}
 .shell-body .nav-link{padding:9px 12px}
@@ -810,10 +810,38 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 @media(max-width:575px){
   .shell-body{display:block}
   .shell:has(.master-tabs)>.shell-body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
-  .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
+  .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
   .shell-body .nav-link{min-height:52px;padding:0 2px;justify-content:center;border-radius:0;font-size:11px}
   .shell-body .nav-badge{padding:0 4px;font-size:10px}
   .main{padding-bottom:76px}
+}
+
+/* GY-4978: Map — campus canvas and building panel above the fold at 1280. */
+.map-page{display:flex;flex-direction:column;gap:10px;min-width:0;max-width:100%}
+.map-stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,320px);gap:12px;align-items:start;min-width:0}
+.map-canvas{width:100%;height:min(520px,58vh);background:var(--surface);border:1px solid var(--border);border-radius:10px;min-width:0}
+.map-panel{border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--raised);min-width:0;max-height:min(520px,58vh);overflow:auto}
+.map-panel h2{margin:0 0 6px;font-size:var(--type-title)}
+.map-panel h3{margin:12px 0 4px;font-size:var(--type-small)}
+.map-zone{fill:color-mix(in srgb, var(--accent) 12%, var(--surface));stroke:var(--border);stroke-width:2}
+.map-zone-label{fill:var(--text);font-size:56px;font-weight:600}
+.map-zone-meta{fill:var(--muted);font-size:40px}
+.map-footprint{stroke:var(--border);stroke-width:2}
+.map-shed{fill:color-mix(in srgb, var(--up-next) 35%, var(--surface))}
+.map-house{fill:color-mix(in srgb, var(--accent) 35%, var(--surface))}
+.map-hall{fill:color-mix(in srgb, var(--blocked) 28%, var(--surface))}
+.map-tower{fill:color-mix(in srgb, var(--accent) 55%, var(--surface))}
+.map-factory-body{fill:color-mix(in srgb, var(--up-next) 45%, var(--surface))}
+.map-building.selected .map-footprint,.map-factory.selected .map-footprint{stroke:var(--accent);stroke-width:3}
+.map-building-label{fill:var(--text);font-size:12px}
+.map-road{stroke:var(--muted);stroke-opacity:.7;stroke-width:4}
+.map-edges [data-evidence]{display:block;color:var(--muted)}
+.map-sources,.map-edges,.map-line-stations{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.map-source{margin:8px 0 0;padding:8px;max-height:240px;overflow:auto;font-size:var(--type-small);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);border-radius:6px}
+@media(max-width:575px){
+  .map-stage{grid-template-columns:1fr}
+  .map-canvas{height:min(360px,46vh)}
+  .map-panel{max-height:none}
 }
 
 .run-evidence{margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);max-width:100%;box-sizing:border-box}

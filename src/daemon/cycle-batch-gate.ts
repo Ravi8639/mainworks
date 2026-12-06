@@ -30,18 +30,24 @@ import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readTrialRunSpec, trialRunsDirectory, type TrialRunHandle } from '../merge-writer/trial-run.js';
+import { readTrialRunSpec, trialRunFiles, trialRunsDirectory, type TrialRunHandle } from '../merge-writer/trial-run.js';
 import { runFiles } from '../runner/pi.js';
 
 /** Diagnostics job identity; keep the historic digest for runs without e2e cases. */
 const trialInput = (proofs: readonly string[], files: readonly string[], e2e: readonly string[]) =>
   createHash('sha256').update(JSON.stringify(e2e.length ? [proofs, files, e2e] : [proofs, files])).digest('hex');
 
-/** Adopt this diagnostics job from the record, then unfinished disk runs oldest first (GY-3811, GY-3974). */
-async function adoptDiagnosticsTrial(file: string, root: string, job: { proofs: readonly string[]; files: readonly string[]; e2e: readonly string[] },
+/**
+ * Adopt this diagnostics job for `commit` from the record, then unfinished disk runs oldest first
+ * (GY-3811, GY-3974). The recorded run is taken while it is still going, or when it ran `commit`
+ * itself: one that already reached its verdict on another verified commit is that commit's reading,
+ * and adopted here it files its failure against a commit that never ran it (GY-5099), so the job
+ * runs afresh.
+ */
+async function adoptDiagnosticsTrial(file: string, root: string, commit: string, job: { proofs: readonly string[]; files: readonly string[]; e2e: readonly string[] },
   adopt: NonNullable<MergeWriterReads['adoptTrialRun']>): Promise<{ handle: TrialRunHandle; commit: string; fromDisk: boolean } | null> {
   const latest = readGateRecord(file), input = trialInput(job.proofs, job.files, job.e2e);
-  const earlier = latest?.diagnosticsTrials?.find(run => run.input === input);
+  const earlier = latest?.diagnosticsTrials?.find(run => run.input === input && (run.commit === commit || !existsSync(trialRunFiles(run.directory).result)));
   const runsRoot = trialRunsDirectory(root), wanted = JSON.stringify([job.proofs, job.files, job.e2e]);
   const onDisk: { commit: string; directory: string; startedAt: string; fromDisk: boolean }[] = [];
   for (const entry of await readdir(runsRoot).catch(() => [] as string[])) {
@@ -512,7 +518,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       const recordLane = (commit: string, directory: string) => updateRecord(gated, latest => ({
         diagnosticsTrials: [...(latest?.diagnosticsTrials ?? []).filter(entry => entry.input !== lane), { commit, input: lane, directory }] }));
       return detachedTrial(async () => {
-        const adopted = await adoptDiagnosticsTrial(file, gate.root, { proofs, files, e2e }, adoptTrialRun!);
+        const adopted = await adoptDiagnosticsTrial(file, gate.root, sha, { proofs, files, e2e }, adoptTrialRun!);
         if (adopted?.fromDisk) await recordLane(adopted.commit, adopted.handle.directory);
         return adopted?.handle ?? null;
       }, handle => recordLane(sha, handle.directory));

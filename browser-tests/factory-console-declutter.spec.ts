@@ -230,13 +230,12 @@ async function openConsole(page: Page, hash: string, { withOwnerAsk = true, view
   return { counts, work };
 }
 
-test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 500 shipped shows no first-time card, line counts or week reverts; a one-line status sentence, Needs you and Since you last looked fit without scrolling', async ({ page }) => {
+test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 500 shipped shows no first-time card, line counts or week reverts; state counts, human decisions and goals fit without scrolling; activity stays in Details', async ({ page }) => {
   test.setTimeout(120_000);
   const { counts } = await openConsole(page, '#home', { withOwnerAsk: true, openOnly: true, crowded: true, viewport: { width: 1280, height: 800 } });
   expect(counts!.delivered, 'the fixture ships 500 changes and more').toBeGreaterThanOrEqual(500);
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   const since = page.getByRole('region', { name: 'Since you last looked', exact: true });
-  await expect(since.locator('[data-since-counts]')).toContainText('went live', { timeout: 15_000 });
 
   // No First time here card on a project that has shipped work.
   await expect(page.getByRole('region', { name: 'First time here?', exact: true })).toHaveCount(0);
@@ -246,8 +245,9 @@ test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 
   expect(page_).not.toMatch(/This week:|\breverts?\b/i);
   await expect(page.locator('[data-reverts]')).toHaveCount(0);
 
-  // The status sentence is one line of at most 12 words.
-  const sentence = page.locator('main .page-heading .page-fact');
+  // The bottleneck is one short line, using the existing incident threshold.
+  const sentence = page.locator('[data-overview-alert] > span').first();
+  await expect(sentence).toBeVisible();
   const words = (await sentence.innerText()).trim().split(/\s+/);
   expect(words.length, `"${words.join(' ')}"`).toBeLessThanOrEqual(12);
   const lines = await sentence.evaluate(element => element.getBoundingClientRect().height / (parseFloat(getComputedStyle(element).lineHeight) || 20));
@@ -255,11 +255,14 @@ test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 
 
   // Needs you and Since you last looked are whole inside the 800 px viewport without scrolling.
   expect(await page.evaluate(() => scrollY)).toBe(0);
-  for (const [name, region] of [['Needs you', page.locator('[data-needs-you-strip]')], ['Since you last looked', since]] as const) {
+  for (const [name, region] of [['Human decisions', page.getByRole('region', { name: 'Human decisions' })], ['Active goals', page.getByRole('region', { name: 'Active goals' })]] as const) {
     await expect(region).toBeVisible();
     const box = (await region.boundingBox())!;
     expect(box.y + box.height, `${name} ends above the 800 px fold`).toBeLessThanOrEqual(800);
   }
+  await page.locator('.overview-more summary').click();
+  await page.getByRole('button', { name: 'Activity since last visit' }).click();
+  await expect(since.locator('[data-since-counts]')).toContainText('went live', { timeout: 15_000 });
   // 500 shipped changes read as a count, never one bullet naming each.
   await expect(since).toContainText('and 499 more');
   expect((await since.boundingBox())!.height, 'Since you last looked stays compact').toBeLessThan(220);
@@ -274,61 +277,53 @@ test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 
   await expect(card).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('[data-needs-you-strip]')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Human decisions' })).toBeVisible();
   await expect(card).toHaveCount(0);
 });
 
 const noSideScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 
-test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You strip, 4 KPI tiles, Active/Bottlenecks split above the fold without lime CTA bars or LOC prose', async ({ page }) => {
+test('e2e:factory-console-declutter — AC-1: Overview keeps human decisions compact and exposes health metrics and affected work through Details', async ({ page }) => {
   test.setTimeout(90_000);
   await openConsole(page, '#home', { withOwnerAsk: true, viewport: { width: 1440, height: 900 } });
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
   // Compact inline Needs You strip is visible when owner asks exist.
-  const needsStrip = page.locator('[data-needs-you-strip]');
+  const needsStrip = page.getByRole('region', { name: 'Human decisions' });
   await expect(needsStrip).toBeVisible();
   await expect(needsStrip).toContainText('Approve two additional Claude builder seats');
   expect((await needsStrip.boundingBox())!.height, 'Needs You strip stays compact').toBeLessThan(160);
 
-  // 4 scannable KPI tiles (Throughput, First-Pass Yield, Release, Fleet/Compute) above the fold.
-  for (const kpi of ['throughput', 'yield', 'release', 'fleet'] as const) {
-    const tile = page.locator(`[data-kpi="${kpi}"]`);
-    await expect(tile).toBeVisible();
-    const box = await tile.boundingBox();
-    expect(box!.y + box!.height, `KPI tile ${kpi} fits above the 900px fold`).toBeLessThanOrEqual(900);
-  }
+  // Overview keeps state and recovery above the fold; the health metrics remain in Details.
+  await expect(page.getByRole('region', { name: 'Changes by state' }).getByRole('button')).toHaveCount(5);
+  await expect(page.locator('[data-overview-alert]')).toHaveCount(1);
+  await page.locator('.overview-more summary').click();
+  await page.getByRole('button', { name: 'Incidents and health' }).click();
+  for (const kpi of ['throughput', 'yield', 'release', 'fleet']) await expect(page.locator(`[data-kpi="${kpi}"]`)).toBeVisible();
   await expect(page.locator('[data-kpi="yield"]')).toContainText('72%');
-
-  // Active and Bottlenecks lists above the fold, grouping blocked items by shared root cause.
-  const active = page.locator('[data-home-active]');
-  const bottlenecks = page.locator('[data-home-bottlenecks]');
-  await expect(active).toBeVisible();
-  await expect(bottlenecks).toBeVisible();
-  expect((await active.boundingBox())!.y, 'Active list starts above the fold').toBeLessThan(820);
-  expect((await bottlenecks.boundingBox())!.y, 'Bottlenecks list starts above the fold').toBeLessThan(820);
-  const groups = bottlenecks.locator('[data-bottleneck-group]');
-  // GY-4949: groups are named by the short Work status; each blocker sentence lives on its own task page.
-  // GY-4652: held items are Blocked too, so they group under their short cause, Held, after the four blockers.
-  await expect(groups).toHaveCount(2);
-  await expect(groups.first().locator('.bottleneck-count')).toHaveText('4');
-  await expect(groups.first().locator('.home-bottleneck-reason')).toHaveText('Blocked');
-  await expect(groups.first().locator('.home-bottleneck-items')).toContainText('GY-501');
-  await expect(groups.first().locator('.home-bottleneck-items')).toContainText('GY-504');
-  await expect(bottlenecks).not.toContainText('Docker daemon unreachable');
+  await page.getByRole('button', { name: /^7 Held$/ }).click();
+  const details = page.getByRole('region', { name: 'Details', exact: true });
+  await expect(details.locator('.overview-items > li')).toHaveCount(5);
+  await details.getByRole('button', { name: 'Show 2 more', exact: true }).click();
+  await expect(details.locator('.overview-items > li')).toHaveCount(7);
+  await expect(details).toContainText('Verify shard cache mount on remote host');
+  await expect(details).toContainText('Rotate staging webhook signing secret');
+  await expect(details.locator('.overview-row > span:last-child').first()).toContainText('Blocked');
   await expect(page.locator('[data-building-now]')).toHaveCount(0);
+  await expect(details).not.toContainText('Docker daemon unreachable');
+  await page.getByRole('button', { name: 'Work lists', exact: true }).click();
+  await details.getByRole('button', { name: /^Show \d+ more$/ }).click();
   for (const title of ['Stream live build logs into task view', 'Compact merge queue latency breakdown', 'Deduplicate trial artifact uploads']) {
-    await expect(active.getByRole('button', { name: title, exact: true })).toBeVisible();
-    expect((await page.locator('main').innerText()).split(title)).toHaveLength(2);
+    await expect(details.getByRole('button', { name: new RegExp(title) })).toBeVisible();
+    expect((await details.innerText()).split(title)).toHaveLength(2);
   }
-
   // No LOC vanity prose anywhere on Home.
   const bodyText = await page.locator('main').innerText();
   expect(bodyText).not.toMatch(/48,210|91,340|\bCode\s+[\d,]+\s+lines\b/i);
 
   // No full-width lime CTA bars (no filled CTA button wider than 360px at 1440px).
-  const widestButton = await page.locator('main button:visible:not(.text-button)').evaluateAll(buttons =>
+  const widestButton = await page.locator('main button:visible:not(.text-button):not(.overview-row):not(.overview-detail-links button):not(.overview-details button)').evaluateAll(buttons =>
     Math.max(0, ...buttons.map(btn => btn.getBoundingClientRect().width)));
   expect(widestButton, 'no full-width CTA bar on Home').toBeLessThan(360);
 
@@ -337,11 +332,13 @@ test('e2e:factory-console-declutter — AC-1: Home renders compact Needs You str
   await noSideScroll(page);
 });
 
-test('e2e:factory-console-declutter — AC-1 inverse: Home omits Needs You strip when no owner asks exist', async ({ page }) => {
+test('e2e:factory-console-declutter — AC-1 inverse: Overview shows zero human decisions when no owner asks exist', async ({ page }) => {
   test.setTimeout(90_000);
   await openConsole(page, '#home', { withOwnerAsk: false, viewport: { width: 1440, height: 900 } });
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('[data-needs-you-strip]')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Human decisions' })).toContainText('0 open');
+  await page.locator('.overview-more summary').click();
+  await page.getByRole('button', { name: 'Incidents and health' }).click();
   await expect(page.locator('[data-kpi="throughput"]')).toBeVisible();
   await noSideScroll(page);
 });
@@ -352,6 +349,8 @@ test('e2e:factory-console-declutter — AC-1 over the open-only snapshot (GY-478
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   // The snapshot carries no shipped row, so only the counts can carry today's three merges into the tile.
   expect(counts?.mergedToday).toBe(3);
+  await page.locator('.overview-more summary').click();
+  await page.getByRole('button', { name: 'Incidents and health' }).click();
   await expect(page.locator('[data-kpi="throughput"] .kpi-value')).toHaveText(statusLine({}, [], [], NOW, counts).mergesPerHour.toFixed(1));
 });
 

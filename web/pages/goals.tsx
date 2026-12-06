@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { formatDuration } from '../../src/model/duration';
 import { plainStage } from '../../src/model/plain-stage';
+import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { releaseView } from '../../src/model/release';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
@@ -32,14 +33,14 @@ export default function GoalsPage(dashboard: Dashboard) {
   const release = releaseView(status);
   const tally = (goal: string) => {
     const all = work.filter(w => w.goal === goal && !isClosed(w));
-    return counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length, verified: all.filter(w => w.releaseDeliveries?.some(d => d.environment === release.environment)).length };
+    return counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length, verifiedLive: all.filter(w => verifiedLive(w, release.environment)).length };
   };
   const goals = [...new Set(work.flatMap(w => w.goal && w.stage !== 'done' && !isClosed(w) ? [w.goal] : []))].sort((a, b) => a.localeCompare(b));
   if (open && goals.includes(open)) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={tally(open)} onBack={() => setOpen(null)}/>;
   const admin = status?.actor?.role === 'admin';
   return <>
     <PageHeader title="Goals" fact={`${goals.length} open`}/>
-    {goals.length ? <ShortList items={goals} label="Open goals" render={goal => { const { verified, total } = tally(goal);
+    {goals.length ? <ShortList items={goals} label="Open goals" render={goal => { const { verifiedLive: verified = 0, total } = tally(goal);
       return <li key={goal}><button type="button" className="goal-row" data-goal={goal} onClick={() => setOpen(goal)}>
         <span className="goal-name">{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? verified / total * 100 : 0}%` }}/></span></span>
         <span className="muted">{verified}/{total} verified live ›</span>
@@ -65,7 +66,7 @@ export function outcomeCheck(items: Work[], target: string | null): Outcome {
   return failing ? 'Failing' : 'Pending';
 }
 
-function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verified: number }; onBack(): void }) {
+function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number }; onBack(): void }) {
   const { work, status, observedAt, api, setSelected, setQuery, setView } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status);
@@ -93,7 +94,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     <section className="panel goal-panel" aria-label="Goal">
       <dl className="goal-facts">
         <dt>Target</dt><dd>{target ?? 'Not set'}</dd>
-        <dt>Verified live</dt><dd data-fact="verified">{tally.verified} of {tally.total} changes</dd>
+        <dt>Verified live</dt><dd data-fact="verified">{tally.verifiedLive ?? 0} of {tally.total} changes</dd>
         <dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd>
       </dl>
     </section>

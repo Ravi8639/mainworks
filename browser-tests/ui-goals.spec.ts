@@ -209,7 +209,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test.setTimeout(180_000);
     const { open, delivered } = crowdedProject();
     const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
-    expect(counts.goals['Factory clarity']).toEqual({ total: 4014, shipped: 4000, verified: 1000 });
+    expect(counts.goals['Factory clarity']).toEqual({ total: 4014, shipped: 4000, verifiedLive: 1000 });
     await page.setViewportSize(viewport);
     const { url, close } = await openLivePlane(context, `ui_goals_crowd_${viewport.width}_${Date.now()}`, { principals: principals as never });
     await serveXterm(context);

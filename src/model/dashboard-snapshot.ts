@@ -6,9 +6,12 @@ import { noRelease, type ReleaseView } from './release.js';
 export interface DashboardCounts {
   open: number; delivered: number; closed: number; mergedToday: number; merged6h: number; mergedWeek: number;
   reviewToLive: number | null;
-  /** Per goal: its tasks, those merged, and those verified live in the release environment (GY-4956). */
-  goals: Record<string, { shipped: number; total: number; verified: number }>;
+  awaitingRelease?: number;
+  goals: Record<string, { shipped: number; total: number; verifiedLive?: number }>;
 }
+
+/** A merge or a deployment observation alone is not independently verified live. */
+export const verifiedLive = (work: Work, environment: string) => work.stage === 'done' && !isClosed(work) && Boolean(work.releaseDeliveries?.some(entry => entry.environment === environment && Number.isFinite(Date.parse(entry.verifiedAt))));
 
 export function dashboardCounts(work: Work[], now: number, dayStart: number, release: ReleaseView = noRelease): DashboardCounts {
   const delivered = work.filter(w => w.stage === 'done' && !isClosed(w) && !!(w.delivery?.mergedAt ?? w.observation?.mergedAt));
@@ -19,10 +22,13 @@ export function dashboardCounts(work: Work[], now: number, dayStart: number, rel
   const middle = Math.floor(durations.length / 2);
   const goals: DashboardCounts['goals'] = {};
   for (const w of work) if (w.goal && !isClosed(w)) {
-    const goal = goals[w.goal] ??= { shipped: 0, total: 0, verified: 0 }; goal.total++; if (w.stage === 'done') goal.shipped++;
-    if (w.stage === 'done' && w.releaseDeliveries?.some(entry => entry.environment === release.environment)) goal.verified++;
+    const goal = goals[w.goal] ??= { shipped: 0, total: 0, verifiedLive: 0 }; goal.total++; if (w.stage === 'done') {
+      goal.shipped++;
+      if (verifiedLive(w, release.environment)) goal.verifiedLive!++;
+    }
   }
   return { open: work.filter(w => w.stage !== 'done').length, delivered: delivered.length, closed: work.filter(isClosed).length,
+    awaitingRelease: delivered.filter(w => !verifiedLive(w, release.environment)).length,
     mergedToday: delivered.filter(w => mergedAt(w) >= dayStart).length,
     merged6h: delivered.filter(w => now - mergedAt(w) <= 6 * 3_600_000).length,
     mergedWeek: delivered.filter(w => now - mergedAt(w) <= 7 * 86_400_000).length,

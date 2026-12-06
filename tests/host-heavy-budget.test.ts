@@ -7,7 +7,7 @@ import { join, relative } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { sessionSlotsGrant } from '../src/master/harness.js';
-import { gateSlot, heavyCommand, heavyJobLimit, heldSlots, hostHeavyJobsDirectory, requestHeavyDrain, resumeHeavyDrain, slotsDirectoryVariable, verificationBin, verificationEnvironment, waitStep, withHeavyJob } from '../src/master/verification-slots.js';
+import { acquireVerificationSlot, gateSlot, heavyCommand, heavyJobLimit, heldSlots, hostHeavyJobsDirectory, requestHeavyDrain, resumeHeavyDrain, slotsDirectoryVariable, verificationBin, verificationEnvironment, waitStep, withHeavyJob } from '../src/master/verification-slots.js';
 import { until } from './helpers/until.js';
 import { withEnv } from './helpers/env.js';
 
@@ -221,4 +221,30 @@ test('integration:gate-slot-across-installs — every install gate and deploy us
   fixture.release('core-trial'); fixture.release('core-trial-2'); fixture.release('core-queued');
   assert.deepEqual(await Promise.all([trial.closed, secondTrial.closed, queued.closed]), [0, 0, 0]);
   assert.deepEqual(heldSlots(fixture.directory), []);
+});
+
+test('unit:host-heavy-budget-isolated — a live batch gate in the default host location never reaches the fixture, and a waiting trial names the fixture gate\'s project', { timeout: 120_000 }, async () => {
+  // The host's own batch gate holds a slot in the default location (this process's data home) for the whole case.
+  const live = await acquireVerificationSlot({ directory: hostHeavyJobsDirectory(), label: 'test merge batch-gate', project: 'host/live', step: 'batch gate', slots: 64 });
+  try {
+    const fixture = await host(), [app, site] = fixture.installs;
+    assert.notEqual(fixture.directory, hostHeavyJobsDirectory(), 'the fixture reads its own temporary directory');
+    const started = (id: string) => fixture.events().some(([event, name]) => event === 'start' && name === id);
+    // A deploy takes the reservation, so the fixture's batch gate falls into an ordinary slot beside a trial: the arrangement that read `held by batch-gate, GY-1`.
+    // One at a time: the deploy holds the reservation before the gate asks, so the gate can only take an ordinary slot.
+    const jobs = [];
+    for (const [install, mode, id] of [[site, 'deploy', 'deploy-site'], [app, 'gate', 'gate-app'], [app, 'trial', 'GY-1']] as const) {
+      jobs.push(fixture.launch(install, mode, id, true));
+      await until(() => started(id), `${id} runs`, 60_000, 25);
+    }
+    assert.equal(heldSlots(fixture.directory).find(entry => entry.slot === gateSlot)?.owner?.project, 'acme/site', 'the deploy holds the reservation');
+    const waiter = fixture.launch(site, 'trial', 'GY-2', true);
+    await until(() => /step: waiting for a host heavy-job slot/.test(waiter.stderr()), 'GY-2 waits', 60_000, 25);
+    const step = waiter.stderr().split('\n').find(line => line.includes('waiting for a host heavy-job slot'))!;
+    for (const holder of ['batch-gate (acme/app)', 'GY-1 (acme/app)']) assert.ok(step.includes(holder), `${holder}: ${step}`);
+    assert.doesNotMatch(step + waitStep(fixture.directory), /host\/live/, 'the host\'s live holder never appears');
+    for (const id of ['deploy-site', 'gate-app', 'GY-1', 'GY-2']) fixture.release(id);
+    assert.deepEqual(await Promise.all([...jobs, waiter].map(job => job.closed)), [0, 0, 0, 0]);
+    assert.deepEqual(heldSlots(fixture.directory), []);
+  } finally { live.release(); }
 });

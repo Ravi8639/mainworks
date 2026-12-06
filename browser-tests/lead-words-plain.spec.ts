@@ -45,7 +45,7 @@ async function open(page: Page, width: number) {
     localStorage.setItem('graphyard-token', 'demo-token');
   });
   await page.goto('/#home');
-  await expect(page.locator('[data-status-line]')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible({ timeout: 15_000 });
 }
 
 async function noSidewaysScroll(page: Page, label: string, width: number) {

@@ -290,9 +290,9 @@ const namedNumbers: Record<string, (flow: FlowNumbers) => number | null | undefi
   'attempts an hour': flow => flow.attemptsPerHour,
   'attempts per merge': flow => flow.merges ? flow.attempts / flow.merges : null,
   'first-pass yield': flow => flow.firstPassYield === null ? null : flow.firstPassYield * 100,
-  'approval to live': flow => flow.mergeToLive?.median,
+  'approval to live': flow => flow.mergeToLive ? flow.mergeToLive.median / 60_000 : null,
   'flaky rate': flow => flow.flakyRate === null ? null : flow.flakyRate * 100,
   reverts: flow => flow.reverts,
 };
-/** The number an SRE action's metric names, such as "Merges an hour" or "Approval to live (minutes)"; null when it names none or has no value. */
-export const namedFlowNumber = (flow: FlowNumbers, metric: string) => namedNumbers[metric.toLowerCase().replace(/\(.*?\)|%/g, '').trim()]?.(flow) ?? null;
+/** The reader of the number an SRE action's metric names, such as "Merges an hour" or "Approval to live (minutes)"; undefined when it names none. */
+export const namedFlowNumber = (metric: string) => namedNumbers[metric.toLowerCase().replace(/\(.*?\)|%/g, '').trim()];

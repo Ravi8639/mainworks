@@ -31,6 +31,8 @@ test('unit:sre-action-after-recorded — loop passes past the 6-hour window reco
   const action = { setting: 'Builder concurrency', from: '2', to: '3', reason: 'Builders queue for 40 minutes', metric: 'Merges an hour', before: 8.5 };
   const logged = (await apiOk(url, token('owner'), 'sre-actions', { body: action })).actions[0];
   const loggedAt = Date.parse(logged.at);
+  // An action naming no flow number is never measured and does not stop the others.
+  await apiOk(url, token('owner'), 'sre-actions', { body: { ...action, metric: 'Cups of tea' } });
   const switchRow = await apiOk(url, token('owner'), 'sre-actions/switch', { body: { enabled: false } });
   assert.equal(switchRow.actions[0].kind, 'switch');
 

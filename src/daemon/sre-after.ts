@@ -8,11 +8,11 @@ export const sreObservationMs = 6 * 3_600_000;
 export async function sreAfterStep({ effects, clock }: Pick<Cycle, 'effects' | 'clock'>) {
   const sre = effects.sreActions;
   if (!sre) return;
-  const due = (await sre.read()).actions.filter(action => action.kind === 'action' && action.after === null && action.metric && clock - Date.parse(action.at) >= sreObservationMs);
+  const due = (await sre.read()).actions.filter(action => action.kind === 'action' && action.after === null && action.metric && namedFlowNumber(action.metric) && clock - Date.parse(action.at) >= sreObservationMs);
   if (!due.length) return;
   const flow = (await sre.flow())['6h'];
   for (const action of due) {
-    const after = namedFlowNumber(flow, action.metric!);
+    const after = namedFlowNumber(action.metric!)!(flow) ?? null;
     if (after !== null) await sre.record(action.id, after);
   }
 }

@@ -178,8 +178,15 @@ for (const role of ['admin', 'reader'] as const) {
       await openFold(page, 'Latest test runs');
       await expect(page.getByRole('button', { name: 'Define test cases' })).toHaveCount(role === 'admin' ? 1 : 0);
       if (role === 'admin') await page.getByRole('button', { name: 'Define test cases' }).click();
-      await go(page, 'scenarios'); await openFold(page, 'Case definitions');
-      await expect(page.locator('summary').filter({ hasText: 'Case definitions' })).toContainText('1 definition');
+      await go(page, 'scenarios');
+      await expect(page.getByRole('button', { name: 'View case runs' })).toHaveCount(0);
+      await expect(page.locator('summary').filter({ hasText: 'Case definitions' })).toHaveCount(0);
+      const caseRow = page.locator('details.delivery-row > summary').filter({ hasText: 'Delivery check' });
+      await expect(caseRow).toBeVisible();
+      await expect(caseRow).toContainText('v1 · local');
+      await openFold(page, 'Delivery check');
+      await expect(page.locator('main h1')).toHaveCount(1);
+      await expect(page.getByRole('heading', { name: 'Test-case library' })).toHaveCount(0);
       await openFold(page, 'Version history');
       await openFold(page, 'Raw');
       await expect(page.getByRole('button', { name: '＋ New test case' })).toHaveCount(role === 'admin' ? 1 : 0);
@@ -196,10 +203,10 @@ for (const role of ['admin', 'reader'] as const) {
         expect((await api(plane.url, 'test-viewer', 'release-stage/settings', { body: { enabled: false, testUrl: '', liveUrl: '', approvers: [] } })).status).toBe(403);
         expect((await api(plane.url, 'test-viewer', 'release-stage/approve', { body: { commit: repo.head } })).status).toBe(403);
       }
-      await page.getByRole('button', { name: 'View case runs' }).click();
-      await openFold(page, 'Latest test runs');
       await go(page, 'releases'); await openFold(page, 'Release history and reverts');
-      await expect(page.getByRole('heading', { name: 'Releases', exact: true })).toBeVisible();
+      await expect(page.locator('main h1')).toHaveCount(1);
+      await expect(page.getByRole('heading', { name: 'Releases', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('main')).not.toContainText('service-scoped observers');
       for (const fold of ['Membership', 'Rollbacks', 'Incidents', 'Selection history']) await openFold(page, fold);
       await expect(page.getByText(/Last provider notification/)).toBeVisible();
       await expect(page.getByText(/release-two/).first()).toBeVisible();
@@ -208,21 +215,27 @@ for (const role of ['admin', 'reader'] as const) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: info.outputPath(`delivery-controls-${role}-${width}.png`), fullPage: true });
       }
-      for (const [path, tab, fold, retry] of [
+      for (const [path, tab, closedRow, retry] of [
         ['delivery', 'releases', 'Release history and reverts', 'Retry loading releases'],
-        ['tests', 'tests', null, 'Retry loading tests'],
-        ['scenarios', 'scenarios', 'Case definitions', 'Retry loading test cases'],
+        ['tests', 'tests', 'Latest test runs', 'Retry loading tests'],
+        ['scenarios', 'scenarios', null, 'Retry loading test cases'],
       ] as const) {
         await go(page, 'work');
         await page.route(`**/api/${path}`, route => route.abort('connectionrefused'));
         await go(page, tab);
-        if (fold) await openFold(page, fold);
         const button = page.getByRole('button', { name: retry });
         await expect(button).toBeVisible();
         await expect(page.getByRole('alert')).toHaveCount(1);
+        if (closedRow) {
+          const row = page.locator('details.delivery-row').filter({ hasText: closedRow });
+          await expect(row).not.toHaveAttribute('open', '');
+          await expect(row.locator('> summary > span')).toContainText('Unavailable');
+          await expect(row.locator('> summary > span')).not.toContainText('reverts');
+        }
         await page.unroute(`**/api/${path}`);
         await button.click();
         await expect(button).toHaveCount(0);
+        if (closedRow) await expect(page.locator('details.delivery-row > summary').filter({ hasText: closedRow })).not.toContainText('Unavailable');
       }
     } finally { await plane.close(); restore(); }
   });
@@ -306,8 +319,10 @@ test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop an
         if (tab === 'tests') {
           await expect(page.locator('summary').filter({ hasText: 'Latest test runs' })).not.toContainText(/Loading|Unavailable/);
           await expect(page.locator('summary').filter({ hasText: 'Where tests run' })).toBeVisible();
+        } else if (tab === 'releases') {
+          await expect(page.locator('details.delivery-row > summary').filter({ hasText: 'Release history and reverts' })).not.toContainText(/Loading|Unavailable/);
         } else {
-          await expect(page.locator('.delivery-row .page-fact')).toContainText(tab === 'releases' ? 'No environment expects a release yet.' : '0 test cases defined.');
+          await expect(page.getByText('No test cases yet.')).toBeVisible();
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         const bottom = await page.locator('.delivery-page').evaluate(node => node.getBoundingClientRect().bottom);

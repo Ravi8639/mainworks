@@ -54,10 +54,6 @@ async function openSettings(page: Page, tab: string, _phone: boolean, section = 
   // GY-4959: Settings rows unfold their page; Test cases is a Delivery tab (GY-4953).
   if (section === 'Settings') return openSetting(page, ({ Accounts: 'agents', Fleet: 'fleet', 'Operator automation': 'automation' } as Record<string, string>)[tab]!);
   await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: tab, exact: true }).click();
-  if (tab === 'Test cases') {
-    await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
-    await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
-  }
 }
 
 // A UUID, or a JSON object or array printed as text.
@@ -66,7 +62,7 @@ const rawJson = /[{[]\s*"[^"]+"\s*:/;
 const pages = [
   { tab: 'Accounts', heading: 'Accounts', section: 'Settings' },
   { tab: 'Fleet', heading: 'Fleet', section: 'Settings' },
-  { tab: 'Test cases', heading: 'Test-case library', section: 'Delivery' },
+  { tab: 'Test cases', heading: 'Delivery', section: 'Delivery' },
   { tab: 'Operator automation', heading: 'Operator automation', section: 'Settings' },
 ] as const;
 
@@ -77,12 +73,12 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
   await open(page, errors);
   for (const { tab, heading, section } of pages) {
     await openSettings(page, tab, viewport.name === 'phone', section);
-    const main = tab === 'Test cases' ? page.locator('details.delivery-row').filter({ has: page.getByRole('heading', { name: heading, exact: true }) }) : page.getByRole('main');
+    const main = page.getByRole('main');
     await expect(main.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
     // The shared page shell (GY-3322): one heading block, its title and the page's primary fact (inside the open Settings row).
     const shell = section === 'Settings' ? main.locator('.settings-body') : main;
     await expect(shell.locator('.page-heading h1')).toHaveCount(1);
-    await expect(shell.locator('.page-heading .page-fact')).not.toBeEmpty();
+    if (section === 'Settings') await expect(shell.locator('.page-heading .page-fact')).not.toBeEmpty();
     await page.waitForTimeout(200);
     // No sideways scroll at this width.
     const bounds = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, width: document.documentElement.clientWidth }));

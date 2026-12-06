@@ -58,7 +58,6 @@ async function defaultOpenPage(page: Page, section: 'Work' | 'Tests' | 'Settings
   const btn = tabs.getByRole('button', { name: tab, exact: true });
   if (!(await btn.isVisible()) && (await advanced.count())) await advanced.locator('summary').click();
   await btn.click();
-  if (tab === 'Test cases') await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
 }
 
 async function delayScenarioRoute(tag: string, options: DashboardScenarioOptions) {
@@ -81,7 +80,6 @@ async function openTestCases(page: Page, options: DashboardScenarioOptions) {
   const read = page.waitForRequest(req => isScenarioApi(req.url()) && req.method() === 'GET');
   await btn.click();
   await (await read).response();
-  await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
 }
 
 async function publishCase(page: Page, id: string) {
@@ -144,13 +142,13 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
           : reads ? route.fulfill({ status: 503, json: { error: 'Runner catalog unavailable' } }) : route.fulfill({ json: [savedScenario] });
       });
       await login(page); await openTestCases(page, options);
-      await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
+      await expect(page.locator('summary').filter({ hasText: 'Saved case' })).toBeVisible();
       // GY-4708: the sign-in features probe also GETs /api/scenarios, so wait for the failed re-read itself, not any read.
       const failedReread = page.waitForResponse(response => isScenarioApi(response.url()) && response.request().method() === 'GET' && response.status() === 503);
       await publishCase(page, 'published-case');
       await failedReread;
       await expect(page.getByRole('alert')).toContainText('unavailable');
-      await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
+      await expect(page.locator('summary').filter({ hasText: 'Saved case' })).toBeVisible();
       await expect(page.getByText('Previously loaded definitions are shown; they may be stale.')).toBeVisible();
       await expect(page.getByText('No test cases yet.')).toHaveCount(0);
     },
@@ -190,11 +188,11 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
           ? route.fulfill({ status: 400, json: { error: 'Stable ID exceeds 100 characters' } }) : route.fulfill({ json: [savedScenario] });
       });
       await login(page); await openTestCases(page, options);
-      await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
+      await expect(page.locator('summary').filter({ hasText: 'Saved case' })).toBeVisible();
       await publishCase(page, 'rejected-case');
       await expect(page.getByRole('alert')).toContainText('Stable ID exceeds 100 characters');
       await page.getByRole('button', { name: 'Close form' }).click();
-      await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
+      await expect(page.locator('summary').filter({ hasText: 'Saved case' })).toBeVisible();
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expect(page.getByText('Previously loaded definitions are shown; they may be stale.')).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Retry loading test cases' })).toHaveCount(0);

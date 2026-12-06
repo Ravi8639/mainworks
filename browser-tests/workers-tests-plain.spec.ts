@@ -46,7 +46,6 @@ async function go(page: Page, tab: 'Workers' | 'Costs' | 'Tests' | 'Test cases')
   else {
     await tabs.getByRole('button', { name: tab, exact: true }).click();
     if (tab === 'Tests') await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
-    if (tab === 'Test cases') await page.locator('summary').filter({ hasText: 'Case definitions' }).click();
   }
 }
 

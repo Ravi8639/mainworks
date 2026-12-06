@@ -871,6 +871,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .delivery-row[open] > summary::after { content: '⌄'; }
 .delivery-row > summary > span { margin-left: auto; font-size: 12px; }
 .delivery-row > summary > strong { font-size: 14px; }
+.delivery-actions { margin-top: 12px; }
 @media (max-width: 600px) {
   .delivery-facts { grid-template-columns: 1fr; gap: 6px; }
   .delivery-facts > div { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; }

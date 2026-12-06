@@ -32,15 +32,9 @@ export default function DeliveryPage(dashboard: Dashboard) {
         {results.length > 0 && <ul>{results.map(([id, result]) => <li key={id}>{id} · {String(result)}</li>)}</ul>}
         <button type="button" onClick={() => setView('tests')}>Open test evidence</button>
       </details>
-      <details className="delivery-row"><summary><strong>Release history and reverts</strong><span>{status?.thisWeek?.reverts ?? 0} reverts · 7d</span></summary>
-        {!!status?.thisWeek?.revertedItems?.length && <ul>{status.thisWeek.revertedItems.map((key: string) => <li key={key}><a href={`#${key}`}>{key}</a></li>)}</ul>}
-        <ReleasesView api={api} work={work}/>
-      </details>
+      <ReleasesView api={api} work={work} reverts={status?.thisWeek?.reverts ?? 0} revertedItems={status?.thisWeek?.revertedItems ?? []}/>
     </>}
     {view === 'tests' && tests}
-    {view === 'scenarios' && <>
-      <ScenarioLibrary compact api={api} canEdit={admin}/>
-      <button type="button" onClick={() => setView('tests')}>View case runs</button>
-    </>}
+    {view === 'scenarios' && <ScenarioLibrary api={api} canEdit={admin}/>}
   </section>;
 }

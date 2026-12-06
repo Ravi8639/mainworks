@@ -33,7 +33,7 @@ function shell(page: Page) {
     const onFirstScreen = (node: Element | null) => { const b = node?.getBoundingClientRect(); return !!b && b.width > 0 && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight; };
     // GY-4959: a Settings row unfolds its old page, heading and all, under the Settings page's own title.
     const titles = [...document.querySelectorAll('main h1')].filter(h1 => h1.checkVisibility() && !h1.closest('.settings-body'));
-    const fact = document.querySelector('main .delivery-facts, main .delivery-row > summary') ?? document.querySelector('main .page-heading .page-fact');
+    const fact = document.querySelector('main .delivery-facts, main .delivery-row > summary, main .empty > h2') ?? document.querySelector('main .page-heading .page-fact');
     return {
       titles: titles.length, titleText: titles[0]?.textContent?.trim() ?? '', titleInHeading: !!titles[0]?.closest('.page-heading'), title: style(titles[0] ?? null),
       fact: fact?.textContent?.trim() ?? '', firstScreen: { title: onFirstScreen(titles[0] ?? null), fact: onFirstScreen(fact) },
@@ -80,7 +80,7 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         await page.evaluate(id => { location.hash = id; }, route);
         // A page still reading says so in its fact, ending in an ellipsis; the read is done once it does not.
         const delivery = ['releases', 'tests', 'scenarios'].includes(route);
-        const facts = delivery ? page.locator('main .delivery-facts, main .delivery-row > summary') : page.locator('main .page-heading .page-fact');
+        const facts = delivery ? page.locator('main .delivery-facts, main .delivery-row > summary, main .empty > h2') : page.locator('main .page-heading .page-fact');
         const fact = facts.first();
         await expect(fact, `${route} shows its primary fact`).toBeVisible(settled);
         // Operator automation is listed only once it is configured, which this plane is not.
@@ -91,8 +91,8 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         // GY-4958: #product is the Lead's Product tab; its brief reads under the Lead's fact.
         if (route === 'product') await expect(page.locator('.product-page'), 'product finishes reading').not.toContainText('Reading the product brief…', settled);
         if (delivery) {
-          await expect(fact, `${route} finishes loading`).not.toContainText('Loading', settled);
-          if (route === 'releases') await expect(page.locator('main .delivery-row .page-fact')).not.toHaveText(/…$/, settled);
+          await expect(page.locator('main [role="status"]'), `${route} finishes loading`).toHaveCount(0, settled);
+          for (const row of await page.locator('main .delivery-row > summary').all()) await expect(row, `${route} row finishes loading`).not.toContainText('Loading', settled);
         }
         const read = reads[route] = await shell(page);
         expect(read.titles, `${route} has one page title`).toBe(1);

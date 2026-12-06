@@ -139,8 +139,8 @@ function GoalReviewPanel({ dashboard, anchor, line }: { dashboard: Dashboard; an
   const found = review?.shortfalls.length ?? 0;
   return <section className="panel goal-review" aria-label="Goal review">
     <h2>Goal review</h2>
-    <p data-fact="goal-review">{line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
-    {review?.state === 'could-not-run' && review.reason && <p className="muted">{review.reason}</p>}
+    <p data-fact="goal-review">{line === 'Goal review could not run' ? 'Goal review could not run · it runs again within the hour' : line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
+    {review?.state === 'could-not-run' && review.reason && <MoreDetails summary="Why it could not run"><p className="mono">{review.reason}</p></MoreDetails>}
     {review && found > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
       return <li key={`${index}:${shortfall.text}`}>
         <span>{shortfall.text}</span>

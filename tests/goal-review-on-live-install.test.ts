@@ -15,13 +15,13 @@ import type { ChildRun } from '../src/child-runner.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { daemonStateSchema } from '../src/daemon/state.js';
+import { daemonStateSchema, type DaemonState } from '../src/daemon/state.js';
 import { goalReviewStep } from '../src/daemon/goal-review.js';
 import type { GoalReviewInput, GoalReviewPorts } from '../src/goal-review.js';
 import { runGoalReview } from '../src/goal-review.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { goalReviewOnInstall } from '../src/master/goal-review.js';
-import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer } from '../src/model/goal-review.js';
+import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalReviewsOwed, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer, type GoalReview } from '../src/model/goal-review.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
@@ -122,7 +122,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
     return apiOk(url, tokenOf(coordinator), path, { body, key: requestId });
   };
   // As the loop's own operator-agent call answers: the item, or the plane's refusal itself (src/daemon/effects-production.ts asOperatorAgent).
-  const createWork = async (body: Record<string, unknown>, requestId: string) => {
+  const createWork = async (body: unknown, requestId: string): Promise<{ key: string }> => {
     const refused = await api(url, operatorToken, 'work', { body, key: requestId });
     if (refused.status !== 200) throw new RefusedResponse(`Mainworks refused work (${refused.status}): ${refused.body?.error ?? ''}`, refused.status, refused.body);
     return refused.body;
@@ -300,7 +300,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const loop = () => loopEffects({
     snapshot: coordination,
     servingCommit: () => lateSha,
-    persist: async next => { persisted.push(structuredClone(next.goalReview)); },
+    persist: async (next: DaemonState) => { persisted.push(structuredClone(next.goalReview)); },
     goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return inFlight = goalReviewOnInstall(root, config, input, ports); },
     mergeWriter: reads(),
   } as unknown as Partial<import('../src/daemon/effects.js').DaemonEffects>);
@@ -332,6 +332,26 @@ test('unit:goal-review-on-live-install — a judge that answers no JSON fails it
     [{ text: 'Cramped.', screenshot: 'goal-review-map-390.png' }, { text: 'Unreadable.', screenshot: 'goal-review-goals-1280.png' }], 'the last answer counts, a blank finding is dropped, and a screenshot never taken falls back to the first');
   assert.deepEqual(goalPages('Quiet deploys', 'Ship without noise', [{ title: 'Ship it' }]), ['goals']);
   assert.deepEqual(goalPages('Map and settings', null, [{ title: 'Read the map' }]), ['goals', 'map', 'settings']);
+});
+
+test('unit:goal-review-on-live-install — a review stands while it walked every item the goal still has: an item closed afterwards takes nothing from a delivered goal, an item added since owes the goal again', () => {
+  const at = (minute: number) => new Date(Date.UTC(2030, 3, 1, 0, minute)).toISOString();
+  const merged = { mergedAt: at(0), mergeSha: 'a'.repeat(40), authorizationRevision: 1 };
+  const under = (key: string, extra: Partial<Work> = {}) => workFixture({ key, title: key, goal: 'Readable map', stage: 'done', delivery: merged, createdAt: at(Number(key.slice(3)) * 2), ...extra });
+  const closed = { kind: 'obsolete' as const, reason: 'The owner set it aside', ref: null, by: 'human-operator', at: at(30), from: 'backlog' as const };
+  const review = (state: 'delivered' | 'shortfalls', items: string[], shortfalls: GoalReview['shortfalls'] = []): GoalReview => ({ goal: 'Readable map', state, at: at(20), items, screenshots: [], shortfalls });
+  /** What the Goals page and the loop read of a board: the goal's items, closed ones left out. */
+  const read = (work: Work[], pending = ['Readable map']) => { const items = goalItems(work, 'Readable map'); return [goalDelivered(items), goalReviewLine(items), goalReviewsOwed(work, pending, Date.parse(at(60)))] as const; };
+  const first = under('GY-1', { goalReview: review('delivered', ['GY-1', 'GY-2']) }), second = under('GY-2'), third = under('GY-3');
+  assert.deepEqual(read([first, second]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a review that walked every item delivers the goal');
+  // The owner closes the second item afterwards: the delivered goal stays delivered.
+  assert.deepEqual(read([first, { ...second, closure: closed }]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a closed item takes nothing from a delivered goal');
+  // An item a review filed, closed by the owner: the finding still stands and the goal is not delivered; nothing is owed again.
+  const found = under('GY-1', { goalReview: review('shortfalls', ['GY-1', 'GY-2', 'GY-3'], [{ text: 'Cramped.', screenshot: 'goal-review-map-1280.png', key: 'GY-3' }]) });
+  assert.deepEqual(read([found, second, { ...third, closure: closed }]), [false, '1 shortfall found', { due: [], settled: ['Readable map'] }], 'a shortfall still standing keeps the goal from delivery');
+  // An item added since the review is not one it walked: the goal owes a review again once that item is live.
+  const before = under('GY-1', { goalReview: review('delivered', ['GY-1']) });
+  assert.deepEqual(read([before, second]), [false, 'Goal review waits for the deploy', { due: [{ goal: 'Readable map', anchor: before, items: [before, second] }], settled: [] }], 'a goal with an item the review never walked is owed again');
 });
 
 test('unit:goal-review-on-live-install — the verdict is recorded with its screenshots before anything is filed; two findings worded alike file one item between them, and a filing the plane refuses leaves the verdict standing', async () => {

@@ -211,7 +211,9 @@ function crowdedProject() {
   const mapShortfall = item(502, 'Goal review: The Map is an unreadable 270 px column at 1280 px.', { goal: 'Readable map', stage: 'ready' });
   const shipped = item(503, 'Clear deploys', { goal: 'Clear deploys', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('7'), authorizationRevision: 1 },
     goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [] } });
-  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped] };
+  // One whose items are all live but which no goal review has looked at yet: it waits, in the row.
+  const waiting = item(504, 'Speedy setup', { goal: 'Speedy setup', stage: 'done', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('8'), authorizationRevision: 1 } });
+  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting] };
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
@@ -263,10 +265,13 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
-      // GY-5104: this crowded fixture holds eight open goals — five rows, then all eight, then five again.
-      await checkBuilderList(goalsList, '.goal-row', 8);
-      await goalsList.getByRole('button', { name: 'Show 3 more', exact: true }).click();
-      await expect(rows).toHaveCount(8);
+      // GY-5104: this crowded fixture holds nine open goals — five rows, then all nine, then five again.
+      await checkBuilderList(goalsList, '.goal-row', 9);
+      await goalsList.getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await expect(rows).toHaveCount(9);
+      // A goal whose items are all live and which no review has looked at yet says it waits for one.
+      await expect(rows.filter({ hasText: 'Speedy setup' })).toContainText('Goal review waits for the deploy ›');
+      await check('Goals');
       // GY-5104: a goal is delivered only once its goal review found nothing short; it lists apart.
       const deliveredList = page.getByRole('region', { name: 'Delivered goals' });
       await checkBuilderList(deliveredList, '.goal-row', 1);
@@ -297,7 +302,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // GY-5104: the goal review — its shortfall with the item it filed, and the screenshots from the live install.
       await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 3 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Readable map"]').click();
       const review = page.getByRole('region', { name: 'Goal review' });
       await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
@@ -311,7 +316,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // The failed state: the item checking the target failed, so the outcome check says so beside 0 verified live.
       await goalsNav(page).click();
       if (await page.getByRole('button', { name: '← All goals' }).isVisible()) await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 3 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Faster trials"]').click();
       await expect(facts).toContainText(trialsTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');

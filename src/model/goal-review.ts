@@ -42,12 +42,13 @@ export const goalItems = (work: readonly Work[], goal: string) =>
   work.filter(item => item.goal && goalName(item.goal) === goal && !isClosed(item)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 /** The goal's first item: the one Delegate goal filed, titled as the goal, else the oldest. It carries the outcome (its why) and the review. */
 export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title === goalName(item.goal)) ?? items[0];
-const sameItems = (review: GoalReview, items: readonly Work[]) => review.items.length === items.length && items.every(item => review.items.includes(item.key));
+/** Whether a review stands for a goal's items: it walked every one of them. An item closed since it ran takes nothing from it; an item added since is not one it judged. */
+const covers = (review: GoalReview, items: readonly Work[]) => items.every(item => review.items.includes(item.key));
 
-/** Delivered: every item merged and the goal review of exactly these items found no shortfall. */
+/** Delivered: every item merged and a goal review that walked each of them found no shortfall. */
 export function goalDelivered(items: readonly Work[]): boolean {
   const review = items.length ? goalAnchor(items)?.goalReview : null;
-  return !!review && review.state === 'delivered' && items.every(item => item.stage === 'done') && sameItems(review, items);
+  return !!review && review.state === 'delivered' && items.every(item => item.stage === 'done') && covers(review, items);
 }
 
 /**
@@ -57,7 +58,7 @@ export function goalDelivered(items: readonly Work[]): boolean {
 export function goalReviewLine(items: readonly Work[]): string | null {
   if (!items.length || items.some(item => item.stage !== 'done')) return null;
   const review = goalAnchor(items)?.goalReview;
-  if (!review || !sameItems(review, items)) return 'Goal review waits for the deploy';
+  if (!review || !covers(review, items)) return 'Goal review waits for the deploy';
   if (review.state === 'running') return 'Goal review running';
   if (review.state === 'could-not-run') return 'Goal review could not run';
   if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
@@ -72,15 +73,15 @@ export function goalsMadeLive(work: readonly Work[], newlyServed: ReadonlySet<st
 
 /**
  * The goals a deploy made live (`pending`, kept on the loop's cursor) and what each owes: `due` when every
- * item is merged and no review of exactly these items is running or settled — or one could not run, or was
- * lost while running, an hour ago — and `settled` once a review of them stands, or an item reopened the goal.
+ * item is merged and no review that walked each of them is running or settled — or one could not run, or was
+ * lost while running, an hour ago — and `settled` once such a review stands, or an item reopened the goal.
  */
 export function goalReviewsOwed(work: readonly Work[], pending: readonly string[], now: number): { due: { goal: string; anchor: Work; items: Work[] }[]; settled: string[] } {
   const due: { goal: string; anchor: Work; items: Work[] }[] = [], settled: string[] = [];
   for (const goal of pending) {
     const items = goalItems(work, goal), anchor = goalAnchor(items);
     if (!anchor || items.some(item => item.stage !== 'done')) { settled.push(goal); continue; }
-    const review = anchor.goalReview?.goal === goal && sameItems(anchor.goalReview, items) ? anchor.goalReview : null;
+    const review = anchor.goalReview?.goal === goal && covers(anchor.goalReview, items) ? anchor.goalReview : null;
     if (review?.state === 'delivered' || review?.state === 'shortfalls') settled.push(goal);
     else if (!review || now - Date.parse(review.at) >= goalReviewRetryMs) due.push({ goal, anchor, items });
   }

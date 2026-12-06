@@ -21,18 +21,7 @@ async function serve(page: Page) {
   const state = { work: stripWork() };
   await serveXterm(page); // the Lead page's xterm.js, served locally (GY-3357)
   const loaded = firstDashboardLoad(page);
-  let pinned = false;
-  await openSignedIn(page, { work: () => state.work, now: NOW, status: { ...boardStatus('admin'), checksRunning: 1 },
-    onRoute: async (_route, path, _url, fallback) => {
-      // Proof seam: only the initial board response arrives after the unchanged DOM wait.
-      if (process.env.KEYBOARD_PALETTE_PIN_BOARD === '1' && path === 'board' && !pinned) {
-        pinned = true;
-        console.log('pinned initial board response');
-        await new Promise(resolve => setTimeout(resolve, 6_000));
-      }
-      await fallback();
-    },
-  });
+  await openSignedIn(page, { work: () => state.work, now: NOW, status: { ...boardStatus('admin'), checksRunning: 1 } });
   await loaded; // Sign-in has clicked; the snapshot and board must answer before rendering Work.
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
   // The keys walk rows, so the test waits for the board the way its reader does.

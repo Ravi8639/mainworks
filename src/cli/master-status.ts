@@ -333,8 +333,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // GY-4489: three or more consecutive failed cycles raise one incident line, read from the live loop's presence when persist itself failed.
   const serverCycleFailure: string | null = unreachable ? null : await Promise.resolve().then(() => masterApi('status')).then(body => typeof body?.setup?.cycleFailure === 'string' && body.setup.cycleFailure.trim() ? body.setup.cycleFailure.trim() : null, () => null);
   const cycleFailure = cycleFailureIncident(state?.failures) ?? serverCycleFailure;
-  const cycleFailureCause = cycleFailure ? herdrEnvironmentCause(cycleFailure) : null;
-  const cycleFailureAttention = cycleFailure ? [{ subject: 'the master loop', text: cycleFailure, next: cycleFailureCause?.fix ?? 'mainworks lead restart (or fix the failing step; the incident clears on the next completed cycle)' }] : [];
+  const cycleFailureAttention = cycleFailure ? [{ subject: 'the master loop', text: cycleFailure, next: 'mainworks lead restart (or fix the failing step; the incident clears on the next completed cycle)' }] : [];
   // GY-3383: the gate record once — a held batch gate is one attention line naming the hold and its reason.
   const gateRecord = readGateRecord(gateRecordPath(root));
   const heldGateAttention = [...gateHoldAttention(gateRecord, now), ...diagnosticsAttention(gateRecord, now)];

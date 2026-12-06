@@ -5,7 +5,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { childRunner } from '../src/child-runner.js';
 import { loopUnitText } from '../src/install/loop-unit.js';
-import { herdrJson } from '../src/master/herdr.js';
+import { herdrEnvironmentCause, herdrJson } from '../src/master/herdr.js';
+import { hostCause } from '../src/dispatch/host-cause.js';
 import { sessionInventory } from '../src/session-inventory.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { writeDaemonState } from '../src/daemon/state.js';
@@ -189,4 +190,17 @@ exit 3
     const herdrAttention = status.attention.filter(entry => /herdr|HERDR_SOCKET_PATH/i.test(`${entry.subject} ${entry.text}`));
     assert.equal(herdrAttention.length, 0, `attention line clears once Herdr answers again, got: ${JSON.stringify(herdrAttention)}`);
   });
+});
+
+test('e2e:loop-herdr-environment — a herdr refusal is not a host cause; only a missing herdr executable is', async () => {
+  const refusal = Object.assign(new Error('Command failed'), { status: 1, stderr: '{"code":"workspace_not_found","message":"workspace w1V not found"}\n' });
+  const error = await herdrJson(['tab', 'create', '--workspace', 'w1V'], () => { throw refusal; }).then(() => null, (failure: Error) => failure);
+  assert.match(error!.message, /exited 1: .*workspace w1V not found/);
+  assert.equal(herdrEnvironmentCause(error!.message), null, 'a refusal names no missing environment piece');
+  assert.equal(hostCause(error!.message), null, 'a refusal does not pause retries as a host fault');
+  assert.equal(hostCause('check output mentions XDG_RUNTIME_DIR and herdr.sock'), null, 'socket words in check output are not a host fault');
+  const missing = Object.assign(new Error('spawn herdr ENOENT'), { cause: new Error('spawn herdr ENOENT') });
+  const spawnError = await herdrJson(['workspace', 'list'], () => { throw missing; }).then(() => null, (failure: Error) => failure);
+  assert.equal(hostCause(spawnError!.message)?.key, 'missing tool herdr');
+  assert.equal(herdrEnvironmentCause(spawnError!.message)?.missing, 'herdr binary');
 });

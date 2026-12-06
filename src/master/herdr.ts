@@ -191,7 +191,7 @@ export function formatHerdrError(args: string[], error: unknown): Error {
 
 /** GY-5087: classify a Herdr failure's missing environment piece and its one-line fix, or null. */
 export function herdrEnvironmentCause(text: string): { key: string; missing: string; fix: string } | null {
-  if (/spawn\s+\S*herdr\s+ENOENT|herdr.*command not found|herdr.*not found/i.test(text)) {
+  if (/spawn\s+\S*herdr\s+ENOENT|herdr: command not found|command not found: herdr/.test(text)) {
     return {
       key: 'missing tool herdr',
       missing: 'herdr binary',

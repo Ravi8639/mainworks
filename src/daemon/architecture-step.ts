@@ -21,6 +21,8 @@ export interface ArchitectureEffects {
   postGraph: (body: GraphPost) => Promise<unknown>;
   /** POST the changed paths of this host's live attempt worktrees. */
   postOverlays: (body: OverlayPost) => Promise<unknown>;
+  /** GY-4980: file at most five investigator asks per pass for inferred links without a standing ruling. */
+  investigate?: (body: { repository: string; revision: string }) => Promise<unknown>;
 }
 
 export type GraphPost = { repository: string; revision: string }
@@ -112,6 +114,9 @@ export async function architectureStep(cycle: Cycle) {
   try { next = await graphPass(effects, saved, gitFor(effects.repo)); }
   catch (error) { failure = error; }
   if (next !== saved) await writeSaved(effects.cacheDir, file, next);
+  if (next.document && next.document.edges.some(edge => edge.confidence === 'inferred')) {
+    await effects.investigate?.({ repository: effects.repository, revision: next.document.revision });
+  }
   await overlayPass(cycle, effects, next.document, gitFor);
   if (failure) throw failure;
 }

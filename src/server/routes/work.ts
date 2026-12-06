@@ -21,6 +21,7 @@ import { applyPreviewRecord, previewRecordBodySchema, previewSiteByteLimit, prev
 import type { Services } from '../routes.js';
 import { recordInvestigatorNote } from '../investigator-note.js';
 import { dispatchInvestigatorAsk, finishInvestigatorAsk, restartInvestigatorAsks, takeInvestigatorAsks } from '../investigator-ask-queue.js';
+import { listAsks } from '../architecture-rulings.js';
 import { clearContainedFailureRecord, recordContainedFailure } from '../contained-failure.js';
 
 import { hostRunLog } from '../terminal.js';
@@ -55,6 +56,10 @@ export const workRoutes = defineRoutes('work', [
   } },
   { method: 'POST', path: '/api/worker-verifications/progress', async handle(context) {
     return progressWorkerVerification(context.services, context.actor, await parseJson(context));
+  } },
+  // GY-4980: the asks on an architecture map's inferred links, each with its question; any reader of the map reads them.
+  { method: 'GET', path: '/api/investigator-asks', async handle({ services, actor, url }) {
+    return listAsks(services, actor, url.searchParams.get('repository') ?? services.repository);
   } },
   { method: 'POST', path: '/api/investigator-asks/restart', async handle(context) {
     return restartInvestigatorAsks(context.services, context.actor, await parseJson(context));

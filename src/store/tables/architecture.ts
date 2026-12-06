@@ -23,15 +23,42 @@ export const architectureComponents = defineTable({
   );`,
 });
 
-/** A ruling on an inferred link: confirmed or denied, by whom, with the reason. */
+/** GY-4980: a ruling on an inferred link, keyed by (repository, from, to, kind, evidence fingerprint) so it stands while the fingerprint holds. */
 export const architectureRulings = defineTable({
-  name: 'architecture_rulings', orderBy: 'repository, from_id, to_id, kind',
+  name: 'architecture_rulings', orderBy: 'repository, from_id, to_id, kind, fingerprint',
   ddl: `CREATE TABLE IF NOT EXISTS architecture_rulings (
-    repository text NOT NULL, from_id text NOT NULL, to_id text NOT NULL, kind text NOT NULL,
-    ruling text NOT NULL CHECK (ruling IN ('confirmed', 'denied')), reason text, by_principal text NOT NULL,
-    at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (repository, from_id, to_id, kind)
-  );`,
+    repository text NOT NULL, from_id text NOT NULL, to_id text NOT NULL, kind text NOT NULL, fingerprint text NOT NULL,
+    ruling text NOT NULL CHECK (ruling IN ('confirmed', 'denied')), reason text NOT NULL,
+    ask_id uuid, by_principal text NOT NULL, at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (repository, from_id, to_id, kind, fingerprint)
+  );
+ALTER TABLE architecture_rulings ADD COLUMN IF NOT EXISTS fingerprint text NOT NULL DEFAULT '';
+ALTER TABLE architecture_rulings ADD COLUMN IF NOT EXISTS ask_id uuid;
+DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'architecture_rulings'::regclass AND contype = 'p'
+      AND array_length(conkey, 1) < 5
+  ) THEN
+    ALTER TABLE architecture_rulings DROP CONSTRAINT architecture_rulings_pkey;
+    ALTER TABLE architecture_rulings ADD PRIMARY KEY (repository, from_id, to_id, kind, fingerprint);
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS architecture_rulings_ask ON architecture_rulings(ask_id);`,
 });
 
-export const architectureTables = [architectureGraphs, architectureComponents, architectureRulings];
+/** GY-4980: read-only investigator asks filed for inferred architecture links, each with its question, state and verdict. */
+export const architectureAsks = defineTable({
+  name: 'architecture_asks', orderBy: 'repository, created_at, id',
+  ddl: `CREATE TABLE IF NOT EXISTS architecture_asks (
+    id uuid PRIMARY KEY, repository text NOT NULL, revision text NOT NULL,
+    from_id text NOT NULL, to_id text NOT NULL, from_name text NOT NULL, to_name text NOT NULL,
+    kind text NOT NULL, table_name text, fingerprint text NOT NULL, evidence jsonb NOT NULL, question text NOT NULL,
+    host text, state text NOT NULL CHECK (state IN ('pending', 'running', 'answered', 'failed')), executor text,
+    by_principal text NOT NULL, note jsonb, ruling text CHECK (ruling IN ('confirmed', 'denied')),
+    created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz
+  );
+CREATE INDEX IF NOT EXISTS architecture_asks_open ON architecture_asks(repository, from_id, to_id, kind, fingerprint) WHERE state IN ('pending', 'running');`,
+});
+
+export const architectureTables = [architectureGraphs, architectureComponents, architectureRulings, architectureAsks];

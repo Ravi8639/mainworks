@@ -1,3 +1,4 @@
+import './work-details.css';
 import { PRODUCT_NAME } from '../../src/model/product';
 import { useEffect, useState } from 'react';
 import { ItemCostsView } from './costs';

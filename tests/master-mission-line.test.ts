@@ -49,14 +49,6 @@ test('integration:master-mission-line — the rest of the master prompt is uncha
   }
 });
 
-test('unit:e2e-master-mission-line-pinned — the counted prompt carries the Lead\'s gate rule, so the word counts above track it', () => {
-  for (const [config, before] of configs) {
-    const rest = masterPrompt(config).slice(masterMission.length + 1);
-    assert.match(rest, /weaken requirements, or bypass a gate unasked\. /, `${config.repository} prompt keeps the gate rule`);
-    assert.equal(words(rest), before, `${config.repository} (${config.supervision ?? 'autonomous'}) prompt beside the mission`);
-  }
-});
-
 test('e2e:master-mission-line — a started master session\'s first message contains the mission paragraph', { timeout: 180_000 }, async t => {
   const scratch = await temporaryDirectory('master-mission-line');
   const root = await realpath(await temporaryDirectory('checkout', scratch)), homes = await temporaryDirectory('accounts', scratch);

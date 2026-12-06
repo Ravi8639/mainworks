@@ -12,7 +12,7 @@ import { cleanupSshSession, coolSessionHost, hostBench, probeHost, readHosts, se
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
 import { trialHotCelsius } from './merge-writer/trial-load.js';
-import { borrowedEnvironment, conversationPaths, injectMemoryHomeIntoBwrap, LoginUnavailableError, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
+import { borrowedEnvironment, conversationPaths, conversationSkippedLine, injectMemoryHomeIntoBwrap, lendWhole, LoginUnavailableError, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { noSessionSlotExit } from './host-shim.js';
@@ -22,9 +22,11 @@ import { detectLoggedOut } from './master/runtime-prompt.js';
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
 const sessionDirectory = '/tmp/mainworks-session', marker = '\u001emainworks-', syncSeconds = 5;
+/** GY-5122: the words a host's boot says when a lent file is not byte-identical to what the login home sent. */
+const lentIncomplete = 'lent file arrived incomplete:';
 
 /** Container boot process: installs handed-over files in tmpfs, relays calls/work frames over stderr, and returns changed login files. */
-export const sessionBoot = String.raw`import base64, json, os, shutil, subprocess, sys, threading, time
+export const sessionBoot = String.raw`import base64, hashlib, json, os, shutil, subprocess, sys, threading, time
 session = '${sessionDirectory}'
 received = bytearray()
 def line():
@@ -43,6 +45,11 @@ files = {path: base64.b64decode(text) for path, text in handover['files'].items(
 for path, data in files.items():
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as out_file: out_file.write(data)
+for path, (size, digest) in handover.get('whole', {}).items():
+    data = open(path, 'rb').read() if os.path.isfile(path) else b''
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        sys.stderr.write('mainworks: ${lentIncomplete} %s (%d of %d bytes) before the agent started\n' % (path, len(data), size))
+        sys.exit(1)
 os.makedirs(os.environ['HOME'], mode=0o700, exist_ok=True)
 os.makedirs(session, mode=0o700, exist_ok=True)
 git = lambda *words, env=None: subprocess.run(['git'] + list(words), capture_output=True, env=env)
@@ -202,7 +209,7 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
 }
 
 /** The attempt starts here instead: `host` pauses the host's sessions, `full` leaves it open, `account` keeps only this account off it. */
-class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'account' = 'host') { super(message); } }
+class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'account' = 'host', readonly lent = false) { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
 export async function runRemoteSession(input: RemoteSession): Promise<number> {
@@ -214,7 +221,8 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     if (!(error instanceof SessionPreparationError)) throw error;
     if (error.scope === 'full') (input.errors ?? process.stderr).write(`${input.target} has no free session slot. Starting this attempt on this machine.\n`);
     else {
-      if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
+      // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
+      if (input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
       if (error.scope === 'account') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
       else {
         if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
@@ -237,7 +245,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
       const localEnv = borrowedEnvironment(input.env, lh.home, memoryHome);
       if (lh.homeVariable) localEnv[lh.homeVariable] = memoryHome;
       return spawnLocal(command!, injectMemoryHomeIntoBwrap(command!, args, memoryHome, lh.homeVariable ?? undefined, lh.home), localEnv);
-    });
+    }, { log: line => { (input.errors ?? process.stderr).write(line); } });
   }
 }
 
@@ -261,13 +269,14 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     let runName: string;
     try { runName = await shards.ready(input.target); }
     catch (error) { throw new SessionPreparationError(error instanceof Error ? error.message : String(error)); }
-    let login: string[] = [], loginEntries: [string, string][] = [], containerHomes: string[] = [], containerHome = '', sessionEnv = input.env;
+    let login: string[] = [], whole: Record<string, [number, string]> = {}, loginEntries: [string, string][] = [], containerHomes: string[] = [], containerHome = '', sessionEnv = input.env;
     if (input.loginHome) {
       const lh = input.loginHome;
-      borrowed = await lh.client.lend({ account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) });
+      borrowed = await lendWhole(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) });
       if (!Object.keys(borrowed.files).length) {
         throw new LoginUnavailableError(`no usable login files for ${lh.account} from login home ${lh.client.host}`);
       }
+      if (borrowed.conversationSkipped) errors.write(conversationSkippedLine(lh.account, borrowed.conversationSkipped));
       if (borrowed.canRefresh && borrowed.leaseId) {
         const leaseId = borrowed.leaseId;
         leaseRenewTimer = setInterval(() => { void lh.client.renew({ account: lh.account, leaseId }).catch(() => {}); }, 20_000);
@@ -276,6 +285,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       ({ entries: loginEntries, home: containerHome, env: sessionEnv } = borrowedSessionHome(lh.home, borrowed, input.env));
       login = loginEntries.map(([path]) => path);
       loginEntries.push(...Object.entries(borrowed.conversationFiles ?? {}).map(([name, data]): [string, string] => [join(containerHome, name), data]));
+      whole = Object.fromEntries(Object.entries(borrowed.conversationDigests ?? {}).map(([name, digest]) => [join(containerHome, name), [digest.size, digest.sha256]]));
       containerHomes = [containerHome];
     }
     const harness = remoteSettingsFiles(input.argv, input.worktree);
@@ -364,7 +374,8 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const envSync = Number(setting('SESSION_SYNC_SECONDS'));
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
-    const handover = { files, back: login, conversation: input.loginHome?.conversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
+    const keepsConversation = Boolean(input.loginHome?.conversation && !borrowed?.conversationSkipped);
+    const handover = { files, whole, back: login, conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
     let agentStarted = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
@@ -382,7 +393,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
             if (input.loginHome && borrowed) {
               const lh = input.loginHome;
               if (Object.keys(back).length || lh.conversation) {
-                const conversationFiles = lh.conversation ? Object.fromEntries(Object.entries(back).filter(([p]) => !login.includes(p) && p.startsWith(`${containerHome}/`)).map(([p, d]) => [p.slice(containerHome.length + 1), d])) : undefined;
+                const conversationFiles = keepsConversation ? Object.fromEntries(Object.entries(back).filter(([p]) => !login.includes(p) && p.startsWith(`${containerHome}/`)).map(([p, d]) => [p.slice(containerHome.length + 1), d])) : undefined;
                 borrowedReturned = (await lh.client.returnFiles({ account: lh.account, home: lh.home, leaseId: borrowed.leaseId ?? '', files: borrowed.canRefresh ? Object.fromEntries(Object.entries(back).filter(([p]) => login.includes(p)).map(([p, d]) => [lh.home + p.slice(containerHome.length), d])) : {}, conversation: lh.conversation, conversationFiles })).accepted;
               }
             }
@@ -400,6 +411,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     if (signedOut) throw new SessionPreparationError(`${input.account ?? 'the account'} is signed out on ${input.target}: ${signedOut.replace(/\.$/, '')}`, 'account');
     if (startup.timedOut() && !agentStarted && !printed) throw new SessionPreparationError('the remote session wrote no output before startup timeout');
     const tail = stdoutTail.trim().slice(-300), helperReason = `helper ${exitSignal ? `killed by ${exitSignal}` : `exited ${exitStatus ?? code}`} before the agent started${tail ? ` (stdout: ${tail})` : ''}`;
+    if (code !== 0 && !agentStarted && preparationError.includes(lentIncomplete)) throw new SessionPreparationError(preparationError.trim(), 'host', true);
     if (code !== 0 && (!agentStarted || (!printed && code !== droppedExit))) throw new SessionPreparationError(preparationError.trim() || (agentStarted ? `the agent exited ${code} before writing any output` : helperReason));
     if (code === droppedExit) errors.write(`The session on ${input.target} ended: the host dropped, so the attempt ends and the item returns to the queue\n`);
     return code;

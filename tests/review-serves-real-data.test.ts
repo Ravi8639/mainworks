@@ -39,7 +39,7 @@ const fx = useProductReviewFixture('review-serves-real-data', {
     'vite.config.mjs': viteConfig,
     'build.mjs': `import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-execFileSync(process.execPath, [${JSON.stringify(vite)}, 'build', '--config', fileURLToPath(new URL('./vite.config.mjs', import.meta.url))], { stdio: 'inherit' });
+execFileSync(process.execPath, [${JSON.stringify(vite)}, 'build', '--configLoader', 'runner', '--config', fileURLToPath(new URL('./vite.config.mjs', import.meta.url))], { stdio: 'inherit' });
 `,
     'feature-a.ts': 'export const a = 1;\n',
     'graphyard.json': JSON.stringify({ e2e: { serve: { command: serveCommand, url: 'http://127.0.0.1:{port}/healthz?ready', readySeconds: 120 } } }, null, 2),

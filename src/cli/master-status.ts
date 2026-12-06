@@ -234,9 +234,6 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     return { subject: item.key, text: `${item.key}'s blocker${since !== null ? ` has waited ${formatAge(since, now)}` : ''}: ${item.blocker}`,
       next: `Clear the cause, then mainworks master unblock ${item.key} REASON` };
   });
-  // GY-5108: a hold with no release condition older than 12 hours. A resume time written only in its
-  // reason is never acted on, as GY-4772 sat 22 hours to show, so the line names the item, the reason and both ways out.
-  const staleHeld = staleHoldAttention(open, now);
   // GY-3503: every open human request once, with its age and the exact answer; past an hour it is overdue.
   const humanAttention = openHumanRequests(open, now).map(row => ({ subject: row.work,
     text: `${row.work} waits on you${row.waitedMs > 60 * 60_000 ? ' (overdue)' : ''} for ${formatAge(row.request.at, now)}: ${humanAsk(row.request)}`, next: row.answer.cli }));
@@ -417,7 +414,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     }),
     // GY-3095: the pipeline has stopped where a role cannot launch; each line names the role, the refusal, how long it has lasted and the next command.
     // GY-3204: and each application whose versionUrl lags main or fails to answer.
-    attention: [...cycleFailureAttention, ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...staleHeld, ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...brokenShellAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix graphyard.json delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
+    attention: [...cycleFailureAttention, ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...staleHoldAttention(open, now), ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...brokenShellAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix graphyard.json delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
       // GY-4070: observation polling slowed at the share of the hourly GitHub limit.
       ...(github?.slowed ? [{ subject: 'GitHub API', text: github.detail!, next: 'Nothing is owed: polling speeds up as the hour drains. To give this install more of the token, mainworks lead config githubCallSharePercent=N; the rest stays for whoever shares it' }] : []), ...(report.onboarding.fault ? [{ subject: 'e2e.serve', text: `${report.onboarding.fault} Master fault: ${master.repository} is not onboarded.`, next: 'The Master must declare the real application serve and feature map on main.' }] : [])] as (Partial<StoppedRole> & Pick<StoppedRole, 'subject' | 'text' | 'next'>)[],
     // GY-3199: the control plane's own update record — the Mainworks commit this install runs, its
@@ -533,10 +530,13 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     freeWorkers: health.filter(entry => entry.healthy).map(entry => entry.profile.name),
   };
 }
-/** GY-5108: a hold with no release condition older than this is one attention line in `lead status`. */
-export const staleHoldMs = 12 * 3_600_000;
-/** GY-5108: one line per hold with no release condition held for over 12 hours (an older hold without `heldAt` counts from its stage entry): the item, how long, its reason, and the two ways out. */
-export const staleHoldAttention = (open: readonly Work[], now: number) => open
+/**
+ * GY-5108: one line per hold with no release condition held for over 12 hours (an older hold without
+ * `heldAt` counts from its stage entry). A resume time written only in a hold's reason is never acted
+ * on — GY-4772 sat 22 hours that way — so the line names the item, how long, the reason and both ways out.
+ */
+const staleHoldMs = 12 * 3_600_000;
+const staleHoldAttention = (open: readonly Work[], now: number) => open
   .filter(item => item.hold && !item.holdUntil && now - Date.parse(item.heldAt ?? item.stageEnteredAt) > staleHoldMs)
   .map(item => ({ subject: item.key,
     text: `${item.key} has been held for ${formatAge(item.heldAt ?? item.stageEnteredAt, now)} with no release condition: ${item.holdReason?.trim()}`,

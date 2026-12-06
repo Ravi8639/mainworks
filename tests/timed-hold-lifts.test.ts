@@ -67,12 +67,14 @@ async function leadStatus(now: Date) {
   }, async () => { throw new Error('no git in the fixture'); });
 }
 
-test('unit:timed-hold-lifts — a hold until an instant keeps its item out of dispatch, and once the instant has passed the loop lifts the hold and dispatches the item on that pass', async () => {
+test('unit:timed-hold-lifts — the loop lifts a hold once its time has passed and dispatches the item on that pass; until then the hold keeps the item out of dispatch', async () => {
   const reason = 'Its only proof is the next diagnostics run; nothing can be built before then';
-  const item = await file('Waits for the diagnostics run');
-  await lead('release', item.key, 'Ready to build');
-  const at = new Date(Date.now() + 3_600_000).toISOString();
-  const held = await lead('hold', item.key, '--until', at, reason);
+  const overdue = await file('Waited for a run that is over'), waiting = await file('Waits for the next diagnostics run');
+  await lead('release', overdue.key, 'Ready to build'); await lead('release', waiting.key, 'Ready to build');
+  // One time has passed, as GY-4772's had after its diagnostics run; the other is still two minutes away.
+  const past = new Date(Date.now() - 60_000).toISOString(), at = new Date(Date.now() + 120_000).toISOString();
+  assert.deepEqual((await lead('hold', overdue.key, '--until', past, reason)).holdUntil, { kind: 'time', at: past });
+  const held = await lead('hold', waiting.key, '--until', at, reason);
   assert.deepEqual(held.holdUntil, { kind: 'time', at }); assert.equal(held.holdReason, reason);
   // The master is told to name the instant, never to leave it in the reason.
   assert.match(masterGuide, /lead hold GY-N --until ISO REASON`/);
@@ -92,30 +94,33 @@ test('unit:timed-hold-lifts — a hold until an instant keeps its item out of di
   });
   const state = emptyDaemonState(config);
 
-  // Before the instant: the hold stands and nothing is dispatched.
+  // One pass: the hold whose time passed is lifted by the loop and its item dispatched; the other hold stands.
   await runCycle(config, state, effects);
-  assert.deepEqual(dispatched, []);
-  const stillHeld = await reload(item.id);
+  assert.deepEqual(dispatched, [`${overdue.key}@one`], 'the item is dispatched on the pass that lifted the hold');
+  const released = await reload(overdue.id);
+  assert.equal(released.hold, undefined); assert.equal(released.holdUntil, undefined); assert.equal(released.heldAt, undefined);
+  assert.equal(released.releasedBy, 'loop'); assert.match(released.releaseReason!, new RegExp(`Hold cleared: ${past} has passed`));
+  assert.equal(released.lease?.owner, builder.id, 'the worker claimed it'); assert.equal(released.stage, 'build');
+  const release = Object.entries(state.actions).find(([key]) => key.startsWith(`hold-release:${overdue.id}:`))?.[1];
+  assert.equal(release?.state, 'done'); assert.match(release?.detail ?? '', new RegExp(`Released ${overdue.key}: Hold cleared: ${past} has passed`));
+  const stillHeld = await reload(waiting.id);
   assert.equal(stillHeld.hold, true); assert.deepEqual(stillHeld.holdUntil, { kind: 'time', at });
   assert.equal(stillHeld.releasedBy, loopId, 'the Lead released it; the loop has not touched it');
-  assert.ok(!Object.keys(state.actions).some(key => key.startsWith(`hold-release:${item.id}:`)), 'no release is recorded');
+  assert.ok(!Object.keys(state.actions).some(key => key.startsWith(`hold-release:${waiting.id}:`)), 'no release is recorded for it');
 
-  // The instant passes: the loop lifts the hold itself, and the item is dispatched on that pass.
+  // The loop's clock passes the second instant: that hold is lifted the same way, on that pass.
   clock = Date.parse(at) + 1000;
   await runCycle(config, state, effects);
-  const released = await reload(item.id);
-  assert.equal(released.hold, undefined); assert.equal(released.holdUntil, undefined); assert.equal(released.heldAt, undefined);
-  assert.equal(released.releasedBy, 'loop'); assert.match(released.releaseReason!, new RegExp(`Hold cleared: ${at} has passed`));
-  assert.deepEqual(dispatched, [`${item.key}@one`], 'the item is dispatched on the pass that lifted the hold');
-  assert.equal(released.lease?.owner, builder.id, 'the worker claimed it'); assert.equal(released.stage, 'build');
-  const release = Object.entries(state.actions).find(([key]) => key.startsWith(`hold-release:${item.id}:`))?.[1];
-  assert.equal(release?.state, 'done'); assert.match(release?.detail ?? '', new RegExp(`Released ${item.key}: Hold cleared: ${at} has passed`));
+  assert.deepEqual(dispatched, [`${overdue.key}@one`, `${waiting.key}@one`]);
+  const lifted = await reload(waiting.id);
+  assert.equal(lifted.hold, undefined); assert.equal(lifted.releasedBy, 'loop');
+  assert.match(lifted.releaseReason!, new RegExp(`Hold cleared: ${at} has passed`)); assert.equal(lifted.lease?.owner, builder.id);
 
-  // The next pass, at the worker's own clock: a live lease keeps the item with its worker, so it is not dispatched again.
+  // The next pass, at the worker's own clock: a live lease keeps each item with its worker, so neither is dispatched again.
   clock = Date.now();
   await runCycle(config, state, effects);
-  assert.deepEqual(dispatched, [`${item.key}@one`]);
-  assert.equal((await reload(item.id)).lease?.owner, builder.id);
+  assert.deepEqual(dispatched, [`${overdue.key}@one`, `${waiting.key}@one`]);
+  assert.equal((await reload(waiting.id)).lease?.owner, builder.id);
 });
 
 test('unit:timed-hold-lifts — a hold with no condition older than 12 hours raises one attention line in lead status naming the item and its reason; a younger one, a conditioned one and a released one raise none', async () => {

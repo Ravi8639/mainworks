@@ -51,7 +51,7 @@ export default function GoalsPage(dashboard: Dashboard) {
   const row = (goal: string) => { const { verifiedLive: verified = 0, total } = tally(goal), review = goalReviewLine(goalItems(work, goal));
     return <li key={goal}><button type="button" className="goal-row" data-goal={goal} onClick={() => setOpen(goal)}>
       <span className="goal-name">{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? verified / total * 100 : 0}%` }}/></span></span>
-      <span className="muted">{review ?? `${verified}/${total} verified live`} ›</span>
+      <span className="muted">{review && review !== 'Delivered' ? review : `${verified}/${total} verified live`} ›</span>
     </button></li>; };
   return <>
     <PageHeader title="Goals" fact={`${goals.length} open · ${delivered.length} delivered`}/>
@@ -133,11 +133,11 @@ function GoalReviewPanel({ dashboard, anchor, line }: { dashboard: Dashboard; an
   const byKey = (key?: string) => key ? work.find(w => w.key === key) : undefined;
   return <section className="panel goal-review" aria-label="Goal review">
     <h2>Goal review</h2>
-    <p data-fact="goal-review">{line ?? (review.state === 'shortfalls' ? `${review.shortfalls.length} shortfalls found; their items are open` : 'Running again after the next deploy')}</p>
+    <p data-fact="goal-review">{line ?? (!review.shortfalls.length ? 'Reviewed again once every item is live' : review.shortfalls.length === 1 ? '1 shortfall found; its item is open' : `${review.shortfalls.length} shortfalls found; their items are open`)}</p>
     {review.shortfalls.length > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = byKey(shortfall.key);
       return <li key={`${index}:${shortfall.text}`}>
         <span>{shortfall.text}</span>
-        {filed ? <button type="button" className="text-button" data-item={filed.key} onClick={() => setSelected(filed.id)}>{filed.key} · {plainStage(filed, now, releaseView(status))} ›</button> : shortfall.key && <span className="muted">{shortfall.key}</span>}
+        {filed ? <button type="button" className="text-button" data-item={filed.key} onClick={() => setSelected(filed.id)}>Its item: {plainStage(filed, now, releaseView(status))} ›</button> : null}
         <small className="muted">Seen in {shortfall.screenshot}</small>
       </li>; })}</ul>}
     {review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={anchor} name={name} token={token} label="Goal review screenshot"/>)}</div>}

@@ -120,8 +120,6 @@ const AGENT_ONLY_COMMAND_TEXT: readonly AgentOnlyEntry[] = [
   // Worker / reviewer / benchmark CLI refusals
   { file: 'src/bench.ts', match: /Run mainworks bench trial --compare/, audience: 'worker' },
   { file: 'src/cli/verify.ts', match: /run mainworks verify \$\{key\} again/, audience: 'worker' },
-  { file: 'src/e2e/runner.ts', match: /run mainworks e2e sync/, audience: 'worker' },
-  { file: 'src/scenarios.ts', match: /run mainworks e2e sync first/, audience: 'worker' },
   { file: 'src/model/coordination.ts', match: /or run mainworks sync \$\{work\.key\} and push/, audience: 'worker' },
   { file: 'src/reviewer.ts', match: /Run mainworks sync \$\{work\.key\} and push/, audience: 'reviewer' },
   // Lead / master loop inbox, host-causes, registry, and agent-run doctor steps

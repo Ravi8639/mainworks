@@ -9,7 +9,7 @@
 // repair path as they were (AC-2).
 import type { Work } from '../model.js';
 import { trialFailureReason, type MergeTrialRun } from './executor.js';
-import { baseStillFails, revertMergeCommit, serveLandings, serveRangeCommits, trialAndPushRevert, type ServeRevertGit } from './serve-revert.js';
+import { baseStillFails, revertMergeCommit, serveLandings, serveRangeCommits, tipRevertsMerge, trialAndPushRevert, type ServeRevertGit } from './serve-revert.js';
 
 /** The base failure a revert answers: main's tip, and the test files that fail there with the cases that failed (as `baseFailureReason` names them). */
 export interface BaseFailure { tip: string; files: string[]; tests: string[] }
@@ -90,8 +90,7 @@ export async function findBaseFailureCulprit(ports: Pick<BaseRevertPorts, 'git' 
   }
   const landing = landings[lo]!, key = landing.item?.key ?? /^Merge (GY-\d+)\b/i.exec(landing.subject)?.[1]?.toUpperCase() ?? null;
   if (!key) return { outcome: 'none', reason: `the landing that turns ${named} red names no item (${landing.subject.slice(0, 120)}), so there is no item to reopen` };
-  const since = await ports.git(['log', '--first-parent', '--format=%B', `${landing.sha}..${tip}`]);
-  if (since.includes(`This reverts commit ${landing.sha}.`)) return { outcome: 'none', reason: `${key}'s merge ${short(landing.sha)} is already reverted, so no landing left on main turned ${named} red` };
+  if (await tipRevertsMerge(ports.git, tip, landing.sha)) return { outcome: 'none', reason: `${key}'s merge ${short(landing.sha)} is already reverted, so no landing left on main turned ${named} red` };
   return { outcome: 'culprit', culprit: { key, item: landing.item, mergeSha: landing.sha, before: landing.before, subject: landing.subject }, landings: landings.length };
 }
 

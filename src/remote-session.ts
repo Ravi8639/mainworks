@@ -16,6 +16,7 @@ import { conversationPaths, injectMemoryHomeIntoBwrap, withBorrowedLogin, type L
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { noSessionSlotExit } from './host-shim.js';
+import { detectLoggedOut } from './master/runtime-prompt.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
@@ -188,8 +189,8 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
   return [...new Set(paths)];
 }
 
-/** `cool: false` when the host is only full: this attempt starts here, and the host stays open to the next placement. */
-class SessionPreparationError extends Error { constructor(message: string, readonly cool = true) { super(message); } }
+/** The attempt starts here instead: `host` pauses the host's sessions, `full` leaves it open, `account` keeps only this account off it. */
+class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'account' = 'host') { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
 export async function runRemoteSession(input: RemoteSession): Promise<number> {
@@ -199,11 +200,14 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (!error.cool) (input.errors ?? process.stderr).write(`${input.target} has no free session slot. Starting this attempt on this machine.\n`);
+    if (error.scope === 'full') (input.errors ?? process.stderr).write(`${input.target} has no free session slot. Starting this attempt on this machine.\n`);
     else {
       if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
-      if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
-      (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
+      if (error.scope === 'account') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
+      else {
+        if (!paused) await coolSessionHost(input.target, error.message, input.hostsFile);
+        (input.errors ?? process.stderr).write(`Sessions paused on ${input.target}: ${error.message}. Starting this attempt on this machine.\n`);
+      }
     }
     input.onLocal?.();
     if (input.noLocal) return remoteFallbackExit;
@@ -350,13 +354,13 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
     const handover = { files, back: login, conversation: input.loginHome?.conversation ? conversationPaths.map(name => join(input.loginHome!.home, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
-    let agentStarted = false, preparationError = '', stdoutTail = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
+    let agentStarted = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
       stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`, signal: startup.signal,
-      onStdout: chunk => { startup.clear(); printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); output.write(chunk); },
+      onStdout: chunk => { startup.clear(); printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); said = (said + chunk.toString('utf8')).slice(0, 4001); output.write(chunk); },
       onStderrLine: (line, write) => {
-        if (!line.startsWith(marker)) { startup.clear(); printed = true; preparationError = (preparationError + line + '\n').slice(-500); errors.write(`${line}\n`); return; }
+        if (!line.startsWith(marker)) { startup.clear(); printed = true; preparationError = (preparationError + line + '\n').slice(-500); said = (said + line + '\n').slice(0, 4001); errors.write(`${line}\n`); return; }
         const space = line.indexOf(' '), kind = line.slice(marker.length, space), body = line.slice(space + 1);
         queue = queue.then(async () => {
           if (kind === 'started') { startup.clear(); agentStarted = true; if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: true }, input.hostsFile).catch(() => {}); }
@@ -378,7 +382,11 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       onClose: (status, signal) => { startup.clear(); exitStatus = status; exitSignal = signal; },
       beforeClose: () => queue,
     }));
-    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError('no free session slot', false);
+    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError('no free session slot', 'full');
+    // GY-5033: an agent whose whole output is its login refusal is signed out on this host, not failing its work: the
+    // attempt runs here, where the account's login is, and this account stays off the host until its readiness recheck.
+    const signedOut = code !== 0 && code !== droppedExit ? detectLoggedOut(said) : null;
+    if (signedOut) throw new SessionPreparationError(`${input.account ?? 'the account'} is signed out on ${input.target}: ${signedOut.replace(/\.$/, '')}`, 'account');
     if (startup.timedOut() && !agentStarted && !printed) throw new SessionPreparationError('the remote session wrote no output before startup timeout');
     const tail = stdoutTail.trim().slice(-300), helperReason = `helper ${exitSignal ? `killed by ${exitSignal}` : `exited ${exitStatus ?? code}`} before the agent started${tail ? ` (stdout: ${tail})` : ''}`;
     if (code !== 0 && (!agentStarted || (!printed && code !== droppedExit))) throw new SessionPreparationError(preparationError.trim() || (agentStarted ? `the agent exited ${code} before writing any output` : helperReason));

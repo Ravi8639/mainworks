@@ -92,6 +92,17 @@ export function selectServeCulprit(commits: readonly ServeRangeCommit[], work: r
 }
 
 /**
+ * Whether `tip`'s first-parent history since `mergeSha` already holds a commit that reverts it
+ * (`This reverts commit <sha>.`), as the gate and base-failure revert both need (GY-5046).
+ */
+export async function tipRevertsMerge(git: ServeRevertGit, tip: string, mergeSha: string): Promise<boolean> {
+  const sha = mergeSha.toLowerCase(), at = tip.toLowerCase();
+  if (sha === at) return false;
+  const since = await git(['log', '--first-parent', '--format=%B', `${sha}..${at}`]).catch(() => '');
+  return since.includes(`This reverts commit ${sha}.`);
+}
+
+/**
  * The commit that takes exactly `mergeSha` back out of `baseTip`, made without a worktree: the
  * three-way merge of the tip with the first-parent tip before the landing against the landing itself
  * (`--merge-base` is the landing: for a merge commit what `git revert -m 1` applies, for a

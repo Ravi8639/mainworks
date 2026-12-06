@@ -105,8 +105,9 @@ test('e2e:planner-global-wip-cap — running test install skips planner above de
       herdr: () => ({ agents: [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }], available: true }),
       credentials: async () => Object.fromEntries(workers.map(w => [w.name, { available: true, reason: null }])),
       persist: async (next: DaemonState) => {
+        const skipped = next.planner?.result.startsWith('Skipped:');
         await writeDaemonState(activeConfig, next);
-        if (next.planner?.result.startsWith('Skipped:')) resolvePersistedSkip();
+        if (skipped) resolvePersistedSkip();
       },
       masterSession: {
         wake: async () => {},

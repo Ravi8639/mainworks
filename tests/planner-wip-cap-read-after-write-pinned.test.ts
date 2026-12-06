@@ -35,8 +35,9 @@ async function gitRepo(options) {
   return repo;
 }
 async function writeDaemonState(config, state) {
+  const skipped = state.planner?.result?.startsWith('Skipped:');
   await realWriteDaemonState(config, state);
-  if (state.planner?.result?.startsWith('Skipped:')) skipWritten = true;
+  if (skipped) skipWritten = true;
 }
 async function masterStatusReport(...args) {
   assert.equal(skipWritten, true, 'status must wait until the delayed state write finishes');

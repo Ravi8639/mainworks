@@ -5,6 +5,12 @@ import { boardFromStatus } from '../src/model/board';
 import { serveXterm } from './xterm';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { checkoutRepositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy';
+
+// The fixture files E2E criteria through the real API; use this checkout's serve declaration,
+// independent of the trial host's policy or another browser case's process-wide override.
+test.beforeEach(() => setRepositoryPolicy(checkoutRepositoryPolicy(process.cwd())));
+test.afterEach(() => setRepositoryPolicy(null));
 
 // e2e:ui-work — GY-4955 (Factory UI 3/7, docs/design/factory-ui/index.html, parity-work.png): Work is
 // filter tabs, a search by title, key or commit, one short card per item (key · goal, title, Builder ·

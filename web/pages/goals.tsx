@@ -145,7 +145,7 @@ function ReferencePanel({ goal, reference, admin, now, api, onDecided }: { goal:
     <iframe className="goal-reference-frame" title={`Reference design for ${goal}`} sandbox="allow-scripts" src={`/reference/${reference.path.split('/').pop()}`}/>
     {reference.state === 'draft' && latest && <p className="muted">The reference was edited after its last decision, so it waits for a new one.</p>}
     {admin && <form className="goal-reference-decide" onSubmit={event => { event.preventDefault(); if (!busy) void decide('approved'); }}>
-      <input id={`reference-note-${reference.path.split('/').pop()}`} value={note} onChange={event => setNote(event.target.value)} placeholder="What is right or wrong with it" aria-label="Note"/>
+      <input value={note} onChange={event => setNote(event.target.value)} placeholder="What is right or wrong with it" aria-label="Note"/>
       <button type="submit" disabled={busy}>Approve</button>
       <button type="button" disabled={busy || !note.trim()} onClick={() => void decide('changes-requested')}>Request changes</button>
     </form>}

@@ -134,4 +134,23 @@ test('unit:goal-review-on-live-install — the deploy that makes a goal\'s last 
   assert.deepEqual([failing.state, failing.reason], ['could-not-run', 'the dashboard at http://install.example is unreachable']);
   assert.equal(goalDelivered(goalItems(await all(), goal)), false);
   assert.match(goalReviewLine(goalItems(await all(), goal))!, /^Goal review could not run: the dashboard/);
+
+  // A launch whose first write the control plane refuses is not lost with the deploy that owed it: the next cycle tries again.
+  const quiet = 'Quiet alerts', alertsSha = commit('GY-9');
+  const alerts = workFixture({ id: randomUUID(), key: 'GY-9', title: quiet, goal: quiet, why: 'The owner hears only what needs them.', stage: 'done', delivery: { mergedAt: new Date().toISOString(), mergeSha: alertsSha, authorizationRevision: 1 } });
+  await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [alerts.id, JSON.stringify(alerts)]);
+  const record = ports.record;
+  let refusals = 1;
+  ports.record = async (item, body, requestId) => { if (refusals-- > 0) throw new Error('Mainworks refused work/goal-review (503)'); return record(item, body, requestId); };
+  await cycle(alertsSha);
+  assert.deepEqual(launched.slice(2), [quiet]);
+  assert.equal((await stored(alerts.id)).goalReview, undefined, 'nothing recorded while refused');
+  assert.ok(state.goalReview.pending.includes(quiet), 'the goal stays owed on the cursor');
+  await cycle(alertsSha);
+  assert.deepEqual(launched.slice(2), [quiet, quiet], 'tried again without a new deploy');
+  assert.equal((await stored(alerts.id)).goalReview?.state, 'delivered');
+  await cycle(alertsSha);
+  assert.deepEqual(state.goalReview.pending, [goal], 'settled once its review stands; the goal whose review could not run stays owed');
+  await cycle(alertsSha);
+  assert.equal(launched.length, 4, 'and never again for the same items');
 });

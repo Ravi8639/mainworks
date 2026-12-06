@@ -58,21 +58,27 @@ export function goalReviewLine(items: readonly Work[]): string | null {
   return 'Delivered';
 }
 
+/** The goals whose every item is merged and one of which this deploy newly serves: the goals it made live. */
+export function goalsMadeLive(work: readonly Work[], newlyServed: ReadonlySet<string>): string[] {
+  const goals = [...new Set(work.flatMap(item => item.goal && !isClosed(item) && item.delivery?.mergeSha && newlyServed.has(item.delivery.mergeSha) ? [goalName(item.goal)] : []))];
+  return goals.filter(goal => goalItems(work, goal).every(item => item.stage === 'done' && item.delivery?.mergeSha));
+}
+
 /**
- * The goals a deploy just made live: every item of the goal is merged, one of them is among the
- * commits this deploy newly serves, and no review of these items is running or settled. A goal whose
- * review could not run, or was lost while running, is tried again after an hour without a deploy.
+ * The goals a deploy made live (`pending`, kept on the loop's cursor) and what each owes: `due` when every
+ * item is merged and no review of exactly these items is running or settled — or one could not run, or was
+ * lost while running, an hour ago — and `settled` once a review of them stands, or an item reopened the goal.
  */
-export function goalsDueReview(work: readonly Work[], newlyServed: ReadonlySet<string>, now: number): { goal: string; anchor: Work; items: Work[] }[] {
-  const goals = [...new Set(work.flatMap(item => item.goal && !isClosed(item) ? [goalName(item.goal)] : []))];
-  return goals.flatMap(goal => {
+export function goalReviewsOwed(work: readonly Work[], pending: readonly string[], now: number): { due: { goal: string; anchor: Work; items: Work[] }[]; settled: string[] } {
+  const due: { goal: string; anchor: Work; items: Work[] }[] = [], settled: string[] = [];
+  for (const goal of pending) {
     const items = goalItems(work, goal), anchor = goalAnchor(items);
-    if (!anchor || items.some(item => item.stage !== 'done' || !item.delivery?.mergeSha)) return [];
-    const review = anchor.goalReview, stale = !!review && now - Date.parse(review.at) >= goalReviewRetryMs;
-    const deployed = items.some(item => newlyServed.has(item.delivery!.mergeSha));
-    if (review && sameItems(review, items) && !((review.state === 'could-not-run' || review.state === 'running') && stale)) return [];
-    return deployed || (review && stale && review.state !== 'delivered' && review.state !== 'shortfalls') ? [{ goal, anchor, items }] : [];
-  });
+    if (!anchor || items.some(item => item.stage !== 'done')) { settled.push(goal); continue; }
+    const review = anchor.goalReview?.goal === goal && sameItems(anchor.goalReview, items) ? anchor.goalReview : null;
+    if (review?.state === 'delivered' || review?.state === 'shortfalls') settled.push(goal);
+    else if (!review || now - Date.parse(review.at) >= goalReviewRetryMs) due.push({ goal, anchor, items });
+  }
+  return { due, settled };
 }
 
 /** The dashboard pages a goal review opens: the goal on the Goals page, and each page its outcome or items name. */

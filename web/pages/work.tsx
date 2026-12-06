@@ -1,3 +1,4 @@
+import './work.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';

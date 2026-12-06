@@ -187,7 +187,7 @@ export async function piKeyEnvironment(home: string | null, modelId: string | nu
 export async function accountZaiKey(account: Pick<FleetAccount, 'name' | 'credential'>, kind: string, home: string | null): Promise<string | null> {
   if (!home) return null;
   if (account.credential.key) {
-    try { return Object.values(accountKeyEnvironment({ ...account, home }))[0] ?? null; }
+    try { return Object.values(accountKeyEnvironment({ name: account.name, home, key: account.credential.key }))[0] ?? null; }
     catch { /* an unreadable key file: the login files below decide */ }
   }
   if (kind === 'opencode') return zaiKeyInOpencodeData(join(home, 'opencode')) ?? zaiKeyInOpencodeData(home) ?? zaiKeyInOpencodeData(join(home, '.local', 'share', 'opencode'));
@@ -196,7 +196,7 @@ export async function accountZaiKey(account: Pick<FleetAccount, 'name' | 'creden
   try { auth = JSON.parse(readFileSync(resolve(home, 'auth.json'), 'utf8')); } catch { return null; }
   const key = keyValue(auth?.zai?.key) ?? keyValue(auth?.['z.ai']?.key) ?? keyValue(auth?.['zai-coding-plan']?.key) ?? keyValue(auth?.ZAI_API_KEY);
   if (!key) return null;
-  return key.startsWith('!') ? runKeyCommand(key.slice(1), true) || null : key;
+  return key.startsWith('!') ? (await runKeyCommand(key.slice(1), true)) || null : key;
 }
 
 /** A registry account's headless runner: every run reads the account's key afresh, into its own environment only, and every run is confined at its spawn (GY-888). Extra arguments after the account's own narrow the session further (the doctor's tool set). */

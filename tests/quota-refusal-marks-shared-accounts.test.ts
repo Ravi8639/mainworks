@@ -18,7 +18,7 @@ import { capacityRefusal, checkAccountLive } from '../src/fleet.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { recordObservedExhaustion } from '../src/master/environments.js';
 import { detectHeadlessExhaustion } from '../src/master/runtime-prompt.js';
-import { smokeRegistryAccount } from '../src/runner/roles.js';
+import { accountZaiKey, smokeRegistryAccount } from '../src/runner/roles.js';
 import { runLogTail } from '../src/headless-session.js';
 import { loadMasterConfig } from '../src/master/config.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
@@ -61,10 +61,15 @@ const opencodeLogin = async (home: string, key: string) => { await mkdir(join(ho
 test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusal holds its account, and the Pi account whose key command reads its login, until the stated reset in Beijing time', async () => {
   process.env[hostAccountsVariable] = await temporaryDirectory('quota-refusal-host');
   const opencodeA = await temporaryDirectory('opencode-a'), piA = await piHome({ dir: await temporaryDirectory('pi-a') });
+  const piKey = await temporaryDirectory('pi-key'), piEmpty = await temporaryDirectory('pi-empty');
   const piB = await piHome({ dir: await temporaryDirectory('pi-b'), authKey: 'zai-fixture-own-key' }), opencodeB = await temporaryDirectory('opencode-b');
   await opencodeLogin(opencodeA, sharedKey);
   // pi-a is set up as the production account is: its zai key is a command reading opencode-a's login file.
   await writeFile(join(piA, 'auth.json'), JSON.stringify({ zai: { type: 'api_key', key: `!jq -r '."zai-coding-plan".key' ${shellQuote(join(opencodeA, 'opencode', 'auth.json'))}` } }), { mode: 0o600 });
+  // pi-key names its shared key via registry credential.key (a 0600 file in its login home).
+  await writeFile(join(piKey, 'zai.key'), `${sharedKey}\n`, { mode: 0o600 });
+  // pi-empty's key command answers nothing: it resolves to no key (null, not empty string) and stays untouched.
+  await writeFile(join(piEmpty, 'auth.json'), JSON.stringify({ zai: { type: 'api_key', key: '!true' } }), { mode: 0o600 });
   await opencodeLogin(opencodeB, 'zai-fixture-other-key');
   const registry: AgentRegistry = applyRegistryMutation(emptyRegistry(), 'apply', {
     runtimes: proposedRuntimes.filter(runtime => ['opencode', 'pi', 'codex'].includes(runtime.name)),
@@ -72,14 +77,18 @@ test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusa
     accounts: [
       { name: 'opencode-a', runtime: 'opencode', model: 'glm-5.4', credential: { host: HOST, home: opencodeA } },
       { name: 'pi-a', runtime: 'pi', model: 'glm-5.4', credential: { host: HOST, home: piA } },
+      { name: 'pi-key', runtime: 'pi', model: 'glm-5.4', credential: { host: HOST, home: piKey, key: { variable: 'ZAI_API_KEY', file: 'zai.key' } } },
+      { name: 'pi-empty', runtime: 'pi', model: 'glm-5.4', credential: { host: HOST, home: piEmpty } },
       { name: 'pi-b', runtime: 'pi', model: 'glm-5.4', credential: { host: HOST, home: piB } },
       { name: 'opencode-b', runtime: 'opencode', model: 'glm-5.4', credential: { host: HOST, home: opencodeB } },
       { name: 'codex', runtime: 'codex', model: 'codex', credential: { host: HOST, home: null } },
     ],
-    roles: [{ name: 'worker', accounts: ['opencode-a', 'pi-a', 'pi-b', 'opencode-b', 'codex'], concurrency: 4 }], reason: 'GY-5124 fixture',
+    roles: [{ name: 'worker', accounts: ['opencode-a', 'pi-a', 'pi-key', 'pi-empty', 'pi-b', 'opencode-b', 'codex'], concurrency: 4 }], reason: 'GY-5124 fixture',
   }, { actor: 'operator', at: refused }).registry;
   const { client } = memoryRegistry(registry, { now: () => refusedAt });
   const held = (name: string) => registry.accounts.find(account => account.name === name)!;
+  assert.equal(await accountZaiKey(held('pi-key'), 'pi', piKey), sharedKey);
+  assert.equal(await accountZaiKey(held('pi-empty'), 'pi', piEmpty), null);
 
   // The runtime's own error event names a reset on Z.AI's clock; an agent's prose about it is work.
   const notice = detectHeadlessExhaustion(`{"type":"step_start","timestamp":1796583616557,"sessionID":"ses_db3459827ffeWTfna0xZkgeCuN","part":{"type":"step-start"}}\n${recordedEvent}\n`, 'opencode', refusedAt);
@@ -95,9 +104,9 @@ test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusa
   assert.equal(hold.until, recordedReset);
   assert.equal(hold.reason, recordedMessage);
 
-  // The account and the other account on its key are held until the reset, with the error as the reason.
+  // The account and every other account on its key (both ! command and credential.key file) are held until the reset, with the error as the reason.
   const at = refusedAt + 60_000;
-  for (const name of ['opencode-a', 'pi-a']) {
+  for (const name of ['opencode-a', 'pi-a', 'pi-key']) {
     const quota = held(name).quota;
     assert.equal(quota.state, 'exhausted', name);
     assert.equal(quota.resetsAt, recordedReset, name);
@@ -106,13 +115,13 @@ test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusa
     assert.equal(quota.since, refused, name);
     assert.match(accountIneligibility(registry, held(name), at, HOST)!, new RegExp(`^${name} quota is exhausted until ${recordedReset} \\(${recordedMessage}\\)$`));
   }
-  // An account on another key, and one with no Z.AI key, are untouched.
-  for (const name of ['pi-b', 'opencode-b', 'codex']) {
+  // An account on another key, one whose key command answered nothing, and one with no Z.AI key, are untouched.
+  for (const name of ['pi-empty', 'pi-b', 'opencode-b', 'codex']) {
     assert.notEqual(held(name).quota.state, 'exhausted', name);
     assert.equal(accountIneligibility(registry, held(name), at, HOST), null, name);
   }
   const view = fleetView(registry, at, HOST);
-  assert.deepEqual(view.accounts.filter(account => !account.eligible).map(account => [account.name, account.quota, account.resetsAt]), [['opencode-a', 'exhausted', recordedReset], ['pi-a', 'exhausted', recordedReset]]);
+  assert.deepEqual(view.accounts.filter(account => !account.eligible).map(account => [account.name, account.quota, account.resetsAt]), [['opencode-a', 'exhausted', recordedReset], ['pi-a', 'exhausted', recordedReset], ['pi-key', 'exhausted', recordedReset]]);
   assert.match(view.accounts.find(account => account.name === 'pi-a')!.ineligible ?? '', /Usage limit reached for 5 hour/);
 
   // A check that passes on the account's own model clears the hold before the reset; the same check naming no model (OpenCode's json run) does not.

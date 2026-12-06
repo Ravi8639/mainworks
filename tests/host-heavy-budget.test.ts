@@ -231,8 +231,13 @@ test('unit:host-heavy-budget-isolated — a live batch gate in the default host 
     assert.notEqual(fixture.directory, hostHeavyJobsDirectory(), 'the fixture reads its own temporary directory');
     const started = (id: string) => fixture.events().some(([event, name]) => event === 'start' && name === id);
     // A deploy takes the reservation, so the fixture's batch gate falls into an ordinary slot beside a trial: the arrangement that read `held by batch-gate, GY-1`.
-    const jobs = [fixture.launch(site, 'deploy', 'deploy-site', true), fixture.launch(app, 'gate', 'gate-app', true), fixture.launch(app, 'trial', 'GY-1', true)];
-    for (const id of ['deploy-site', 'gate-app', 'GY-1']) await until(() => started(id), `${id} runs`, 60_000, 25);
+    // One at a time: the deploy holds the reservation before the gate asks, so the gate can only take an ordinary slot.
+    const jobs = [];
+    for (const [install, mode, id] of [[site, 'deploy', 'deploy-site'], [app, 'gate', 'gate-app'], [app, 'trial', 'GY-1']] as const) {
+      jobs.push(fixture.launch(install, mode, id, true));
+      await until(() => started(id), `${id} runs`, 60_000, 25);
+    }
+    assert.equal(heldSlots(fixture.directory).find(entry => entry.slot === gateSlot)?.owner?.project, 'acme/site', 'the deploy holds the reservation');
     const waiter = fixture.launch(site, 'trial', 'GY-2', true);
     await until(() => /step: waiting for a host heavy-job slot/.test(waiter.stderr()), 'GY-2 waits', 60_000, 25);
     const step = waiter.stderr().split('\n').find(line => line.includes('waiting for a host heavy-job slot'))!;

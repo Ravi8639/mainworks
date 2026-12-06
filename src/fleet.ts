@@ -57,6 +57,8 @@ export const accountCapacityWait = (reason: string) =>
   || /^\S+ is broken: /.test(reason);
 /** GY-5082: every account the registry passed over is only waiting for capacity, so the launch waits for a slot instead of failing. */
 export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason));
+/** GY-5125: a review waits only on what clears by itself — a session limit or a known reset; a broken account still refuses, so master status names it. */
+const reviewWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) && !/^\S+ is broken: /.test(entry.reason));
 /** GY-5082: the earliest free slot or reset a capacity wait's reason names, for the loop's record and lead status. */
 export function capacityWaitHint(reason: string): string {
   const resets = [...reason.matchAll(/until (\d{4}-\d{2}-\d{2}T[\d:.]+Z)|back (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC/g)]
@@ -317,9 +319,10 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   if (!chosen.selected || !chosen.account || !chosen.runtime || !chosen.model || !chosen.session)
     // GY-5082: a worker dispatch whose every account is at its session limit, spent until a known reset or already
     // broken waits for a slot like a role at its concurrency limit — the loop retries itself and the master is not
-    // woken. A reviewer or producer role with no eligible account still refuses, so master status names it and
-    // the Lead relaunches it.
-    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && capacityWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
+    // woken. GY-5125: a review waits the same way when every account is at its session limit or spent until a known
+    // reset, its wait naming each account and why. Any other reviewer refusal, and a producer's, still refuses, so
+    // master status names it and the Lead relaunches it.
+    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && capacityWaitOnly(chosen.skipped)) || (role === 'reviewer' && reviewWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
   // GY-4086, GY-5056: every session (local Lead and build-machine alike) borrows and renews through the login home's one refresh lease per account.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;

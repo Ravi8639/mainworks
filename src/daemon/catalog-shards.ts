@@ -1,13 +1,14 @@
 // Concern: the daily catalog's placement (GY-3874, GY-3974): its cases dealt into shards across the
 // ready test machines and lanes on this machine, each shard's failures read back as gate checks.
 import { readConfig } from '../model/repository-policy.js';
-import type { CatalogShard } from '../batch-gate.js';
+import { hostLoadFor, type CatalogShard, type HostLoad } from '../batch-gate.js';
+import type { FlakeBurstMachine } from '../model/flake-burst.js';
 import { declaredServeFromText, type TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, servedApplication, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import { message } from './state.js';
 
-export type CatalogRun = { failed: string[]; details: Record<string, string>; outputs: Record<string, string[]> };
+export type CatalogRun = { failed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; loads?: Record<string, HostLoad> };
 /** How many lines of a failure's output its diagnostic filing carries (GY-3265). */
 export const outputLines = 80;
 export const lines = (out: string) => out.split('\n').map(line => line.trim()).filter(Boolean);
@@ -72,7 +73,7 @@ function dealCases(cases: readonly string[], lanes: number, weighs: Record<strin
 
 /** The catalog's `cases` at `commit` over the test machines and this one; `runHere` runs a group of cases on this machine. */
 export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> }, commit: string, cases: readonly string[], deadline: number,
-  runHere: (group: readonly string[]) => Promise<CatalogRun>): Promise<CatalogRun & { shards: CatalogShard[] }> {
+  runHere: (group: readonly string[]) => Promise<CatalogRun>, machines: () => readonly FlakeBurstMachine[] = () => reads.machines?.() ?? []): Promise<CatalogRun & { shards: CatalogShard[] }> {
   const remote = await reads.gate?.catalogHosts?.(commit, deadline).catch(() => undefined);
   try {
     const ready = [...remote?.hosts ?? []].sort((a, b) => realFreeCores(b) - realFreeCores(a));
@@ -141,7 +142,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     const shard = (host: string, group: readonly string[], run: CatalogRun) => ({ host, cases: group.length, ms: reads.now() - started, ...run });
     const failure = (detail: string): CatalogRun => ({ failed: ['e2e-catalog'], details: { 'e2e-catalog': detail }, outputs: {} });
     const onHost = async (index: number) => {
-      const group = shards[index]!;
+      const group = shards[index]!, unresolved: string[] = [];
       const sandbox = group.some(proof => sandboxed.includes(proof));
       for (const host of [lanes[index]!, ...ready.filter(other => other !== lanes[index] && (other.sandbox || !sandbox))]) {
         // A host a sibling shard dropped is not tried again.
@@ -150,12 +151,17 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
           // A case the trial leaves out (a Compose preview or the fixture's own application) returns no
           // result, here as on this machine; the daily served run proves it.
           const failing = (await remote!.run(host.name, index + 1, group)).filter(caseFailed);
-          return shard(host.name, group, { failed: failing.map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing) });
+          const current = machines();
+          const loads = Object.fromEntries(failing.map(entry => [entry.proof, hostLoadFor(entry.host ?? host.name, current, { cores: host.cores, load: host.busy })]));
+          return shard(host.name, group, { failed: failing.map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
         } catch (error) {
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
           dropped.add(host.name);
+          // GY-5140: a module the shard cannot resolve is its own failure, not a host fault: the filed failure names it.
+          if (/Cannot find (?:package|module) '/.test(error.reason)) unresolved.push(`${host.name}: ${error.reason}`);
         }
       }
+      if (unresolved.length) return shard('none', group, failure(`shard ${index + 1} of ${group.length} cases could not resolve a module: ${unresolved.join('; ')}`));
       // GY-4160 / GY-5090: a host fault is not a case failure, so a shard every test machine dropped runs on this machine in the same gate.
       return shard('local', group, await runHere(group));
     };
@@ -164,6 +170,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       ...local.map(async group => shard('local', group, await runHere(group))),
     ]);
     return { failed: [...new Set(ran.flatMap(shard => shard.failed))], outputs: Object.assign({}, ...ran.map(shard => shard.outputs)),
+      loads: Object.assign({}, ...ran.map(shard => shard.loads ?? {})),
       details: ran.reduce<Record<string, string>>((all, shard) => {
         for (const [check, detail] of Object.entries(shard.details)) all[check] = all[check] ? `${all[check]}; ${detail}` : detail;
         return all;

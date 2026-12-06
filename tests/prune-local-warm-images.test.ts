@@ -76,7 +76,7 @@ test('integration:prune-local-warm-images — the leftovers sweep keeps the curr
   assert.deepEqual(readdirSync(warmInUse), [`${running}.${process.pid}.a1b2c3d4`], 'the gone process\'s marker is dropped');
   // A second sweep, the trial ended: its warm image goes too; nothing else does.
   rmSync(join(warmInUse, `${running}.${process.pid}.a1b2c3d4`));
-  assert.deepEqual(await reclaimJobLeftovers(docker.run, roots), [`image graphyard-warm:${running}`]);
+  assert.deepEqual([...await reclaimJobLeftovers(docker.run, roots)], [`image graphyard-warm:${running}`]);
   assert.deepEqual(docker.warm(), [`${old[0]}-${lock(1)}`, `${old[1]}-${lock(2)}`, `${current}-${lock(3)}`].sort());
 });
 

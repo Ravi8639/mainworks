@@ -102,6 +102,62 @@ test('e2e:ui-delivery — health observation, passed release check, failed candi
 });
 
 for (const role of ['admin', 'reader'] as const) {
+  test(`e2e:ui-delivery — large case library stays short as ${role}`, async ({ page, context }, info) => {
+    test.setTimeout(120_000);
+    const files = Object.fromEntries(Array.from({ length: 566 }, (_, index) => {
+      const id = `delivery-${String(index).padStart(3, '0')}`;
+      return [`e2e/cases/${id}.json`, JSON.stringify({ id, title: `Delivery case ${index}`, target: 'any', required: false,
+        steps: [{ kind: 'http', method: 'GET', path: '/api/status', status: 200 }] })];
+    }));
+    const repo = await gitRepo({ label: `delivery-library-${role}`, origin: true, files });
+    const restore = pointRepositoryRoot(repo.root);
+    const plane = await openLivePlane(context, `delivery_library_${role}`, { gitRunner: gitRunnerFor(repo.root), principals: [
+      { id: 'operator', role: 'admin', sessionKind: 'human', token: operatorToken },
+      { id: 'viewer', role: 'reader', sessionKind: 'human', token: 'test-viewer' },
+    ] });
+    try {
+      if (role === 'admin') await signInWithLink(page, plane.url, 'scenarios');
+      else await signIn(page, '#scenarios', 'test-viewer');
+      const rows = page.locator('.scenario-list > details');
+      const search = page.getByRole('searchbox', { name: 'Search test cases' });
+      const add = page.getByRole('button', { name: '＋ New test case' });
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+        await expect(rows).toHaveCount(5);
+        const more = page.getByRole('button', { name: 'Show 561 more', exact: true });
+        await expect(more).toBeInViewport();
+        await expect(add).toHaveCount(role === 'admin' ? 1 : 0);
+        if (role === 'admin') {
+          await expect(add).toBeInViewport();
+          await add.click();
+          await expect(page.getByRole('dialog', { name: 'Define E2E test case' })).toBeVisible();
+          await page.getByRole('button', { name: 'Close form' }).click();
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`delivery-cases-${role}-${width}.png`), fullPage: true });
+        await more.click();
+        await expect(rows).toHaveCount(566);
+        await page.getByRole('button', { name: 'Show fewer', exact: true }).click();
+        await expect(rows).toHaveCount(5);
+        await more.click();
+        await search.fill('delivery-55');
+        await expect(rows).toHaveCount(5);
+        await page.getByRole('button', { name: 'Show 5 more', exact: true }).click();
+        await expect(rows).toHaveCount(10);
+        await search.fill('delivery-565');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toHaveAttribute('open', '');
+        await search.fill('no-such-case');
+        await expect(rows).toHaveCount(0);
+        await search.fill('');
+        await expect(rows).toHaveCount(5);
+        await page.evaluate(() => scrollTo(0, 0));
+      }
+    } finally { await plane.close(); restore(); }
+  });
+}
+
+for (const role of ['admin', 'reader'] as const) {
   test(`e2e:ui-delivery — retained controls and API authorization as ${role}`, async ({ page, context }, info) => {
     test.setTimeout(120_000); page.setDefaultTimeout(10_000);
     const repo = await gitRepo({ label: `ui-delivery-controls-${role}`, origin: true, files: {

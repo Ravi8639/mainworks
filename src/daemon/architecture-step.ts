@@ -33,6 +33,7 @@ export interface OverlayPost { repository: string; host: string; overlays: Overl
 /** The step's record: the last revision posted, and the document it maps to. */
 interface Saved { posted: string | null; document: ArchitectureDocument | null }
 const lastOverlays = new WeakMap<ArchitectureEffects, string>();
+const investigatedRevision = new WeakMap<ArchitectureEffects, string>();
 
 async function readSaved(file: string): Promise<Saved> {
   try { return JSON.parse(await readFile(file, 'utf8')) as Saved; }
@@ -114,8 +115,9 @@ export async function architectureStep(cycle: Cycle) {
   try { next = await graphPass(effects, saved, gitFor(effects.repo)); }
   catch (error) { failure = error; }
   if (next !== saved) await writeSaved(effects.cacheDir, file, next);
-  if (next.document && next.document.edges.some(edge => edge.confidence === 'inferred')) {
-    await effects.investigate?.({ repository: effects.repository, revision: next.document.revision });
+  if (effects.investigate && next.document && investigatedRevision.get(effects) !== next.document.revision && next.document.edges.some(edge => edge.confidence === 'inferred')) {
+    const result = await effects.investigate({ repository: effects.repository, revision: next.document.revision }) as { asks?: unknown[] } | undefined;
+    if (!result?.asks?.length) investigatedRevision.set(effects, next.document.revision);
   }
   await overlayPass(cycle, effects, next.document, gitFor);
   if (failure) throw failure;

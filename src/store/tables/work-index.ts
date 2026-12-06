@@ -42,10 +42,11 @@ const dueAt = `(SELECT MIN(COALESCE(GREATEST(
   WHERE d.document->>'stage' IS DISTINCT FROM 'done' OR a.entry->>'kind' = 'verify-deployment')`;
 const number = (path: string) => `graphyard_number(${path})`;
 /**
- * GY-3764: the item's attempts, only the three fields the flow reads, and the latest time any of
- * them was claimed or ended, so the flow reads the index alone and never a whole document.
+ * GY-3764: the item's attempts, only the fields the flow reads (GY-5019: with the cause the watch
+ * supervisor recorded), and the latest time any of them was claimed or ended, so the flow reads the
+ * index alone and never a whole document.
  */
-const attempts = `SELECT jsonb_agg(jsonb_build_object('claimedAt', a->'claimedAt', 'endedAt', a->'endedAt', 'end', a->'end')) AS attempts,
+const attempts = `SELECT jsonb_agg(jsonb_build_object('claimedAt', a->'claimedAt', 'endedAt', a->'endedAt', 'end', a->'end') || jsonb_strip_nulls(jsonb_build_object('cause', a->'cause'))) AS attempts,
     GREATEST(MAX(graphyard_timestamptz(a->>'claimedAt')), MAX(graphyard_timestamptz(a->>'endedAt'))) AS touched_at
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.document->'pipeline'->'attempts') = 'array' THEN d.document->'pipeline'->'attempts' ELSE '[]'::jsonb END) a`;
 

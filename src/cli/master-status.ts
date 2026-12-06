@@ -91,6 +91,17 @@ export async function itemLedger(masterApi: (path: string) => Promise<any>, id: 
 
 const short = (sha: string | null | undefined) => sha ? sha.slice(0, 12) : null;
 
+/** The install's first release, even when later items land before it or it is held and released again. */
+async function firstItemLine(api: (path: string) => Promise<any>): Promise<string> {
+  try {
+    const [released] = await api('events?kind=ready&order=asc&limit=1&payload=none');
+    const [merged] = released ? await api(`events?work=${released.work_id}&kind=merge-writer.delivered&order=asc&limit=1&payload=details`) : [];
+    if (!merged) return 'First item: no first item has merged yet';
+    const minutes = Math.round((Date.parse(merged.details.mergedAt) - Date.parse(released.created_at)) / 6000) / 10;
+    return `First item: ${minutes} min from release to merge`;
+  } catch { return 'First item: timing unavailable; retry status'; }
+}
+
 /** One open item's line: its plain stage (GY-2988; Waiting with its reason, GY-3095), its attempt (and the one it resumed, GY-2971), who holds it, the head it submitted, and what blocks it. */
 export function itemLine(item: Work, now: number, launched: AttemptLaunch | null = null) {
   const lease = item.lease && Date.parse(item.lease.expiresAt) > now ? item.lease : null;
@@ -142,6 +153,7 @@ export const masterStatus = (root: string, master: MasterConfig, masterApi: (pat
   });
 
 export async function masterStatusReport(root: string, master: MasterConfig, masterApi: (path: string) => Promise<any>, run: ChildRun = defaultChildRun) {
+  const firstItemRead = firstItemLine(masterApi);
   // An unreachable control plane (GY-2966) is reported, not thrown: since when, the server's last exit and the free disk space, as the loop recorded them.
   let unreachable: string | null = null;
   // GY-3699: the flow numbers come from their own route, read beside the other reads so a slow or failed read delays nothing; a failure carries its reason.
@@ -458,6 +470,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       '7d': flow['7d'],
       onboarding: flow.onboarding,
     } : null,
+    firstItem: await firstItemRead,
     flowError: 'error' in flowAnswer ? flowAnswer.error : null,
     // GY-3763: the server computes flow at most once a minute; this is how old the numbers above are.
     flowAgeSeconds: flow?.ageSeconds ?? null,

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { boardStatus, boardWork, NOW } from './ui-board';
-import { openSignedIn } from './signed-in';
+import { firstDashboardLoad, openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
 import { openSetting } from './settings-row';
 
@@ -20,7 +20,9 @@ const stripWork = () => boardWork().map(item => {
 async function serve(page: Page) {
   const state = { work: stripWork() };
   await serveXterm(page); // the Lead page's xterm.js, served locally (GY-3357)
+  const loaded = firstDashboardLoad(page);
   await openSignedIn(page, { work: () => state.work, now: NOW, status: { ...boardStatus('admin'), checksRunning: 1 } });
+  await loaded; // Sign-in has clicked; the snapshot and board must answer before rendering Work.
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
   // The keys walk rows, so the test waits for the board the way its reader does.
   await expect(page.locator('[data-row]').first()).toBeVisible();

@@ -41,7 +41,8 @@ test('unit:task-key-shown-and-copied — Work rows, task header, notifications a
 
   // 3. Notifications about a task on Home and Needs-you show the copyable key beside the title.
   const homeHtml = renderToStaticMarkup(createElement(HomePage, state));
-  assert.match(homeHtml, keyButton(parked.key), `Home Needs-you notification shows copyable key ${parked.key}`);
+  assert.doesNotMatch(homeHtml, keyButton(parked.key), `Overview keeps task keys in the task details`);
+  assert.match(homeHtml, /aria-label="Human decisions"/, "Overview opens decisions without primary-view internal keys");
   const requestsHtml = renderToStaticMarkup(createElement(HumanRequestsPage, state));
   assert.match(requestsHtml, keyButton(parked.key), `Needs-you request card shows copyable key ${parked.key}`);
 

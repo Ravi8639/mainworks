@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import type { PlannerInput } from '../src/daemon/planner.js';
-import { daemonStatePath, emptyDaemonState, type DaemonState } from '../src/daemon/state.js';
+import { emptyDaemonState, writeDaemonState, type DaemonState } from '../src/daemon/state.js';
 import { runPlanner } from '../src/master/planner.js';
 import type { Principal } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
@@ -102,9 +102,7 @@ test('e2e:planner-global-wip-cap — running test install skips planner above de
       agents: () => [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }],
       herdr: () => ({ agents: [{ name: config.masterAgentName, pane_id: 'pLead', agent_status: 'idle' }], available: true }),
       credentials: async () => Object.fromEntries(workers.map(w => [w.name, { available: true, reason: null }])),
-      persist: async (next: DaemonState) => {
-        await writeFile(daemonStatePath(activeConfig), JSON.stringify(next));
-      },
+      persist: (next: DaemonState) => writeDaemonState(activeConfig, next),
       masterSession: {
         wake: async () => {},
         launch: async () => ({

@@ -129,7 +129,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
       </dl>
     </section>
     {reference && <ReferencePanel goal={goal} reference={reference} admin={status?.actor?.role === 'admin'} now={now} api={api} onDecided={setReference}/>}
-    {reviewed && (reviewed.goalReview || line) && <GoalReviewPanel dashboard={dashboard} carrier={reviewed} line={line}/>}
+    {(reviewed ?? first) && (reviewed?.goalReview || line) && <GoalReviewPanel dashboard={dashboard} carrier={(reviewed ?? first)!} line={line}/>}
     <section className="panel goal-rows" aria-label="Goal items"><ul>{listed.map(w => {
       const since = Date.parse(w.stageEnteredAt ?? w.updatedAt);
       return <li key={w.id}><button type="button" className="goal-row" data-item={w.key} onClick={() => setSelected(w.id)}>

@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
-import type { Work } from '../../src/model';
+import { useEffect, useState, type ReactNode } from 'react';
+import { isClosed, type Work } from '../../src/model';
 import type { Dashboard } from './dashboard';
-import { PageHeader, PageSection } from '../components/page-layout';
+import { PageHeader } from '../components/page-layout';
 import { hostOwnerAddKind, itemHumanOnlyRows, openHumanOnly } from '../../src/model/human-request';
 import { humanAsk } from '../../src/model/human-ask';
+import { incidentsFromStatus } from '../../src/model/incidents';
 import { formatDuration } from '../../src/model/duration';
-import { classify, summarySentence, type BoardItem, type OpenGroup } from '../groups';
+import { classify } from '../groups';
 import { workState } from '../work-state';
 import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';
@@ -13,139 +14,109 @@ import { hasMergedWork } from '../../src/model/first-run';
 import FirstRunPage from './first-run';
 import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
-import FirstTimeChecklist from '../components/home-checklist';
-import TaskKey from '../components/task-key';
-import { reworkCapHeld } from '../../src/model/rework-ground';
+import FirstTimeChecklist, { checklistShown } from '../components/home-checklist';
+import { friendlyName } from '../fun';
+import { dashboardCounts, verifiedLive } from '../../src/model/dashboard-snapshot';
+import { releaseView } from '../../src/model/release';
 import type { FlowReport } from '../../src/server/flow';
 
-const stageLabel: Partial<Record<Work['stage'], string>> = { ready: 'Starting', build: 'Building', review: 'In review', test: 'Testing', acceptance: 'Proving', merge: 'Merging' };
+const states = ['Building', 'In review', 'Queued', 'Held', 'Awaiting release'] as const;
+type State = typeof states[number];
 
-interface BottleneckGroup {
-  key: string;
-  label: string;
-  items: Work[];
-  oldestAt: number;
+function OverviewItems({ items, renderItem }: { items: Work[]; renderItem: (item: Work) => ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  return <><ul className="overview-items">{items.slice(0, expanded ? items.length : 5).map(renderItem)}</ul>
+    {items.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${items.length - 5} more`}</button>}
+  </>;
 }
 
-/** Group blocked items by their short Work status (Held, Needs Lead, Blocked); each item's own explanation lives on its task page (GY-4949). */
-function groupBottlenecks(items: Work[], now: number): BottleneckGroup[] {
-  const groups = new Map<string, BottleneckGroup>();
-  for (const item of items) {
-    const label = item.hold ? 'Held' : reworkCapHeld(item) ? 'Needs Lead' : 'Blocked';
-    const at = Date.parse(item.blockedAt ?? item.stageEnteredAt);
-    const ts = Number.isFinite(at) ? at : now;
-    const existing = groups.get(label);
-    if (existing) {
-      existing.items.push(item);
-      if (ts < existing.oldestAt) existing.oldestAt = ts;
-    } else {
-      groups.set(label, { key: label, label, items: [item], oldestAt: ts });
-    }
-  }
-  return [...groups.values()].sort((a, b) => b.items.length - a.items.length || a.oldestAt - b.oldestAt);
-}
-
-/**
- * The Home factory console (GY-4763): compact inline Needs You strip (when owner asks exist),
- * 4 scannable KPI tiles (Throughput, First-Pass Yield, Release check, Fleet/Compute),
- * then what changed since the last visit, and the Active/Bottlenecks split above the fold.
- */
 export default function HomePage(dashboard: Dashboard) {
-  const { work, board, status, observedAt, api, setView, setFilter, setSelected } = dashboard;
+  const { work, status, observedAt, api, setView, setFilter, setSelected } = dashboard;
+  const [detail, setDetail] = useState<string | null>(() => checklistShown() && ((dashboard.counts?.delivered ?? 0) > 0 || hasMergedWork(work)) ? 'Guide' : null);
+  const [closed, setClosed] = useState<Work[]>([]);
+  const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   const [flow, setFlow] = useState<FlowReport | null>(null);
-  useEffect(() => {
-    let active = true;
-    if (typeof api === 'function') {
-      void Promise.resolve(api('flow')).then(value => { if (active && value && typeof value === 'object') setFlow(value); }, () => {});
-    }
-    return () => { active = false; };
-  }, [api]);
-
-  // GY-4787: the first dashboard snapshot holds open items only, so an install with deliveries counts as started even before its closed rows arrive.
-  if (!(dashboard.counts?.delivered ?? 0) && !hasMergedWork(work)) return <FirstRunPage {...dashboard}/>;
-
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const rows = [...(status?.humanOnly ?? openHumanOnly(work.map(item => ({ work: item })), now))].sort((a, b) => b.waitedMs - a.waitedMs);
-  // GY-4345: a machine whose helper cannot self-update is run in a terminal, never answered here; the server raises its row from the loop's hosts.
-  const ownerAdds = rows.filter(row => row.rule === hostOwnerAddKind);
-  const requests = itemHumanOnlyRows(rows);
-  const { byGroup } = classify(work, now);
-  const byId = new Map(work.map(item => [item.id, item]));
-  const openEntries: { item: Work; group: OpenGroup; queued?: boolean }[] = board
-    ? (Object.values(board.groups).flat() as BoardItem[]).flatMap(entry => byId.has(entry.id) ? [{ item: byId.get(entry.id)!, group: entry.group, queued: Boolean(entry.queue) }] : [])
-    : (Object.entries(byGroup) as [OpenGroup, Work[]][]).flatMap(([group, items]) => items.map(item => ({ item, group })));
-  const counts: Record<OpenGroup, number> = { 'needs-you': 0, blocked: 0, moving: 0, 'up-next': 0, backlog: 0 };
-  for (const { item, group, queued } of openEntries) {
-    if (group === 'needs-you') { counts['needs-you']++; continue; }
-    if (workState(item, group, now, { queued }).blocked) counts.blocked++;
-    else counts[group === 'blocked' ? 'moving' : group]++;
-  }
-  const activeItems = openEntries.filter(({ item, group, queued }) => (group === 'moving' || group === 'blocked') && !workState(item, group, now, { queued }).blocked).map(({ item }) => item);
-  const blockedItems = openEntries.filter(({ item, group, queued }) => group !== 'needs-you' && workState(item, group, now, { queued }).blocked).map(({ item }) => item);
-  const bottlenecks = groupBottlenecks(blockedItems, now);
-  const stall = typeof status?.setup?.stallAlarm === 'string' ? status.setup.stallAlarm : null;
-  // GY-3827: each test machine whose helper is older than this release waits on its owner's one-time prepare.
+  const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
+  const unfinished = !(dashboard.counts?.delivered ?? 0) && !hasMergedWork(work);
+  const humanRows = [...(status?.humanOnly ?? openHumanOnly(work.map(item => ({ work: item })), now))].sort((a, b) => b.waitedMs - a.waitedMs);
+  const requests = itemHumanOnlyRows(humanRows);
+  const ownerAdds = humanRows.filter(row => row.rule === hostOwnerAddKind);
   const outdated = hostsNeedingUpdate(status);
-  const local = Array.isArray(status?.hosts) ? status.hosts.find((host: { local?: unknown; host?: unknown }) => host?.local === true && typeof host.host === 'string')?.host : undefined;
+  const local = status?.hosts?.find((host: { local?: boolean }) => host.local)?.host;
   const coordinator = local ? machineName(local) : 'the main machine';
-  const needs = requests.length + outdated.length + ownerAdds.length;
-  const fact = work.length === 0 ? 'The yard is quiet.' : summarySentence(counts);
+  const groups = classify(work, now).byGroup;
+  const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
+  const queues = new Set(Object.values(dashboard.board?.groups ?? {}).flat().filter(item => item.queue).map(item => item.id));
+  const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id) });
+  const open = work.filter(item => item.stage !== 'done' && !isClosed(item));
+  const waiting = Array.isArray(status?.live?.waiting) ? new Set<string>(status.live.waiting) : null;
+  const release = releaseView(status);
+  const counts = dashboard.counts ?? dashboardCounts(work, now, now, release);
+  const waitingCount = waiting?.size ?? counts.awaitingRelease ?? counts.delivered;
+  const awaitsRelease = (item: Work) => item.stage === 'done' && !isClosed(item) && (waiting ? waiting.has(item.key) : !verifiedLive(item, release.environment));
+  const all = [...work, ...closed.filter(item => !work.some(w => w.id === item.id))];
+  const lists: Record<State, Work[]> = { Building: [], 'In review': [], Queued: [], Held: [], 'Awaiting release': all.filter(awaitsRelease) };
+  for (const item of open) {
+    const state = label(item);
+    if (state.blocked) lists.Held.push(item);
+    else if (state.label === 'Needs you') continue;
+    else if (state.label === 'Building') lists.Building.push(item);
+    else if (['In review', 'Waiting for review'].includes(state.label)) lists['In review'].push(item);
+    else lists.Queued.push(item);
+  }
+  const goals = [...new Set(open.flatMap(item => item.goal ? [item.goal] : []))].sort().map(goal => ({ goal, ...counts.goals[goal], age: age(open.filter(item => item.goal === goal).map(item => item.createdAt).sort()[0]) }));
+  const held = [...lists.Held].sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
+  const incident = incidentsFromStatus(status ?? {}, work, now)[0];
+  const releaseSince = incident?.kind === 'release-check' ? status?.releaseCheck?.since : null;
+  const incidentItem = work.find(item => item.id === incident?.action?.item);
+  const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' };
+  const incidentHost = status?.hosts?.find((host: { away?: boolean; update?: boolean }) => host.away && !host.update);
+  const bottleneck = releaseSince ? { title: 'Release delayed', at: releaseSince, owner: 'Lead', count: waitingCount, list: 'Awaiting release' }
+    : held.length ? { title: held.every(item => item.hold) ? 'Work held' : 'Work blocked', at: held[0].blockedAt ?? held[0].stageEnteredAt,
+      owner: held[0].lease && Date.parse(held[0].lease.expiresAt) > now ? friendlyName(held[0].lease.owner) ?? held[0].lease.owner : 'Lead', count: held.length, list: 'Held' }
+    : status?.setup?.stallAlarm ? { title: 'Work stalled', at: null, owner: 'Lead', count: open.length, list: 'Queued' } : incident ? { title: incidentNames[incident.kind], at: incidentItem?.stageEnteredAt ?? (incident.kind === 'machine-away' ? incidentHost?.since ?? incidentHost?.at : null), owner: incidentItem?.lease && Date.parse(incidentItem.lease.expiresAt) > now ? friendlyName(incidentItem.lease.owner) ?? incidentItem.lease.owner : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', count: open.length, list: 'Work' } : null;
 
-  return <div className="home-console">
-    {needs > 0 && <section className="panel work-group group-needs-you home-needs-strip" data-needs-you-strip aria-label="Needs you">
-      <h2>Needs you <span className="count">{needs}</span><button type="button" className="text-button push" onClick={() => setView('needs-you')}>Open all requests →</button></h2>
-      <ul className="shipped-list">{outdated.map(host => <li key={host} data-host-action={host}>
-        <strong>{machineName(host)}</strong>
-        <span>Takes no test work until a one-time update; updating it moves test work off {coordinator}.</span>
-        <span>In a terminal here, run <span className="mono">{hostUpdateCommand(host)}</span>.</span>
-      </li>)}{ownerAdds.map(row => <li key={`owner-add:${row.work}`} data-host-owner-add={row.work}>
-        <strong>{row.work}</strong>
-        <span>Old helper cannot self-update.</span>
-        <span>Run <span className="mono">{row.request.needed}</span> once (sudo asked once).</span>
-      </li>)}{requests.slice(0, 3).map(row => <li key={row.request.id}>
-        <span className="task-cell"><TaskKey itemKey={row.work}/><strong>{row.title}</strong></span>
-        <span className="home-need-ask">{humanAsk(row.request)}</span>
-        <span className="muted">waiting {formatDuration(row.waitedMs / 60000)}</span>
-        <button type="button" className="decide push compact-btn" onClick={() => setSelected(row.id)}>Review request</button>
-      </li>)}</ul>
-    </section>}
-
-    <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>
-
-    <PageHeader title="Overview" fact={fact}/>
-    {stall && <PageSection title="Stall alarm" className="work-group group-blocked" actions={<button type="button" className="text-button" onClick={() => setView('lead')}>Open Lead →</button>}>
-      <p className="stall-alarm" role="alert">{stall}</p>
-    </PageSection>}
-
-    <HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}>
-      <FirstTimeChecklist/>
-      <div className="home-split">
-        <section className="panel home-split-col" data-home-active aria-label="Active work">
-          <h2>Active <span className="count">{activeItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('in-flight'); setView('work'); }}>View all →</button></h2>
-          {activeItems.length > 0 ? <ul className="home-list">{activeItems.slice(0, 6).map(item => {
-            const age = formatDuration((now - Date.parse(item.stageEnteredAt)) / 60000);
-            return <li key={item.id} className="home-list-row" data-home-active-row={item.key}>
-              <TaskKey itemKey={item.key}/>
-              <span className="home-stage-pill">{stageLabel[item.stage] ?? 'Moving'}</span>
-              <button type="button" className="text-button home-row-title" onClick={() => setSelected(item.id)} title={item.title}>{item.title}</button>
-              <span className="muted home-row-age">{age}</span>
-            </li>;
-          })}{activeItems.length > 6 && <li className="muted home-list-more">+{activeItems.length - 6} more active</li>}</ul>
-            : <p className="muted">Nothing building right now; ready work starts when a Builder is free.</p>}
-        </section>
-
-        <section className="panel home-split-col" data-home-bottlenecks aria-label="Bottlenecks">
-          <h2>Bottlenecks <span className="count">{blockedItems.length}</span><button type="button" className="text-button push" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked →</button></h2>
-          {bottlenecks.length > 0 ? <ul className="home-list">{bottlenecks.slice(0, 5).map(group => <li key={group.key} className="home-bottleneck" data-bottleneck-group>
-            <div className="home-bottleneck-head">
-              <span className="count bottleneck-count">{group.items.length}</span>
-              <span className="home-bottleneck-reason" title={group.label}>{group.label}</span>
-            </div>
-            <div className="home-bottleneck-items">{group.items.slice(0, 4).map(item => <button key={item.id} type="button" className="text-button bottleneck-item-btn" onClick={() => setSelected(item.id)} title={item.title}>{item.key} · {item.title}</button>)}{group.items.length > 4 && <span className="muted">+{group.items.length - 4} more</span>}</div>
-          </li>)}</ul>
-            : <p className="muted">Nothing blocked right now; blocked items show here.</p>}
-        </section>
-      </div>
-    </HomeBrief>
+  useEffect(() => {
+    if (detail !== 'Awaiting release' && !detail?.startsWith('goal:')) return;
+    let active = true;
+    setLoading(true); setFailed(false);
+    void api('work-snapshot?view=closed').then(result => { if (active) setClosed(result.work); }, () => { if (active) setFailed(true); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [detail, api, dashboard.counts?.delivered]);
+  useEffect(() => {
+    if (detail !== 'Diagnostics') return;
+    let active = true;
+    void api('flow').then(value => { if (active) setFlow(value); }, () => {});
+    return () => { active = false; };
+  }, [detail, api]);
+  const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
+  const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal === detail.slice(5) && !isClosed(item)) : lists[detail as State];
+  const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
+  return <div className="overview-console">
+    <PageHeader title="Overview" fact=""/>
+    {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneck.title} · {bottleneck.at ? age(bottleneck.at) : 'Age unknown'}</span><span>{bottleneck.owner} · {bottleneck.count} affected ›</span></button></div>}
+    <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
+    <section aria-label="Human decisions" className="overview-decisions">
+      {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
+    </section>
+    <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, total, verifiedLive, age }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? (verifiedLive ?? 0) / total * 100 : 0}%` }}/></span></span><span>{verifiedLive ?? 0} of {total} verified live · {age} ›</span></button>) : <p className="muted">No active goals; delegate a goal to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
+    <details className="overview-more"><summary>Details</summary><div className="overview-detail-links">
+      {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} aria-pressed={detail === name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
+      {unfinished && <button type="button" aria-pressed={detail === 'Onboarding'} onClick={() => setDetail('Onboarding')}>Onboarding</button>}
+      <button type="button" aria-pressed={detail === 'Guide'} onClick={() => setDetail('Guide')}>Manager guide</button>
+      {(outdated.length > 0 || ownerAdds.length > 0) && <button type="button" aria-pressed={detail === 'Machines'} onClick={() => setDetail('Machines')}>Machine setup</button>}
+    </div></details>
+    <section className="panel overview-details" aria-label="Details" hidden={!detail}><h2>{detail?.startsWith('goal:') ? detail.slice(5) : detail}<button type="button" className="text-button push" onClick={() => setDetail(null)}>Close details</button></h2>
+      {detail === 'Recovery' && bottleneck && <><dl><dt>Recovery owner</dt><dd>{bottleneck.owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd></dl>{status?.setup?.stallAlarm && <p>{status.setup.stallAlarm}</p>}<button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></>}
+      {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
+      {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>}
+      {detail === 'Work' && <><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button>{itemRows(open)}</>}
+      {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}
+      {detail === 'Guide' && <FirstTimeChecklist force/>}
+      <div hidden={detail !== 'Machines'}>{outdated.map(host => <p key={host} data-host-action={host}>{machineName(host)} · Takes no test work until a one-time update; updating it moves test work off {coordinator}. Run <code>{hostUpdateCommand(host)}</code> in a terminal.</p>)}{ownerAdds.map(row => <p key={row.work} data-host-owner-add={row.work}>{row.work} · <code>{row.request.needed}</code></p>)}</div>
+      {/* Keep the visit recorder mounted on Overview entry, including while Details is closed. */}
+      <div hidden={detail !== 'Activity'}><HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/></div>
+    </section>
   </div>;
 }

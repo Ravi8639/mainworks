@@ -33,14 +33,14 @@ function shell(page: Page) {
     const onFirstScreen = (node: Element | null) => { const b = node?.getBoundingClientRect(); return !!b && b.width > 0 && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight; };
     // GY-4959: a Settings row unfolds its old page, heading and all, under the Settings page's own title.
     const titles = [...document.querySelectorAll('main h1')].filter(h1 => !h1.closest('.settings-body'));
-    const fact = document.querySelector('main .page-heading .page-fact');
+    const fact = document.querySelector('main .overview-stations') ?? document.querySelector('main .page-heading .page-fact');
     return {
       titles: titles.length, titleText: titles[0]?.textContent?.trim() ?? '', titleInHeading: !!titles[0]?.closest('.page-heading'), title: style(titles[0] ?? null),
       fact: fact?.textContent?.trim() ?? '', firstScreen: { title: onFirstScreen(titles[0] ?? null), fact: onFirstScreen(fact) },
       // The Lead page's content is its conversation and terminal (GY-3602).
       cards: document.querySelectorAll('main .panel, main table.sessions-table, main .live-terminal').length,
       sections: [...new Set([...document.querySelectorAll('main .panel > h2, main .panel > summary')].map(style))],
-      strays: [...document.querySelectorAll('main section > h2, main article > h2')].filter(h2 => !h2.parentElement!.matches('.panel, .modal')).map(h2 => h2.textContent),
+      strays: [...document.querySelectorAll('main section > h2, main article > h2')].filter(h2 => !h2.parentElement!.matches('.panel, .modal, .overview-goals')).map(h2 => h2.textContent),
       tables: [...document.querySelectorAll('main table')].map(table => table.className).filter(name => !name.split(' ').includes('sessions-table')),
       empty: !!document.querySelector('main .empty'),
       legacy: [...document.querySelectorAll('main .breadcrumb, main .eyebrow, main .section-title')].map(node => node.className),
@@ -79,7 +79,7 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
       for (const route of routes) {
         await page.evaluate(id => { location.hash = id; }, route);
         // A page still reading says so in its fact, ending in an ellipsis; the read is done once it does not.
-        const facts = page.locator('main .page-heading .page-fact');
+        const facts = route === 'overview' || route === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-heading .page-fact');
         await expect(facts.first(), `${route} shows its primary fact`).toBeVisible(settled);
         // Operator automation is listed only once it is configured, which this plane is not.
         if (route === 'automation') await expect(page.locator('main [data-setting="automation"]'), 'unconfigured automation is not listed').toHaveCount(0);

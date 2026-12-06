@@ -116,6 +116,13 @@ for (const role of ['admin', 'reader'] as const) {
       { id: 'operator', role: 'admin', sessionKind: 'human', token: operatorToken },
       { id: 'viewer', role: 'reader', sessionKind: 'human', token: 'test-viewer' },
     ] });
+    // GY-5093: BROWSER_BURST_LATE_LOAD_MS holds the page's library read past expect's 5 s, as a loaded trial host does.
+    const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
+    if (late) await context.route('**/api/scenarios/library', async route => {
+      console.log(`ui-delivery: late load ${late} ms`);
+      await new Promise(resolve => setTimeout(resolve, late));
+      await route.fallback();
+    });
     try {
       if (role === 'admin') await signInWithLink(page, plane.url, 'scenarios');
       else await signIn(page, '#scenarios', 'test-viewer');

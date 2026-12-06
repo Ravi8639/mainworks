@@ -16,6 +16,7 @@ import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
+import { daemonEffects } from '../src/daemon/effects-production.js';
 import type { Principal } from '../src/model.js';
 
 // GY-4976: the loop's architecture step maps the base tip after each merge: a new tip gets a graph,
@@ -180,4 +181,17 @@ test('integration:architecture-loop-step — a failing or hung architecture step
     assert.ok(hung.merged.includes('GY-2:reconciled'));
     assert.ok(hung.state.actions['step-running:architecture'], 'the hung step stands as still running');
   } finally { mock.timers.reset(); }
+});
+
+test('integration:architecture-loop-step — the production step on an install with no operator-agent identity posts the graph under the loop\'s own identity', async () => {
+  const { repo } = await standIn({ 'src/a/index.ts': module('a') });
+  const posted: { path: string; key?: string }[] = [];
+  const mutate = async (path: string, data: unknown, key?: string) => { posted.push({ path, key }); return apiOk(url, loopToken, path, { body: data }); };
+  const real = daemonEffects(repo.root, loopConfig(), { snapshot: async () => ({ work: [], now: iso(start) }), mutate });
+  assert.equal(loopConfig().operatorAgent, undefined, 'a supervised or unpromoted install carries no operator agent');
+  const { effects } = await architecture(repo.root, { postGraph: real.architecture!.postGraph });
+  const { lines } = await cycle(effects);
+  assert.ok(!lines.some(line => line.includes('architecture step failed')), lines.join('\n'));
+  assert.deepEqual(posted.map(entry => entry.path), ['architecture/graphs']);
+  assert.match(posted[0].key ?? '', /^architecture:owner\/project:[0-9a-f]{40}:whole$/);
 });

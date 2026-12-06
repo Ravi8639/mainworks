@@ -837,7 +837,6 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .map-road{stroke:var(--text-2);stroke-opacity:.7;stroke-width:4}
 .map-road-inferred{stroke-dasharray:8 6}
 .map-edge-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
-.map-edge-state{font-size:var(--type-small);color:var(--text-2)}
 .map-edges [data-evidence]{display:block;color:var(--text-2)}
 .map-sources,.map-edges,.map-line-stations{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .map-source{margin:8px 0 0;padding:8px;max-height:240px;overflow:auto;font-size:var(--type-small);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);border-radius:6px}

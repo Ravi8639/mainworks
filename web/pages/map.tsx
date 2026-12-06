@@ -244,7 +244,6 @@ export default function MapPage(dashboard: Dashboard) {
               <button type="button" className="text-button" data-trace-edge onClick={() => go({ kind: 'district', id: layout.placements.find(entry => entry.id === otherId)?.district ?? placement.district }, { kind: 'building', id: otherId })}>
                 {edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}
               </button>
-              {edge.confidence !== 'observed' && <span className="map-edge-state" data-edge-state={edge.confidence}>{edge.confidence}</span>}
               {edge.confidence === 'inferred' && (edge.ask
                 ? <span className="muted" data-ask-state={edge.ask.state}>Investigating…</span>
                 : canInvestigate && <button type="button" className="text-button" data-investigate disabled={investigating === key} onClick={() => runInvestigate(edge)}>{investigating === key ? 'Starting…' : 'Investigate'}</button>)}
@@ -261,16 +260,14 @@ export default function MapPage(dashboard: Dashboard) {
           return <li key={edgeId(edge)} data-ruled-out-edge={`${edge.from}->${edge.to}`}>
             <div className="map-edge-row">
               <span>{edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}</span>
-              <button type="button" className="text-button" data-ask-link={edge.ruling.ask.id} onClick={() => setOpenAsk(openAsk?.id === edge.ruling.ask.id ? null : edge.ruling.ask)}>Ask</button>
             </div>
-            <small className="muted">{edge.ruling.reason}</small>
+            <small className="muted" data-ruled-out-reason>{edge.ruling.reason}</small>
           </li>;
         }}</FirstFive>
       </section>}
       {openAsk && <div className="map-source" data-ask-detail={openAsk.id}>
-        <strong>{openAsk.from_name} → {openAsk.to_name} ({openAsk.ruling ?? openAsk.state})</strong>
-        <p>{openAsk.note && 'summary' in openAsk.note ? openAsk.note.summary : openAsk.question}</p>
-        <a className="text-button" href={`/api/investigator-asks?repository=${encodeURIComponent(openAsk.repository)}&id=${encodeURIComponent(openAsk.id)}`} target="_blank" rel="noreferrer">Open ask record</a>
+        <strong>{openAsk.from_name} → {openAsk.to_name}</strong>
+        <p data-ask-reason>{openAsk.note && 'summary' in openAsk.note ? openAsk.note.summary : openAsk.question}</p>
       </div>}
     </aside>;
   })();

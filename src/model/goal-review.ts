@@ -90,17 +90,12 @@ export function goalPages(goal: string, outcome: string | null, items: readonly 
   return ['goals', ...Object.entries(namedPages).filter(([, pattern]) => pattern.test(text)).map(([page]) => page)].slice(0, 4);
 }
 
-/** The title every filed shortfall carries, so a later review recognizes the ones still open. */
-export const goalShortfallPrefix = 'Goal review: ';
-
 /** The judge's request: the outcome, the items, the screenshots (each with what the capture measured of its page) — one JSON answer naming each shortfall and its screenshot. */
 export function goalReviewPrompt(input: { goal: string; outcome: string | null; items: readonly Pick<Work, 'key' | 'title'>[]; url: string; shots: readonly { name: string; path: string; note?: string }[] }): string {
-  const filed = input.items.filter(item => item.title.startsWith(goalShortfallPrefix)).map(item => item.title.slice(goalShortfallPrefix.length));
   return [
     `You are the goal reviewer for the goal "${input.goal}". Every item of the goal is live on the install's running dashboard at ${input.url}, with its own repository and data.`,
     `The goal's stated outcome: ${input.outcome ?? input.goal}`,
     `Its items: ${input.items.map(item => `${item.key} ${item.title}`).join('; ')}.`,
-    ...(filed.length ? [`Shortfalls an earlier review filed that are still open: ${filed.join(' | ')}. Name one again word for word if it still shows; leave it out once the live pages fixed it.`] : []),
     'Judge the finished goal as its owner would use it, on these screenshots of the live pages (each beside a .txt of the page text). Judge the stated outcome, not any item\'s criteria. A page that is unreadable, cramped, scrolls sideways, or does not show what the outcome promises falls short. Read every screenshot:',
     ...input.shots.map(shot => `- ${shot.name}: ${shot.path}${shot.note ? ` (${shot.note})` : ''}`),
     'Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"}]}. Leave shortfalls empty when the live pages deliver the outcome.',
@@ -121,7 +116,7 @@ export function parseGoalReviewAnswer(output: string, shots: readonly string[]):
 /** The item one shortfall files under the goal: a draft the Lead writes criteria for, naming its screenshot. */
 export function goalShortfallItem(goal: string, anchor: Pick<Work, 'id' | 'key'>, shortfall: GoalShortfall) {
   return {
-    title: `${goalShortfallPrefix}${shortfall.text}`.slice(0, 200),
+    title: `Goal review: ${shortfall.text}`.slice(0, 200),
     description: `The goal review of "${goal}" found this on the live dashboard:\n\n${shortfall.text}\n\nScreenshot: ${shortfall.screenshot} (on ${anchor.key}, /api/work/${anchor.id}/product-review/screenshots/${shortfall.screenshot})`,
     why: `The goal "${goal}" is not delivered until its live pages meet its outcome.`.slice(0, 300),
     simplest: `Fix only what the goal review saw: ${shortfall.text}`.slice(0, 300),

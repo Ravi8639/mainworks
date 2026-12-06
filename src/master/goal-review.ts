@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChildRun } from '../child-runner.js';
 import type { HeadlessExec } from '../headless-session.js';
-import { duplicateTitleCode, RefusedResponse } from '../model/refusal.js';
 import { runtimeReport } from '../model/token-costs.js';
 import { runGoalReview, type GoalReviewInput } from '../goal-review.js';
 import { goalReviewViewports, goalShotName } from '../model/goal-review.js';
@@ -48,15 +47,7 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
           return runtimeReport(output).reply ?? output;
         } finally { await selected.release?.('the goal review ended').catch(() => false); }
       },
-      createWork: async (body, requestId) => {
-        try { return await deps.createWork(body, requestId); }
-        catch (error) {
-          // A shortfall an earlier review filed is still open under the goal: that item is this shortfall's.
-          const refused = error instanceof RefusedResponse ? error.body as { code?: unknown; key?: unknown } : null;
-          if (refused?.code !== duplicateTitleCode || typeof refused.key !== 'string') throw error;
-          return { key: refused.key };
-        }
-      },
+      createWork: deps.createWork,
       record: (anchor, body, requestId) => deps.mutate(`work/${anchor.id}/goal-review`, body, requestId),
     });
   } finally { await rm(out, { recursive: true, force: true }); }

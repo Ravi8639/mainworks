@@ -74,7 +74,8 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
   const served = git(checkout, 'rev-parse', 'HEAD');
   const scratch = await temporaryDirectory('map-knowledge-mainworks');
   const clone = join(scratch, 'repository');
-  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone]);
+  // A trial host's checkout belongs to another user: trust it for this clone (git passes -c on to the upload-pack it runs).
+  execFileSync('git', ['-c', 'safe.directory=*', 'clone', '--quiet', '--shared', '--no-checkout', checkout, clone]);
   expect(git(clone, 'rev-parse', 'HEAD')).toBe(served);
 
   // The loop's architecture pass extracts the revision and posts the knowledge base to a real control plane, as it does after every merge.

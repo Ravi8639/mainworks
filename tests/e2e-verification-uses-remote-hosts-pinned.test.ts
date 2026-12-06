@@ -3,8 +3,14 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
+import { hostMemoryFloor, memoryRecoveryMarginBytes } from '../src/master/host-memory.js';
+import { bytesPerSuiteFile } from '../src/master/verification-slots.js';
+import { refreshedDurationsPath, runTrial } from '../src/merge-writer/trial.js';
+import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { hostShimScript } from '../src/host-shim.js';
 import { parseHostProbe } from '../src/hosts.js';
+import { gateShardRunner, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-5007: e2e:verification-uses-remote-hosts failed on a82c7c5d908d (GY-4884) and d69d49305619.
@@ -80,4 +86,35 @@ test(`${proof} — hung-docker-host-skipped tolerates a short-lived process disa
     /fixtureProcesses\(tag\)\.some\(pid => readFileSync\(`\/proc\/\$\{pid\}\/cmdline`/,
     'reading /proc/<pid>/cmdline inside until() must catch ENOENT when a short-lived child exits mid-poll',
   );
+});
+
+// GY-5050: e2e:verification-uses-remote-hosts failed its 20-shard gate step (tests/gate-shards-stay-off-lead-machine.test.ts)
+// on the whole-remote run: the fixture's runner recorded 1 ms for every file, so the gate's first passing trial saved those
+// durations over the committed ones (GY-3542: a trial plans from what passing trials measured), the 90 s file no longer
+// weighed most, and the whole-remote trial started its shards in index order. The runner records how long each file took;
+// the proof runs it through a real trial on this machine, where no host fixture is needed.
+const gateFiles = Array.from({ length: 20 }, (_, index) => `tests/t-${String(index).padStart(2, '0')}.test.ts`);
+const gateLongest = 'tests/t-13.test.ts';
+const gateDurations = Object.fromEntries(gateFiles.map(file => [file, file === gateLongest ? 90_000 : 1_000]));
+
+test(`${proof} — the gate proof's runner records how long each file took, so a passing trial's saved durations keep the longest file longest and the next trial starts it first`, { timeout: 120_000 }, async () => {
+  const answers = join(await temporaryDirectory('gate-durations'), 'answers.jsonl');
+  const { root, sha } = await shardRepository('gate-durations-repo', gateFiles, { 'scripts/tests.mjs': gateShardRunner(answers, gateDurations),
+    'scripts/select.mjs': `console.log(${JSON.stringify(gateFiles.join('\n'))});\n`, 'durations.json': JSON.stringify({ files: gateDurations }),
+    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$', durations: 'durations.json' } }] } } }) });
+  const run: ChildRun = async (command, args, options) => command === 'npm' ? '' : command === 'node' && args[0] === 'scripts/select.mjs' ? gateFiles.join('\n')
+    : command === 'node' && args[0] === 'scripts/tests.mjs' ? defaultChildRun(command, args, { ...options, wrapper: undefined }) : defaultChildRun(command, args, options);
+  const answered = async () => (await readFile(answers, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string });
+  // Room for one file at a time, so the start order is exact.
+  const memory = async () => ({ totalBytes: 2 ** 34, availableBytes: hostMemoryFloor(2 ** 34) + memoryRecoveryMarginBytes + bytesPerSuiteFile });
+  const trial = async () => {
+    const verdict = await runTrial({ root, base: await temporaryDirectory('gate-durations-base'), key: gateTrialKey, mergeSha: sha, changedFiles: gateFiles, timeoutMs: 120_000, cores: 8, run, retries: 0, groupSize: 1, remote: { hosts: [] }, memory, environment: { PATH: process.env.PATH! } });
+    assert.equal(verdict.build, 'pass', verdict.logTail);
+    assert.deepEqual({ passed: verdict.tests.passed, failed: verdict.tests.failed }, { passed: 20, failed: [] }, verdict.logTail);
+  };
+  await trial();
+  const saved = (JSON.parse(await readFile(refreshedDurationsPath(root, 'durations.json'), 'utf8')) as { files: Record<string, number> }).files;
+  assert.equal(saved[gateLongest], 90_000, `a passing trial saves what its runner recorded, so the longest file stays longest: ${JSON.stringify(saved)}`);
+  await trial();
+  assert.equal((await answered())[20]!.file, gateLongest, 'the next trial starts the longest recorded shard first');
 });

@@ -3,6 +3,7 @@ import { WorkerSandboxError } from '../worker-sandbox.js';
 import type { Work } from '../model/work.js';
 import { workersAllowed } from '../master/worker-pool.js';
 import { assertDispatchable, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
+import { BaseFetchError } from '../master/worktrees.js';
 import { providerLimit, type ExhaustionSignal } from '../model/capacity.js';
 import { checkoutTrustLine } from '../harness.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
@@ -212,6 +213,8 @@ async function dispatchScope(cycle: Cycle) {
           if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot (${capacityWaitHint(full)}), retried on the first cycle one frees: ${full}`)); return; }
           if (isLoginUnavailableError(error)) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a usable login, retried next cycle: ${message(error)}`)); return; }
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
+          // GY-5105: a failed fetch of origin/main is the host's step; it backs off no runtime or account.
+          if (error instanceof BaseFetchError) { sink.push(await entry('failed', `Dispatch of ${item.key} failed before launch: ${message(error)}; it is retried next cycle on any eligible account`)); return; }
           recordLaunchFailure(state, runtime, item, message(error), cycle.now());
           if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });
           sink.push(await entry('failed', `Dispatch of ${item.key} to ${profile.name} failed: ${message(error)}; it is retried next cycle`));

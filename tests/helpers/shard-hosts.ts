@@ -387,9 +387,10 @@ elif command == 'create':
                 binds.append(['--ro-bind' if value.endswith(',readonly') else '--bind', mount['src'], mount['dst']])
         # GY-4920, GY-4944: the stand-in's image contents, state, host bin and (when writable) fixture root are host paths,
         # which Docker would keep visible; when a mapped bind covers one (the /mnt shard root, while TMPDIR is /mnt/s-…), bind it back.
+        # A warm dist entry links into the warm directory it was built in; bind that whole directory, so the bundle finds its node_modules beside it.
         nm = s['deps'].get(image_name) or os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')
         host_bin = os.path.join(os.path.dirname(STATE), 'bin')
-        own = [STATE, host_bin] + ([FIXTURE_ROOT] if FIXTURE_ROOT and not readonly else []) + ([nm] if nm else []) + ([os.path.dirname(os.path.realpath(os.path.join(warm_dir, 'dist', entry))) for entry in ('cli.mjs', 'server.mjs')] if warm_dir else [])
+        own = [STATE, host_bin] + ([FIXTURE_ROOT] if FIXTURE_ROOT and not readonly else []) + ([nm] if nm else []) + ([os.path.dirname(os.path.dirname(os.path.realpath(os.path.join(warm_dir, 'dist', entry)))) for entry in ('cli.mjs', 'server.mjs')] if warm_dir else [])
         covers = [bind[2] for bind in binds if bind[1] != bind[2]]
         binds += [['--ro-bind' if readonly else '--bind', os.path.realpath(path), path] for path in dict.fromkeys(own)
                   if os.path.exists(path) and any(path.startswith(os.path.join(dst, '')) for dst in covers)]

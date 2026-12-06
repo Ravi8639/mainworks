@@ -7,9 +7,10 @@ import { launchStartMs } from '../master/launch.js';
 import { redactString } from '../redaction.js';
 import type { Cycle } from './cycle.js';
 import { record } from './effects.js';
-import { clearLaunchFailures, recordLaunchFailure, recordSignedOut } from './sessions.js';
+import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
+import { detectLoggedOut } from '../master/runtime-prompt.js';
 export { earlyExitKey };
 /** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
 export const silentLaunchMs = 5 * 60_000;
@@ -29,6 +30,8 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const runtime = session.runtime ?? null;
   const recovered = () => { if (state.failureRuns[item.id]?.kind === 'lease') delete state.failureRuns[item.id]; delete state.actions[key]; if (runtime) clearLaunchFailures(state, runtime, item); return null; };
   if (item.submission?.epoch === epoch) return epoch === item.epoch ? recovered() : null;
+  // Dispatch already held this account and requeued the work. Its login refusal is not a strike.
+  if (item.capacity?.exhaustions.some(entry => entry.role === 'worker' && entry.epoch === epoch && detectLoggedOut(entry.reason))) return epoch === item.epoch ? recovered() : null;
   const previous = state.actions[key];
   if (previous?.epoch != null && previous.epoch >= epoch) return previous.epoch === epoch ? previous.detail : null;
   const leaseMissing = !item.lease || item.lease.epoch !== epoch || Date.parse(item.lease.expiresAt) <= clock;
@@ -41,6 +44,14 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     return null;
   }
   const screen = await Promise.resolve().then(() => effects.sessionScreen?.(session)).catch(() => null) ?? '';
+  const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
+  const login = exit && exit[2] !== '0' ? detectLoggedOut(screen) : null;
+  if (login) {
+    await effects.holdSignedOutWorker?.(session, login, end?.endedAt ? Date.parse(end.endedAt) : clock);
+    if (epoch === item.epoch) recovered();
+    // Close also records this for an already-finished handle, so later cycles do not report it again.
+    return `The ${runtime ?? 'Builder'} account is signed out: ${login}`;
+  }
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.
   // GY-3586: a run that ended inside its launch window was ended by its own dispatch, which read why
@@ -62,7 +73,6 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const reading = space && session.initialHead ? await Promise.resolve().then(() => effects.worktreeState?.(space)).catch(() => null) : null;
   if (reading?.head && reading.head !== session.initialHead) return recovered();
   // A release, blocker, lease expiry, successful exit or unreadable inventory is not proof of a crash.
-  const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
   if (!ended || age < 0 || !exit || exit[2] === '0') return recovered();
   // Mask full values before taking a tail or bounding it: cutting a secret first can leak a prefix.
   let safe = screen;
@@ -72,7 +82,6 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const tail = redactString(safe.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').slice(-20).join('\n')).trim();
   const reason = `${item.key} epoch ${epoch}: worker exited unsuccessfully (${exit[1]}) within ${resumeExitWindowMs / 1000}s without submitting or committing${tail ? `: ${tail}` : ''}`.slice(0, 500);
   recordLaunchFailure(state, runtime, item, reason, clock);
-  recordSignedOut(state, runtime, reason, clock);
   await record(state, key, { kind: 'dispatch', work: item.key, principal: session.principal, epoch, state: 'failed', detail: reason,
     attempts: (previous?.attempts ?? 0) + 1, cycle: state.cycle }, clock, effects.persist);
   return reason;

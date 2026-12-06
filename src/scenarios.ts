@@ -250,6 +250,8 @@ const caseRunSchema = z.object({
   failingStep: z.object({ index: z.number().int().min(0).max(499), name: z.string().min(1).max(500), reason: z.string().min(1).max(2500) }).strict().nullable(),
   steps: z.array(runStepEvidenceSchema).max(50).optional(),
   screenshots: z.array(runScreenshotInputSchema).max(runScreenshotsMax).optional(),
+  /** GY-5024: the case as the coordinator's run read it, registered as revision 1 when the registry lacks the case. */
+  scenario: scenarioSchema.omit({ expectedRevision: true }).optional(),
 }).strict().refine(run => (run.outcome === 'fail') === (run.failingStep !== null), 'A failed run names its failing step, and a passing run names none');
 
 /** The detail an E2E case run adds to a scenario run: where it ran, how long it took, the step that failed. */
@@ -315,9 +317,15 @@ export async function recordCaseRun(store: Store, actor: Principal, id: string, 
     // a case run without a prior sync (or a create that happened to persist it). Only Mainworks's
     // own repository install ships them (GY-2964).
     await ensureShippedScenarios(db, repository);
-    const scenario: Scenario | undefined = data.revision !== undefined
+    let scenario: Scenario | undefined = data.revision !== undefined
       ? (await db.query('SELECT document FROM scenarios WHERE id=$1 AND revision=$2', [id, data.revision])).rows[0]?.document
       : (await db.query('SELECT document FROM scenarios WHERE id=$1 ORDER BY revision DESC LIMIT 1', [id])).rows[0]?.document;
+    // GY-5024: the batch gate runs the cases its commit holds; one no e2e sync registered yet is registered as that commit defines it.
+    if (!scenario && coordinator && data.scenario?.id === id) {
+      scenario = { ...data.scenario, revision: 1, hash: createHash('sha256').update(JSON.stringify(data.scenario)).digest('hex'), createdAt: now.toISOString(), createdBy: actor.id };
+      const inserted = (await db.query('INSERT INTO scenarios(id,revision,document) VALUES($1,$2,$3) ON CONFLICT (id,revision) DO NOTHING RETURNING id', [id, 1, JSON.stringify(scenario)])).rows[0];
+      if (inserted) await db.query('INSERT INTO events(actor,kind,payload) VALUES($1,$2,$3)', [actor.id, 'scenario.defined', JSON.stringify({ scenario })]);
+    }
     if (recorder && scenario) repositoryCase(scenario.runner);
     demand(scenario, data.revision !== undefined ? `Scenario ${id} has no revision ${data.revision}; run mainworks e2e sync first` : `Scenario ${id} is not registered; run mainworks e2e sync first`, 404);
     const screenshots = await keepTestRunScreenshots(db, data.runId, data.screenshots ?? []);

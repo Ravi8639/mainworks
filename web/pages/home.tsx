@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { goalName } from '../../src/model/project-memory';
 import { isClosed, type Work } from '../../src/model';
 import type { Dashboard } from './dashboard';
 import { PageHeader } from '../components/page-layout';
@@ -36,6 +37,7 @@ export default function HomePage(dashboard: Dashboard) {
   const [closed, setClosed] = useState<Work[]>([]);
   const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   const [flow, setFlow] = useState<FlowReport | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
   const unfinished = !(dashboard.counts?.delivered ?? 0) && !hasMergedWork(work);
@@ -59,21 +61,22 @@ export default function HomePage(dashboard: Dashboard) {
   const lists: Record<State, Work[]> = { Building: [], 'In review': [], Queued: [], Held: [], 'Awaiting release': all.filter(awaitsRelease) };
   for (const item of open) {
     const state = label(item);
-    if (state.blocked) lists.Held.push(item);
+    if (state.blocked || item.hold) lists.Held.push(item);
     else if (state.label === 'Needs you') continue;
     else if (state.label === 'Building') lists.Building.push(item);
     else if (['In review', 'Waiting for review'].includes(state.label)) lists['In review'].push(item);
     else lists.Queued.push(item);
   }
-  const goals = [...new Set(open.flatMap(item => item.goal ? [item.goal] : []))].sort().map(goal => ({ goal, ...counts.goals[goal], age: age(open.filter(item => item.goal === goal).map(item => item.createdAt).sort()[0]) }));
-  const held = [...lists.Held].sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
+  const goals = [...new Set(open.flatMap(item => item.goal ? [goalName(item.goal)] : []))].sort().map(goal => ({ goal, verifiedLive: 0, ...(counts.goals[goal] ?? { shipped: 0, total: 0 }) }));
+  // A Lead's hold is deliberate: only a real blocker raises the banner, aged by the oldest one.
+  const held = lists.Held.filter(item => label(item).blocked).sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
   const incident = incidentsFromStatus(status ?? {}, work, now)[0];
   const releaseSince = incident?.kind === 'release-check' ? status?.releaseCheck?.since : null;
   const incidentItem = work.find(item => item.id === incident?.action?.item);
   const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' };
   const incidentHost = status?.hosts?.find((host: { away?: boolean; update?: boolean }) => host.away && !host.update);
   const bottleneck = releaseSince ? { title: 'Release delayed', at: releaseSince, owner: 'Lead', count: waitingCount, list: 'Awaiting release' }
-    : held.length ? { title: held.every(item => item.hold) ? 'Work held' : 'Work blocked', at: held[0].blockedAt ?? held[0].stageEnteredAt,
+    : held.length ? { title: 'Work blocked', at: held[0].blockedAt ?? held[0].stageEnteredAt,
       owner: held[0].lease && Date.parse(held[0].lease.expiresAt) > now ? friendlyName(held[0].lease.owner) ?? held[0].lease.owner : 'Lead', count: held.length, list: 'Held' }
     : status?.setup?.stallAlarm ? { title: 'Work stalled', at: null, owner: 'Lead', count: open.length, list: 'Queued' } : incident ? { title: incidentNames[incident.kind], at: incidentItem?.stageEnteredAt ?? (incident.kind === 'machine-away' ? incidentHost?.since ?? incidentHost?.at : null), owner: incidentItem?.lease && Date.parse(incidentItem.lease.expiresAt) > now ? friendlyName(incidentItem.lease.owner) ?? incidentItem.lease.owner : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', count: open.length, list: 'Work' } : null;
 
@@ -91,7 +94,7 @@ export default function HomePage(dashboard: Dashboard) {
     return () => { active = false; };
   }, [detail, api]);
   const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
-  const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal === detail.slice(5) && !isClosed(item)) : lists[detail as State];
+  const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal && goalName(item.goal) === detail.slice(5) && !isClosed(item)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
     <PageHeader title="Overview" fact=""/>
@@ -100,23 +103,24 @@ export default function HomePage(dashboard: Dashboard) {
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
     </section>
-    <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, total, verifiedLive, age }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? (verifiedLive ?? 0) / total * 100 : 0}%` }}/></span></span><span>{verifiedLive ?? 0} of {total} verified live · {age} ›</span></button>) : <p className="muted">No active goals; delegate a goal to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
-    <details className="overview-more"><summary>Details</summary><div className="overview-detail-links">
+    <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, shipped, total, verifiedLive }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? shipped / total * 100 : 0}%` }}/></span></span><span>{shipped} of {total} merged · {verifiedLive} live-verified ›</span></button>) : <p className="muted">No active goals; delegate a goal to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
+    {/* One disclosure: its summary opens the links and the chosen detail beneath them, and closing it closes both. */}
+    <details className="panel overview-more" open={moreOpen || Boolean(detail)} onToggle={event => { const open = event.currentTarget.open; setMoreOpen(open); if (!open) setDetail(null); }}><summary>Details</summary><div className="overview-detail-links">
       {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} aria-pressed={detail === name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
       {unfinished && <button type="button" aria-pressed={detail === 'Onboarding'} onClick={() => setDetail('Onboarding')}>Onboarding</button>}
       <button type="button" aria-pressed={detail === 'Guide'} onClick={() => setDetail('Guide')}>Manager guide</button>
       {(outdated.length > 0 || ownerAdds.length > 0) && <button type="button" aria-pressed={detail === 'Machines'} onClick={() => setDetail('Machines')}>Machine setup</button>}
-    </div></details>
-    <section className="panel overview-details" aria-label="Details" hidden={!detail}><h2>{detail?.startsWith('goal:') ? detail.slice(5) : detail}<button type="button" className="text-button push" onClick={() => setDetail(null)}>Close details</button></h2>
-      {detail === 'Recovery' && bottleneck && <><dl><dt>Recovery owner</dt><dd>{bottleneck.owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd></dl>{status?.setup?.stallAlarm && <p>{status.setup.stallAlarm}</p>}<button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></>}
-      {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
+    </div>
+    <section className="overview-details" aria-label="Details" hidden={!detail}><h2>{detail?.startsWith('goal:') ? detail.slice(5) : detail}</h2>
+      {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{bottleneck.owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd></dl>{status?.setup?.stallAlarm && <p>{status.setup.stallAlarm}</p>}<div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
+      {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>}
-      {detail === 'Work' && <><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button>{itemRows(open)}</>}
+      {detail === 'Work' && <><div className="overview-actions"><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button></div>{itemRows(open)}</>}
       {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}
       {detail === 'Guide' && <FirstTimeChecklist force/>}
       <div hidden={detail !== 'Machines'}>{outdated.map(host => <p key={host} data-host-action={host}>{machineName(host)} · Takes no test work until a one-time update; updating it moves test work off {coordinator}. Run <code>{hostUpdateCommand(host)}</code> in a terminal.</p>)}{ownerAdds.map(row => <p key={row.work} data-host-owner-add={row.work}>{row.work} · <code>{row.request.needed}</code></p>)}</div>
       {/* Keep the visit recorder mounted on Overview entry, including while Details is closed. */}
       <div hidden={detail !== 'Activity'}><HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/></div>
-    </section>
+    </section></details>
   </div>;
 }

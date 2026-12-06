@@ -17,7 +17,10 @@ const postSchema = z.object({
   revision: sha,
   document: z.object({ schema: z.literal('mainworks.architecture/1'), components: z.array(z.object({ id: z.string(), name: z.string(), paths: z.array(z.string()) }).passthrough()) }).passthrough().optional(),
   sameAs: sha.optional(),
-}).refine(body => !body.document !== !body.sameAs, 'Send document or sameAs, not both');
+  /** GY-4976: a loop pass that met its read bound: how far the first extraction has read; nothing is stored. */
+  partial: z.literal(true).optional(),
+  counts: z.object({ blobs: z.number().int().min(0), read: z.number().int().min(0), remaining: z.number().int().min(0) }).strict().optional(),
+}).refine(body => [body.document, body.sameAs, body.partial].filter(Boolean).length === 1 && !body.partial === !body.counts, 'Send one of document, sameAs, or partial with counts');
 
 /** How far back from the served revision the map looks for a stored graph. */
 const ancestorWindow = 1000;
@@ -38,6 +41,7 @@ export const architectureRoutes = defineRoutes('architecture', [
     const { actor, services } = context;
     demand(actor.role === 'operator-agent' || actor.role === 'coordinator' || actor.role === 'admin', 'Architecture graphs are posted by the loop', 403);
     const body = postSchema.parse(await parseJson(context, 64_000_000));
+    if (body.partial) return { repository: body.repository, revision: body.revision, stored: false, partial: true, counts: body.counts };
     const pool = services.engine.store.pool;
     let sameAs = body.sameAs ?? null;
     if (sameAs) {

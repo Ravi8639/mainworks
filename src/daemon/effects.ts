@@ -42,6 +42,8 @@ export function refusedBodyDetail(result: unknown): string {
 }
 
 export interface DaemonEffects {
+  /** GY-4976: the base checkout the architecture step maps after each merge, and where it posts; absent, no map is kept. */
+  architecture?: import('./architecture-step.js').ArchitectureEffects;
   inventory?: () => Promise<SessionInventory>;
   /** The coordination read: the work snapshot, one GET. */
   snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; host: string; state: string }[] }>;
@@ -57,6 +59,8 @@ export interface DaemonEffects {
   recordSession?: (work: Work, handle: SessionHandleInput) => Promise<unknown>;
   /** The session's terminal, as text — a headless worker's run-log tail; null when the runtime cannot be read (the limit-notice judge reads it). A master pane is judged by pane and name alone. */
   sessionScreen?: (session: Pick<SessionHandle, 'pane' | 'agentName'> & { transcript?: string | null }) => string | null | Promise<string | null>;
+  /** Holds the account named by an ended Builder's durable run record, including adopted runs. */
+  holdSignedOutWorker?: (session: SessionHandle, reason: string, endedAt: number) => Promise<void>;
   /** Whether a launched headless worker session has written at least one run log line; null when not a local headless run (GY-4719). */
   sessionHasLog?: (session: Pick<SessionHandle, 'agentName' | 'transcript'>) => boolean | null | Promise<boolean | null>;
   /** Ends a silent Builder launch: cancels its live run and releases its lease on the control plane (GY-4719). */

@@ -15,7 +15,7 @@ import type { Principal, Work } from '../src/model.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import type { DaemonEffects } from '../src/daemon/effects.js';
 import { goalReviewStep } from '../src/daemon/goal-review.js';
-import { runGoalReview, type GoalReviewPorts } from '../src/goal-review.js';
+import { runGoalReview, type GoalReviewInput, type GoalReviewPorts } from '../src/goal-review.js';
 import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewViewports, goalShotName } from '../src/model/goal-review.js';
 
 // GY-5104: when a deploy makes a goal's last open item live, the loop launches one goal review that opens
@@ -74,7 +74,7 @@ test('unit:goal-review-on-live-install — the deploy that makes a goal\'s last 
   const config = loopConfig({ cliPath: '/bin/graphyard' });
   const state = loopState(config);
   const cycle = async (served: string) => {
-    const effects = loopEffects({ persist: async () => {}, servingCommit: () => served, goalReview: input => { launched.push(input.goal); return runGoalReview(input, ports); },
+    const effects = loopEffects({ persist: async () => {}, servingCommit: () => served, goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return runGoalReview(input, ports); },
       mergeWriter: mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => git(root, ...args), gate: { root, repository: config.repository } }) } as unknown as Partial<DaemonEffects>);
     const runs = await goalReviewStep({ config, state, effects, snapshot: { work: await all(), now: new Date().toISOString() }, clock: Date.now(), log: () => {} } as unknown as Cycle);
     await Promise.all(runs);

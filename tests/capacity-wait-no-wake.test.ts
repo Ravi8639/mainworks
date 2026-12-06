@@ -38,7 +38,7 @@ const operator = { id: 'operator', role: 'admin' as const }, coordinator = { id:
 const tokens = new Map([operator, coordinator].map(principal => [principal.id, `${principal.id}-${'t'.repeat(40)}`]));
 const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
 const hour = 3_600_000;
-const brokenLogin = 'Failed to authenticate: OAuth session expired and could not be refreshed';
+const brokenCheck = 'The smoke request returned no answer';
 const hint = /free when a live session ends; earliest reset \d{4}-\d{2}-\d{2}T[\d:.]+Z; broken accounts are checked again within 30 minutes/;
 
 let harness: { db: Store; url: string; close: () => Promise<void> }, scratch: string, baseRepo: { root: string; credentialDirectory: string };
@@ -99,13 +99,14 @@ const readyWork = (key: string): Work => workFixture({ id: `work-${key}`, key, t
 test('unit:capacity-wait-no-wake — a dispatch refused only by session limits, known resets and already-broken accounts waits for a slot with no wake; any other refusal still wakes, and a two-hour wait wakes once', async () => {
   await harness.db.pool.query('INSERT INTO agent_registry(id,document) VALUES(true,$1) ON CONFLICT (id) DO UPDATE SET document = EXCLUDED.document', [JSON.stringify(emptyRegistry())]);
   // Four Claude accounts of the worker role, three sessions each; claude-x is spent to its reset and claude-b's live request fails.
+  // (An expired login is GY-5072's logged-out hold, a fault the Lead is told of; a failed live check is the broken state here.)
   const accounts = ['claude-a', 'claude-c', 'claude-x', 'claude-b'];
   const homes = Object.fromEntries(await Promise.all(accounts.map(async name => [name, await login(name)] as const)));
   await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: HOST,
     accounts: accounts.map(name => ({ name, runtime: 'claude', home: homes[name], maxSessions: 3 })), roles: { worker: 4 } }));
-  // An operator's mark asks the next observation for a live request at once; claude-b's fails, so it is broken on record.
-  await ok('agent-registry/accounts/claude-b/quota', operator, { quota: { state: 'unknown' }, reason: 'its last session ended on an authentication error; read it live' });
-  let claudeB = brokenLogin;
+  // An operator's mark asks the next observation for a live request at once; claude-b's gets no answer, so it is broken on record.
+  await ok('agent-registry/accounts/claude-b/quota', operator, { quota: { state: 'unknown' }, reason: 'its last check returned no answer; read it live' });
+  let claudeB = brokenCheck;
   const probe = () => network({ 'claude-a-oauth-token': { five: 5, seven: 10 }, 'claude-c-oauth-token': { five: 5, seven: 10 }, 'claude-x-oauth-token': { five: 5, seven: 100 }, 'claude-b-oauth-token': { five: 5, seven: 10 } },
     async account => account.name === 'claude-b' ? { ok: false, error: claudeB } : account.name === 'claude-x' ? { ok: false, error: `Usage limit reached: 7d window at 100%; resets at ${new Date(Date.now() + 47 * hour).toISOString()}` } : passing(account));
   const { root, config } = await master();
@@ -144,7 +145,7 @@ test('unit:capacity-wait-no-wake — a dispatch refused only by session limits, 
     await cycle();
     assert.equal(action().state, 'waiting', action().detail);
     assert.match(action().detail, new RegExp(`^Dispatch of GY-9001 waits for a worker slot \\(${hint.source}\\), retried on the first cycle one frees: no eligible account for worker: `));
-    for (const reason of [/claude-a is at its session limit \(3 of 3 live\)/, /claude-c is at its session limit \(3 of 3 live\)/, /claude-x quota is exhausted until \d{4}-\d{2}-\d{2}T[\d:.]+Z \(Usage limit reached/, new RegExp(`claude-b is broken: its live request failed \\(${brokenLogin}\\); checked again within 30 minutes`)]) assert.match(action().detail, reason);
+    for (const reason of [/claude-a is at its session limit \(3 of 3 live\)/, /claude-c is at its session limit \(3 of 3 live\)/, /claude-x quota is exhausted until \d{4}-\d{2}-\d{2}T[\d:.]+Z \(Usage limit reached/, new RegExp(`claude-b is broken: its live request failed \\(${brokenCheck}\\); checked again within 30 minutes`)]) assert.match(action().detail, reason);
     // The hint lead status shows is the earliest slot or reset the registry's own reason names.
     const reason = action().detail.slice(action().detail.indexOf('one frees: ') + 'one frees: '.length);
     assert.equal(action().detail.match(/\((free when[^)]*)\)/)![1], capacityWaitHint(reason));
@@ -183,7 +184,7 @@ test('unit:capacity-wait-no-wake — a dispatch refused only by session limits, 
   assert.match(dispatchWakes()[0]!, /GY-9001 dispatch: Dispatch of GY-9001 to queued-worker failed: No healthy agent account for worker profile queued-worker: .*claude-b is not logged in/);
   // The account is broken again on its next live check: the dispatch waits once more and wakes nobody.
   const woke = dispatchWakes().length;
-  claudeB = brokenLogin;
+  claudeB = brokenCheck;
   skip(31);
   await cycle();
   assert.equal(action().state, 'waiting', action().detail);

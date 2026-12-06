@@ -10,7 +10,7 @@ import { bootstrapGate, runDiagnostics } from '../src/batch-gate.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import { runTrialE2eCases, type TrialE2eCase } from '../src/merge-writer/e2e-trial.js';
 import type { HostReading } from '../src/merge-writer/remote-shards.js';
-import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial.js';
+import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial-environment.js';
 import { onSearchPath } from '../src/runtime-binary.js';
 import { withEnv } from './helpers/env.js';
 import { git, gitRepo } from './helpers/git-repo.js';

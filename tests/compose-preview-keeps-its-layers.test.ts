@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { composeBounds, composeBuildLabels, composeDownArgs, composeImageKeepHours, composeImageLabel, composeOwnerLabel, composePreviewConfig, composeProjectName, removeComposeProject, sweepComposePreviews, type Docker } from '../src/compose-preview.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { openPreview } from '../src/merge-writer/preview.js';
-import { keptBaseBuild, keptBaseBuildMarker } from '../src/merge-writer/trial.js';
+import { keptBaseBuild, keptBaseBuildMarker } from '../src/merge-writer/trial-environment.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 

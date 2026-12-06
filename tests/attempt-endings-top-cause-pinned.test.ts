@@ -35,22 +35,27 @@ test('unit:attempt-endings-top-cause-pinned — an attempt the supervisor ends b
   const looping = await readyItem('Looping P0', 0);
   const other = await readyItem('Other');
   const stopped = await readyItem('Stopped');
+  const blocked = await readyItem('Blocked');
   for (let i = 0; i < 3; i++) await supervisorEnds(looping.id, exited);
   await supervisorEnds(other.id, exited);
   await supervisorEnds(stopped.id, epoch => `Watch supervisor ended attempt ${epoch}: the supervisor received SIGTERM`);
+  // A worker's blocked report ends its attempt too, and now records why.
+  const claimed = await engine.execute(worker, 'claim', blocked.id, {}, randomUUID());
+  await engine.execute(worker, 'blocked', blocked.id, { epoch: claimed.lease!.epoch, reason: 'The fixture needs a credential.' }, randomUUID());
 
-  const works = await Promise.all([looping, other, stopped].map(async work => (await store.workItem(work.id))!));
+  const works = await Promise.all([looping, other, stopped, blocked].map(async work => (await store.workItem(work.id))!));
   const report = await readFlow(store.pool, works, Date.now() + 1_000);
   const window = report['6h'];
-  assert.equal(window.attempts, 5);
+  assert.equal(window.attempts, 6);
   assert.deepEqual(window.endings, [
     { reason: 'the agent process exited (code 0) while its lease was live', count: 4, keys: [looping.key, other.key] },
     { reason: 'the supervisor received SIGTERM', count: 1, keys: [stopped.key] },
+    { reason: 'the worker reported a blocker', count: 1, keys: [blocked.key] },
   ]);
 
   // The Lead's planner reads them beside the rework causes.
   const prompt = plannerPrompt({ brief: 'Cut rework at the source.', flow6h: window, flow24h: report['24h'], openTitles: [], now: Date.now() });
-  assert.match(prompt, /Attempts ended without a merge or rework \(6h\): the agent process exited \(code 0\) while its lease was live \(4: GY-\d+, GY-\d+\); the supervisor received SIGTERM \(1: GY-\d+\)\./);
+  assert.match(prompt, /Attempts ended without a merge or rework \(6h\): the agent process exited \(code 0\) while its lease was live \(4: GY-\d+, GY-\d+\); the supervisor received SIGTERM \(1: GY-\d+\); the worker reported a blocker \(1: GY-\d+\)\./);
 
   // The stall alarm names why a looping P0 item's last attempt ended, from the view the loop reads.
   const view = coordinationSnapshot({ work: await store.list(), now: new Date().toISOString() }).work;

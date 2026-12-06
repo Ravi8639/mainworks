@@ -44,9 +44,11 @@ async function commit(services: Services, db: Db, now: Date, work: Work, all: Wo
   await save(db, work, actor.id, kind, now, details);
   return work;
 }
+/** GY-5019: the reason each lease end here records on the attempt, so the flow groups it. */
+const endedBy: Record<string, string> = { 'human.requested': 'the worker parked the item on a human decision', 'capacity.interrupted': 'the worker was interrupted', 'capacity.exhausted': 'the worker ran out of quota' };
 /** An attempt that stops without finishing ends on the record as released, never as a silent lapse. */
 async function endLease(services: Services, db: Db, work: Work, all: Work[], epoch: number, now: Date, by: string) {
-  endAttempt(work, epoch, 'released', now);
+  endAttempt(work, epoch, 'released', now, endedBy[by] ?? by);
   work.lease = null;
 }
 

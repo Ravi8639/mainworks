@@ -132,7 +132,8 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
     })).json() as { code: string };
     const opened = await page.goto('/#sign-in=' + code + '&tests');
     expect(opened!.headers()['content-security-policy']).toBe(csp);
-    await expect(page.getByRole('heading', { name: 'Tests', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
 
     // Switch to By item and criterion view and expand checkout-evidence History.
     await page.getByRole('button', { name: 'By item and criterion' }).click();

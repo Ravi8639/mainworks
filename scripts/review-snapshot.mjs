@@ -81,8 +81,10 @@ async function copyLedger(fromUrl, toUrl) {
   // A connection the cluster ends while its pool is closing is no news (the warm template's pool listens the same way).
   const pool = connectionString => new pg.Pool({ connectionString, max: 1 }).on('error', () => {});
   const from = pool(fromUrl), to = pool(toUrl);
+  // A checked-out client keeps its pool's end() waiting, so a failed copy gives both back before the pools close.
+  let source, target;
   try {
-    const source = await from.connect(), target = await to.connect();
+    source = await from.connect(); target = await to.connect();
     await source.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     for (const name of ledgerTables) {
       if (name === 'graphyard_schema') continue;
@@ -103,8 +105,10 @@ async function copyLedger(fromUrl, toUrl) {
       const state = (await source.query(`SELECT last_value, is_called FROM ${sequence}`)).rows[0];
       await target.query('SELECT setval($1, $2, $3)', [sequence, Math.max(Number(state.last_value), 1), state.is_called]);
     }
-    source.release(); target.release();
-  } finally { await from.end().catch(() => {}); await to.end().catch(() => {}); }
+  } finally {
+    source?.release(); target?.release();
+    await from.end().catch(() => {}); await to.end().catch(() => {});
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

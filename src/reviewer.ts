@@ -781,7 +781,9 @@ export async function launchReview(root: string, work: Work, profileName: string
         const prepared = await prepareAccountLaunch(selected.account);
         approvals = prepared.plan.approvals;
         await verifySessionSandbox('reviewer', { kind: prepared.kind, args: prepared.args, environment: prepared.launchEnvironment }, checkout.directory, writable, dependencies.sandbox, true, prepared.credentialMask, dependencies.coordinatorRoot);
-        const host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
+        // GY-5103: a head served on the install's own data is reviewed on this machine, where that data is. A session host
+        // could serve the head only on the e2e template's empty database, so it is never picked for that review.
+        const host = realData ? null : await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
         if (host) await ensureWorktree();
         if (product) {
           let installError: string | null = null;
@@ -790,10 +792,11 @@ export async function launchReview(root: string, work: Work, profileName: string
           const refusal = productLaunchRefusal(config, prepared.credentialMask, tool, installError);
           if (refusal) { await couldNotRun(refusal); throw new Error(`The product review of ${binding.key} could not run: ${refusal}`); }
           Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), GRAPHYARD_URL: config.url, MAINWORKS_URL: config.url, GRAPHYARD_CLI: cli, MAINWORKS_CLI: cli });
-          const report = preview || realData ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
-          if (!preview && !report?.serve?.url) {
+          // GY-5103: the head served on the install's own data stands in for the install's app; one that declares no serve command walks it as before.
+          const report = preview ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
+          if (!preview && (realData || !report?.serve?.url)) {
             const declared = await headServeDeclaration(root, reviewedSha, dependencies.run);
-            if (!declared) noApp = true;
+            if (!declared) noApp = !report?.serve?.url;
             else {
               const prepareLocalServe = async () => {
                 const { env } = await buildHead();

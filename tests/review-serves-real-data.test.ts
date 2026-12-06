@@ -232,3 +232,16 @@ test('unit:review-serves-real-data — when the install\'s database cannot be re
     assert.deepEqual((await readdir(fx.root, { recursive: true })).filter(name => name.includes('database-snapshot')), [], 'no staging directory is left behind either');
   });
 });
+
+test('unit:review-serves-real-data — a copy that fails midway ends at once with its error, and nothing is left behind', { timeout: 60_000 }, async () => {
+  // A database that is no ledger, named where the install's should be: its connections are fine, so only the copy fails.
+  const notALedger = new URL(fx.store.pool.options.connectionString!);
+  notALedger.pathname = '/gy5103_no_ledger';
+  await fx.store.pool.query(`CREATE DATABASE ${notALedger.pathname.slice(1)}`);
+  try {
+    await rm(reviewSnapshotDirectory(fx.root), { recursive: true, force: true });
+    await assert.rejects(recentReviewSnapshot(fx.root, notALedger.href), /relation "[a-z_]+" does not exist/, 'the copy ends naming what the database lacks');
+    assert.ok(!existsSync(reviewSnapshotDirectory(fx.root)), 'no snapshot is left behind');
+    assert.deepEqual((await readdir(fx.root, { recursive: true })).filter(name => name.includes('database-snapshot')), [], 'no staging directory is left behind either');
+  } finally { await fx.store.pool.query(`DROP DATABASE ${notALedger.pathname.slice(1)}`); }
+});

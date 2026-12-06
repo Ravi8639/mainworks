@@ -79,7 +79,7 @@ export async function startE2eServe({
         return serve(environment);
       },
     });
-    previews = snapshot ? null : startPreviews({ url: runtime.url, token: coordinatorToken, root: delivery.root, base: join(directory, 'previews') });
+    previews = repositoryRoot ? null : startPreviews({ url: runtime.url, token: coordinatorToken, root: delivery.root, base: join(directory, 'previews') });
     let stopping = null;
     const stop = () => stopping ??= (previews ? previews.stop() : Promise.resolve()).then(() => runtime.stop()).finally(() => removeDirectory());
     return { directory, seedFile, runtime, previews, stop };

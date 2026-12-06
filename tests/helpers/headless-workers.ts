@@ -113,7 +113,8 @@ export async function headlessWorkers(label: string, leaseSeconds = 120, agentNa
     herdrCalls = sharedHerdrCalls ??= join(scratch, 'herdr-calls');
     credentialFile = join(credentials, 'worker-a.token');
     const [{ git, head }, initializedStore] = await Promise.all([
-      gitRepo({ root, files: { 'README.md': 'Fixture.\n' } }),
+      // The checkout ignores the layout's state directory, as every install's does (src/onboarding.ts localDirectory).
+      gitRepo({ root, files: { 'README.md': 'Fixture.\n', '.gitignore': '.graphyard/\n' } }),
       storePromise,
       writeFile(join(bin, 'herdr'), `#!/bin/sh\necho "$@" >> ${herdrCalls}\nexit 1\n`, { mode: 0o755 }),
       writeFile(credentialFile, token(worker), { mode: 0o600 }),

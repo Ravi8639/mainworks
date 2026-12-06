@@ -1,15 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
+import { git, gitRepo } from './helpers/git-repo.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { loopEffects, loopState } from './helpers/loop-fixture.js';
 import { launchCooldownAttention } from '../src/cli/master-status.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
-import { workerRunsDirectory } from '../src/headless-session.js';
+import { cliCallMark, workerRunsDirectory } from '../src/headless-session.js';
+import { readOnlyMountWrapper } from '../src/master/confinement.js';
 import { loadMasterConfig } from '../src/master/config.js';
 import { workerRunHandle } from '../src/master/dispatch.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
@@ -174,13 +177,20 @@ test('unit:quick-exit-cools-account — a session that calls the CLI, commits or
       assert.doesNotMatch(reason ?? '', /no Mainworks call/, `${account}: ${reason}`);
       assert.deepEqual(state.launchCooldowns, {}, `${account} is not cooled`);
     }
-    // The call's mark sits beside the run record under the install's state directory: nothing of it is left in the worktree,
-    // where a fresh install's `.gitignore` would show it untracked and a build machine's mirror would clean it away.
+    // The call's mark sits in the session's own worktree, under the directory its install's layout ignores (Git never
+    // shows, commits or cleans it). It is the one place a confined session can write: its confinement binds the
+    // worktree writable and keeps the run record's directory, under the read-only checkout, unwritable.
     await rm(join(workers.homes.get('calls-cli')!, 'release'));
     const call = await attempt(workers, await createItem(workers, 'Where the mark sits'), 'calls-cli');
-    const space = call.item.workspaces!.find(space => space.epoch === call.epoch)!, marks = (directory: string) => existsSync(directory) ? readdirSync(directory).filter(name => name.startsWith('cli-called')) : [];
-    assert.deepEqual([...marks(join(space.path, '.graphyard')), ...marks(join(space.path, '.mainworks'))], [], 'no mark in the worktree');
-    assert.deepEqual(marks(join(workerRunsDirectory(workers.root), transcriptRun(call.session.transcript)!)), ['cli-called'], 'the mark beside the run record');
+    const space = call.item.workspaces!.find(space => space.epoch === call.epoch)!, mark = cliCallMark(space.path, workers.root, call.epoch);
+    assert.equal(mark, join(space.path, '.graphyard', `cli-called-${call.epoch}`));
+    assert.ok(existsSync(mark), `the CLI call left its mark: ${mark}`);
+    git(space.path, 'check-ignore', '-q', mark);
+    assert.ok(!git(space.path, 'status', '--porcelain').includes('cli-called'), 'Git does not show the mark');
+    const wrapper = readOnlyMountWrapper({ coordinatorRoot: workers.root, sessionDirectory: space.path }), bound = (word: string) => wrapper.flatMap((entry, at) => entry === word ? [wrapper[at + 1]!] : []);
+    assert.ok(bound('--bind').includes(realpathSync(space.path)), `the session's confinement binds its worktree writable: ${bound('--bind').join(' ')}`);
+    const runs = realpathSync(workerRunsDirectory(workers.root));
+    assert.ok(!bound('--bind').some(path => path === runs || path.startsWith(`${runs}/`)), 'and no run record directory writable');
     // A session that ran past two minutes before the same ending is unaffected too.
     const long = await attempt(workers, await createItem(workers, 'Unaffected long run'), 'long');
     const started = new Date(Date.parse((long.item as Work & CoordinationRounds).attemptEnd!.endedAt!) - 3 * 60_000).toISOString();
@@ -209,4 +219,31 @@ test('unit:quick-exit-cools-account — a session that calls the CLI, commits or
     await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: flaky.name, quota }] }, crypto.randomUUID());
     assert.equal((await workers.registry.snapshot(workers.hostId)).accounts.find(entry => entry.name === 'flaky')!.quota, 'available', 'a passing live check clears broken');
   } finally { await workers.stop(); }
+});
+
+test('unit:quick-exit-cools-account — the CLI-call mark is where Git ignores state on the legacy and the fresh layout, so a worker never commits it, its worktree is still removed and a mirror never cleans it', async () => {
+  for (const [name, other] of [['.graphyard', '.mainworks'], ['.mainworks', '.graphyard']] as const) {
+    // An install's layout names its state directory once: the checkout's `.gitignore` ignores that name alone.
+    const root = join(await temporaryDirectory(`quick-mark-${name.slice(1)}`), 'checkout');
+    await gitRepo({ root, files: { 'README.md': 'Fixture.\n', '.gitignore': `${name}/\n` } });
+    mkdirSync(join(root, name), { recursive: true });
+    const worktree = join(root, name, 'worktrees', 'GY-1-1');
+    git(root, 'worktree', 'add', '-q', worktree, 'main');
+    const mark = cliCallMark(worktree, root, 1);
+    assert.equal(mark, join(worktree, name, 'cli-called-1'), `${name}: the mark sits under the layout's own directory`);
+    await writeFile(mark, '');
+    git(worktree, 'check-ignore', '-q', mark);
+    assert.equal(git(worktree, 'status', '--porcelain'), '', `${name}: Git does not show it`);
+    git(worktree, 'add', '-A');
+    assert.equal(git(worktree, 'diff', '--cached', '--name-only'), '', `${name}: a worker's git add -A does not stage it`);
+    git(worktree, 'clean', '-fdq', '-e', 'node_modules');
+    assert.ok(existsSync(mark), `${name}: a build machine's mirror clean keeps it`);
+    git(root, 'worktree', 'remove', worktree);
+    // The other name is not ignored there: the mark must follow the layout, not one hard-coded name.
+    const second = join(root, name, 'worktrees', 'GY-1-2');
+    git(root, 'worktree', 'add', '-q', second, 'main');
+    mkdirSync(join(second, other), { recursive: true });
+    await writeFile(join(second, other, 'cli-called-2'), '');
+    assert.equal(git(second, 'status', '--porcelain'), `?? ${other}/`, `${name}: a mark under ${other} would be untracked`);
+  }
 });

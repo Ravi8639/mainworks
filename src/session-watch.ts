@@ -251,15 +251,17 @@ function errorPayload(error: object): Record<string, unknown> | null {
   try { const parsed = JSON.parse(error.message); return parsed && typeof parsed === 'object' ? parsed : null; } catch { return null; }
 }
 
-/** Whether a failed renewal is a connection error or 5xx (control plane unreachable or restarting). */
+/** Whether a failed renewal is a connection error, timeout, unanswered race or 5xx (control plane unreachable or restarting). */
 export function unreachableRenewalFailure(error: unknown): boolean {
   if (!error || typeof error !== 'object' || definiteRenewalRefusal(error)) return false;
-  const { status, unanswered, code } = error as { status?: unknown; unanswered?: unknown; code?: unknown };
-  if (unanswered === true) return false;
+  const { status, unanswered, code, name } = error as { status?: unknown; unanswered?: unknown; code?: unknown; name?: unknown };
+  // GY-5083: hung renewals (AbortSignal timeout / attempt-bound unanswered) are the same outage as fetch failed.
+  if (unanswered === true) return true;
   if (typeof status === 'number') return status >= 500;
   if (typeof code === 'string' && /^ECONN(RESET|REFUSED|ABORTED)|^ETIMEDOUT$|^EPIPE$|^E(HOST|NET)UNREACH$|^EAI_AGAIN$/.test(code)) return true;
+  if (name === 'TimeoutError' || name === 'AbortError') return true;
   if (error instanceof TypeError || error instanceof SyntaxError) return true;
-  return error instanceof Error && /Control plane unreachable|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up/i.test(error.message);
+  return error instanceof Error && /Control plane unreachable|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|aborted due to timeout|operation was aborted/i.test(error.message);
 }
 
 /** Whether a failed renewal is a definite server refusal (409, unknown-work 404, or definite flag). */
@@ -329,7 +331,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
   clock?: { now: () => number; setTimeout: (fn: () => void, ms?: number) => unknown; clearTimeout: (id: unknown) => void; setInterval: (fn: () => void, ms?: number) => unknown; clearInterval: (id: unknown) => void } } = {}) {
   const clock = options.clock ?? { now: () => performance.now(), setTimeout, clearTimeout: clearTimeout as (id: unknown) => void, setInterval, clearInterval: clearInterval as (id: unknown) => void };
   const sleep = (ms: number) => options.clock ? new Promise<void>(resolve => { clock.setTimeout(resolve, ms); }) : delay(ms);
-  let deadline = 0, granted = 0, attempts = 0, unreachableUntil = 0;
+  let deadline = 0, granted = 0, attempts = 0, unreachableUntil = 0, unreachableReason: string | null = null;
 
   /** One sequenced renewal attempt: a superseded beat never moves the deadline. */
   const heartbeatAttempt = async () => {
@@ -339,7 +341,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
     if (seq !== attempts) throw Object.assign(new Error('Superseded lease renewal'), { superseded: true });
     const duration = Date.parse(result.lease?.expiresAt ?? '') - Date.parse(result.updatedAt);
     if (result.lease?.epoch !== epoch || !Number.isFinite(duration) || duration <= 0) throw Object.assign(new Error('Invalid lease renewal'), { definite: true });
-    deadline = started + duration; granted = duration; unreachableUntil = 0;
+    deadline = started + duration; granted = duration; unreachableUntil = 0; unreachableReason = null;
     if (deadline <= clock.now()) throw Object.assign(new Error('Lease expired during renewal'), { definite: true });
   };
 
@@ -393,7 +395,14 @@ export async function supervise(command: string, args: string[], epoch: number, 
       const kill = clock.setTimeout(() => { clock.clearInterval(poll); signalGroup('SIGKILL'); finish(null, code); }, options.graceMs ?? 5000);
     };
 
-    const armDeadline = () => { clock.clearTimeout(expiry); expiry = clock.setTimeout(() => stop(1), Math.max(0, effectiveDeadline() - clock.now())); };
+    const armDeadline = () => {
+      clock.clearTimeout(expiry);
+      expiry = clock.setTimeout(() => {
+        // GY-5083: a lease that ran out after unreachable renewals ends with that cause, not a silent stop.
+        if (unreachableReason) void surrenderOrphaned(`the control plane was unreachable (${unreachableReason})`);
+        else stop(1);
+      }, Math.max(0, effectiveDeadline() - clock.now()));
+    };
 
     const surrenderAssignment = async (cause: string) => {
       if (!surrender) return;
@@ -407,9 +416,11 @@ export async function supervise(command: string, args: string[], epoch: number, 
     };
 
     const surrenderOrphaned = async (cause: string) => {
+      if (stopping || ending) return;
+      ending = surrenderAssignment(cause);
       clock.clearInterval(timer);
       console.error(`Mainworks worker supervision is ending the attempt: ${cause}. Releasing the lease and stopping.`);
-      await surrenderAssignment(cause);
+      await ending;
       stop(1);
     };
 
@@ -430,9 +441,11 @@ export async function supervise(command: string, args: string[], epoch: number, 
       return null;
     };
 
-    async function renewWithRetry(): Promise<'renewed' | 'submitted' | 'refused' | 'lapsing' | 'stopped' | { orphaned: string }> {
+    async function renewWithRetry(): Promise<'renewed' | 'submitted' | 'refused' | 'lapsing' | 'stopped' | { orphaned: string } | { unreachable: string }> {
       for (let attempt = 0; ; attempt++) {
-        if (attempt === 0 && effectiveDeadline() <= clock.now()) return 'lapsing';
+        if (attempt === 0 && effectiveDeadline() <= clock.now()) {
+          return unreachableReason ? { unreachable: unreachableReason } : 'lapsing';
+        }
         const started = clock.now();
         const attemptBound = options.attemptBoundMs ?? margin();
         const bound = Math.max(1, Math.min(attemptBound, effectiveDeadline() - started));
@@ -446,9 +459,12 @@ export async function supervise(command: string, args: string[], epoch: number, 
           if (submittedRenewalRefusal(error)) return 'submitted';
           if (definiteRenewalRefusal(error)) { console.error(`Mainworks refused the lease renewal: ${reason}`); return 'refused'; }
           if ((error as { unanswered?: boolean }).unanswered === true) attempts++;
-          if (unreachableRenewalFailure(error) && unreachableUntil === 0 && unreachableRetryMs > 0) {
-            unreachableUntil = started + unreachableRetryMs;
-            if (!stopping) armDeadline();
+          if (unreachableRenewalFailure(error) && unreachableRetryMs > 0) {
+            unreachableReason = reason;
+            if (unreachableUntil === 0) {
+              unreachableUntil = started + unreachableRetryMs;
+              if (!stopping) armDeadline();
+            }
           }
           const grace = renewalGraceMs(error);
           if (grace !== null && started + grace > deadline) {
@@ -459,7 +475,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
           const wait = retryWait(attempt, Math.max(deadline - margin(), unreachableUntil) - clock.now(), retryMs, retryMaxMs);
           if (wait <= 0) {
             console.error(`Mainworks lease renewal is still failing (${reason}); retries stop and the worker stops if the lease expires.`);
-            return 'lapsing';
+            return unreachableReason ? { unreachable: unreachableReason } : 'lapsing';
           }
           console.error(`Mainworks lease renewal failed transiently (${reason}); retrying in ${Math.round(wait)} ms with ${Math.round((effectiveDeadline() - clock.now()) / 1000)}s left.`);
           await sleep(wait);
@@ -534,7 +550,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
               }
             }
             const renewal = await renewWithRetry();
-            if (typeof renewal === 'object') await surrenderOrphaned(renewal.orphaned);
+            if (typeof renewal === 'object' && 'orphaned' in renewal) await surrenderOrphaned(renewal.orphaned);
+            else if (typeof renewal === 'object' && 'unreachable' in renewal) await surrenderOrphaned(`the control plane was unreachable (${renewal.unreachable})`);
             else if (renewal === 'renewed') { if (!stopping) armDeadline(); }
             else if (renewal === 'submitted') stop(0);
             else if (renewal === 'refused') throw new Error('refused');

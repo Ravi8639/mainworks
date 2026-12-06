@@ -27,7 +27,7 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 const runtimes = [
   { kind: 'claude', program: 'claude', variables: ['CLAUDE_CONFIG_DIR'], login: '.credentials.json', installs: '@anthropic-ai/claude-code@' },
   { kind: 'codex', program: 'codex', variables: ['CODEX_HOME'], login: 'auth.json', installs: '@openai/codex@' },
-  { kind: 'opencode', program: 'opencode', variables: ['XDG_DATA_HOME'], login: 'opencode/auth.json', installs: 'opencode-ai@' },
+  { kind: 'opencode', program: 'opencode', variables: ['XDG_DATA_HOME'], login: 'opencode/auth.json', installs: '/usr/local/bin opencode' },
   { kind: 'cursor', program: 'cursor-agent', variables: ['CURSOR_CONFIG_DIR', 'XDG_CONFIG_HOME'], login: 'cursor/auth.json', installs: '/usr/local/bin/cursor-agent' },
 ];
 const standIn = (kind: string, variable: string, login: string) => `#!/bin/sh

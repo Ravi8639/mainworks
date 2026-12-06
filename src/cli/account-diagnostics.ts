@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { FleetAccount, FleetRuntime } from '../model/registry.js';
 import { accountKeyEnvironment, registryHeadlessLaunch } from '../runner/roles.js';
+import { localLoginHome } from '../model/login-homes.js';
 
 const fingerprint = (value: string) => `sha256:${createHash('sha256').update(value).digest('hex').slice(0, 12)}`;
 
@@ -12,7 +13,7 @@ export async function accountCheckDiagnostics(account: FleetAccount, runtime: Fl
   // This command has no connection to the loop's process environment. A successful local
   // request must not imply that PATH, HOME or provider settings match the supervised loop.
   const lines = ["Warning: this check uses the shell environment, which may differ from the loop's; results may be false."];
-  const home = account.credential.home;
+  const home = localLoginHome(runtime.launch.kind, account.credential.home, homedir());
   if (!home) return [...lines, 'Credential: no account credential file is configured'];
   const launchAccount = { name: account.name, kind: runtime.launch.kind, home, key: account.credential.key,
     fleet: { runtime: runtime.name, contract: runtime.launch, model: account.model, modelId, session: 'check', reason: 'live account check' } };

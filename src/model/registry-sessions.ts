@@ -7,6 +7,7 @@ import { accountProvider, busyDifferentProvider, sameProviderFallback, sharedPro
 import { workerOrder, planSpreadOrder, fleetOrder, roleUnsupported } from './worker-preference.js';
 import { deriveAccountPlan, groupAccountsByPlan, type FleetPlanView } from './provider-usage.js';
 import { allowanceSentence } from './allowance.js';
+import { signedOutSibling } from './login-homes.js';
 
 /**
  * Which sessions of the agent registry are live, which accounts may take another, the choice an
@@ -149,6 +150,9 @@ export function accountIneligibility(registry: AgentRegistry, account: FleetAcco
   if (host && account.credential.host !== host && !onLoginHome) return `${account.name} is placed on ${account.credential.host}; this executor is ${host}`;
   if (account.quota.loggedIn === false && account.quota.reason?.startsWith(`${account.name} is not ready: `)) return account.quota.reason;
   if (account.quota.loggedIn === false) return `${account.name} is not logged in${account.quota.reason ? `: ${account.quota.reason}; checked again within 30 minutes` : ''}`;
+  // GY-5004: accounts on one login home share its sign-in, so none spends an attempt while it is signed out.
+  const signedOut = signedOutSibling(registry, account);
+  if (signedOut) return `${account.name} is not logged in: its login home is signed out (${signedOut.name}); checked again within 30 minutes`;
   const pi = registry.runtimes.some(runtime => runtime.name === account.runtime && smokeTestedKinds.includes(runtime.launch.kind));
   if (account.smoke?.result === 'fail' && !(options.expiredSmokeRetestable && pi && smokeFailureDue(account, now))) return `${account.name} failed its smoke test${account.smoke.reason ? `: ${account.smoke.reason}` : ''}; it is tested again after ${smokeRetestMs / 60_000} minutes, or at once when the account is changed (master registry account set)`;
   if (account.quota.state === 'broken' && account.quota.reason?.startsWith('ran on ')) return `${account.name} is broken: it ${account.quota.reason}; checked again within 30 minutes`;

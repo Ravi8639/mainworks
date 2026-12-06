@@ -36,13 +36,13 @@ function reads(root: string) {
 
 test('unit:policy-reads-mainworks-json — trial serve resolution and the merge writer policy read take mainworks.json, else graphyard.json, identically', async () => {
   const onlyMainworks = reads(await fixture({ 'mainworks.json': declaration(4101, 'lint') }));
-  const onlyGraphyard = reads(await fixture({ 'graphyard.json': declaration(4101, 'lint') }));
+  const onlyLegacyName = reads(await fixture({ 'graphyard.json': declaration(4101, 'lint') }));
   assert.equal(onlyMainworks.serve, 'http://127.0.0.1:4101/');
   assert.deepEqual(onlyMainworks.checkout, ['rule-4101']);
   assert.equal(onlyMainworks.inForce, 'http://127.0.0.1:4101/');
   assert.equal(onlyMainworks.delivery, 1);
   assert.deepEqual(onlyMainworks.checks, { configured: true, via: 'checks', checks: ['lint'] });
-  assert.deepEqual(onlyMainworks, onlyGraphyard, 'identical content reads identically from either file');
+  assert.deepEqual(onlyMainworks, onlyLegacyName, 'identical content reads identically from either file');
 
   const both = reads(await fixture({ 'mainworks.json': declaration(4102, 'lint'), 'graphyard.json': declaration(4103, 'typecheck') }));
   assert.equal(both.serve, 'http://127.0.0.1:4102/');

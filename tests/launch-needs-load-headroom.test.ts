@@ -118,6 +118,13 @@ test(`${proof} — both hosts and the Lead over their core counts: the launch wa
   assert.equal(host.host, idle);
 });
 
+test(`${proof} — with no build machine turned away for load, the Builder starts on the Lead as before, whatever the Lead's load`, async () => {
+  const none = await fixture({});
+  const run = await none.launch({ load: 43, cores: 24 });
+  assert.equal(run.error, null, String(run.error));
+  assert.equal(run.host, 'lead');
+});
+
 test(`${proof} — the wait touches no running session, and the batch gate and merge writer keep placing on a host at its core count`, async () => {
   const yard = await fixture({ [busy]: { cores: 8, load: 9 } });
   const run = await yard.launch({ load: 12, cores: 8 });

@@ -59,6 +59,7 @@ import { humanAsk } from '../model/human-ask.js';
 import { blockerSince } from '../model/work.js';
 import { formatAge } from '../model/duration.js';
 import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/project-applications.js';
+import { readConfig } from '../model/repository-policy.js';
 import { backedOffProfiles, readDispatchCursor, standingHostCauses, type DispatchCursor } from '../dispatch/cursor.js';
 import { liveReviewRequest } from '../model/dispatch.js';
 import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
@@ -198,8 +199,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const git = (args: readonly string[]) => Promise.resolve(run('git', ['-C', root, ...args])).then(String);
   let declared: ReturnType<typeof loadProjectDelivery>['applications'] = [], declarationError: string | null = null;
   try {
-    const text = report.main ? await git(['show', `${report.main}:graphyard.json`]).catch(() => null) : undefined;
-    declared = text === undefined ? loadProjectDelivery({}, root).applications : text === null ? [] : parseProjectDelivery(text, `graphyard.json on ${master.baseBranch}`).applications;
+    const text = report.main ? await readConfig(file => git(['show', `${report.main}:${file}`])).catch(() => null) : undefined;
+    declared = text === undefined ? loadProjectDelivery({}, root).applications : text === null ? [] : parseProjectDelivery(text, `repository config on ${master.baseBranch}`).applications;
   } catch (error) { declarationError = error instanceof Error ? error.message : String(error); }
   const observed = await observeApplications(declared, report.main, git);
   // GY-3434: first, where the app runs — main's app.url with its machine, serving commit and deploy time, or the setting to add.

@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { runChild } from './child-runner.js';
-import { accessSync, constants as fsConstants } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { configFile, configFiles, configPath } from './model/repository-policy.js';
 import { z } from 'zod';
 import { configHome, installDirectory, readInstallRecord } from './install/secrets.js';
 import { sessionNameField, suffixedSessionName } from './session-name.js';
@@ -50,7 +51,7 @@ const scanInteresting: RegExp[] = [
   /^(?:.+\/)?package\.json$/, /^pnpm-workspace\.yaml$/, /^pyproject\.toml$/, /^requirements(?:-dev)?\.txt$/, /^setup\.(?:py|cfg)$/, /^Pipfile$/, /^tox\.ini$/,
   /^Dockerfile(?:\.[^/]*)?$/, /^(?:docker-)?compose\.ya?ml$/, /^railway\.(?:json|toml)$/, /^vercel\.json$/, /^fly\.toml$/, /^netlify\.toml$/,
   /^\.nojekyll$/, /^CNAME$/, /^index\.html$/, /^\.env\.example$/, /^pytest\.ini$/, /^conftest\.py$/,
-  workflowFile, /^graphyard\.json$/, /^e2e\/cases\/[^/]+\.json$/,
+  workflowFile, /^mainworks\.json$/, /^graphyard\.json$/, /^e2e\/cases\/[^/]+\.json$/,
 ];
 const scanLimits = { files: 5000, depth: 6, bytes: 262_144, plainFilesPerDirectory: 500 };
 
@@ -377,12 +378,12 @@ export function proposeDelivery(
   prJobs?: string[],
 ): DeliveryPolicy {
   let committed: DeliveryPolicy | null = null;
-  const declared = parseJson(input, 'graphyard.json')?.delivery;
+  const declared = (parseJson(input, configFiles[0]) ?? parseJson(input, configFile))?.delivery;
   const parsed = deliveryPolicySchema.safeParse(declared);
   if (parsed.success) committed = parsed.data;
   else if (declared !== undefined) {
     const declarations = parsed.error.issues.filter(issue => ['applications', 'cases'].includes(String(issue.path[0])));
-    if (declarations.length) throw new Error(`graphyard.json delivery declares applications or case bindings Mainworks cannot use: ${declarations.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}. Correct them, then rescan`);
+    if (declarations.length) throw new Error(`repository delivery declares applications or case bindings Mainworks cannot use: ${declarations.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}. Correct them, then rescan`);
   }
   const unknownCases = committed ? applicationProblems(committed, caseIdsOf(input.files)).filter(problem => problem.includes('does not exist')) : [];
   if (unknownCases.length) throw new Error(`${unknownCases.join('; ')}`);
@@ -540,7 +541,7 @@ export async function installedOnboarding(root: string, repository: string, url:
 
 export async function onboardingChecks(root: string): Promise<string[] | null> {
   let delivery: unknown;
-  try { delivery = JSON.parse(await readFile(resolve(root, 'graphyard.json'), 'utf8'))?.delivery; } catch { return null; }
+  try { delivery = JSON.parse(await readFile(configPath({ existsSync }, { join }, root), 'utf8'))?.delivery; } catch { return null; }
   const policy = deliveryPolicySchema.safeParse(delivery);
   const checks = policy.success ? [...new Set(requiredPullRequestChecks(policy.data))].slice(0, 30) : [];
   return checks.length ? checks : null;

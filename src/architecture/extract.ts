@@ -4,6 +4,7 @@ import { builtinModules } from 'node:module';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { resolveRelativeImport } from '../cli/relative-imports.js';
+import { configFiles } from '../model/repository-policy.js';
 import { extractors as defaultExtractors } from './extractors/index.js';
 import { words, type Evidence, type Extractor, type SourceExtract, type Unit } from './units.js';
 
@@ -322,7 +323,7 @@ export interface ExtractOptions {
 const kept = (path: string) => !path.split('/').slice(0, -1).some(segment => skippedSegment.test(segment));
 /** GY-4976: whether a change to this path can change the document; a merge touching none of them maps to the previous revision's. */
 export const affectsArchitecture = (path: string) => kept(path) && (posix.basename(path) === 'package.json' || /(^|\/)readme\.md$/i.test(path)
-  || (sourcePattern.test(path) && !testPattern.test(path)) || path === 'graphyard.json' || path === 'pnpm-workspace.yaml'
+  || (sourcePattern.test(path) && !testPattern.test(path)) || (configFiles as readonly string[]).includes(path) || path === 'pnpm-workspace.yaml'
   || defaultExtractors.some(extractor => extractor.files?.(path)));
 
 export async function extractArchitecture(options: ExtractOptions & { maxReads: number }): Promise<ArchitectureDocument | PartialExtraction>;
@@ -341,14 +342,15 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   const readmes = [...paths].filter(path => /(^|\/)readme\.md$/i.test(path) && kept(path));
   const extractors = options.extractors ?? defaultExtractors;
   const deployFiles = new Map(extractors.map(extractor => [extractor, [...paths].filter(path => extractor.files?.(path) && kept(path) && !sourcePattern.test(path))]));
-  const wanted = new Map([...manifests, ...sources, ...readmes, ...[...deployFiles.values()].flat(), 'graphyard.json', 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
+  const declaration = configFiles.find(name => tree.has(name));
+  const wanted = new Map([...manifests, ...sources, ...readmes, ...[...deployFiles.values()].flat(), ...(declaration ? [declaration] : []), 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
   const { facts, stats, remaining } = await readFacts(git, wanted, options.cacheDir, extractors, options.maxReads);
   if (remaining) return { schema: 'mainworks.architecture/1', revision, partial: true, stats: { ...stats, blobs_remaining: remaining } };
   const text = (path: string) => tree.has(path) ? (facts(path) as { text: string }).text : undefined;
   const source = (path: string) => facts(path) as SourceFacts;
 
   const warnings: string[] = [];
-  const overrides = readOverrides(text('graphyard.json'), warnings);
+  const overrides = readOverrides(declaration ? text(declaration) : undefined, warnings);
   const json = (path: string) => { try { return JSON.parse(text(path) ?? 'null'); } catch { warnings.push(`${path} is not valid JSON; it is read as no manifest`); return null; } };
   const rootManifest = json('package.json');
   const globs = workspaceGlobs(rootManifest, text('pnpm-workspace.yaml'));

@@ -4,11 +4,12 @@ import { appOnboarding } from './model/onboarding-work.js';
 import { caseDirectory, loadCases, parseCase, type CaseFile } from './e2e/case.js';
 import { runCases } from './e2e/runner.js';
 import type { ServeCheck } from './serve-app.js';
+import { configPath } from './model/repository-policy.js';
 
 /** Run by the batch gate when the repository declares a serve or feature map, even with no case catalog. */
 export const featureMapCaseId = 'graphyard-feature-map';
 export function readAppOnboarding(root: string) {
-  try { return appOnboarding(JSON.parse(readFileSync(join(root, 'graphyard.json'), 'utf8'))); }
+  try { return appOnboarding(JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8'))); }
   catch { return appOnboarding(null); }
 }
 export function featureMapCase(root: string): CaseFile {

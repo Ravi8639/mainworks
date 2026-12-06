@@ -16,6 +16,7 @@ import { generatedFilesAssignment } from './install/generated-files.js';
 import { autonomyContract } from './autonomy.js';
 import { parseRepositoryConfig } from './model-boundary/documentation.js';
 import { repositoryConfigFile, type RepositoryConfig } from './model/documentation.js';
+import { configPath } from './model/repository-policy.js';
 import { deliveryPolicySchema } from './model-boundary/delivery-policy.js';
 import { generatedWorkflowFiles, requiredPullRequestChecks, type DeliveryMode, type DeliveryPolicy } from './model/delivery-policy.js';
 import { onboardingCaseId, onboardingCasePath, onboardingServe } from './model/onboarding-work.js';
@@ -358,7 +359,7 @@ export async function applyProposal(root: string, proposalInput: unknown, depend
 export async function applyDelivery(root: string, policyInput: DeliveryPolicy, stack: SetupProposal['stack']['name'], options: { base?: string; cli?: string } = {}) {
   const policy = deliveryPolicySchema.parse(policyInput);
   const applied: string[] = [], unchanged: string[] = [], drift: string[] = [];
-  const configFile = resolve(root, repositoryConfigFile);
+  const configFile = configPath({ existsSync }, { join }, root);
   await regularOrMissing(configFile);
   const text = await readOptional(configFile);
   const config: Partial<RepositoryConfig> = text === null ? {} : parseRepositoryConfig(text);

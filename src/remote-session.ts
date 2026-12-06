@@ -294,7 +294,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   let borrowed: Awaited<ReturnType<LoginHomeClient['lend']>> | null = null, borrowedReturned = false;
   // GY-5114: this session holds the refresh lease while it has one and hands each refresh straight back; without one it borrows again for the holder's.
   let leaseId: string | null = null, given: Record<string, string> = {}, tokens: [string, string][] = [];
-  let loginTimer: ReturnType<typeof setInterval> | null = null, send: (text: string) => void = () => {}, ended = false;
+  let loginTimer: ReturnType<typeof setInterval> | null = null, send: ((text: string) => void) | null = null, ended = false;
   try {
     // Sending a new test image takes minutes and prints nothing; this line keeps the Lead's 5-minute silent-launch stop from ending the attempt mid-send.
     errors.write(`Preparing ${input.target}: sending this commit and any test image it lacks\n`);
@@ -415,6 +415,8 @@ async function runOnHost(input: RemoteSession): Promise<number> {
         await lh.client.renew({ account: lh.account, leaseId }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
         return;
       }
+      // Nothing reaches the container before its own first line says the pipe to it is open.
+      if (!send) return;
       const again = await lh.client.lend({ account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, remote: true, tokens: true, ...(lh.factory ? { factory: lh.factory } : {}) });
       // A borrow that answered after the session ended hands its lease straight back.
       if (ended) { if (again.canRefresh && again.leaseId) await lh.client.release({ account: lh.account, leaseId: again.leaseId }).catch(() => {}); return; }

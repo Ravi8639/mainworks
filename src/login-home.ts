@@ -557,6 +557,7 @@ export async function withBorrowedLogin<T>(
   const changedSince = (files: Record<string, string>, names: readonly string[]) => Object.fromEntries(Object.entries(readLoginFiles(memoryHome, request.home, undefined, names)).filter(([path, data]) => data !== files[path]));
   const refreshedSince = (files: Record<string, string>) => changedSince(files, tokenFiles);
   const syncSeconds = Number(setting('SESSION_SYNC_SECONDS'));
+  // Every five seconds, as a remote session syncs its work, unless SESSION_SYNC_SECONDS says otherwise.
   const tick = async () => {
     if (leaseId) {
       await client.renew({ account: request.account, leaseId, ttlMs: request.ttlMs }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
@@ -580,7 +581,7 @@ export async function withBorrowedLogin<T>(
     if (!prepared || ticking) return;
     ticking = true;
     void tick().catch(() => {}).finally(() => { ticking = false; });
-  }, Number.isFinite(syncSeconds) && syncSeconds > 0 ? Math.max(50, syncSeconds * 1000) : Math.max(50, Math.floor((request.ttlMs ?? 60_000) / 3)));
+  }, Number.isFinite(syncSeconds) && syncSeconds > 0 ? Math.max(50, syncSeconds * 1000) : 5_000);
   timer.unref();
   try {
     writeConversationFiles(memoryHome, lent.conversationFiles ?? {});

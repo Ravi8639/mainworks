@@ -251,6 +251,18 @@ export function detectLoggedOut(output: string): string | null {
 }
 
 
+/**
+ * GY-5055: the line of a session's last output saying its shell or sandbox failed before running any
+ * command (Muse: `bubblewrap setup failed before command execution: bwrap: Failed to make / slave`), or null.
+ */
+export function detectShellFailure(output: string): string | null {
+  const lines = output.split('\n').map(text => text.trim()).filter(Boolean).slice(-20);
+  // The sandbox's own error names the cause; the agent's summary of it is the fallback.
+  const line = lines.find(text => /\b(?:bwrap|bubblewrap)\b.{0,120}\b(?:fail(?:ed)?|not permitted)\b/i.test(text))
+    ?? lines.find(text => /\bsandbox (?:shell )?(?:is down|setup failed|failed to start)\b|\bshell (?:failed|could not start) before\b/i.test(text));
+  return line ? line.replace(/^[-*•\s]+/u, '').slice(0, 300) : null;
+}
+
 /** Parse only a reset stated by this provider; a missing reset remains unknown. */
 export const runtimeResetTime = (text: string, runtime: string, now: number) => parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(text) ? text.replace(zonelessWallClock, '$1+08:00') : text, now);
 

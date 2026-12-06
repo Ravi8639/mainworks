@@ -5,10 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../../src/child-runner.js';
-import { masterStatusReport } from '../../src/cli/master-status.js';
 import type { MergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
-import { daemonStatePath, emptyDaemonState } from '../../src/daemon/state.js';
-import { herdrSubcommand, isHerdrCommand } from '../../src/master/herdr.js';
 import { mergeRecordKinds, type MergePorts, type MergeRecordEvent, type MergeTrialRun } from '../../src/merge-writer/executor.js';
 import { trialContainerLaunch } from '../../src/merge-writer/trial-container.js';
 import { trialStartOrder, type TrialLoad } from '../../src/merge-writer/trial-load.js';
@@ -274,15 +271,6 @@ export const directTrialRunner = (): ChildRun => async (command, args, { wrapper
   if (command === 'npm' && args[0] === 'ci') { mkdirSync(join(options.cwd!, 'node_modules'), { recursive: true }); return 'added 0 packages'; }
   return defaultChildRun(command, args, options);
 };
-
-/** Lead status report for a fixture repository with an empty daemon state and no agents. */
-export async function trialStatusOf(root: string, label = 'trial-timings-creds') {
-  const credentials = await temporaryDirectory(label);
-  const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/timings', hostId: 'timings-host', masterAgentName: 'graphyard-master-timings' });
-  await writeFile(daemonStatePath(config), JSON.stringify(emptyDaemonState(config)));
-  const run = async (command: string, args: string[]) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`;
-  return masterStatusReport(root, config, async path => { if (path === 'work-snapshot') return { work: [], now: new Date().toISOString() }; throw Object.assign(new Error('absent'), { status: 404 }); }, run);
-}
 
 /** A fixture repository with a base commit and a candidate branch (`graphyard/gy-1-1`) committing `headFiles`. */
 export async function trialFixtureRepo(label: string, headFiles: Record<string, string>, options: { root?: string; baseFiles?: Record<string, string>; branch?: string; message?: string } = {}) {

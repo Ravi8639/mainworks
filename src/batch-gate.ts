@@ -18,7 +18,6 @@ import { EnvironmentFault } from './app-environments.js';
 import { failingStepName, judgeSmoke, type SmokeFailure } from './model/smoke-failure.js';
 import type { Work } from './model.js';
 import { baseStillFails, type ServeLanding } from './merge-writer/serve-revert.js';
-import type { ReleaseSweep } from './merge-writer/test-selection.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js';
@@ -82,6 +81,8 @@ export interface CheckFailure { detail: string | null; output: string[] }
 const failureText = (failure: CheckFailure | undefined) => !failure ? '' : `${failure.detail ? ` The failing run reported: ${failure.detail.slice(0, 2000)}.` : ''}${failure.output.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${failure.output.join('\n').slice(-3000)}\n\`\`\`` : ''}`;
 type OwnedLanding = ServeLanding & { item: Work };
 
+/** GY-3840: a release check's items and the test files it caught failing (that failed again and pass on the verified commit). */
+export interface ReleaseSweep { at: string; /** The batch tip the check ran on. */ tip?: string; items: string[]; failed: string[] }
 /** The gate's persisted state in `.graphyard/main-gate.json`. */
 export interface GateRecord {
   repository: string | null;

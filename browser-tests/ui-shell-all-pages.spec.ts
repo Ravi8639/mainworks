@@ -1,17 +1,16 @@
-import { readFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
 import { signInProcess } from '../tests/helpers/sign-in-process';
 import { serveXterm } from './xterm';
+import { expectEveryRoute, routes, settingRoutes } from './routes';
 
 // GY-3322: every page in the dashboard router is built from the one page shell (web/style.css, GY-3321):
 // the page heading — h1 title, the primary fact under it, actions top right — cards (.panel) with their
 // section heading, the one table class (.sessions-table) and the one empty state (.empty). The routes
 // are read from the router itself, so a page added without the shell fails here.
-const router = readFileSync(new URL('../web/pages/index.tsx', import.meta.url), 'utf8');
-const routes = [...router.slice(router.indexOf('export const views')).matchAll(/\{ id: '([a-z-]+)'/g)].map(match => match[1]);
 // Pages that list what the control plane holds: with nothing to list they show the shared empty state.
-const lists = ['work', 'now', 'needs-you', 'shipped', 'workers', 'releases', 'tests', 'scenarios', 'product', 'costs', 'automation'];
+const lists = ['work', 'now', 'needs-you', 'shipped', 'workers', 'releases', 'tests', 'scenarios', 'product', 'costs'];
 const operator = { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json' };
 const settled = { timeout: 15_000 };
 const shots = process.env.UI_REVIEW_SHOTS ? new URL('../verification/ui-review/after/', import.meta.url) : null;
@@ -32,7 +31,8 @@ function shell(page: Page) {
     scrollTo(0, 0);
     const style = (node: Element | null) => { if (!node) return null; const s = getComputedStyle(node); return `${s.fontSize} ${s.fontWeight} ${s.letterSpacing} ${s.fontFamily}`; };
     const onFirstScreen = (node: Element | null) => { const b = node?.getBoundingClientRect(); return !!b && b.width > 0 && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight; };
-    const titles = [...document.querySelectorAll('main h1')];
+    // GY-4959: a Settings row unfolds its old page, heading and all, under the Settings page's own title.
+    const titles = [...document.querySelectorAll('main h1')].filter(h1 => !h1.closest('.settings-body'));
     const fact = document.querySelector('main .page-heading .page-fact');
     return {
       titles: titles.length, titleText: titles[0]?.textContent?.trim() ?? '', titleInHeading: !!titles[0]?.closest('.page-heading'), title: style(titles[0] ?? null),
@@ -52,7 +52,7 @@ function shell(page: Page) {
 for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`e2e:ui-shell-all-pages — every dashboard page uses the shared shell, ${data}, at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(240_000);
-    expect(routes.length, 'the router lists its pages').toBeGreaterThan(10);
+    expectEveryRoute();
     const database = await signInDatabase();
     const http = await signInProcess(database.url);
     const errors: string[] = [];
@@ -79,9 +79,13 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
       for (const route of routes) {
         await page.evaluate(id => { location.hash = id; }, route);
         // A page still reading says so in its fact, ending in an ellipsis; the read is done once it does not.
-        const fact = page.locator('main .page-heading .page-fact');
-        await expect(fact, `${route} shows its primary fact`).toBeVisible(settled);
-        await expect(fact, `${route} finishes reading`).not.toHaveText(/…$/, settled);
+        const facts = page.locator('main .page-heading .page-fact');
+        await expect(facts.first(), `${route} shows its primary fact`).toBeVisible(settled);
+        // Operator automation is listed only once it is configured, which this plane is not.
+        if (route === 'automation') await expect(page.locator('main [data-setting="automation"]'), 'unconfigured automation is not listed').toHaveCount(0);
+        else if (settingRoutes.includes(route)) await expect(page.locator(`main [data-setting="${route}"][open] .settings-body`), `${route} unfolds its Settings row`).toBeVisible(settled);
+        // A Settings row's own page reads under the Settings fact: each finishes.
+        for (const fact of await facts.all()) await expect(fact, `${route} finishes reading`).not.toHaveText(/…$/, settled);
         // GY-4958: #product is the Lead's Product tab; its brief reads under the Lead's fact.
         if (route === 'product') await expect(page.locator('.product-page'), 'product finishes reading').not.toContainText('Reading the product brief…', settled);
         const read = reads[route] = await shell(page);
@@ -98,9 +102,11 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         if (shots) await page.screenshot({ path: new URL(`${route}-${viewport.width}${data === 'empty' ? '-empty' : ''}.jpg`, shots).pathname, quality: 70 });
       }
       const all = Object.entries(reads);
-      // GY-4958: #product opens the Lead page on its Product tab; every other route opens its own page.
+      // GY-4958: #product opens the Lead page on its Product tab; every other view opens its own page.
       expect(reads.product?.titleText).toBe('Lead');
-      const own = all.filter(([route]) => route !== 'product');
+      // GY-4959: each folded page's route opens Settings on that row's tab.
+      for (const route of settingRoutes) expect(reads[route]?.titleText, `${route} opens Settings`).toBe('Settings');
+      const own = all.filter(([route]) => route !== 'product' && !settingRoutes.includes(route));
       expect(new Set(own.map(([, read]) => read.titleText)).size, `each route opens its own page: ${own.map(([route, read]) => `${route}=${read.titleText}`)}`).toBe(own.length);
       for (const [route, read] of all) expect(read.title, `${route} uses the shared title style`).toBe(all[0][1].title);
       const sections = new Set(all.flatMap(([, read]) => read.sections));

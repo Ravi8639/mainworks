@@ -20,7 +20,6 @@ test(`${proof} — planner prompt lists planner drafts closed in the last 7 days
   const direct = plannerPrompt({
     brief: 'Keep the line fed.',
     flow6h: null,
-    slowestTrialFiles: [],
     openTitles: ['GY-3912: Keep worker leases warm'],
     closedDrafts: [`GY-3899: ${closedTitle} — ${closeReason}`],
   });

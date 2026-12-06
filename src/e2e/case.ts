@@ -118,21 +118,34 @@ export function parseCase(file: string, source: string): E2eCase {
 }
 
 const stepListSchema = z.array(step).min(1);
+/**
+ * GY-5013: a `<case>.d/` pin file adds one test file to a pins step (a command step in `<case>.d/pins*.json`)
+ * instead of a step, so heads that each add a smoke check write their own file and never edit the same line of a shared step.
+ */
+const pinSchema = z.object({ pin: z.string().regex(/^tests\/[\w./-]+\.test\.ts$/, 'a pin names one tests/*.test.ts file'), why: text }).strict();
 
-/** Validate one step file under `<case>.d/` (a single step object or a non-empty array of steps). */
-export function parseStepFile(file: string, source: string): E2eStep[] {
+/** One file under `<case>.d/`: its steps (a single step object or a non-empty array of steps), or the test file it pins. */
+function parseDropIn(file: string, source: string): { steps: E2eStep[]; pin?: string } {
   let raw: unknown;
   try { raw = JSON.parse(source); } catch (error) { throw new Error(`${file}: (step): not valid JSON: ${(error as Error).message}`); }
+  if (raw && typeof raw === 'object' && 'pin' in raw) {
+    const pin = pinSchema.safeParse(raw);
+    if (!pin.success) throw new Error(pin.error.issues.map(issue => `${file}: ${fieldOf(issue.path)}: ${issue.message}`).join('\n'));
+    return { steps: [], pin: pin.data.pin };
+  }
   const parsed = Array.isArray(raw) ? stepListSchema.safeParse(raw) : step.safeParse(raw);
   if (!parsed.success) throw new Error(parsed.error.issues.map(issue => `${file}: ${fieldOf(issue.path)}: ${issue.message}`).join('\n'));
   const steps = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
   steps.forEach((s, index) => {
     if (JSON.stringify(s).length > 2000) throw new Error(`${file}: ${Array.isArray(raw) ? index : '(step)'}: a step is at most 2000 characters of JSON`);
   });
-  return steps;
+  return { steps };
 }
 
-/** Load one case file and append any step files from its `<case>.d/` directory in name order (GY-4138). */
+/** Validate one file under `<case>.d/`: the steps it adds (none for a pin file). */
+export const parseStepFile = (file: string, source: string): E2eStep[] => parseDropIn(file, source).steps;
+
+/** Load one case file and append any step files from its `<case>.d/` directory in name order (GY-4138), folding each pin into the first pins step with room. */
 export async function loadCase(root: string, file: string): Promise<CaseFile> {
   const definition = parseCase(file, await readFile(join(root, file), 'utf8'));
   const dir = file.replace(/\.json$/, '.d');
@@ -143,12 +156,20 @@ export async function loadCase(root: string, file: string): Promise<CaseFile> {
     throw error;
   }
   if (!names.length) return { file, definition };
-  const extra: E2eStep[] = [];
+  const steps = [...definition.steps], pins: { file: string; pin: string }[] = [], pinSteps = new Set<number>();
   for (const name of names) {
-    const stepFile = `${dir}/${name}`;
-    extra.push(...parseStepFile(stepFile, await readFile(join(root, stepFile), 'utf8')));
+    const stepFile = `${dir}/${name}`, dropIn = parseDropIn(stepFile, await readFile(join(root, stepFile), 'utf8'));
+    if (name.startsWith('pins')) dropIn.steps.forEach((s, index) => { if (s.kind === 'command') pinSteps.add(steps.length + index); });
+    steps.push(...dropIn.steps);
+    if (dropIn.pin) pins.push({ file: stepFile, pin: dropIn.pin });
   }
-  return { file, definition: { ...definition, steps: [...definition.steps, ...extra] } };
+  for (const { file: pinFile, pin } of pins) {
+    const at = steps.findIndex((s, index) => pinSteps.has(index) && s.kind === 'command' && step.safeParse({ ...s, run: `${s.run} ${pin}` }).success && JSON.stringify(s).length + pin.length < 2000);
+    if (at < 0) throw new Error(`${pinFile}: no step of ${definition.id} has room for this pin: add a command step in a new ${dir}/pins-N.json`);
+    const target = steps[at] as Extract<E2eStep, { kind: 'command' }>;
+    steps[at] = { ...target, run: `${target.run} ${pin}` };
+  }
+  return { file, definition: { ...definition, steps } };
 }
 
 /** Every case file under `directory` (relative to `root`), sorted by id: the valid ones, and each malformed file with why. */

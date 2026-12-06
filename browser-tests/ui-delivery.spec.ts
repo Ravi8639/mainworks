@@ -124,8 +124,11 @@ for (const role of ['admin', 'reader'] as const) {
       await route.fallback();
     });
     try {
+      // The rows render once the page's own library read is answered, sign-in's earlier reads included; on a loaded host that alone outlasts the 5 s locator window (GY-5093).
+      const loaded = answered(page, 'scenarios/library');
       if (role === 'admin') await signInWithLink(page, plane.url, 'scenarios');
       else await signIn(page, '#scenarios', 'test-viewer');
+      await loaded;
       const rows = page.locator('.scenario-list > details');
       const search = page.getByRole('searchbox', { name: 'Search test cases' });
       const add = page.getByRole('button', { name: '＋ New test case' });

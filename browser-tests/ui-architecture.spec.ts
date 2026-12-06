@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { patchEnv } from '../tests/helpers/env';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { servingFixture } from '../tests/helpers/architecture-serve';
 import { extractArchitecture, type ArchitectureDocument } from '../src/architecture/extract';
 import { layoutArchitecture } from '../src/architecture/layout';
@@ -60,7 +61,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
     // The fixture declares how a head serves, so its items may carry e2e proofs.
     const policy = repositoryPolicyAssignment({ e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:{port}/', readySeconds: 10 } } });
-    const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: world.root, [policy.variable]: policy.value });
+    const restorePolicy = patchEnv({ [policy.variable]: policy.value }), restoreRoot = pointRepositoryRoot(world.root);
+    const restoreEnv = () => { restoreRoot(); restorePolicy(); };
     const serve = servingFixture(world.root);
     const plane = await openLivePlane(context, `ui_architecture_${viewport.width}_${Date.now()}`, { repository, principals: principals as never, gitRunner: 'default' });
     const call = async (token: string, path: string, body?: unknown) => {

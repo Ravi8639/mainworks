@@ -5,7 +5,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
 import { brokenShellAttention } from '../src/cli/master-status.js';
-import { checkAccountLive } from '../src/fleet.js';
+import { checkAccountLive, observeAccount } from '../src/fleet.js';
+import { hostAccountCheck } from '../src/host-accounts.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
 import { loadMasterConfig } from '../src/master/config.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
@@ -52,6 +53,9 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
     const museHome = workers.homes.get('muse')!, twinHome = workers.homes.get('muse-twin')!;
     await writeFile(join(twinHome, 'release'), '');
     await workers.registry.mutate(coordinator, 'account.set', { account: { enabled: true, maxSessions: null, name: 'muse-twin', runtime: 'muse', model: 'fixture', credential: { host: workers.hostId, home: twinHome } }, reason: 'same runtime' }, randomUUID());
+    // A live check before the failure leaves a pass in the host's check cache.
+    const initial = await workers.registry.document(coordinator);
+    assert.equal((await checkAccountLive(initial.accounts.find(entry => entry.name === 'muse')!, initial.runtimes.find(entry => entry.name === 'muse')!)).state, 'available');
     const work = await createItem(workers);
     const launched = await workers.dispatch(work, startupOn(account => account === 'muse' ? join(museHome, 'started.json') : null), { accounts: ['muse', 'next'] });
     assert.equal(launched.runtime, 'muse');
@@ -85,6 +89,15 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
     }
     assert.notEqual(view.accounts.find(entry => entry.name === 'next')!.quota, 'broken', 'another runtime stays eligible');
     assert.deepEqual(brokenShellAttention(view).map(line => [line.subject, line.text]), [['runtime muse', `The muse runtime cannot start its shell on ${workers.hostId}: ${failure}`]]);
+
+    // The host's cached live pass from before the failure is older than the mark, so folding it keeps the runtime broken.
+    const before = await workers.registry.document(coordinator);
+    const museAccount = before.accounts.find(entry => entry.name === 'muse')!;
+    const cachedPass = hostAccountCheck(museHome)?.quota;
+    assert.equal(cachedPass?.state, 'available', 'the host holds a live pass from before the failure');
+    const reread = await observeAccount(museAccount, before.runtimes.find(entry => entry.name === 'muse')!, {}, before.accounts);
+    await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: 'muse', quota: reread.quota }] }, randomUUID());
+    assert.equal((await workers.registry.snapshot(workers.hostId)).accounts.find(entry => entry.name === 'muse')!.quota, 'broken', 'an older cached pass never restores a broken shell');
 
     // The item relaunches on another eligible account and is submitted there.
     const next = await workers.dispatch(stopped);

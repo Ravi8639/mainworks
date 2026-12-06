@@ -1,3 +1,4 @@
+import { checkBuilderList } from './builder-ui-preflight';
 import { test, expect } from '@playwright/test';
 import { openLivePlane, signIn } from './signed-in';
 
@@ -81,10 +82,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
             await page.screenshot({ path: testInfo.outputPath(`overview-list-${label}-${token}-${width}.png`), fullPage: true });
           }
-          await panel.getByRole('button', { name: `Show ${expectedRows[label] - 5} more`, exact: true }).click();
-          await expect(panel.locator('.overview-items > li')).toHaveCount(expectedRows[label]);
-          await panel.getByRole('button', { name: 'Show fewer', exact: true }).click();
-          await expect(panel.locator('.overview-items > li')).toHaveCount(5);
+          await checkBuilderList(panel, '.overview-items > li', expectedRows[label]);
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }

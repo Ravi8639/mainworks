@@ -111,9 +111,14 @@ const builtinProbe = (runtime: FleetRuntime): EnvironmentKind | null =>
   runtime.launch.kind === 'pi' ? 'opencode'
   : (environmentKinds as readonly string[]).includes(runtime.launch.kind) ? runtime.launch.kind as EnvironmentKind
   : null;
+/** GY-5004: the one login home an account on this machine reads: its registered home, else its runtime's default under this user's home. */
+const localLoginHome = (account: FleetAccount, runtime: FleetRuntime) => {
+  const fallback = runtimeDefaultHome(runtime.launch.kind);
+  return account.credential.home ?? (fallback ? expandLoginHome(fallback, homedir()) : null);
+};
 /** Read builtin login/quota probes, a custom runtime’s login file, or unknown when no home is named. */
 async function readAccount(account: FleetAccount, runtime: FleetRuntime, probe: EnvironmentProbe = {}, allAccounts: readonly FleetAccount[] = [account], model = account.model): Promise<{ quota: QuotaObservation; health: EnvironmentHealth | null }> {
-  const home = account.credential.home, kind = builtinProbe(runtime);
+  const home = localLoginHome(account, runtime), kind = builtinProbe(runtime);
   const unknown = { quota: { loggedIn: null, state: 'unknown' as const, usage: [], resetsAt: null, reason: null }, health: null };
   if (!home) return unknown;
   if (kind) {
@@ -291,8 +296,7 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;
   // GY-5004: an account naming no home reads its runtime's one default login home, locally and remotely alike.
-  const defaultHome = runtimeDefaultHome(chosen.runtime.launch.kind), loginHomePath = chosen.account.credential.home ?? defaultHome;
-  const home = chosen.account.credential.home ?? (defaultHome ? expandLoginHome(defaultHome, homedir()) : null);
+  const loginHomePath = chosen.account.credential.home ?? runtimeDefaultHome(chosen.runtime.launch.kind), home = localLoginHome(chosen.account, chosen.runtime);
   if (isRemoteLoginHome && loginHomePath) {
     const lhUrl = config.loginHome?.url ?? registry.loginHome!.target;
     const lhTokenFile = config.loginHome?.tokenFile ?? setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();

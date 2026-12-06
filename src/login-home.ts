@@ -337,8 +337,17 @@ export async function withBorrowedLogin<T>(
 }
 
 /** Bind-mount `memoryHome` writable inside a bubblewrap (`bwrap`) command before `--`, updating `homeVar` if given. */
-export function injectMemoryHomeIntoBwrap(command: string, args: readonly string[], memoryHome: string, homeVar?: string): string[] {
+/** GY-5004: a session environment with every variable naming the borrowed home (as lent, or as this user's absolute path) pointed at the in-memory copy. */
+export const borrowedEnvironment = <T extends Record<string, string | undefined>>(env: T, home: string, memoryHome: string): T => {
+  const named = new Set([home, expandLoginHome(home, homedir())]);
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, value !== undefined && named.has(value) ? memoryHome : value])) as T;
+};
+
+export function injectMemoryHomeIntoBwrap(command: string, args: readonly string[], memoryHome: string, homeVar?: string, home?: string): string[] {
   const sep = command === 'bwrap' || command.endsWith('/bwrap') ? args.indexOf('--') : -1;
   if (sep < 0) return [...args];
-  return [...args.slice(0, sep), '--bind', memoryHome, memoryHome, ...(homeVar ? ['--setenv', homeVar, memoryHome] : []), ...args.slice(sep)];
+  // GY-5004: a variable the sandbox pins to the borrowed home (Cursor's XDG_CONFIG_HOME) reads the in-memory copy too.
+  const named = home ? new Set([home, expandLoginHome(home, homedir())]) : new Set<string>();
+  const pinned = args.slice(0, sep).map((word, index, words) => index >= 2 && words[index - 2] === '--setenv' && named.has(word) ? memoryHome : word);
+  return [...pinned, '--bind', memoryHome, memoryHome, ...(homeVar ? ['--setenv', homeVar, memoryHome] : []), ...args.slice(sep)];
 }

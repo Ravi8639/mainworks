@@ -765,9 +765,10 @@ export async function launchReview(root: string, work: Work, profileName: string
       const settle = (outcome: Awaited<ReturnType<typeof postReview>> | string) => settleHeadlessReview(root, headlessContext!, outcome, { run: dependencies.run, now });
       // GY-5103: a serve on the install's own data carries the snapshot of its database it reads.
       let serving: { url: string; directory: string; close: () => Promise<void>; snapshot?: ReviewSnapshot | null } | null = null, noApp = false;
-      // The head's own observation, and whether its pages or their API changed.
+      // The head's own observation. GY-5103: a head whose pages or their API changed is served on the install's own data — its repository checkout (this checkout) and a snapshot of its database — in place of a preview or the install's app, so the review walks and captures the pages as the owner sees them, never an empty database's.
       const observed = product && work.observation?.candidate.sha === binding.sha ? work.observation : null;
-      let realData = false;
+      const realData = !!observed && changesPages(observed.files);
+      const preview = !realData && work.preview?.state === 'running' ? work.preview : null;
       let remoteServe: { url: string; prefix: string[]; prepareLocal: () => Promise<{ url: string; directory: string; close: () => Promise<void> }> } | null = null;
       const abortLaunch = async (reason: string) => { await serving?.close(); await on.current.release?.(reason); await cleanupSession(); };
       let approvals: ReturnType<typeof accountLaunch>['plan']['approvals'];
@@ -784,10 +785,8 @@ export async function launchReview(root: string, work: Work, profileName: string
           const refusal = productLaunchRefusal(config, prepared.credentialMask, tool, installError);
           if (refusal) { await couldNotRun(refusal); throw new Error(`The product review of ${binding.key} could not run: ${refusal}`); }
           Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), GRAPHYARD_URL: config.url, MAINWORKS_URL: config.url, GRAPHYARD_CLI: cli, MAINWORKS_CLI: cli });
-          const report = work.preview?.state === 'running' ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
-          // GY-5103: a head whose pages or their API changed is served on the install's own data — its repository checkout (this checkout) and a snapshot of its database — so the review walks and captures the pages as the owner sees them, never an empty database's.
-          realData = !!observed && changesPages(observed.files);
-          if (work.preview?.state !== 'running' && !report?.serve?.url) {
+          const report = preview || realData ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
+          if (!preview && !report?.serve?.url) {
             const declared = await headServeDeclaration(root, reviewedSha, dependencies.run);
             if (!declared) noApp = true;
             else {
@@ -839,7 +838,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         }
         const memory = await readProjectMemory(root).catch(() => null);
         const maps = await (dependencies.verificationMaps ?? ((r, b) => readVerificationMaps(r, b, dependencies.run)))(root, config.baseBranch).catch(() => []);
-        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(mainSha ? { mainSha } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(work.preview?.state === 'running' ? { previewUrl: `${config.url}${work.preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url, ...(serving.snapshot ? { snapshotAt: serving.snapshot.takenAt } : {}) } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
+        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(mainSha ? { mainSha } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(preview ? { previewUrl: `${config.url}${preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url, ...(serving.snapshot ? { snapshotAt: serving.snapshot.takenAt } : {}) } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
         const moveAccount = moveOffLoggedOutAccount(config, profile, work.key, on, dependencies.probe, next => prepareAccountLaunch(next.account));
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
         ({ transcript } = await startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,

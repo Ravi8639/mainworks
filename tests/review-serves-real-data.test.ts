@@ -78,7 +78,9 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
   const marker = await fx.insert(fx.item('GY-7781', fx.commits.head, { title: 'Snapshot marker: served from the install\'s own database', stage: 'build' } as Partial<Work>));
   let prompt = '', seen: { marker: boolean; database: string; rows: pg.QueryResult | undefined; repository: string | undefined; snapshot: unknown } = { marker: false, database: '', rows: undefined, repository: undefined, snapshot: null };
   await withEnv({ DATABASE_URL: installDatabase }, async () => {
-    const work = await fx.insert(fx.item('GY-9601', fx.commits.head));
+    // A preview of the head is running: it serves the e2e template's empty database, so a head whose pages changed is still served on the snapshot.
+    const at = now();
+    const work = await fx.insert(fx.item('GY-9601', fx.commits.head, { preview: { id: 'preview-9601', path: '/preview/GY-9601', state: 'running', runner: 'local', application: 'app', sha: fx.commits.head, source: 'head', origin: null, cases: [], detail: '', startedAt: at, readyAt: at, cleanedAt: null, endReason: null } } as Partial<Work>));
     const fake = runtime(async child => {
       prompt = child.args.at(-1)!;
       const served = /http:\/\/127\.0\.0\.1:\d+/.exec(prompt)![0];
@@ -125,6 +127,7 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
   assert.ok(text.includes('GY-7781') && text.includes('Snapshot marker: served from the install\'s own database'), `the screenshot shows the snapshot's own item: ${text.slice(0, 300)}`);
   assert.ok(!prompt.includes('before-work-1280.png'), 'no fixture renders a before pair beside the served head');
   assert.doesNotMatch(prompt, /large fixture/, 'the screenshots are no longer a fixture\'s');
+  assert.ok(!prompt.includes('/preview/GY-9601'), 'the review walks the served head, not the preview on an empty database');
 
   // AC-2: the instructions refuse a changed page that is not legible, wastes the screen or explains nothing, even when every criterion is met.
   const head = fx.commits.head, base = fx.base;

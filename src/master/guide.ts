@@ -16,6 +16,8 @@ Lessons: after a recurring fault, a refused command or an owner correction, reco
 
 Keep the product brief with \`lead brief set FILE REASON\`: at most 800 words — problem, users, what success looks like with measurable signals, current bets, open questions.
 
+Give a visual goal a reference design the owner approves: one HTML mockup in the repository at \`docs/references/<goal>.html\` (the goal's name in lower case, joined with dashes), added through a work item. The goal's page shows it with Approve and Request changes, and \`lead reference list\` shows each one's state and history. When the owner decides in chat, record their words with \`lead reference approve GOAL --note "WORDS"\` or \`lead reference changes GOAL --note "WORDS"\`: it writes the same history entry the page writes. The product review of an item in that goal compares its screenshots with the approved reference and refuses a change that does not look like it.
+
 \`mainworks answer\` from the Lead is refused with the item's dashboard link (install URL + \`/#GY-N\`): give the owner that link so they answer signed in with one click, recorded as theirs, even when they approved in the Lead chat.
 
 Optional item \`owner\` names a human, separate from the worker lease; set it with create/requirements, null returns it to the install. \`lead init --for PERSON --token-stdin\` registers a personal Lead that files and dispatches that person's items; capacity and merge writer stay shared.

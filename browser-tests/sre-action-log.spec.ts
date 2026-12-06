@@ -12,7 +12,8 @@ const noSideScroll = (page: Page) => page.evaluate(() => document.scrollingEleme
 // GY-5034: on an empty project the Lead page's History says no SRE action yet; once the control plane
 // records two, they are listed newest first, one line each with what changed, why, the expected number
 // and its before and after. The owner turns SRE actions off in Settings › More: the Lead page says so,
-// the flip is listed, and an action is refused — at 1280 px and 390 px with no horizontal scroll.
+// the flip is listed as the owner's, and an action is refused. The heading counts every row listed, and
+// over five rows the list shows five and a count that expands — at 1280 px and 390 px with no horizontal scroll.
 test('unit:sre-action-log — the Lead page lists SRE actions newest first in one line each with an empty state, and the owner\'s off switch in Settings shows there as off', async ({ browser }) => {
   test.setTimeout(120_000);
   const site = await temporaryDirectory('sre-action-site');
@@ -58,7 +59,8 @@ test('unit:sre-action-log — the Lead page lists SRE actions newest first in on
     list = page.getByRole('region', { name: 'SRE actions' });
     await expect(list.locator('[data-sre-off]')).toHaveText('SRE actions are off: none is recorded or applied until the owner turns them on in Settings › More.', settled);
     await expect(list.locator('li')).toHaveCount(3);
-    await expect(list.locator('li').first().locator('span').first()).toHaveText('SRE actions turned off by operator');
+    await expect(list.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 3');
+    await expect(list.locator('li').first().locator('span').first()).toHaveText('SRE actions turned off by the owner');
     await context.close();
 
     // At 390 px the list and the off line fit with no horizontal scroll.
@@ -69,6 +71,26 @@ test('unit:sre-action-log — the Lead page lists SRE actions newest first in on
     await expect(list.locator('[data-sre-off]')).toBeVisible(settled);
     await expect(list.locator('li')).toHaveCount(3);
     expect(await noSideScroll(small), 'no horizontal page scroll at 390 px').toBe(true);
+
+    // The owner turns them back on and two more are recorded: six rows show five and a count that expands.
+    await small.goto(`${url}/#sre`);
+    await small.getByLabel('Allow SRE actions').click();
+    await expect(small.getByLabel('Allow SRE actions')).toBeChecked(settled);
+    await ok('test-coordinator', 'sre-actions', { setting: 'Builder concurrency', from: '3', to: '4', reason: 'Builders still queue', metric: 'Merges an hour', before: 9.5 });
+    await ok('test-coordinator', 'sre-actions', { setting: 'Trial slots', from: '2', to: '3', reason: 'Trials wait 20 minutes', metric: 'Merges an hour', before: 10 });
+    await small.goto(`${url}/#master/history`);
+    list = small.getByRole('region', { name: 'SRE actions' });
+    await expect(list.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 6', settled);
+    await expect(list.locator('[data-sre-off]')).toHaveCount(0);
+    await expect(list.locator('li')).toHaveCount(5);
+    await expect(list.locator('li').first().locator('span').first()).toHaveText('Trial slots 2 → 3 · Trials wait 20 minutes · Merges an hour 10 → …');
+    await expect(list.locator('li').nth(2).locator('span').first()).toHaveText('SRE actions turned on by the owner');
+    await list.getByRole('button', { name: 'Show 1 more' }).click();
+    await expect(list.locator('li')).toHaveCount(6);
+    await expect(list.locator('li').last().locator('span').first()).toHaveText('Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5');
+    await list.getByRole('button', { name: 'Show fewer' }).click();
+    await expect(list.locator('li')).toHaveCount(5);
+    expect(await noSideScroll(small), 'no horizontal page scroll at 390 px with the list expanded').toBe(true);
     await phone.close();
   } finally {
     const ended = once(child, 'exit'); child.send('stop'); await ended; await database.close();

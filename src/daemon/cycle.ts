@@ -79,8 +79,6 @@ export const stepFailureThreshold = 10;
 /** The cursor key of one step's standing repeated-failure line. */
 export const stepFailureKey = (step: string) => `step-failure:${step}`;
 const stuckStepBoundMs = 10 * 60_000;
-// A background architecture pass can time out after its cycle has already reported faults.
-const pendingStalls = new WeakMap<DaemonState, Set<string>>();
 const runningSteps = new WeakMap<DaemonState, Map<CycleStep, { startedAt: number; stuck?: NodeJS.Timeout }>>();
 /** Standing step-failure and still-running lines on the cursor, newest first. */
 export const standingStepFailures = (state: Pick<DaemonState, 'actions'>) =>
@@ -88,8 +86,6 @@ export const standingStepFailures = (state: Pick<DaemonState, 'actions'>) =>
     .sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at)).map(([, action]) => action.detail);
 /** GY-3605: how long the dispatch step waits the dispatcher's tick out; a slower tick runs on beside the cycle. */
 export const tickWaitMs = 10_000;
-/** The cycle waits briefly for the architecture pass; the step still owns its timeout and watchdog. */
-export const architectureWaitMs = 10_000;
 /** GY-4992: how long the dispatch step waits its control-plane writes out; slower ones finish beside the cycle. */
 export const writeWaitMs = 10_000;
 /** The one timeout every step runs under. */
@@ -168,9 +164,7 @@ export interface Cycle {
 export async function runCycle(config: MasterConfig, state: DaemonState, effects: DaemonEffects, now: () => number = Date.now, launcher?: Launcher, log: (line: string) => void = line => console.error(line), progress?: () => void, stuckBoundMs: number | ((step: CycleStep) => number | undefined) = stuckStepBoundMs) {
   const own = !launcher, launches = launcher ?? new Launcher(Number.POSITIVE_INFINITY);
   if (!own) launches.concurrency = config.run.launchConcurrency ?? defaultLaunchConcurrency;
-  const steps: CycleStep[] = [], timeoutMs = stepTimeoutMs(config);
-  const stalled = pendingStalls.get(state) ?? new Set<string>();
-  pendingStalls.set(state, stalled);
+  const steps: CycleStep[] = [], timeoutMs = stepTimeoutMs(config), stalled: string[] = [];
   const persistQuietly = () => { void effects.persist(state).catch(() => {}); };
   const storeStepAttention = (key: string, detail: string, at: string) =>
     storeAction(state, key, { kind: 'attention', work: null, principal: null, state: 'failed', detail, attempts: 1, epoch: null, cycle: state.cycle, at });
@@ -223,7 +217,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
     const work = Promise.resolve().then(body).finally(() => { clearTimeout(entry.stuck); running.delete(name); if (state.actions[runningKey]) { delete state.actions[runningKey]; persistQuietly(); } });
     work.catch(() => {});
     try {
-      const value = await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => { timedOut = true; stalled.add(name); reject(new Error(`it ran past its ${Math.round(timeoutMs / 1000)}s timeout`)); }, timeoutMs); timer.unref?.(); })]);
+      const value = await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => { timedOut = true; stalled.push(name); reject(new Error(`it ran past its ${Math.round(timeoutMs / 1000)}s timeout`)); }, timeoutMs); timer.unref?.(); })]);
       settled();
       noteStep(name);
       return value;
@@ -263,11 +257,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
   });
   // GY-3119, GY-3634: batch gate and trial benchmark start beside the cycle once the merge writer's step ran.
   if (!config.forPerson) await step('merge writer', () => mergeWriterStep(cycle).then(() => batchGateStep(cycle)).then(() => { benchStep(cycle); }));
-  if (!config.forPerson && effects.architecture) {
-    let timer: NodeJS.Timeout | undefined;
-    try { await Promise.race([step('architecture', () => architectureStep(cycle)), new Promise<void>(resolve => { timer = setTimeout(resolve, architectureWaitMs); })]); }
-    finally { clearTimeout(timer); }
-  }
+  if (!config.forPerson && effects.architecture) await step('architecture', () => architectureStep(cycle));
   if (own) { await launches.idle(); performed.push(...launches.drain()); }
   await step('persist', async () => {
     if (effects.recordedMasterMemory) state.projectMemory = reconcileMasterMemory(state.projectMemory, await effects.recordedMasterMemory());
@@ -277,9 +267,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
       await yardAlertStep(cycle);
       await deliveryAlertStep(cycle);
       await leadRepairStep(cycle, { background: true });
-      const faults = [...stalled];
-      stalled.clear();
-      await controlPlaneStep(cycle, faults);
+      await controlPlaneStep(cycle, stalled);
       await leftoversStep(state, clock, effects.leftoverDisk, log);
       await effects.diagnostics?.(state).catch(error => log(`[mainworks-master] the host diagnostics snapshot was not written: ${message(error)}`));
       await effects.usage?.(state.master.continuity?.current ?? null).catch(error => log(`[mainworks-master] token usage was not reported and is reported again: ${message(error)}`));

@@ -6,7 +6,9 @@ import { runtimeSchema, modelSchema, accountSchema, roleSchema } from '../src/mo
 /**
  * Role failover across the fleet (GY-3092): a role whose own accounts are all exhausted, logged out
  * or unsupported runs on another usable registry account, the choice naming why; the role's own
- * accounts lead again the moment one is usable, and every selection rule still holds.
+ * accounts lead again the moment one is usable, and every selection rule still holds. The worker
+ * role is the exception (GY-5124): a Builder never launches outside its role, so a worker role with
+ * no able account of its own is refused, naming each of its own it passed over.
  */
 const HOST = 'failover-host';
 const now = Date.parse('2026-11-05T06:00:00.000Z');
@@ -30,19 +32,27 @@ function registry(roles: Partial<Record<FleetRoleName, string[]>>, accounts: Par
 }
 const live = (role: FleetRoleName, account: string, work: string): FleetSession => ({ id: `${role}-${account}-${work}`, role, account, runtime: account.split('-')[0], model: 'opus', host: HOST, work, principal: null, selectedAt: iso(-60_000), selectedBy: 'master', reason: 'test', skipped: [], endedAt: null, endReason: null });
 
-test('unit:role-fleet-failover-selection — every own account exhausted, logged out or unsupported: another usable registry account serves, and the failover names the role, the account and why', () => {
-  // Exhausted and logged out: the worker fails over to the first usable account the registry holds beyond its own.
-  const spent = registry({ worker: ['claude-a', 'claude-b'] }, [{ name: 'claude-a', quota: exhausted }, { name: 'claude-b', quota: { ...unobservedQuota, loggedIn: false } }]);
-  const choice = chooseSession(spent, { role: 'worker', host: HOST }, now);
+test('unit:role-fleet-failover-selection — every own account exhausted, logged out or unsupported: another usable registry account serves, and the failover names the role, the account and why; the worker role is refused instead', () => {
+  // Exhausted and logged out: the reviewer fails over to the first usable account the registry holds beyond its own.
+  const spent = registry({ reviewer: ['claude-a', 'claude-b'] }, [{ name: 'claude-a', quota: exhausted }, { name: 'claude-b', quota: { ...unobservedQuota, loggedIn: false } }]);
+  const choice = chooseSession(spent, { role: 'reviewer', host: HOST }, now);
   assert.equal(choice.account?.name, 'codex-a');
   assert.ok(choice.account && 'failover' in choice);
-  assert.deepEqual({ role: choice.failover!.role, account: choice.failover!.account }, { role: 'worker', account: 'codex-a' });
+  assert.deepEqual({ role: choice.failover!.role, account: choice.failover!.account }, { role: 'reviewer', account: 'codex-a' });
   assert.match(choice.failover!.reason, /claude-a quota is exhausted .*weekly limit.*; claude-b is not logged in/);
-  assert.match(choice.reason, /codex-a is the first eligible account for worker \(failing over: none of the role's own 2 accounts can serve it/);
+  assert.match(choice.reason, /codex-a is the first eligible account for reviewer \(failing over: none of the role's own 2 accounts can serve it/);
+
+  // The worker role is a fence (GY-5124): with its own accounts spent and logged out it is refused, never
+  // served by an account outside the role, and the refusal names each of its own.
+  const builder = registry({ worker: ['claude-a', 'claude-b'] }, [{ name: 'claude-a', quota: exhausted }, { name: 'claude-b', quota: { ...unobservedQuota, loggedIn: false } }]);
+  const refused = chooseSession(builder, { role: 'worker', host: HOST }, now);
+  assert.equal(refused.account, null);
+  assert.deepEqual(refused.skipped.map(entry => entry.account), ['claude-a', 'claude-b'], 'only the role\'s own accounts are read');
+  assert.match(refused.reason, /^no eligible account for worker: claude-a quota is exhausted .*weekly limit.*; claude-b is not logged in/);
 
   // Over the quota ceiling, a fleet account is passed over too; a logged-out one as well.
-  const ceiling = registry({ worker: ['claude-a'] }, [{ name: 'claude-a', quota: exhausted }, { name: 'claude-b', quota: { ...exhausted, reason: 'over the 90% ceiling' } }, { name: 'codex-a', quota: { ...unobservedQuota, loggedIn: false } }]);
-  const climbed = chooseSession(ceiling, { role: 'worker', host: HOST }, now);
+  const ceiling = registry({ reviewer: ['claude-a'] }, [{ name: 'claude-a', quota: exhausted }, { name: 'claude-b', quota: { ...exhausted, reason: 'over the 90% ceiling' } }, { name: 'codex-a', quota: { ...unobservedQuota, loggedIn: false } }]);
+  const climbed = chooseSession(ceiling, { role: 'reviewer', host: HOST }, now);
   assert.equal(climbed.account?.name, 'pi-a');
   assert.deepEqual(climbed.skipped.map(entry => entry.account), ['claude-a', 'claude-b', 'codex-a']);
   assert.equal(climbed.account && climbed.failover!.reason.includes('claude-b'), false, 'the failover reason is why the role\'s own accounts were passed over');
@@ -73,16 +83,16 @@ test('unit:role-fleet-failover-keeps-rules — reviewer provider diversity, role
   assert.equal(refused.account, null); assert.match(refused.reason, /role worker is at its concurrency limit \(1 of 1 live: codex-a on GY-1\)/);
 
   // The quota ceiling: an account held over it never serves a failover, however far down the fleet.
-  const held = registry({ worker: ['claude-a'] }, ['claude-a', 'claude-b', 'codex-a'].map(name => ({ name, quota: exhausted })));
-  assert.equal(chooseSession(held, { role: 'worker', host: HOST }, now).account?.name, 'pi-a');
-  // A strong worker preference still never fails over to Pi (GY-1746).
+  const held = registry({ reviewer: ['claude-a'] }, ['claude-a', 'claude-b', 'codex-a'].map(name => ({ name, quota: exhausted })));
+  assert.equal(chooseSession(held, { role: 'reviewer', host: HOST }, now).account?.name, 'pi-a');
+  // A strong worker preference still never fails over to Pi (GY-1746): for a worker the preference moot, since the role is a fence (GY-5124).
   const strong = chooseSession(held, { role: 'worker', host: HOST, prefer: 'strong' }, now);
   assert.equal(strong.account, null);
 
   // Refused only when no registry account can serve: the reason names every account passed over, the role's own first.
-  const none = registry({ worker: ['claude-a'] }, ['claude-a', 'claude-b', 'codex-a', 'pi-a'].map(name => ({ name, quota: exhausted })));
-  const nothing = chooseSession(none, { role: 'worker', host: HOST }, now);
+  const none = registry({ reviewer: ['claude-a'] }, ['claude-a', 'claude-b', 'codex-a', 'pi-a'].map(name => ({ name, quota: exhausted })));
+  const nothing = chooseSession(none, { role: 'reviewer', host: HOST }, now);
   assert.equal(nothing.account, null);
   assert.deepEqual(nothing.skipped.map(entry => entry.account), ['claude-a', 'claude-b', 'codex-a', 'pi-a']);
-  assert.match(nothing.reason, /^no eligible account for worker: claude-a quota is exhausted/);
+  assert.match(nothing.reason, /^no eligible account for reviewer: claude-a quota is exhausted/);
 });

@@ -300,7 +300,10 @@ test('e2e:factory-console-declutter — AC-1: Overview keeps human decisions com
   // Overview keeps state and recovery above the fold; the health metrics remain in Details.
   await expect(page.getByRole('region', { name: 'Changes by state' }).getByRole('button')).toHaveCount(5);
   await expect(page.locator('[data-overview-alert]')).toHaveCount(1);
-  await page.locator('.overview-more summary').click();
+  // GY-5123: the banner opens Recovery, naming the server's next action — the one the Lead is woken with.
+  await page.locator('[data-overview-alert]').click();
+  await expect(page.locator('[data-bottleneck-next]')).toHaveText(/\S/);
+  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await expect(page.locator('[data-bottleneck-next]')).toBeVisible(); await noSideScroll(page); }
   await page.getByRole('button', { name: 'Incidents and health' }).click();
   for (const kpi of ['throughput', 'yield', 'release', 'fleet']) await expect(page.locator(`[data-kpi="${kpi}"]`)).toBeVisible();
   await expect(page.locator('[data-kpi="yield"]')).toContainText('72%');

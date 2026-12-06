@@ -53,12 +53,10 @@ export const architectureOverlayRoutes = defineRoutes('architecture-overlays', [
       });
       const { servingRoot, read, serving, graph } = await shownArchitecture(services, services.repository);
       const reading = new Map(items.map(({ id, ...item }) => [id, item]));
+      const live = graph && servingRoot && read ? await liveRelease(servingRoot, serving?.commit ?? null, serving?.main ?? null, work, read) : null;
+      const merged = (await Promise.all((live?.waiting ?? []).map(key => services.engine.store.workDocument(key)))).filter((item): item is Work => !!item);
       const map = graph ? architectureOverlays({
-        document: graph, work, now: new Date(now),
-        merged: await (async () => {
-          const live = servingRoot && read ? await liveRelease(servingRoot, serving?.commit ?? null, serving?.main ?? null, work, read) : null;
-          return (await Promise.all((live?.waiting ?? []).map(key => services.engine.store.workDocument(key)))).filter((item): item is Work => !!item);
-        })(),
+        document: graph, work, merged, now: new Date(now),
         nameOf: id => services.principals.find(({ actor }) => actor.id === id)?.actor.displayName ?? id,
         worktree: id => reading.get(id),
       }) : { revision: null, buildings: [], figures: [], lobby: [], changed: [] };

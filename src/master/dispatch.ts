@@ -27,6 +27,7 @@ import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessi
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
 import { remoteSessionHost } from '../remote-session.js';
+import { isLoginUnavailableError, isLoginUnavailableMessage, LoginUnavailableError } from '../login-home.js';
 import { readAttemptLaunch } from './session-resume.js';
 import { liveRun } from '../runner/registry.js';
 import { releaseOfPath, resolvedLauncher } from '../install/cli-release.js';
@@ -137,6 +138,8 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   await holdRepeatedLimitAccount(config, work, holdAt, { registry: options.probe?.registry, smoke: options.probe?.smoke }).catch((error: unknown) => {
     throw new Error(`${work.key}'s last worker launches each ended on ${repeatedLimitAccount(work, holdAt)?.account ?? 'one account'}'s limit notice, and the hold that keeps the next launch off it could not be placed: ${failureText(error).slice(0, 300)}; nothing was claimed`, { cause: error });
   });
+  const loginUnavailableAccounts: string[] = [];
+  let lastLoginUnavailable: string | null = null;
   let startError: unknown = null, lastContainedStep: ContainedStepInput | null = null;
   const failWorker = async <T>(error: T): Promise<T> => {
     const step = containedStepOf(error) ?? lastContainedStep;
@@ -149,13 +152,18 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   const exhaustFallback = (detail: string, cause: unknown = startError) =>
     failWorker(new Error(`${describeStartFailures(startFailures, null)}; ${detail}`, { cause }));
   for (;;) {
-    const accounts = profile.accounts?.length ? profile.accounts.filter(name => !startFailures.some(failure => failure.account === name)) : undefined;
-    if (accounts && !accounts.length) throw await exhaustFallback(`no further account of profile ${profile.name} to fall back to`);
+    const excludedAccounts = [...startFailures.map(failure => failure.account), ...loginUnavailableAccounts];
+    const accounts = profile.accounts?.length ? profile.accounts.filter(name => !excludedAccounts.includes(name)) : undefined;
+    if (accounts && !accounts.length) {
+      if (lastLoginUnavailable && !startFailures.length) throw new LoginUnavailableError(lastLoginUnavailable);
+      throw await exhaustFallback(`no further account of profile ${profile.name} to fall back to`);
+    }
     try {
       prefer = workerPreference(work, startFailures.length);
-      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...startFailures.map(failure => failure.account)], ...(continuing ? { only: continuing.account } : {}) });
+      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts], ...(continuing ? { only: continuing.account } : {}) });
     } catch (error) {
       if (continuing && error instanceof NoHealthyAccountError) { fresh = `${continuing.account} is not available: ${failureText(error).slice(0, 300)}`; continuing = null; continue; }
+      if (lastLoginUnavailable && !startFailures.length && error instanceof NoHealthyAccountError) throw new LoginUnavailableError(lastLoginUnavailable, { cause: error });
       if (!startFailures.length || !(error instanceof NoHealthyAccountError)) throw error;
       throw await exhaustFallback(`no further account of profile ${profile.name} could be launched: ${failureText(error).slice(0, 300)}`, error);
     }
@@ -183,6 +191,15 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       const step = containedStepOf(error);
       if (step) lastContainedStep = step;
       await chosen.release?.(`worker launch for ${work.key} failed: ${failureText(error).slice(0, 300)}`);
+      if (isLoginUnavailableError(error)) {
+        lastLoginUnavailable = failureText(error).slice(0, 500);
+        if (chosen.account && !loginUnavailableAccounts.includes(chosen.account.name)) {
+          loginUnavailableAccounts.push(chosen.account.name);
+          if (continuing) { fresh = `${continuing.account} could not borrow a login: ${lastLoginUnavailable}`; continuing = null; }
+          continue;
+        }
+        throw new LoginUnavailableError(lastLoginUnavailable, { cause: error });
+      }
       if (!chosen.account || !(error instanceof HeadlessWorkerExit && error.moveOn || error instanceof HeadlessConfigurationError)) throw await failWorker(error);
       startError = error;
       const failure: AccountStartFailure = { account: chosen.account.name, kind: launch.kind ?? 'unknown', reason: failureText(error).slice(0, 500), at: new Date().toISOString() };
@@ -276,10 +293,10 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       const host = await (remoteHost ? remoteHost(launch.kind!, launch.account ?? null) : remoteSessionHost(launch.kind!, () => liveSessionHosts(root), defaultChildRun, undefined, { account: launch.account ?? undefined, homes: loginHomes, hasLoginHome: Boolean(launch.loginHome) })).catch(() => null);
       const environment = { ...(host ? loopAuthorEnvironment() : sessionAuthorEnvironment()), ...workerCommitterEnvironment(profile.principal), GRAPHYARD_URL: config.url, GRAPHYARD_TOKEN_FILE: profile.credentialFile!, GRAPHYARD_HOST_ID: config.hostId, GRAPHYARD_HERDR_AGENT_KIND: launch.kind!, ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...withVerificationPath(sessionHarness.environment, launch.environment) };
       const forwarded = [...Object.keys(environment), 'VITEST_MAX_WORKERS', 'PLAYWRIGHT_WORKERS'].filter(name => !['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
-      // GY-4086: remote login home borrows directly in memory via --login-home-* instead of --home.
+      // GY-4086, GY-5056: build-machine sessions borrow in memory via --login-home-* only; never copy --home.
       const remoteLoginFlags = host && launch.loginHome
         ? ['--login-home-url', launch.loginHome.url, '--login-home-host', launch.loginHome.host, '--login-home-account', launch.loginHome.account, '--login-home-dir', launch.loginHome.home, '--login-home-token-file', launch.loginHome.tokenFile, '--session-id', launch.loginHome.sessionId, '--holder', launch.loginHome.holder, ...(continuable(launch.kind, launch.contract) ? ['--conversation', `${launch.loginHome.factory ?? launch.loginHome.holder}:${work.key}`] : []), ...(launch.loginHome.factory ? ['--factory', launch.loginHome.factory] : []), ...(launch.loginHome.homeVariable ? ['--login-home-var', launch.loginHome.homeVariable] : [])]
-        : (loginHomes ?? []).flatMap(home => ['--home', home]);
+        : [];
       const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, ...(launch.account ? ['--account', launch.account] : []), ...remoteLoginFlags, ...forwarded.flatMap(name => ['--env', name]), '--cli', config.cliPath, '--'] } : undefined;
       const start = (session: string | null) => startHeadlessWorker({ remote, ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}), name: profile.agentName, work: work.key, subject: `${work.key}: ${work.title}`, epoch: prepared.epoch, principal: profile.principal, account: launch.account ?? null,
         kind: launch.kind!, args: [...args, ...sessionHarness.args], contract: launch.contract, credentialMask, role: sessionHarness.role, directory: prepared.path, prompt: session ? continuedPrompt(config, work, prepared.epoch, rework!) : prompt, session, freshPrompt: prompt, root, exec: headless, coordinatorRoot,
@@ -321,14 +338,16 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     early?: { id: string; onError: (error: unknown) => Promise<void> },
   ) {
     const signedOut = !ok && !!detectLoggedOut(output);
-    if (!early && !ok && containedStep && !signedOut) await postContainedStepFailure(config, work, { ...containedStep, step: 'worker', sha: work.candidate?.sha ?? null }).catch(() => {});
-    const check = () => (limitCheck ??= checkStoppedLimit(output, ok));
+    const loginUnavailable = !ok && isLoginUnavailableMessage(output);
+    if (!early && !ok && containedStep && !signedOut && !loginUnavailable) await postContainedStepFailure(config, work, { ...containedStep, step: 'worker', sha: work.candidate?.sha ?? null }).catch(() => {});
+    const check = () => (limitCheck ??= loginUnavailable ? Promise.resolve(null) : checkStoppedLimit(output, ok));
     if (!early) {
       await check().catch(() => null);
       await settleReservation?.(`the ${launch.kind} worker run ended`);
       return;
     }
     try {
+      if (loginUnavailable) throw new LoginUnavailableError(output.trim().slice(-300) || 'no usable login available');
       const exit = (detail: string, moveOn: boolean) => {
         const error = new HeadlessWorkerExit(`the ${launch.kind} worker ${detail}`, moveOn, prepared.epoch);
         return containedStep && !signedOut ? attachContainedStep(error, { ...containedStep, step: 'worker', error: error.message }) : error;

@@ -26,7 +26,6 @@ import { freePort } from './serve-app.js';
 import { runtimeReport, runtimeSessionId } from './model/token-costs.js';
 import { noteRunUsage } from './usage-capture.js';
 import { stateDirectory } from './install/layout.js';
-import { runtimeLoginHomes } from './master/profiles.js';
 import { remoteFallbackExit, remoteRuntimes } from './remote-session.js';
 import type { LoginHomeHandover } from './fleet.js';
 
@@ -321,7 +320,7 @@ export function remoteSessionWords(host: string, cli: string, launch: Pick<Headl
   const forwarded = Object.keys(launch.environment).filter(name => !['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
   const loginFlags = launch.loginHome
     ? ['--login-home-url', launch.loginHome.url, '--login-home-host', launch.loginHome.host, '--login-home-account', launch.loginHome.account, '--login-home-dir', launch.loginHome.home, '--login-home-token-file', launch.loginHome.tokenFile, '--session-id', launch.loginHome.sessionId, '--holder', launch.loginHome.holder, ...(launch.loginHome.factory ? ['--factory', launch.loginHome.factory] : []), ...(launch.loginHome.homeVariable ? ['--login-home-var', launch.loginHome.homeVariable] : [])]
-    : runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind).flatMap(home => ['--home', home]);
+    : [];
   return [process.execPath, cli, 'host', 'session', host, ...loginFlags,
     ...forwarded.flatMap(name => ['--env', name]), '--cli', cli, ...(launch.wrapper.length ? ['--confine', JSON.stringify(launch.wrapper)] : []), ...(localArgv ? ['--local', JSON.stringify(localArgv)] : ['--no-local']), '--record', record, '--'];
 }

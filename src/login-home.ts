@@ -69,10 +69,26 @@ export function ensureLoginHomeTokenFile(file = defaultLoginHomeTokenFile()): { 
   return { path: file, token: readFileSync(file, 'utf8').trim(), created };
 }
 
-/** Standard agent login directories on a host, filtered to those that exist (or ~/.coding_agents). */
+/** Default port, loopback URL, and systemd unit name for every install's local login-home lease service (GY-5056). */
+export const defaultLoginHomePort = 4395;
+export const defaultLoginHomeUrl = `http://127.0.0.1:${defaultLoginHomePort}`;
+export const loginHomeUnitName = 'mainworks-login-home.service';
+
+const loginUnavailablePattern = /login home unreachable|login home token file .* is missing|no usable login|login home [^\n]+ answered (?:401|403|404|5\d\d)/i;
+/** Raised when a session cannot borrow a usable login; callers wait or try another account without recording a strike (GY-5056). */
+export class LoginUnavailableError extends Error {
+  readonly loginUnavailable = true;
+  constructor(message: string, options?: ErrorOptions) { super(message, options); this.name = 'LoginUnavailableError'; }
+}
+export const isLoginUnavailableMessage = (text: string): boolean => loginUnavailablePattern.test(text);
+export const isLoginUnavailableError = (error: unknown): boolean =>
+  error instanceof LoginUnavailableError
+  || (typeof error === 'object' && error !== null && (error as { loginUnavailable?: unknown }).loginUnavailable === true)
+  || (error instanceof Error && isLoginUnavailableMessage(error.message));
+
+/** Standard agent login directories on a host. */
 export function defaultLoginHomeDirs(home = homedir()): string[] {
-  const candidates = standardLoginDirs.map(dir => join(home, dir)), existing = candidates.filter(existsSync);
-  return existing.length ? existing : [candidates[0]!];
+  return standardLoginDirs.map(dir => join(home, dir));
 }
 
 /** Systemd user unit for a persistent login-home service across reboots. */
@@ -283,11 +299,11 @@ export function createLoginHomeClient(options: { url: string; token: string; hos
       });
     } catch (error) {
       const detail = errorMessage(error);
-      throw new Error(`login home unreachable (${options.host})${detail ? `: ${detail}` : ''}`);
+      throw new LoginUnavailableError(`login home unreachable (${options.host})${detail ? `: ${detail}` : ''}`);
     }
     let parsed: any = null;
     try { parsed = JSON.parse(await response.text()); } catch { /* non-json */ }
-    if (!response.ok || !parsed) throw new Error(`login home ${options.host} answered ${response.status}${parsed?.error ? `: ${parsed.error}` : ''}`);
+    if (!response.ok || !parsed) throw new LoginUnavailableError(`login home ${options.host} answered ${response.status}${parsed?.error ? `: ${parsed.error}` : ''}`);
     return parsed as T;
   };
   return {
@@ -308,6 +324,10 @@ export async function withBorrowedLogin<T>(
   options: { memoryRoot?: string } = {},
 ): Promise<T> {
   const lent = await client.lend(request);
+  if (!Object.keys(lent.files).length) {
+    if (lent.canRefresh && lent.leaseId) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
+    throw new LoginUnavailableError(`no usable login files for ${request.account} from login home ${client.host}`);
+  }
   const memoryHome = mkdtempSync(join(options.memoryRoot ?? (existsSync('/dev/shm') ? '/dev/shm' : tmpdir()), 'mainworks-login-'));
   let returned = false, prepared = false;
   const timer = lent.canRefresh && lent.leaseId

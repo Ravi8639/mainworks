@@ -3,7 +3,7 @@
 // this worktree, relaying `mainworks` CLI calls here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -12,7 +12,7 @@ import { cleanupSshSession, coolSessionHost, hostBench, probeHost, readHosts, se
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
 import { trialHotCelsius } from './merge-writer/trial-load.js';
-import { borrowedEnvironment, conversationPaths, injectMemoryHomeIntoBwrap, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
+import { borrowedEnvironment, conversationPaths, injectMemoryHomeIntoBwrap, LoginUnavailableError, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { noSessionSlotExit } from './host-shim.js';
@@ -168,7 +168,7 @@ process.stdout.write(reply.stdout); process.stderr.write(reply.stderr); process.
 export interface RemoteSession {
   target: string; worktree: string; hostsFile?: string; account?: string; startupTimeoutMs?: number;
   localArgv?: string[]; noLocal?: boolean; onLocal?: () => void;
-  homes: string[];
+  homes?: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
   run?: ChildRun; image?: string; syncSeconds?: number; output?: NodeJS.WritableStream; errors?: NodeJS.WritableStream;
@@ -261,10 +261,13 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     let runName: string;
     try { runName = await shards.ready(input.target); }
     catch (error) { throw new SessionPreparationError(error instanceof Error ? error.message : String(error)); }
-    let login: string[], loginEntries: [string, string][], containerHomes: string[], containerHome = '', sessionEnv = input.env;
+    let login: string[] = [], loginEntries: [string, string][] = [], containerHomes: string[] = [], containerHome = '', sessionEnv = input.env;
     if (input.loginHome) {
       const lh = input.loginHome;
       borrowed = await lh.client.lend({ account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) });
+      if (!Object.keys(borrowed.files).length) {
+        throw new LoginUnavailableError(`no usable login files for ${lh.account} from login home ${lh.client.host}`);
+      }
       if (borrowed.canRefresh && borrowed.leaseId) {
         const leaseId = borrowed.leaseId;
         leaseRenewTimer = setInterval(() => { void lh.client.renew({ account: lh.account, leaseId }).catch(() => {}); }, 20_000);
@@ -274,10 +277,6 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       login = loginEntries.map(([path]) => path);
       loginEntries.push(...Object.entries(borrowed.conversationFiles ?? {}).map(([name, data]): [string, string] => [join(containerHome, name), data]));
       containerHomes = [containerHome];
-    } else {
-      login = input.homes.flatMap(home => loginFiles.map(name => join(home, name)).filter(existsSync));
-      loginEntries = login.map(path => [path, readFileSync(path).toString('base64')]);
-      containerHomes = input.homes;
     }
     const harness = remoteSettingsFiles(input.argv, input.worktree);
     const files = Object.fromEntries([...loginEntries, ...harness.map(path => [path, readFileSync(path).toString('base64')]), [input.cli, Buffer.from(sessionRelay).toString('base64')]]);
@@ -386,7 +385,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
                 const conversationFiles = lh.conversation ? Object.fromEntries(Object.entries(back).filter(([p]) => !login.includes(p) && p.startsWith(`${containerHome}/`)).map(([p, d]) => [p.slice(containerHome.length + 1), d])) : undefined;
                 borrowedReturned = (await lh.client.returnFiles({ account: lh.account, home: lh.home, leaseId: borrowed.leaseId ?? '', files: borrowed.canRefresh ? Object.fromEntries(Object.entries(back).filter(([p]) => login.includes(p)).map(([p, d]) => [lh.home + p.slice(containerHome.length), d])) : {}, conversation: lh.conversation, conversationFiles })).accepted;
               }
-            } else for (const [path, text] of Object.entries(back)) if (login.includes(path)) writeFileSync(path, Buffer.from(text, 'base64'), { mode: 0o600 });
+            }
           }
         }).catch(error => { errors.write(`mainworks relay: ${error instanceof Error ? error.message : String(error)}\n`); });
       },

@@ -125,7 +125,8 @@ async function readAccount(account: FleetAccount, runtime: FleetRuntime, probe: 
     const resets = health.usage.map(entry => entry.resetsAt).filter((value): value is string => !!value).sort();
     // No Z.AI credential found for a Pi account is not proof it is logged out: Pi may hold another provider's login,
     // so the smoke test it gets before first selection decides, with Pi's own error (GY-515, GY-1158).
-    if (runtime.launch.kind === 'pi' && !health.loggedIn) return { health, quota: { loggedIn: null, state: 'unknown', usage: [], resetsAt: null, reason: null } };
+    // GY-5004: likewise a runtime's default home holding no login file is not proof: the live check or the session's own refusal decides.
+    if ((runtime.launch.kind === 'pi' || !account.credential.home) && !health.loggedIn) return { health, quota: { loggedIn: null, state: 'unknown', usage: [], resetsAt: null, reason: null } };
     // A logged-in account that is not ready (its model is unavailable) is held like a logged-out one, with its reason (GY-3414).
     return { health, quota: { loggedIn: health.loggedIn && health.quota !== 'exhausted' ? health.healthy : health.loggedIn, state: health.loggedIn ? health.quota : 'unknown', usage: health.usage.map(entry => ({ window: entry.window, percent: entry.percent, resetsAt: entry.resetsAt, ...entry.limitList ? { limitList: true } : {} })),
       resetsAt: health.quota === 'exhausted' ? resets.at(-1) ?? null : null, reason: (health.reason ?? (health.quota === 'unknown' && health.loggedIn ? health.note : null))?.slice(0, 500) ?? null, identity: health.identity, ...health.key ? { key: health.key } : {}, ...health.spend ? { spend: health.spend } : {} } };

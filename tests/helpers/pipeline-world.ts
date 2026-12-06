@@ -16,6 +16,7 @@ import { defaultChildRun, type ChildRun } from '../../src/child-runner.js';
 import { runCycle } from '../../src/daemon/cycle.js';
 import { mergeWriterReads, type MergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
 import type { DaemonEffects } from '../../src/daemon/effects.js';
+import type { ArchitectureEffects } from '../../src/daemon/architecture-step.js';
 import { emptyDaemonState, type DaemonState } from '../../src/daemon/state.js';
 import { deployOnce, deployRecordPath, type DeployWatchPorts } from '../../src/deploy-watch.js';
 import { Engine } from '../../src/engine.js';
@@ -211,8 +212,8 @@ export function loopReads(where: Where, options: { gate: boolean; attribute?: bo
     ...(options.gate ? { gate: { root: where.checkout, repository: where.config.repository } } : {}) };
 }
 
-/** One loop process: its own daemon state and effects over the world; `cycle()` runs one coordination cycle. */
-export function pipelineLoop(where: Where, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads }) {
+/** One loop process: its own daemon state and effects over the world; `cycle()` runs one coordination cycle. `architecture` is the loop's architecture step over the world's checkout, posting to the world's plane. */
+export function pipelineLoop(where: Where, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads; architecture?: ArchitectureEffects }) {
   const state: DaemonState = emptyDaemonState(where.config);
   const lines: string[] = [], reworks: string[] = [];
   let gate = options.gate, lastSnapshot: Work[] = [];
@@ -221,7 +222,8 @@ export function pipelineLoop(where: Where, options: { gate: boolean; attribute?:
     return { agents: () => [], herdr: () => ({ agents: [], available: true }), credentials: async () => ({}),
       snapshot: async () => ({ work: lastSnapshot = await where.snapshot(), now: new Date().toISOString() }), closeSession: () => {}, dispatch: async () => {},
       decisions: async () => ({ decisions: [] }), persist: async () => {}, github: githubDouble, merge: githubDouble,
-      mergeWriter: options.wrapMergeWriter ? options.wrapMergeWriter(mergeWriter) : mergeWriter, rework: async (item: Work) => { reworks.push(item.key); } } as unknown as DaemonEffects;
+      mergeWriter: options.wrapMergeWriter ? options.wrapMergeWriter(mergeWriter) : mergeWriter, rework: async (item: Work) => { reworks.push(item.key); },
+      ...(options.architecture ? { architecture: options.architecture } : {}) } as unknown as DaemonEffects;
   };
   return {
     state, lines, reworks,
@@ -267,7 +269,7 @@ export const rollout = (world: Pick<World, 'checkout' | 'base'>) =>
   writeGateRecord(gateRecordPath(world.checkout), { ...bootstrapGate(repository, world.base), diagnosticsAt: new Date().toISOString() });
 
 /** A loop in this process over `world`. */
-export const worldLoop = (world: World, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads }) => pipelineLoop({ ...world, snapshot: world.work }, options);
+export const worldLoop = (world: World, options: Parameters<typeof pipelineLoop>[1]) => pipelineLoop({ ...world, snapshot: world.work }, options);
 
 /** The snapshot a loop in another process reads: the same plane's database. */
 export function storeSnapshot(database: string) {

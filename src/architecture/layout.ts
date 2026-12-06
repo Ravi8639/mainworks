@@ -1,5 +1,4 @@
 import type { ArchitectureDocument, Component, Edge } from './extract.js';
-import { districtOf } from './knowledge.js';
 
 /**
  * Stable architecture layout engine (GY-4977): a pure function from (document, stored anchors) to
@@ -191,6 +190,14 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** The district a component stands in: `external` for a third-party package, else its first path's top-level directory (`root` for root modules). The knowledge base stamps it on every component. */
+export function districtOf(component: Pick<Component, 'kind' | 'paths'>): string {
+  if (component.kind === 'external') return 'external';
+  const firstPath = component.paths[0];
+  if (!firstPath || firstPath === '.') return 'root';
+  return firstPath.split('/')[0] || 'root';
 }
 
 function campusThresholdFor(internalCount: number) {

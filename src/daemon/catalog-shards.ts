@@ -1,6 +1,10 @@
 // Concern: the daily catalog's placement (GY-3874, GY-3974): its cases dealt into shards across the
 // ready test machines and lanes on this machine, each shard's failures read back as gate checks.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { CatalogShard } from '../batch-gate.js';
+import { caseDirectory, loadCase, scenarioDefinition } from '../e2e/case.js';
 import type { TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
@@ -18,19 +22,38 @@ export const caseDetails = (entries: readonly TrialE2eCase[]): Record<string, st
 export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, string[]> =>
   Object.fromEntries(entries.filter(entry => entry.output?.length).map(entry => [entry.proof, entry.output!.slice(-outputLines)]));
 
-/** GY-4732: persist completed batch-gate E2E case runs — the target and time they ran, their step evidence and PNG screenshots; best-effort, it never blocks gating. */
-export async function recordGateE2eRuns(reads: Pick<MergeWriterReads, 'recordCaseRun' | 'now'>, commit: string, entries: readonly TrialE2eCase[] | undefined) {
+/** GY-5024: case `name` as `commit` defines it, its `<case>.d/` steps included: the scenario `e2e sync` would register; none when `commit` holds no such case. */
+async function caseAt(git: NonNullable<MergeWriterReads['git']>, commit: string, name: string) {
+  const file = `${caseDirectory}/${name}.json`, dir = await mkdtemp(join(tmpdir(), 'gy-gate-case-'));
+  try {
+    for (const path of lines(await git(['ls-tree', '-r', '--name-only', commit, '--', file, `${caseDirectory}/${name}.d`]))) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), await git(['show', `${commit}:${path}`]));
+    }
+    return scenarioDefinition(await loadCase(dir, file));
+  } catch { return undefined; } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+/**
+ * GY-4732: persist completed batch-gate E2E case runs — the target and time they ran, their step evidence and PNG screenshots; best-effort, it never blocks gating.
+ * GY-5024: each run carries its case as the gate commit defines it, so a case no `e2e sync` registered is registered, not refused.
+ */
+export async function recordGateE2eRuns(reads: Pick<MergeWriterReads, 'recordCaseRun' | 'now' | 'git'>, commit: string, entries: readonly TrialE2eCase[] | undefined) {
   if (!reads.recordCaseRun) return;
+  const scenarios = new Map<string, Awaited<ReturnType<typeof caseAt>>>();
   for (const entry of entries ?? []) {
     if (entry.executed <= 0 || entry.hostFailure || !entry.target) continue;
     const runId = `gate-${commit.slice(0, 12)}-${entry.case}-${reads.now()}`.replace(/[^a-zA-Z0-9._:-]/g, '-').slice(0, 100);
     const failed = entry.failedStep ? { index: entry.failedStep.index, name: entry.failedStep.name.slice(0, 500), reason: entry.failedStep.reason.slice(0, 1000) }
       : entry.failed > 0 ? { index: 0, name: entry.case.slice(0, 500), reason: (entry.failingStep ?? 'failed').slice(0, 1000) } : null;
+    if (reads.git && !scenarios.has(entry.case)) scenarios.set(entry.case, await caseAt(reads.git, commit, entry.case));
+    const scenario = scenarios.get(entry.case);
     await reads.recordCaseRun(entry.case, {
       runId, baseUrl: entry.target, sha: commit, environment: 'batch-gate',
       durationMs: Math.max(0, Math.round(entry.durationMs ?? 0)), outcome: entry.failed === 0 ? 'pass' : 'fail',
       executed: entry.executed, failingStep: failed,
       ...(entry.steps?.length ? { steps: entry.steps } : {}),
+      ...(scenario ? { scenario } : {}),
       ...(entry.screenshot ? { screenshots: [{ name: `${entry.case.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80)}.png`, data: entry.screenshot }] } : {}),
     }, `gate-run:${commit}:${entry.case}:${runId}`).catch((error: unknown) => console.error(`The batch gate could not record the run of ${entry.proof}: ${message(error)}`));
   }

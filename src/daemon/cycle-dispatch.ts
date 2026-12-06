@@ -10,7 +10,7 @@ import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sh
 import { capacityRefusal, capacityWaitHint } from '../fleet.js';
 import { loadRefusal, loadWaitPhrase } from '../remote-session.js';
 import { isSlotWait } from './master-stalled-delivery.js';
-import { isLoginUnavailableError } from '../login-home.js';
+import { isLoginHomeRefusalError, isLoginUnavailableError } from '../login-home.js';
 import { reworkCapHeld } from '../model/rework-ground.js';
 import { sessionName } from '../session-name.js';
 import { dispatchKey } from './reconcile.js';
@@ -214,6 +214,7 @@ async function dispatchScope(cycle: Cycle) {
           if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot (${capacityWaitHint(full)}), retried on the first cycle one frees: ${full}`)); return; }
           const load = loadRefusal(error);
           if (load) { sink.push(await entry('waiting', `Dispatch of ${item.key} ${loadWaitPhrase}: ${load}`)); return; }
+          if (isLoginHomeRefusalError(error)) { sink.push(await entry('waiting', `Host fault: login-home refused ${error.home || 'a login home'} (${message(error)}); ${item.key} is retried next cycle`)); return; }
           if (isLoginUnavailableError(error)) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a usable login, retried next cycle: ${message(error)}`)); return; }
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
           // GY-5105: a failed fetch of origin/main is the host's step; it backs off no runtime or account.

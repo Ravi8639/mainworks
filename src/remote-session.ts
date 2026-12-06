@@ -417,8 +417,13 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   }
 }
 
+/** GY-5074: no new Builder on a machine whose one-minute load is at or over its core count (added hosts keep their stricter shard-room rule); the wait names each machine and its load. */
+export const overCores = (load: number, cores: number) => load >= cores;
+export const hostLoadLine = (host: string, load: number, cores: number) => `${host} load ${load.toFixed(2)} on ${cores} cores`;
+export const loadWaitText = 'no machine has load headroom for a new Builder';
+
 /** A ready, cool added host open to sessions with room for one more of `kind` and shard room left; null keeps the session on this machine. */
-export async function remoteSessionHost(kind: string, live: () => readonly string[], run: ChildRun = defaultChildRun, file?: string, options?: RemoteSessionHostOptions): Promise<string | null> {
+export async function remoteSessionHost(kind: string, live: () => readonly string[], run: ChildRun = defaultChildRun, file?: string, options?: RemoteSessionHostOptions & { loaded?: string[] }): Promise<string | null> {
   if (!remoteRuntimes.includes(kind)) return null;
   for (const host of await readHosts(file).catch(() => [])) {
     if (await sessionCooldown(host.target, file) || await hostBench(host.target, file)) continue;
@@ -427,6 +432,7 @@ export async function remoteSessionHost(kind: string, live: () => readonly strin
     const probe = await probeHost(host.target, run);
     const shardRoom = probe.ok && probe.cores ? probe.cores - 2 - (probe.load ?? 0) : 0;
     const limit = typeof host.hotCelsius === 'number' && Number.isFinite(host.hotCelsius) ? host.hotCelsius : (probe.ok ? probe.limit : trialHotCelsius);
+    if (probe.ok && probe.cores && shardRoom <= 0) options?.loaded?.push(hostLoadLine(host.target, probe.load ?? 0, probe.cores));
     if (!probe.ok || !probe.verbs?.includes('run-session:1') || (probe.celsius !== null && probe.celsius >= limit) || shardRoom <= 0) continue;
     if (probe.share) {
       const room = Math.min(probe.share.sessionsTotal, Math.max(probe.share.sessions, Math.max(0, probe.share.sessionsTotal - probe.share.sessionsOthers)));

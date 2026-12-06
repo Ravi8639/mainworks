@@ -774,7 +774,7 @@ async function dispatchStep(cycle: Cycle) {
         } catch (error) {
           await settle(null);
           const full = capacityRefusal(error);
-          if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot, retried on the first cycle one frees: ${full}`)); return; }
+          if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits, retried next cycle: ${full}`)); return; }
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
           recordLaunchFailure(state, runtime, item, message(error), cycle.now());
           if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });

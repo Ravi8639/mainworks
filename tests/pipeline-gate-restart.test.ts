@@ -14,7 +14,7 @@ import { until } from './helpers/until.js';
 
 const loopScript = fileURLToPath(new URL('./helpers/pipeline-loop.ts', import.meta.url));
 
-test('unit:pipeline-gate-restart-pinned / e2e:pipeline-gate-restart — a gate run in flight when the loop process is replaced is adopted and finished to verified by the next loop', { timeout: 280_000 }, async () => {
+test('e2e:pipeline-gate-restart — a gate run in flight when the loop process is replaced is adopted and finished to verified by the next loop', { timeout: 280_000 }, async () => {
   const world = await pipelineWorld('pipeline-gate-restart');
   await rollout(world);
   const gate = () => readGateRecord(gateRecordPath(world.checkout));

@@ -116,9 +116,9 @@
     },
     {
       "kind": "browser",
-      "name": "unfold the description and criteria, folded inside Details (GY-2011)",
+      "name": "unfold Description; requirements are already visible in Details (GY-4955)",
       "action": "click",
-      "text": "Description and criteria",
+      "text": "Description",
       "exact": true
     },
     {

@@ -89,7 +89,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   // every page at both viewports and reports what it measured; the judge answers from the prompt it was given.
   const captures: { url: string; pages: string[]; viewports: string[] }[] = [], prompts: string[] = [], lines: string[] = [];
   const held = new Set(['Quiet alerts']);
-  let hold: Promise<void> | null = null, release: (() => void) | undefined, captured = () => {}, dashboardDown = false, gitDown = false, refusals = 0, refuseVerdict = false, skew = 0;
+  let hold: Promise<void> | null = null, release: (() => void) | undefined, captured = () => {}, dashboardDown = false, judgeDown = false, gitDown = false, refusals = 0, refuseVerdict = false, skew = 0;
   let answer = (prompt: string) => /"(?:Quiet alerts|Clear deploys)"/.test(prompt) ? JSON.stringify({ shortfalls: [] })
     : `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding, screenshot: goalShotName('map', 1280) }] })}`;
   const run: ChildRun = async (command, args) => {
@@ -113,6 +113,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const headless: HeadlessExec = async (_command, args, options) => {
     const prompt = options.stdin ?? args.find(arg => arg.includes('You are the goal reviewer')) ?? args.at(-1) ?? '';
     prompts.push(prompt);
+    if (judgeDown) throw new Error('the runtime exited');
     return answer(prompt);
   };
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
@@ -301,10 +302,11 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const lateSha = late.delivery!.mergeSha;
   answer = () => JSON.stringify({ shortfalls: [] });
   const loopLines: string[] = [], persisted: { served: string | null; pending: string[] }[] = [];
-  let inFlight: Promise<unknown> | undefined;
+  let inFlight: Promise<unknown> | undefined, serving = lateSha;
   const loop = () => loopEffects({
-    snapshot: coordination,
-    servingCommit: () => lateSha,
+    // The board as the loop reads it, at the clock the loop keeps (`skew` moves it past a review's hourly retry).
+    snapshot: async () => { const read = await coordination(); return skew ? { ...read, now: new Date(Date.parse(read.now) + skew).toISOString() } : read; },
+    servingCommit: () => serving,
     persist: async (next: DaemonState) => { persisted.push(structuredClone(next.goalReview)); },
     goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return inFlight = goalReviewOnInstall(root, config, input, ports); },
     mergeWriter: reads(),
@@ -327,6 +329,27 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.equal((await stored(late.id)).goalReview?.state, 'delivered');
   await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
   assert.deepEqual([launched.length, install.goalReview], [10, { served: lateSha, pending: [] }], 'and never again for the same items');
+
+  // The judge's own run fails on the next deploy: the cycle's review says so, files nothing and keeps nothing, is not
+  // run again within the hour, and is run again an hour later without a new deploy.
+  const broken = other('GY-50', 'Broken judge', commit('GY-50'));
+  await insert(broken);
+  held.clear(); hold = null; judgeDown = true; skew = 0; inFlight = undefined; serving = broken.delivery!.mergeSha;
+  await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  assert.deepEqual(launched.slice(10), ['Broken judge'], "the cycle launches the goal's review for the deploy that made it live");
+  await inFlight;
+  const notJudged = (await stored(broken.id)).goalReview!;
+  assert.deepEqual([notJudged.state, notJudged.shortfalls, notJudged.screenshots, notJudged.reason], ['could-not-run', [], [], 'the goal reviewer\'s run failed: the runtime exited'], 'a judge whose run fails is said with why, and nothing is filed or kept');
+  assert.deepEqual(install.goalReview.pending, ['Broken judge'], 'the goal stays owed on the cursor');
+  await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  assert.equal(launched.length, 11, 'and it is not run again within the hour');
+  judgeDown = false; skew = 3_600_000;
+  await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  assert.deepEqual(launched.slice(10), ['Broken judge', 'Broken judge'], 'run again an hour later without a new deploy');
+  await inFlight;
+  assert.deepEqual([(await stored(broken.id)).goalReview?.state], ['delivered'], 'and delivered once its review stands');
+  await runCycle(config, install, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  assert.deepEqual([launched.length, install.goalReview.pending], [12, []], 'settled once its review stands, and never run again for the same items');
 });
 
 test('unit:goal-review-on-live-install — a judge that answers no JSON fails its review, one that names a screenshot never taken gets the first, and a goal naming no page is reviewed on the Goals page alone', () => {

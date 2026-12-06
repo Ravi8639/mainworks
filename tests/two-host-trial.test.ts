@@ -8,7 +8,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { readRemoteShardRuns, readShardHosts, remoteShardSummary } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { generate } from '../benchmarks/hard-math/generator.js';
 import { oracleSource } from '../benchmarks/hard-math/oracle.js';
 import { pinnedPython } from '../benchmarks/hard-math/python.js';

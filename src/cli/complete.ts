@@ -15,7 +15,7 @@ import { leadingProof } from '../model/flake-ledger.js';
 import { trialTimeoutMinutes } from '../master/merge-writer-settings.js';
 import { workerFastGates, workerFastGatesPresent } from '../master/worker-fast-gates.js';
 import { criterionProofs, e2eProofsOf, featureCaseFailure, proofTestFiles, requiredProofFailure, trialFailureReason } from '../merge-writer/executor.js';
-import {trialHomeVariables, trialTemporaryMode, trialTemporaryVariables} from '../merge-writer/trial-environment.js';
+import { trialHomeVariables, trialTemporaryMode, trialTemporaryVariables } from '../merge-writer/trial-environment.js';
 import { setting } from '../setting.js';
 import { stateDirectory } from '../install/layout.js';
 import { foreignAuthor, type CheckInOwner } from '../check-in-author.js';

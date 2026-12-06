@@ -104,10 +104,10 @@ D='${dir}'
 name= sub= subg= pending=
 for a in "$@"; do
   case "$a" in
-    --add-subuids) pending=sub ;
-    --add-subgids) pending=subg ;
-    -*) ;
-    *) case "$pending" in sub) sub="$a" ;; subg) subg="$a" ;; *) name="$a" ;; esac; pending= ;
+    --add-subuids) pending=sub ;;
+    --add-subgids) pending=subg ;;
+    -*) ;;
+    *) case "$pending" in sub) sub="$a" ;; subg) subg="$a" ;; *) name="$a" ;; esac; pending= ;;
   esac
 done
 start=\${sub%-*}; /usr/bin/grep -q "^$name:" "$D/etc/subuid" || echo "$name:$start:$(( \${sub#*-} - start + 1 ))" >> "$D/etc/subuid"
@@ -149,10 +149,10 @@ echo "install $*" >> "$D/log"
 path= mode= pending=
 for a in "$@"; do
   case "$a" in
-    -m) pending=mode ;
-    -o | -g | -d) ;
-    -*) ;
-    *) case "$pending" in mode) mode="$a" ;; *) path="$a" ;; esac; pending= ;
+    -m) pending=mode ;;
+    -o | -g | -d) ;;
+    -*) ;;
+    *) case "$pending" in mode) mode="$a" ;; *) path="$a" ;; esac; pending= ;;
   esac
 done
 mkdir -p "$path"
@@ -265,10 +265,10 @@ out= prev=
 for arg in "$@"; do [ "$prev" = -o ] && out="$arg"; prev="$arg"; done
 echo "curl $last" >> ${JSON.stringify(join(host, 'log'))}
 case "$last" in
-  */docker-rootless-extras-*.tgz) cat ${JSON.stringify(join(serve, 'docker-rootless-extras.tgz'))} > "$out" ;
-  */slirp4netns-*) cat ${JSON.stringify(join(serve, 'slirp4netns'))} > "$out" ;
-  */SHA256SUMS) cat ${JSON.stringify(join(serve, 'SHA256SUMS'))} > "$out" ;
-  *) echo "curl: (6) Could not resolve host: ${'$'}{last#https://}" >&2; exit 6 ;
+  */docker-rootless-extras-*.tgz) cat ${JSON.stringify(join(serve, 'docker-rootless-extras.tgz'))} > "$out" ;;
+  */slirp4netns-*) cat ${JSON.stringify(join(serve, 'slirp4netns'))} > "$out" ;;
+  */SHA256SUMS) cat ${JSON.stringify(join(serve, 'SHA256SUMS'))} > "$out" ;;
+  *) echo "curl: (6) Could not resolve host: ${'$'}{last#https://}" >&2; exit 6 ;;
 esac
 `;
 
@@ -393,21 +393,21 @@ export async function fakeHosts(label: string, hosts: FakeHost[]): Promise<FakeH
 G= port= target= last= identities=
 while [ $# -gt 0 ]; do
   case "$1" in
-    -G) G=1 ;
-    -p) port="$2"; shift ;
+    -G) G=1 ;;
+    -p) port="$2"; shift ;;
     -i) identities="\${identities}\${identities:+
-}$2"; shift ;
-    -o|-F) shift ;
-    -t) ;
-    *) if [ -z "$target" ]; then target="$1"; else last="$1"; fi ;
+}$2"; shift ;;
+    -o|-F) shift ;;
+    -t) ;;
+    *) if [ -z "$target" ]; then target="$1"; else last="$1"; fi ;;
   esac
   shift
 done
 case "$target" in
-  *@*) user="\${target%@*}"; host="\${target#*@}" ;
+  *@*) user="\${target%@*}"; host="\${target#*@}" ;;
   *) user=$(/usr/bin/id -un); host="$target"
      eval "$(awk -v a="$target" '$1 == "Host" { on = ($2 == a) } on && $1 == "HostName" { print "host=" $2 } on && $1 == "User" { print "user=" $2 } on && $1 == "Port" { print "cport=" $2 }' "$HOME/.ssh/config" 2>/dev/null)"
-     port="\${port:-$cport}" ;
+     port="\${port:-$cport}" ;;
 esac
 port="\${port:-22}"
 if [ -n "$G" ]; then printf 'user %s\\nhostname %s\\nport %s\\n' "$user" "$host" "$port"; exit 0; fi

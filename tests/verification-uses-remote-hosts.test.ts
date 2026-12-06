@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { acquireVerificationSlot, setStrictCap, slotHolders, slotsDirectoryVariable } from '../src/master/verification-slots.js';
 import { readRemoteShardRuns, readShardHosts, remoteShardSummary } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { runWorkerCheck } from '../src/merge-writer/worker-check.js';
 import { hwmonFixture } from './helpers/heat-hold.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

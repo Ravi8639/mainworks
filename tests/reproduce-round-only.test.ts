@@ -7,7 +7,7 @@ import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { runMergeTrial, trialFailureReason } from '../src/merge-writer/executor.js';
-import {trialMerge} from '../src/merge-writer/trial.js';
+import { trialMerge } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';

@@ -35,9 +35,9 @@ set -eu
 settings=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --settings) settings="$2"; shift 2 ;
-    --settings=*) settings="\${1#--settings=}"; shift ;
-    *) shift ;
+    --settings) settings="$2"; shift 2 ;;
+    --settings=*) settings="\${1#--settings=}"; shift ;;
+    *) shift ;;
   esac
 done
 if [ -z "$settings" ] || [ ! -r "$settings" ]; then
@@ -110,7 +110,7 @@ case "$*" in
   *"run-session "*)
     grep Cpus_allowed_list /proc/self/status >&2
     if [ -n "\${GY4034_HIDE_SETTINGS:-}" ]; then rm -f "$GY4034_HIDE_SETTINGS"; fi
-    ;
+    ;;
 esac
 exec ${JSON.stringify(realSsh)} "$@"
 `, { mode: 0o755 });

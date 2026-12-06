@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import {runTrial, trialAffordableFiles, trialShardBreadth} from '../src/merge-writer/trial.js';
+import { runTrial, trialAffordableFiles, trialShardBreadth } from '../src/merge-writer/trial.js';
 import * as writer from '../src/daemon/cycle-merge-writer.js';
 const { trialShareAllowance } = writer;
 import { timingsFixtureRepo } from './helpers/merge-writer-cycle.js';

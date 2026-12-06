@@ -7,7 +7,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { hostShimScript } from '../src/host-shim.js';
 import { catalogHosts, type HostReading } from '../src/merge-writer/remote-shards.js';
 import { e2eTrialLoad, trialHarness } from '../src/merge-writer/trial-container.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { e2eCpuShares, gateCpuShares, minimumTrialContainers, trialCpuShares, type TrialLoad } from '../src/merge-writer/trial-load.js';
 import { mergeRecordBodySchema } from '../src/server/merge-record.js';
 import { fixtureShim, shardRepository } from './helpers/shard-hosts.js';

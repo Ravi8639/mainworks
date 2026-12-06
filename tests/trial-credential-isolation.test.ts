@@ -10,7 +10,7 @@ import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import type { Work } from '../src/model.js';
 import { buildStaticSite, groupBuildShell } from '../src/release-project.js';
 import { confinedSession } from '../src/e2e/steps.js';
-import {trialConfinement, trialHiddenPaths} from '../src/merge-writer/trial-environment.js';
+import { trialConfinement, trialHiddenPaths } from '../src/merge-writer/trial-environment.js';
 import { runCases } from '../src/e2e/runner.js';
 import { parseCase } from '../src/e2e/case.js';
 import { cycleConfig, gitIdentity, trialPolicy } from './helpers/merge-writer-cycle.js';
@@ -171,16 +171,16 @@ case "$3" in
   open)
     (while :; do date +%s%N > ${JSON.stringify(beat)}; sleep 0.3; done) < /dev/null > /dev/null 2>&1 &
     echo $! > ${JSON.stringify(pidFile)}
-    exit 0 ;
+    exit 0 ;;
   chat)
     kill -0 "$(cat ${JSON.stringify(pidFile)})" 2>/dev/null || { echo 'VERDICT: FAIL - the browser open daemonized is gone'; exit 0; }
     cat ${JSON.stringify(key)} > /dev/null 2>&1 && echo 'VERDICT: FAIL - the deploy key was readable'
-    echo 'VERDICT: PASS'; exit 0 ;
+    echo 'VERDICT: PASS'; exit 0 ;;
   screenshot)
     kill -0 "$(cat ${JSON.stringify(pidFile)})" 2>/dev/null || exit 3
-    printf 'png' > "$4"; exit 0 ;
+    printf 'png' > "$4"; exit 0 ;;
   close)
-    kill "$(cat ${JSON.stringify(pidFile)} 2>/dev/null)" 2>/dev/null; exit 0 ;
+    kill "$(cat ${JSON.stringify(pidFile)} 2>/dev/null)" 2>/dev/null; exit 0 ;;
 esac
 `);
   chmodSync(join(bin, 'agent-browser'), 0o755);

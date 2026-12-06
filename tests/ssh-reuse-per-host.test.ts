@@ -7,7 +7,7 @@ import { createServer, connect } from 'node:net';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { connectionResetAttention, readRemoteShardRuns, readShardHosts, remoteShardSummary, shardSshSession } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { writeMachines } from '../src/master/verification-slots.js';
 import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

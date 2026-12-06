@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import type { startCheckServices } from '../src/compose-preview.js';
 import { readShardHosts } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { commitFile, dockerCalls, dockerCount, dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { freePort } from './helpers/http-server.js';

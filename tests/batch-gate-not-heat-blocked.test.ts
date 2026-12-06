@@ -24,8 +24,8 @@ test('integration:batch-gate-not-heat-blocked — at 99C a gate check starts wit
   await writeFile(join(bin, 'docker'), `#!/bin/sh
 echo "$*" >> ${JSON.stringify(log)}
 case "$3" in
-  start) for name; do :; done; echo $$ > ${JSON.stringify(log)}."$name"; exec sleep 60 ;
-  rm) for name; do :; done; kill "$(cat ${JSON.stringify(log)}."$name")" 2>/dev/null; exit 0 ;
+  start) for name; do :; done; echo $$ > ${JSON.stringify(log)}."$name"; exec sleep 60 ;;
+  rm) for name; do :; done; kill "$(cat ${JSON.stringify(log)}."$name")" 2>/dev/null; exit 0 ;;
 esac
 exit 0
 `);

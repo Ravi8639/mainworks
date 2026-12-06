@@ -7,7 +7,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { hostShimDigest, hostShimScript } from '../src/host-shim.js';
 import { readHostReadings } from '../src/hosts.js';
 import { outdatedShimAttention, readRemoteShardRuns, readShardHosts, remoteShardSummary } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';

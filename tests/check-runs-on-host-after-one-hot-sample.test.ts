@@ -5,7 +5,7 @@ import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { heatFallbacksInLastHour, heatRereadDelayMs, readHeatFallbacks, readShardHosts } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import type { startCheckServices } from '../src/compose-preview.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { hwmonFixture } from './helpers/heat-hold.js';

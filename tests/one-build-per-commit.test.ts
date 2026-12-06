@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runMergeTrial } from '../src/merge-writer/executor.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
-import {runTrialAttempt} from '../src/merge-writer/trial.js';
+import { runTrialAttempt } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 

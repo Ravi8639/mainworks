@@ -11,7 +11,7 @@ import type { Store } from '../src/store.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { type WorkerProfile } from '../src/master/profiles.js';
 import { recordLoopOwner } from '../src/check-in-author.js';
-import {mergeSubject, trialMerge} from '../src/merge-writer/trial.js';
+import { mergeSubject, trialMerge } from '../src/merge-writer/trial.js';
 import { completePreflight } from '../src/cli/complete.js';
 import type { Work } from '../src/model.js';
 import { workFixture } from './helpers/work-fixture.js';

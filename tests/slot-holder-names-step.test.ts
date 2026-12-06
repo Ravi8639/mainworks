@@ -14,7 +14,7 @@ import {
   type Machine,
 } from '../src/master/verification-slots.js';
 import { readShardHosts, warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { patchEnv } from './helpers/env.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
@@ -93,9 +93,9 @@ for (const proof of ['integration:local-only-tests-slot-wait', 'integration:slot
 files_from=; durations=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --files-from) files_from="$2"; shift 2 ;
-    --durations) durations="$2"; shift 2 ;
-    *) shift ;
+    --files-from) files_from="$2"; shift 2 ;;
+    --durations) durations="$2"; shift 2 ;;
+    *) shift ;;
   esac
 done
 case "$PWD" in */hosts/*/home/*) where="\${PWD#*/hosts/}"; where="\${where%%/home/*}" ;; *) where="here" ;; esac

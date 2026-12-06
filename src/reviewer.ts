@@ -16,7 +16,7 @@ import { consentAnswerSchema } from './consent-prompt.js';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { acknowledgeLaunch, acknowledgementMs, deliverPrompt, launcherCoordinatorRoot, markReprompted, readSessionScreen, screenDigest, sessionConfinement, sessionWords, settlementDue, settlementReason, type PromptDelivery, type StartBounds, type RequestDelivery } from './master/launch.js';
 import { accountLaunch, NoHealthyAccountError, profileAccount, recordObservedExhaustion, agentLaunchPlan, onSelectedSession, registrySessionOf, selectAccount, sharedGitDirectory } from './master/environments.js';
-import {mergeSubject, trialMerge} from './merge-writer/trial.js';
+import { mergeSubject, trialMerge } from './merge-writer/trial.js';
 import { allocateManagedCheckout, lockfiles, settleCheckout, shareDependencies } from './master/worktrees.js';
 import { containedInstall, npmCiEnvironment } from './cli/test-isolation.js';
 import { buildArgv, declaredBuildArgv, installArgv, packageManager } from './package-manager.js';

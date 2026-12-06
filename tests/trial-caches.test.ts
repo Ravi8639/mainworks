@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import {runTrial, trialMerge, type TrialRun} from '../src/merge-writer/trial.js';
+import { runTrial, trialMerge, type TrialRun } from '../src/merge-writer/trial.js';
 import { dependencyImagesDirectory } from '../src/merge-writer/trial-caches.js';
 import { cpuPerMergedItem, cpuPressureStep } from '../src/daemon/cpu-pressure.js';
 import type { DaemonState } from '../src/daemon/state.js';

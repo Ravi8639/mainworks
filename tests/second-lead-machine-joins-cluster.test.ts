@@ -9,7 +9,7 @@ import { hostShimDigest, hostShimScript, hostShimVerbs, trialVerbs } from '../sr
 import { addHost, helperSigner, helperSigningKeyFile, probeHost, readHosts, removeHost, setHostSessions, syncClusterHosts } from '../src/hosts.js';
 import { createLoginHomeClient, ensureLoginHomeTokenFile, startLoginHomeServer } from '../src/login-home.js';
 import { readShardHosts } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { slotsDirectoryVariable } from '../src/master/verification-slots.js';
 import { remoteSessionHost, runRemoteSession } from '../src/remote-session.js';
 import { patchEnv, withEnv } from './helpers/env.js';

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { type WorkerProfile } from '../src/master/profiles.js';
-import {mergeSubject, trialMerge} from '../src/merge-writer/trial.js';
+import { mergeSubject, trialMerge } from '../src/merge-writer/trial.js';
 import { revertMergeCommit } from '../src/merge-writer/serve-revert.js';
 import { completePreflight } from '../src/cli/complete.js';
 import { ensureDeployKey } from '../src/install/deploy-key.js';

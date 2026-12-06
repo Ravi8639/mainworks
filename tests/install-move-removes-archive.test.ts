@@ -50,9 +50,9 @@ fi
 flags=""
 for arg in "$@"; do
   case "$arg" in
-    -*) flags="$flags $arg" ;
-    /*) ${which('rm')} $flags "$FAKE_TARGET_FS$arg" || exit $? ;
-    *) ${which('rm')} $flags "$arg" || exit $? ;
+    -*) flags="$flags $arg" ;;
+    /*) ${which('rm')} $flags "$FAKE_TARGET_FS$arg" || exit $? ;;
+    *) ${which('rm')} $flags "$arg" || exit $? ;;
   esac
 done
 exit 0`;
@@ -60,17 +60,17 @@ const targetDocker = `echo "target-docker $*" >> "$FAKE_TARGET_LOG"
 case "$1" in
   info)
     exit 0
-    ;
+    ;;
   image)
     exit 0
-    ;
+    ;;
   run)
     in_dir=""
     prev=""
     for arg in "$@"; do
       if [ "$prev" = "-v" ]; then
         case "$arg" in
-          *:/in) in_dir="\${arg%:/in}" ;
+          *:/in) in_dir="\${arg%:/in}" ;;
         esac
       fi
       prev="$arg"
@@ -83,7 +83,7 @@ case "$1" in
       echo "restored:$FAKE_TARGET_FS$in_dir/graphyard-data.tar" >> "$FAKE_TARGET_LOG"
     fi
     exit 0
-    ;
+    ;;
   volume)
     sub="$2"
     vol="$3"
@@ -93,38 +93,38 @@ case "$1" in
         [ -f "$FAKE_TARGET_VOLUMES/$vol" ] && { echo "[{\\"Name\\":\\"$vol\\"}]"; exit 0; }
         echo "Error: no such volume: $vol" >&2
         exit 1
-        ;
+        ;;
       create)
         touch "$FAKE_TARGET_VOLUMES/$vol"
         exit 0
-        ;
+        ;;
       rm)
         ${which('rm')} -f "$FAKE_TARGET_VOLUMES/$vol"
         exit 0
-        ;
-      *) exit 1 ;
+        ;;
+      *) exit 1 ;;
     esac
-    ;
+    ;;
   compose)
     shift
     while [ "$1" = "--project-directory" ]; do shift 2; done
     case "$1" in
-      version) echo "Docker Compose version v2.29.7"; exit 0 ;
-      up|stop|down) exit 0 ;
-      *) exit 1 ;
+      version) echo "Docker Compose version v2.29.7"; exit 0 ;;
+      up|stop|down) exit 0 ;;
+      *) exit 1 ;;
     esac
-    ;
-  *) exit 0 ;
+    ;;
+  *) exit 0 ;;
 esac`;
 // Source: `docker run ... -v <dir>:/out` writes a real archive; `rsync` copies graphyard-data.tar into $FAKE_TARGET_FS<dest>.
 const sourceRsync = `src=""
 dst=""
 for arg in "$@"; do
   case "$arg" in
-    -*) ;
+    -*) ;;
     *)
       if [ -z "$src" ]; then src="$arg"; else dst="$arg"; fi
-      ;
+      ;;
   esac
 done
 case "$dst" in
@@ -138,7 +138,7 @@ case "$dst" in
       ${which('mkdir')} -p "$FAKE_TARGET_FS$(${which('dirname')} "$remote_path")"
       ${which('cp')} "$src" "$FAKE_TARGET_FS$remote_path"
     fi
-    ;
+    ;;
 esac
 exit 0`;
 const sourceDocker = `echo "source-docker $*" >> "$FAKE_SOURCE_LOG"
@@ -149,7 +149,7 @@ case "$1" in
     for arg in "$@"; do
       if [ "$prev" = "-v" ]; then
         case "$arg" in
-          *:/out) out_dir="\${arg%:/out}" ;
+          *:/out) out_dir="\${arg%:/out}" ;;
         esac
       fi
       prev="$arg"
@@ -158,7 +158,7 @@ case "$1" in
       printf 'fake-postgres-volume-tar-bytes\\n' > "$out_dir/graphyard-data.tar"
     fi
     exit 0
-    ;
+    ;;
   compose)
     shift
     while [ "$1" = "--project-directory" ]; do shift 2; done
@@ -167,8 +167,8 @@ case "$1" in
       exit 1
     fi
     exit 0
-    ;
-  *) exit 0 ;
+    ;;
+  *) exit 0 ;;
 esac`;
 const sourceSystemctl = `echo "source-systemctl $*" >> "$FAKE_SOURCE_LOG"
 exit 0`;

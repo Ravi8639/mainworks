@@ -1,23 +1,16 @@
-// Concern: trial runner log parsing, failure tails, and every Trial*Error / fault predicate.
+// Concern: the merge writer's trial merge — the exact merge commit of a head onto main, and its build and affected tests in a credential-free checkout.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { constants, hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { ChildRun } from '../child-runner.js';
-import { addressPoolsSpent, checkServiceVariables, dockerEnvironment, previewNetworkCount, startCheckServices, tcpAcceptProbe, type CheckServices } from '../compose-preview.js';
-import { stateDirectory } from '../install/layout.js';
+import { type ChildRun } from '../child-runner.js';
 import { parseFailedTests } from '../model/base-failure.js';
 import { readOnlyTrialBlocker } from '../model/merge-queue.js';
 import { trialAssertionBound } from '../model/merge-ledger.js';
-import { nestedSandboxDenied, trialAppArmorFix } from './trial-apparmor.js';
+import { addressPoolsSpent, dockerEnvironment, previewNetworkCount } from '../compose-preview.js';
+import { trialAppArmorFix } from './trial-apparmor.js';
 import { maskSecrets } from '../redaction.js';
-import { benchHost, localBenchKey } from '../hosts.js';
-import { heatWaitSeconds, TrialHeatError, trialContainerFault, missingImageFault } from './trial-load.js';
-import { HostBusyError } from './remote-shards.js';
-import { trialCpuLines } from './trial-cpu.js';
-import type { TrialRun, TrialPhase, TrialPhaseDurations, TrialNoVerdict, RepositoryTrialCheck } from './trial.js';
-
-export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+import { stateDirectory } from '../install/layout.js';
+import type { TrialRun } from './trial.js';
 
 // A trial keeps FORCE_COLOR, so the runner's summary may carry ANSI escapes before every line it prints.
 export const ansiEscape = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -32,24 +25,49 @@ const trialCutLine = "… (this group's earlier output was cut)";
  * when the output carries none. ANSI escapes are ignored when reading where it starts and ends.
  */
 function failingSummary(output: string): string | null {
-  const lines = output.split('\n'), plain = lines.map((line: any) => line.replace(ansiEscape, ''));
+  const lines = output.split('\n'), plain = lines.map(line => line.replace(ansiEscape, ''));
   // Only the runner's own heading, at column zero: a child run's summary a failing test printed is indented under it.
-  const start = plain.findLastIndex((line: any) => /^✖ failing tests:\s*$/.test(line));
+  const start = plain.findLastIndex(line => /^✖ failing tests:\s*$/.test(line));
   if (start < 0) return null;
   let end = start + 1;
   while (end < lines.length && (!plain[end]!.trim() || /^\s/.test(plain[end]!) || /^(test at |✖ )/.test(plain[end]!))) end++;
   return lines.slice(start, end).join('\n').replace(/\n+$/, '');
 }
+export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+export const trialPhases = ['install', 'build', 'selection', 'tests'] as const;
+export type TrialPhase = typeof trialPhases[number];
+export type TrialPhaseDurations = Record<TrialPhase, number>;
+export type TrialNoVerdictOutcome = 'timeout' | 'cancelled' | 'host-failure';
+export interface TrialNoVerdict { outcome: TrialNoVerdictOutcome; phase: TrialPhase; reason: string; phases: TrialPhaseDurations }
 const trialCancelSignals: readonly string[] = ['SIGTERM', 'SIGINT', 'SIGHUP'];
 export class TrialCancelledError extends Error {
   constructor(readonly reason: string) { super(`The trial was cancelled: ${reason}`); this.name = 'TrialCancelledError'; }
 }
+export const refreshedDurationsPath = (root: string, path: string) => join(stateDirectory(root), basename(path));
+const durationsIn = (text: string): Record<string, number> => { try { const files = (JSON.parse(text) as { files?: unknown } | null)?.files; return files && typeof files === 'object' ? files as Record<string, number> : {}; } catch { return {}; } };
 export function durationRecords(records: string): { file: string; durationMs: number }[] {
   const entries: { file: string; durationMs: number }[] = [];
   for (const line of records.split('\n')) {
     try { const record = JSON.parse(line) as { file?: unknown; durationMs?: unknown }; if (typeof record.file === 'string' && typeof record.durationMs === 'number' && Number.isFinite(record.durationMs)) entries.push({ file: record.file, durationMs: record.durationMs }); } catch { /* not a record */ }
   }
   return entries;
+}
+export const checkoutDurations = async (worktree: string | null, root: string, path?: string, options?: { baseTip?: string; mergeSha?: string; selectorApproved?: boolean; run?: ChildRun }): Promise<Record<string, number>> => {
+  if (!path) return {};
+  const gitRev = options?.baseTip && !options.selectorApproved ? options.baseTip : !worktree ? options?.mergeSha : undefined;
+  const baselinePromise = gitRev && options?.run
+    ? Promise.resolve(options.run('git', ['-C', root, 'show', `${gitRev}:${path}`])).then(text => durationsIn(String(text)), () => ({}))
+    : worktree ? readFile(join(worktree, path), 'utf8').then(durationsIn, () => ({})) : Promise.resolve({});
+  const refreshedPromise = readFile(refreshedDurationsPath(root, path), 'utf8').then(durationsIn, () => ({}));
+  return Object.assign({}, ...await Promise.all([baselinePromise, refreshedPromise]));
+};
+export async function refreshDurations(root: string, path: string, records: string, ran: readonly string[]): Promise<void> {
+  const file = refreshedDurationsPath(root, path), files = durationsIn(await readFile(file, 'utf8').catch(() => ''));
+  for (const record of durationRecords(records)) if (ran.includes(record.file)) files[record.file] = record.durationMs;
+  await mkdir(dirname(file), { recursive: true });
+  const temporary = `${file}.${randomUUID().slice(0, 8)}`;
+  await writeFile(temporary, `${JSON.stringify({ files }, null, 2)}\n`);
+  await rename(temporary, file);
 }
 export function slowestFile(records: string): { file: string; durationMs: number } | null {
   let slowest: { file: string; durationMs: number } | null = null;
@@ -58,6 +76,8 @@ export function slowestFile(records: string): { file: string; durationMs: number
   }
   return slowest;
 }
+interface TrialCounts { passed: number; failed: number; files: number; slowest?: { file: string; durationMs: number } }
+export interface TrialStepReport { output?: string; tests?: TrialCounts }
 export const runnerDiagnosticTailLength = 1200;
 /** GY-4773: the test files a per-file runner's output (tests/helpers/bounded-tests.mjs) shows started and not ended. */
 export function runningFiles(out: string): string[] {
@@ -124,7 +144,7 @@ export function networkFaultHost(out: string): string | null {
   const marker = /\b(?:ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED)\b|Failed to fetch|An error occurred in `next\/font`\.[^]{0,120}?\bTypeError:/.exec(flat);
   if (!marker) return null;
   const named = /\b(?:ENOTFOUND|EAI_AGAIN)\s+([\w.-]+)|\b(?:ECONNREFUSED|ETIMEDOUT|ECONNRESET)\s+([\w.-]+|\[[\da-f:]+\]):\d+/i.exec(flat);
-  const nearest = [...flat.matchAll(/https?:\/\/([\w.-]+)/g)].sort((a: any, b: any) => Math.abs(a.index! - marker.index) - Math.abs(b.index! - marker.index))[0]?.[1];
+  const nearest = [...flat.matchAll(/https?:\/\/([\w.-]+)/g)].sort((a, b) => Math.abs(a.index! - marker.index) - Math.abs(b.index! - marker.index))[0]?.[1];
   const host = named?.[1] ?? named?.[2] ?? (/Google Fonts|next\/font/.test(flat) ? 'fonts.googleapis.com' : nearest);
   return host && !localHost.test(host) ? host : null;
 }
@@ -135,7 +155,7 @@ export function readOnlyPath(out: string): string | null {
   const from = Math.max(0, at - 600), phraseFrom = at - from, phraseTo = phraseFrom + 'read-only file system'.length;
   return [...flat.slice(from, at + 300).matchAll(/[`'"](\/[^`'"\s]+)[`'"]/g)]
     .map(match => ({ path: match[1]!, distance: match.index! + match[0].length <= phraseFrom ? phraseFrom - (match.index! + match[0].length) : match.index! - phraseTo }))
-    .sort((a: any, b: any) => a.distance - b.distance)[0]?.path ?? null;
+    .sort((a, b) => a.distance - b.distance)[0]?.path ?? null;
 }
 export class TrialCleanupError extends Error {
   constructor(readonly directory: string, readonly verdict: TrialRun | null, readonly cause: unknown, outcome: string) {
@@ -147,7 +167,7 @@ export class TrialEnvironmentError extends Error {
     super(`The trial's temporary root ${root} gained a node_modules, .git or package.json in or above it during the trial, so the trial's answer is no verdict`); this.name = 'TrialEnvironmentError';
   }
 }
-export const trialLogTailLength = 4000;
+export const tailLength = 4000;
 /**
  * The log tail of a trial whose test groups named failing files and whose whole log outgrew the
  * tail (GY-1639): each failing group's own output, its command line and the end of what it printed
@@ -157,7 +177,7 @@ export const trialLogTailLength = 4000;
  * line, not whatever it printed after (GY-1645), and a summary cut to its share starts at a whole
  * entry, its `test at` line, so the first test it names keeps its file whatever the command's length.
  */
-export function failureTail(outputs: readonly string[], length = trialLogTailLength): string {
+export function failureTail(outputs: readonly string[], length = tailLength): string {
   const share = Math.floor((length - (outputs.length - 1)) / Math.max(1, outputs.length)), cut = `${trialCutLine}\n`;
   return outputs.map(output => {
     if (output.length <= share) return output;
@@ -168,9 +188,9 @@ export function failureTail(outputs: readonly string[], length = trialLogTailLen
     // Keep each test's name and first assertion/child error, before its long stack.
     // Taking the end of the summary loses exactly the asset-startup diagnosis we need.
     if (summary) {
-      const entries = summary.replace(ansiEscape, '').split(/(?=^test at )/m).filter((entry: any) => /^test at /m.test(entry));
+      const entries = summary.replace(ansiEscape, '').split(/(?=^test at )/m).filter(entry => /^test at /m.test(entry));
       const perEntry = Math.floor((room - Math.max(0, entries.length - 1)) / Math.max(1, entries.length));
-      return `${command}${cut}${entries.map((entry: any) => {
+      return `${command}${cut}${entries.map(entry => {
         // node's spec reporter prints ChildProcessError's entire invocation before its
         // stderr, then repeats the arguments in inspected properties after the stack.
         // Read the stderr property independently so inline scripts cannot consume the share.
@@ -187,7 +207,7 @@ export function failureTail(outputs: readonly string[], length = trialLogTailLen
     // entries in failure order, the earliest cut only when it alone outgrows the share.
     const browser = playwrightFailures(output);
     if (browser.length) {
-      const counts = output.split('\n').map((line: any) => line.replace(ansiEscape, '')).findLast((line: any) => playwrightCounts.test(line))?.trim() ?? '';
+      const counts = output.split('\n').map(line => line.replace(ansiEscape, '')).findLast(line => playwrightCounts.test(line))?.trim() ?? '';
       const entries = browser.map(failure => `${failure.file}:${failure.line} › ${failure.title}${failure.error ? `\n  ${failure.error.replace(/\n/g, '\n  ')}` : ''}`);
       const roomForEntries = share - command.length - cut.length - end.length - (counts ? counts.length + 1 : 0);
       const kept: string[] = [];
@@ -226,7 +246,7 @@ const playwrightCounts = /^\s*\d+ (?:passed|failed|flaky|skipped|interrupted|did
 interface PlaywrightFailure { file: string; line: number; title: string; error: string | null }
 /** Every failure a Playwright run's output names, in log order, deduplicated by file, line and title. */
 function playwrightFailures(log: string): PlaywrightFailure[] {
-  const lines = log.split('\n').map((line: any) => line.replace(ansiEscape, ''));
+  const lines = log.split('\n').map(line => line.replace(ansiEscape, ''));
   const failures: PlaywrightFailure[] = [];
   for (let at = 0; at < lines.length; at++) {
     const heading = playwrightHeading.exec(lines[at]!);
@@ -239,14 +259,14 @@ function playwrightFailures(log: string): PlaywrightFailure[] {
       if (playwrightHeading.test(line) || playwrightCounts.test(line)) break;
       block.push(line.trimEnd());
     }
-    const first = block.findIndex((line: any) => line.trim().length > 0);
+    const first = block.findIndex(line => line.trim().length > 0);
     let error: string | null = null;
     if (first >= 0) {
       let last = block.length - 1;
       while (last > first && !block[last]!.trim()) last--;
       const slice = block.slice(first, last + 1);
-      const baseIndent = Math.min(...slice.filter((line: any) => line.trim()).map((line: any) => line.length - line.trimStart().length));
-      error = slice.map((line: any) => (line ? line.slice(baseIndent) : '')).join('\n').slice(0, trialAssertionBound).trimEnd();
+      const baseIndent = Math.min(...slice.filter(line => line.trim()).map(line => line.length - line.trimStart().length));
+      error = slice.map(line => (line ? line.slice(baseIndent) : '')).join('\n').slice(0, trialAssertionBound).trimEnd();
     }
     const failure = { file: heading[1]!, line: Number(heading[2]), title: heading[3]!, error };
     if (!failures.some(seen => seen.file === failure.file && seen.line === failure.line && seen.title === failure.title)) failures.push(failure);
@@ -268,7 +288,7 @@ export function failingFilesInLog(out: string, ran?: readonly string[]): string[
     const located = /^\s*test at ([\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/.exec(line);
     if (located) files.add(located[1]!);
   }
-  return [...new Set([...files].flatMap((file: any) => ran ? ran.filter(path => file === path || file.endsWith(`/${path}`)) : [file]))];
+  return [...new Set([...files].flatMap(file => ran ? ran.filter(path => file === path || file.endsWith(`/${path}`)) : [file]))];
 }
 const fileLevelFailure = /^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const timeoutFailure = /timed?\s*out|Timeout of \d+m?s exceeded/i;
@@ -309,7 +329,7 @@ export function repositoryCheckFailure(log: string): { files: string[]; cases: s
 }
 /** The runner's per-file records (`--durations FILE`, the runner records): one JSON line per file that ran, with whether it passed. */
 export function runnerRecords(text: string): { file: string; passed: boolean }[] {
-  return text.split('\n').flatMap((line: any) => {
+  return text.split('\n').flatMap(line => {
     try { const record = JSON.parse(line) as { file?: unknown; passed?: unknown }; return typeof record.file === 'string' ? [{ file: record.file, passed: record.passed !== false }] : []; }
     catch { return []; }
   });
@@ -338,183 +358,4 @@ export function setTrialAttempts(error: unknown, attempts: TrialNoVerdict[], dia
   if (typeof error !== 'object' || !error || !attempts.length) return;
   const last = attempts.at(-1)!;
   attemptContext.set(error, { ...(attemptContext.get(error) ?? { phase: last.phase, phases: last.phases }), attempts, ...(diagnostics?.host ? { host: diagnostics.host } : {}), ...(diagnostics?.cpu?.length ? { cpu: diagnostics.cpu } : {}) });
-}
-
-export type TrialEnded = { ok: boolean; out: string; status: number | null; signal: string | null; cause: unknown };
-
-export const outputOf = (error: unknown) => { const f = error as { stdout?: unknown; stderr?: unknown; message?: string }; return `${typeof f.stdout === 'string' ? f.stdout : ''}${typeof f.stderr === 'string' ? f.stderr : ''}` || String(f.message ?? error); };
-export const endingOf = (error: unknown) => { const f = error as { status?: number | null; signal?: string | null; cause?: unknown }; const cause = f.cause instanceof Error ? f.cause.message : f.cause === undefined ? null : String(f.cause); return `[exit ${f.signal ? `signal ${f.signal}` : `status ${f.status ?? 'unknown'}`}${cause ? `: ${cause}` : ''}]`; };
-export const exitCodeOf = (ended: { status: number | null; signal: string | null; cause: unknown }) =>
-  ended.cause !== undefined ? -1 : typeof ended.status === 'number' ? ended.status : ended.signal ? 128 + (constants.signals[ended.signal as NodeJS.Signals] ?? 0) : -1;
-export const endedOf = (error: unknown, out: string): TrialEnded => {
-  const failed = error as { status?: number | null; signal?: string | null; cause?: unknown };
-  let status = typeof failed.status === 'number' ? failed.status : null, signal: string | null = failed.signal ?? null;
-  if (signal === null && status !== null && status > 128 && status < 160) {
-    const name = (Object.entries(constants.signals) as [string, number][]).find(([, value]) => value === status! - 128)?.[0] ?? null;
-    if (name) { signal = name; status = null; }
-  }
-  return { ok: false, out, status, signal, cause: failed.cause };
-};
-export const remoteEndedOf = (ended: { ok: boolean; out: string; status: number | null }): TrialEnded => ({ ok: ended.ok, out: ended.out, status: ended.status, signal: null, cause: undefined });
-export const hostEnded = (ended: TrialEnded) => !ended.ok && (ended.signal !== null || ended.cause !== undefined);
-const wrapperExecFailed = /^bwrap: execvp (?:node|npm|npx): No such file or directory\s*$/m;
-export const toolchainStartFailed = (ended: TrialEnded) => !ended.ok && (() => {
-  const diagnostic = ended.out.replace(ansiEscape, '');
-  return wrapperExecFailed.test(diagnostic) || /^(?:mise ERROR (?:Config files in .+ are not trusted|No version is set for tool (?:node|npm|npx))\s*$|.*(?:env:|sh:)\s+(?:(?:line )?\d+:\s+)?['‘"]?(?:node|npm|npx)['’"]?:\s+(?:command not found|not found|No such file or directory)\s*$)/m.test(diagnostic);
-})();
-
-
-export const refreshedDurationsPath = (root: string, path: string) => join(stateDirectory(root), basename(path));
-const durationsIn = (text: string): Record<string, number> => { try { const files = (JSON.parse(text) as { files?: unknown } | null)?.files; return files && typeof files === 'object' ? files as Record<string, number> : {}; } catch { return {}; } };
-export const checkoutDurations = async (worktree: string | null, root: string, path?: string, options?: { baseTip?: string; mergeSha?: string; selectorApproved?: boolean; run?: ChildRun }): Promise<Record<string, number>> => {
-  if (!path) return {};
-  const gitRev = options?.baseTip && !options.selectorApproved ? options.baseTip : !worktree ? options?.mergeSha : undefined;
-  const baselinePromise = gitRev && options?.run
-    ? Promise.resolve(options.run('git', ['-C', root, 'show', `${gitRev}:${path}`])).then(text => durationsIn(String(text)), () => ({}))
-    : worktree ? readFile(join(worktree, path), 'utf8').then(durationsIn, () => ({})) : Promise.resolve({});
-  const refreshedPromise = readFile(refreshedDurationsPath(root, path), 'utf8').then(durationsIn, () => ({}));
-  return Object.assign({}, ...await Promise.all([baselinePromise, refreshedPromise]));
-};
-export async function refreshDurations(root: string, path: string, records: string, ran: readonly string[]): Promise<void> {
-  const file = refreshedDurationsPath(root, path), files = durationsIn(await readFile(file, 'utf8').catch(() => ''));
-  for (const record of durationRecords(records)) if (ran.includes(record.file)) files[record.file] = record.durationMs;
-  await mkdir(dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID().slice(0, 8)}`;
-  await writeFile(temporary, `${JSON.stringify({ files }, null, 2)}\n`);
-  await rename(temporary, file);
-}
-
-/** Bind attempt-scoped log/child helpers onto shared attempt state `s`. */
-export function bindAttemptLog(s: any): void {
-  s.output = outputOf;
-  s.ending = endingOf;
-  s.exitCode = exitCodeOf;
-  s.endedOf = endedOf;
-  s.remoteEnded = remoteEndedOf;
-  s.hostEnded = hostEnded;
-  s.toolchainStartFailed = toolchainStartFailed;
-  s.child = async (phase: TrialTimeoutError['phase'], command: string, args: string[], options: { env?: NodeJS.ProcessEnv; entries?: string[]; wrapper?: string[]; imageResent?: boolean } = {}): Promise<TrialEnded> => {
-    const entries = options.entries ?? s.log, cpuBefore = s.cpu.sample();
-    let out: string;
-    if (s.signal?.aborted) throw s.signal.reason;
-    try { out = String(await s.run(command, args, { group: true, cwd: s.worktree, env: (options.env ?? s.env) as Record<string, string>, timeoutMs: s.remaining(), ...(options.wrapper ?? s.wrapper ? { wrapper: options.wrapper ?? s.wrapper } : {}), ...(s.signal ? { signal: s.signal } : {}) })); }
-    catch (error) {
-      const out = s.output(error), ended = s.endedOf(error, out);
-      const timedOut = s.isTimedOut(error) || s.now() >= s.deadline || repositoryCheckFailure(out).timedOut || /Timed out waiting \d+ms from config\.webServer|file timed out|file timeout/i.test(out);
-      s.cpu.finish(s.stepLabel, cpuBefore, timedOut, (line: any) => entries.push(line));
-      if (timedOut && heatWaitSeconds(out) > 60) { entries.push(`$ ${command} ${args.join(' ')}\n${out}`); throw new TrialHeatError(s.stepLabel, heatWaitSeconds(out)); }
-      entries.push(`$ ${command} ${args.join(' ')}\n${out}\n${s.ending(ended)}`);
-      if (s.isTimedOut(error) || s.now() >= s.deadline) throw s.timeoutError(phase);
-      const missing = missingImageFault(out);
-      if (missing && !options.imageResent) {
-        entries.push(`[rerun] the ${phase} step found ${missing.reason}; provisioning it and running the step once more`);
-        await s.input.ensureTrialImage?.().catch(() => {});
-        return s.child(phase, command, args, { ...options, imageResent: true });
-      }
-      if (missing) { const reason = `${missing.reason} on ${hostname()}`; await benchHost(localBenchKey, reason, missing.image ? { image: missing.image } : {}).catch(() => {}); throw new TrialHostFaultError(phase, null, reason); }
-      const fault = trialContainerFault(out);
-      if (fault) throw new TrialHostFaultError(phase, null, fault.slice(fault.indexOf(': ') + 2));
-      const denied = nestedSandboxDenied.exec(out.replace(ansiEscape, ''));
-      if (denied) throw new TrialSandboxFaultError(phase, denied[0]);
-      return ended;
-    }
-    s.cpu.finish(s.stepLabel, cpuBefore, s.now() >= s.deadline, (line: any) => entries.push(line));
-    entries.push(`$ ${command} ${args.join(' ')}\n${out}`);
-    if (s.now() >= s.deadline) throw s.timeoutError(phase);
-    return s.remoteEnded({ ok: true, out, status: 0 });
-  };
-  s.readOnly = (phase: string, ended: TrialEnded) => {
-    if (ended.ok) return;
-    const path = readOnlyPath(ended.out), granted = [s.checkout?.directory ?? null, s.place, s.kept, s.temporary, s.home].filter((directory): directory is string => !!directory);
-    if (path && granted.some(directory => path === directory || path.startsWith(`${directory}/`))) throw new TrialReadOnlyError(phase, path);
-  };
-  s.fetching = async (phase: string, step: () => Promise<TrialEnded>): Promise<TrialEnded> => {
-    const first = await step();
-    if (first.ok || !networkFaultHost(first.out)) return first;
-    s.log.push(`[rerun] the ${phase} step failed fetching from ${networkFaultHost(first.out)}; running it once more`);
-    const again = await step(), host = again.ok ? null : networkFaultHost(again.out);
-    if (host) throw new TrialHostFaultError(phase, host);
-    return again;
-  };
-  s.runnerFailure = (phase: TrialRunnerError['phase'], ended: TrialEnded, files: string[] = [], finished = 0) =>
-    new TrialRunnerError(phase, ended.status, ended.signal, files, finished, failureTail([`${ended.out}\n${s.ending(ended)}`], runnerDiagnosticTailLength), s.input.mergeSha, Math.max(0, s.now() - s.startedAt));
-  s.remoteStep = async (stepPhase: TrialTimeoutError['phase'], argv: readonly string[], extraEnv?: Record<string, string>, options?: { network?: boolean; timeoutMs?: number }): Promise<TrialEnded> => {
-    const active = s.remoteTrial!;
-    const fullArgv = extraEnv && Object.keys(extraEnv).length ? ['/usr/bin/env', ...Object.entries(extraEnv).map(([k, v]) => `${k}=${v}`), ...argv] : argv;
-    for (;;) {
-      if (s.signal?.aborted) throw s.signal.reason;
-      try {
-        const ended = await active.session.step(active.host, active.stepIndex++, fullArgv, Math.max(1, Math.floor(active.reading.cores)), options);
-        s.log.push(`$ [${active.shortHost}] ${argv.join(' ')}\n${ended.out}`);
-        if (ended.verdictError) throw s.runnerFailure(stepPhase, { ok: false, out: ended.out, status: ended.status, signal: null, cause: ended.verdictError });
-        if (s.now() >= s.deadline) throw s.timeoutError(stepPhase);
-        return s.remoteEnded(ended);
-      } catch (error) {
-        if (error instanceof HostBusyError) { if (s.now() >= s.deadline) throw s.timeoutError(stepPhase); await new Promise(done => setTimeout(done, 250)); continue; }
-        if (s.isTimedOut(error) && options?.timeoutMs !== undefined && s.now() < s.deadline) throw error;
-        if (s.isTimedOut(error) || s.now() >= s.deadline) throw s.timeoutError(stepPhase);
-        throw error;
-      }
-    }
-  };
-  s.finish = async (build: TrialRun['build'], tests: TrialRun['tests'], runnerExit: number | null = null, groups?: { files: string[]; status: number | null; signal: string | null; failed: string[] }[], logTail?: string, detail?: { failingCase?: string | null; timedOut?: boolean }): Promise<TrialRun> => {
-    const last = s.stepLabel || s.e2eStep.label, line = s.stepLabel ? `[step] ${s.stepLabel} took ${s.stepSeconds(s.now() - s.stepAt)}` : ''; s.closeStep(); await s.joined; const closed = s.enter(); if (line) s.log.push(line); // GY-4881: the lane run beside is in before the verdict; its own last step wrote its line when it ended
-    const failedE2e = s.e2e.some((entry: any) => entry.failed > 0 || entry.missing || entry.executed === 0);
-    const heat = build === 'fail' || tests.failed.length ? heatWaitSeconds(s.log.join('\n')) : 0;
-    if (heat > 60) throw new TrialHeatError(last, heat, build === 'fail' || failedE2e ? [] : tests.failed);
-    const cpuLines = trialCpuLines(s.log);
-    return { build, tests, durationMs: Math.max(0, s.now() - s.startedAt), logTail: logTail === undefined ? s.tail() : `${logTail}${line ? `\n${line}` : ''}`, runnerExit, ...(groups ? { groups } : {}), phases: closed, host: s.remoteTrial?.shortHost ?? s.trialRunHost, ...(cpuLines.length ? { cpu: cpuLines } : {}),
-      ...(detail?.failingCase ? { failingCase: detail.failingCase } : {}), ...(detail?.timedOut ? { timedOut: true } : {}), ...(s.testCache.cached + s.testCache.ran ? { testCache: s.testCache } : {}), ...(s.e2e.length ? { e2e: s.e2e } : {}) };
-  };
-  s.failBuild = (failed: string[] = [], detail?: { failingCase?: string | null; timedOut?: boolean }) =>
-    s.finish('fail', { passed: 0, failed, files: 0 }, null, undefined, undefined, detail);
-  s.finishTests = async (...verdict: Parameters<typeof s.finish>) => {
-    if (s.input.countProofs) {
-      const proofGit: ChildRun = (command: any, args: any) => s.run(command, args, { timeoutMs: s.remaining() });
-      const reports = new Map<string, string>();
-      await s.input.countProofs(s.remoteTrial ? {
-        root: s.input.root, rev: s.input.mergeSha, scratch: '/tmp', git: proofGit,
-        readReport: async (report: any) => reports.get(report) ?? null,
-        runner: async (command: any, args: any) => {
-          s.enterStep(s.stepLabelFor('tests: proof runner'));
-          const reportArg = args.find((arg: any) => arg.startsWith('--outputFile=') || arg.startsWith('--junitxml='));
-          const reportPath = reportArg ? reportArg.slice(reportArg.indexOf('=') + 1) : '';
-          const marker = `GY-PROOF-REPORT-${randomUUID()}`, start = `---${marker}-START---`, end = `---${marker}-END---`;
-          const script = 'report="$1"; start="$2"; end="$3"; shift 3; if [ -n "$report" ]; then rm -f "$report"; fi; "$@"; status=$?; if [ -n "$report" ] && [ -f "$report" ]; then printf "\\n%s\\n" "$start"; cat "$report"; printf "\\n%s\\n" "$end"; fi; exit "$status"';
-          const ran = await s.remoteStep('tests', ['/bin/sh', '-c', script, 'sh', reportPath, start, end, command, ...args]);
-          if (reportPath) {
-            const from = ran.out.indexOf(`${start}\n`), to = from >= 0 ? ran.out.indexOf(`\n${end}`, from + start.length + 1) : -1;
-            if (from >= 0 && to >= 0) reports.set(reportPath, ran.out.slice(from + start.length + 1, to));
-          }
-        },
-      } : {
-        root: s.worktree, scratch: s.temporary!, git: proofGit,
-        runner: async (command: any, args: any) => { s.enterStep('tests: proof runner'); const ran = await s.child('tests', command, args); if (s.hostEnded(ran)) throw s.runnerFailure('tests', ran); },
-      });
-    }
-    return s.finish(...verdict);
-  };
-  s.withServices = async <T>(check: RepositoryTrialCheck, body: () => Promise<T>): Promise<T | { services: string }> => {
-    if (!check.services?.length) return body();
-    s.enterStep(`services: ${check.check}`);
-    let started: CheckServices;
-    try { started = await (s.input.services ?? startCheckServices)({ checkout: s.worktree, services: check.services, scratch: s.temporary!, env: s.env, key: s.input.key ?? 'trial', timeoutMs: s.remaining() }); }
-    catch (error) {
-      const fault = await networkPoolFault(error, s.env);
-      if (fault) throw fault;
-      const why = `the services of check ${check.check} did not start: ${errorMessage(error)}`;
-      s.log.push(why);
-      return { services: why };
-    }
-    const outer = { env: s.env, wrapper: s.wrapper };
-    try {
-      s.env = { ...s.env, ...checkServiceVariables(check.services) };
-      s.wrapper = s.boundary(started.network);
-      const [command, ...args] = tcpAcceptProbe(check.services.map(({ service, port }) => ({ host: service, port })), Math.min(120_000, s.remaining()));
-      const ready = await s.child('tests', command!, args);
-      if (s.hostEnded(ready)) throw s.runnerFailure('tests', ready);
-      if (!ready.ok) return { services: `the services of check ${check.check} accepted no TCP connection: ${ready.out.trim().slice(-300)}` };
-      return await body();
-    } finally { ({ env: s.env, wrapper: s.wrapper } = outer); await started.close(); }
-  };
 }

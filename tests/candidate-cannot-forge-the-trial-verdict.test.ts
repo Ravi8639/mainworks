@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { containerTrialE2e, trialHarness } from '../src/merge-writer/trial-container.js';
 import { remoteShardSession } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { git as gitInRepo, gitRepo } from './helpers/git-repo.js';

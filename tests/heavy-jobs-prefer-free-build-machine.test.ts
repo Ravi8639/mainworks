@@ -7,7 +7,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { heavyTrial } from '../src/daemon/cycle-merge-writer.js';
 import { slotHolders, slotsDirectoryVariable, testMergeLabel, tryTakeHostTrialSlot, writeMachines, type Machine } from '../src/master/verification-slots.js';
 import { readShardHosts, warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { commitFile, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
@@ -117,9 +117,9 @@ test('integration:heavy-jobs-prefer-free-build-machine — a base reproduction o
 files_from=; durations=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --files-from) files_from="$2"; shift 2 ;
-    --durations) durations="$2"; shift 2 ;
-    *) shift ;
+    --files-from) files_from="$2"; shift 2 ;;
+    --durations) durations="$2"; shift 2 ;;
+    *) shift ;;
   esac
 done
 ${whereShell}

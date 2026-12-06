@@ -30,7 +30,7 @@ import { countByRunner, type RunnerCount } from '../src/proof-runner.js';
 import { testResultKeys, testResultKeysFromGit } from '../src/merge-writer/trial-caches.js';
 import { until } from './helpers/until.js';
 import { trialContainerWords } from '../src/merge-writer/trial-container.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -76,7 +76,7 @@ for arg in "$@"; do
   case "$arg" in
     --outputFile=*)
       printf '<testsuite name="vitest"><testcase name="unit:remote-proof passes on host"/></testsuite>\\n' > "\${arg#--outputFile=}"
-      ;
+      ;;
   esac
 done
 exit 0
@@ -136,9 +136,9 @@ const testScript = (key: string, logFile = eventsFile, gate: string | null = gat
 files_from=; durations=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --files-from) files_from="$2"; shift 2 ;
-    --durations) durations="$2"; shift 2 ;
-    *) shift ;
+    --files-from) files_from="$2"; shift 2 ;;
+    --durations) durations="$2"; shift 2 ;;
+    *) shift ;;
   esac
 done
 ${whereShell}
@@ -482,9 +482,9 @@ test('GY-4176: host-placed mixed trial runs remoteable tests on host, local-only
 files_from=; durations=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --files-from) files_from="$2"; shift 2 ;
-    --durations) durations="$2"; shift 2 ;
-    *) shift ;
+    --files-from) files_from="$2"; shift 2 ;;
+    --durations) durations="$2"; shift 2 ;;
+    *) shift ;;
   esac
 done
 ${whereShell}

@@ -111,11 +111,11 @@ async function standIns(directory: string, origin: string, tree: string, registr
   await writeFile(join(directory, 'docker'), `#!/bin/sh
 printf '%s\\n' "$*" >> ${JSON.stringify(join(directory, 'docker.log'))}
 case "$1" in
-  info|login) exit 0;
-  version) echo 27.0.0; exit 0;
+  info|login) exit 0;;
+  version) echo 27.0.0; exit 0;;
   compose)
     case "$2" in
-      version) echo 2.29.0; exit 0;
+      version) echo 2.29.0; exit 0;;
     esac
     case " $* " in
       *" ps "*)
@@ -127,7 +127,7 @@ case "$1" in
         if [ -f "$project/server.pid" ] && kill -0 "$(cat "$project/server.pid")" 2>/dev/null; then
           printf '[{"Service":"db","State":"running"},{"Service":"server","State":"running"}]\\n'
         fi
-        exit 0;
+        exit 0;;
       *" logs "*)
         project=""
         while [ $# -gt 0 ]; do
@@ -135,12 +135,12 @@ case "$1" in
           shift
         done
         [ -f "$project/server.log" ] && cat "$project/server.log"
-        exit 0;
+        exit 0;;
       *" up "*)
         exec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(directory, 'docker-up.mjs'))} "$@"
-        ;
+        ;;
     esac
-    exit 0;
+    exit 0;;
 esac
 printf '%s\\0' "$@" | exec curl -sSf -X POST -H 'content-type: application/octet-stream' --data-binary @- ${JSON.stringify(`${registryUrl}/_docker`)}
 `);
@@ -174,11 +174,11 @@ for (const until = Date.now() + 3000; Date.now() < until && running() && !(await
 echo "$*" >> ${JSON.stringify(join(directory, 'gh.log'))}
 keys=${JSON.stringify(join(directory, 'deploy-key'))}
 case "$*" in
-  "repo view"*) echo '{"name":"scratch"}';
-  "repo deploy-key list"*) if [ -f "$keys" ]; then printf '[{"id":1,"title":"merge writer","key":"%s"}]\\n' "$(cat "$keys")"; else echo '[]'; fi;
-  "repo deploy-key add"*) cp "$4" "$keys";
-  "config get user"*) echo fresh;
-  "auth status"*) echo 'Logged in to github.com account fresh';
+  "repo view"*) echo '{"name":"scratch"}';;
+  "repo deploy-key list"*) if [ -f "$keys" ]; then printf '[{"id":1,"title":"merge writer","key":"%s"}]\\n' "$(cat "$keys")"; else echo '[]'; fi;;
+  "repo deploy-key add"*) cp "$4" "$keys";;
+  "config get user"*) echo fresh;;
+  "auth status"*) echo 'Logged in to github.com account fresh';;
 esac
 `);
   await writeFile(join(directory, 'npm'), `#!/bin/sh

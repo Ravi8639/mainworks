@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recordedTests} from '../src/merge-writer/trial.js';
+import { recordedTests } from '../src/merge-writer/trial.js';
 
 // 2026-11-04: a trial with more than 100 failed files was refused by the merge record ("Too big:
 // expected array to have <=100 items"), so the head was never recorded and the queue retried it forever.

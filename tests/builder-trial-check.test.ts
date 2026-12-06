@@ -9,7 +9,7 @@ import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executor.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
 import { trialHarness } from '../src/merge-writer/trial-container.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { patchEnv } from './helpers/env.js';
 import { workerVerificationPump } from '../src/daemon/worker-verification.js';
 import { acquireTrialSlot, acquireVerificationSlot, heavyJobLimit, heldSlots, requestHeavyDrain, setStrictCap, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot, testMergeLabel, writeMachines } from '../src/master/verification-slots.js';

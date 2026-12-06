@@ -65,8 +65,8 @@ exit 0`,
     systemctl: '[ "$2" = "show-environment" ] && exit 0; [ "$2" = "is-active" ] && { echo inactive; exit 3; }; exit 0',
     ssh: `echo "$*" >> "$FAKE_BUILD_LOG"
 case "$*" in
-  *gy-compute@build-a*) echo "graphyard-host-shim refuses: true" >&2; exit 1 ;
-  *gy-compute@build-b*) echo "gy-compute@build-b: Permission denied (publickey)." >&2; exit 255 ;
+  *gy-compute@build-a*) echo "graphyard-host-shim refuses: true" >&2; exit 1 ;;
+  *gy-compute@build-b*) echo "gy-compute@build-b: Permission denied (publickey)." >&2; exit 255 ;;
 esac
 exit 255`,
   }, ['rm', 'cp', 'mv', 'touch', 'grep', 'sed', 'mktemp', 'df', 'wc', 'chmod', 'tar']);

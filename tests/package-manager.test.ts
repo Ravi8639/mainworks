@@ -8,7 +8,7 @@ import { containedInstall, npmCiArgs } from '../src/cli/test-isolation.js';
 import { ensureWorktreeDependencies } from '../src/repository-setup.js';
 import { managedServePorts } from '../src/cli/upgrade.js';
 import { serveCheckoutPath } from '../src/serve-app.js';
-import {runTrial, trialMerge} from '../src/merge-writer/trial.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';

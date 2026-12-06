@@ -4,7 +4,7 @@ import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { readShardHosts, warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
@@ -79,9 +79,9 @@ async function makeFixtureRepo(label: string, eventsFile: string) {
 files_from=; durations=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --files-from) files_from="$2"; shift 2 ;
-    --durations) durations="$2"; shift 2 ;
-    *) shift ;
+    --files-from) files_from="$2"; shift 2 ;;
+    --durations) durations="$2"; shift 2 ;;
+    *) shift ;;
   esac
 done
 ${whereShell}

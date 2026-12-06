@@ -47,7 +47,7 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "load 0.25"
     echo "cpu 100 0 100 800 0 0 0 0 0 0"
     echo "runs 0"
-    ;
+    ;;
   update-shim\\ *)
     exec python3 -I -c "$(cat <<'GRAPHYARD_VERBS'
 import hashlib, os, re, sys, tempfile
@@ -65,8 +65,8 @@ with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as file
     file.write(content)
 os.replace(file.name, own)
 GRAPHYARD_VERBS
-)" "$@" ;
-  *) refuse ;
+)" "$@" ;;
+  *) refuse ;;
 esac
 `;
 

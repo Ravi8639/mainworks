@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
 import { proofTestFiles, runMergeTrial } from './executor.js';
 import { serializeTrialError, trialRunFiles, type TrialRunSpec } from './trial-run.js';
-import {TrialCancelledError} from './trial-log.js';
+import { TrialCancelledError } from './trial-log.js';
 import { ensureTrialImage } from '../install/trial-image.js';
 
 const directory = process.argv[2];

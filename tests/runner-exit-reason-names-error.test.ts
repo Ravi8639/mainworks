@@ -5,8 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import {runTrial, trialMerge} from '../src/merge-writer/trial.js';
-import {trialAttempts, TrialRunnerError} from '../src/merge-writer/trial-log.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
+import { trialAttempts, TrialRunnerError } from '../src/merge-writer/trial-log.js';
 import { serializeTrialError } from '../src/merge-writer/trial-run.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadCases } from '../src/e2e/case.js';
 import { smokeStepCap, smokeStepCount, trialFailureReason } from '../src/merge-writer/executor.js';
-import {trialMerge} from '../src/merge-writer/trial.js';
+import { trialMerge } from '../src/merge-writer/trial.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 

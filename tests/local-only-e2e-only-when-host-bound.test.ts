@@ -14,7 +14,7 @@ import {
   type Machine,
 } from '../src/master/verification-slots.js';
 import { hostableTrialCase, readShardHosts } from '../src/merge-writer/remote-shards.js';
-import {runTrial, type TrialRun} from '../src/merge-writer/trial.js';
+import { runTrial, type TrialRun } from '../src/merge-writer/trial.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';

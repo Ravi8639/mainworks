@@ -61,10 +61,10 @@ session=""
 msg=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --format) shift 2 ;
-    --session|-s) session="$2"; shift 2 ;
-    -*) echo "opencode run [message..]" >&2; exit 1 ;
-    *) msg="$1"; shift ;
+    --format) shift 2 ;;
+    --session|-s) session="$2"; shift 2 ;;
+    -*) echo "opencode run [message..]" >&2; exit 1 ;;
+    *) msg="$1"; shift ;;
   esac
 done
 if [ -z "$msg" ]; then

@@ -9,7 +9,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { removeTree, writableDirectories } from '../src/install/worktree-root.js';
 import { runMergeTrial } from '../src/merge-writer/executor.js';
-import {trialMerge} from '../src/merge-writer/trial.js';
+import { trialMerge } from '../src/merge-writer/trial.js';
 import { defaultChildRun } from '../src/child-runner.js';
 
 // GY-3343: a declared serve command that never answers, or exits early, leaves its whole output

@@ -10,8 +10,8 @@ import { maskSecrets } from '../redaction.js';
 import { leadingProof } from '../model/flake-ledger.js';
 import { smokeProof } from '../model/proof.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
-import {runTrial, type RunTrialInput, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialRun, type TrialStepReport} from './trial.js';
-import {TrialCleanupError, ansiEscape} from './trial-log.js';
+import { runTrial, type RunTrialInput, type TrialRun } from './trial.js';
+import { TrialCleanupError, ansiEscape, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialStepReport } from './trial-log.js';
 import { trialScreenshotCasesMax, type TrialE2eCase } from './e2e-trial.js';
 import type { ItemPreview, PreviewSiteFile } from '../project-previews.js';
 

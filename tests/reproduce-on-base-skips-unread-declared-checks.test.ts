@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runMergeTrial, trialFailureReason } from '../src/merge-writer/executor.js';
-import {trialMerge} from '../src/merge-writer/trial.js';
+import { trialMerge } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';

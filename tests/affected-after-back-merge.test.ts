@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import {runTrial, trialMerge} from '../src/merge-writer/trial.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

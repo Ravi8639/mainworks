@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import {runTrial, trialMerge} from '../src/merge-writer/trial.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { pnpmWorkspaceFiles, writePnpmWorkspace } from './helpers/pnpm-workspace-fixture.js';
 import { git, gitRepo } from './helpers/git-repo.js';

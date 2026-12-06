@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { defaultChildRun } from '../src/child-runner.js';
 import { hydratePostgresLibraries, postgresBinaries } from '../src/install/local-runtime.js';
-import {runTrial, trialMerge} from '../src/merge-writer/trial.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
 import { trialFailureReason, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { trialAndPushRevert } from '../src/merge-writer/serve-revert.js';
 import { bootstrapGate, runDiagnostics } from '../src/batch-gate.js';

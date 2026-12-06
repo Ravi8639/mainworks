@@ -181,7 +181,7 @@ for a in "$@"; do
       key=\${rest%% *}
       rest=\${rest#* }
       epoch=\${rest%% *}
-      ;
+      ;;
   esac
 done
 printf 'stub %s working on %s epoch %s\\n' ${shellQuote(entry.kind)} "$key" "$epoch"

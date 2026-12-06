@@ -22,7 +22,7 @@ import { benchCommands } from './bench.js';
 import { infraCommands } from './infra.js';
 import { pathsCommands } from './paths.js';
 import { reproCommands } from './repro.js';
-import {trialCommands} from './trial.js';
+import { trialCommands } from './trial.js';
 import { architectureCommands } from './architecture.js';
 import { COMMAND_NAME, PRODUCT_NAME } from '../model/product.js';
 

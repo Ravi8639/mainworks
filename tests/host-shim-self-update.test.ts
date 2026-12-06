@@ -10,7 +10,7 @@ import { hostShimDigest, hostShimScript, hostShimVerbs } from '../src/host-shim.
 import { helperSigningKeyFile, readHostReadings } from '../src/hosts.js';
 import { slotsDirectoryVariable } from '../src/master/verification-slots.js';
 import { outdatedShimAttention, readShardHosts } from '../src/merge-writer/remote-shards.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { fakeHosts } from './helpers/fake-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';

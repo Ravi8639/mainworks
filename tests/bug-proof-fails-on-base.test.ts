@@ -12,7 +12,7 @@ import { masterGuide } from '../src/master/guide.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { mergePortsFixture,trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import type { Work } from '../src/model.js';
-import {runTrial} from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git,gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';

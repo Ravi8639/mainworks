@@ -66,8 +66,8 @@ test('integration:batch-gate-own-time — a gate start waiting for a slot is vis
   await writeFile(join(bin, 'docker'), `#!/bin/sh
 echo "$*" >> ${JSON.stringify(log)}
 case "$3" in
-  start) for name; do :; done; echo $$ > ${JSON.stringify(log)}."$name"; [ -e ${JSON.stringify(log)}."$name".rm ] && exit 0; exec sleep 60 ;
-  rm) for name; do :; done; : > ${JSON.stringify(log)}."$name".rm; kill "$(cat ${JSON.stringify(log)}."$name" 2>/dev/null)" 2>/dev/null; exit 0 ;
+  start) for name; do :; done; echo $$ > ${JSON.stringify(log)}."$name"; [ -e ${JSON.stringify(log)}."$name".rm ] && exit 0; exec sleep 60 ;;
+  rm) for name; do :; done; : > ${JSON.stringify(log)}."$name".rm; kill "$(cat ${JSON.stringify(log)}."$name" 2>/dev/null)" 2>/dev/null; exit 0 ;;
 esac
 exit 0
 `);

@@ -133,7 +133,8 @@ async function accountLaunchFailure(cycle: Cycle, ending: { account: string | nu
   if (!ending.account || ending.calledCli || ending.age < 0 || ending.age >= quickExitMs) return null;
   const reason = `the ${ending.runtime ?? 'Builder'} session on ${ending.account} ended ${Math.round(ending.age / 1000)}s after launch (${ending.exit}) ${quickExitEnding}${ending.said ? `; it last said: ${ending.said}` : ''}`.slice(0, 500);
   const failures = recordLaunchCooldown(cycle.state, { account: ending.account, host: cycle.config.hostId, attempt: ending.attempt, reason }, now);
-  if (failures >= brokenAfterLaunchFailures) await cycle.effects.markAccountBroken?.(ending.account, ending.said || reason, now);
+  // A refused broken mark keeps neither the cooldown nor the ending waiting: the account's next launch failure within the hour marks it again.
+  if (failures >= brokenAfterLaunchFailures) await Promise.resolve().then(() => cycle.effects.markAccountBroken?.(ending.account, ending.said || reason, now)).catch(() => undefined);
   await cycle.effects.persist(cycle.state);
   return reason;
 }

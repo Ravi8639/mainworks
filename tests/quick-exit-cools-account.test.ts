@@ -69,12 +69,12 @@ async function attempt(workers: HeadlessWorkers, work: Work, account: string) {
 }
 
 /** One loop cycle over the item with the production close and dispatch effects: the dispatch effect is the fixture's real dispatch under the cycle's own `exclude`. */
-async function cycle(workers: HeadlessWorkers, config: MasterConfig, state: DaemonState, id: string, options: { startup: NonNullable<Parameters<HeadlessWorkers['dispatch']>[1]>; accounts?: string[] }) {
+async function cycle(workers: HeadlessWorkers, config: MasterConfig, state: DaemonState, id: string, options: { startup: NonNullable<Parameters<HeadlessWorkers['dispatch']>[1]>; accounts?: string[]; refuseBrokenMark?: boolean }) {
   let excluded: string[] = [], account: string | null = null;
   const snapshot = async () => ({ work: [await workers.stored(id)], now: new Date().toISOString() });
   const production = daemonEffects(workers.root, config, { snapshot, mutate: async () => { throw new Error('unexpected mutation'); } });
   await runCycle(config, state, loopEffects({
-    snapshot, registry: production.registry, sessionScreen: production.sessionScreen, workerRunRecord: production.workerRunRecord, worktreeState: production.worktreeState, markAccountBroken: production.markAccountBroken,
+    snapshot, registry: production.registry, sessionScreen: production.sessionScreen, workerRunRecord: production.workerRunRecord, worktreeState: production.worktreeState, markAccountBroken: options.refuseBrokenMark ? async () => { throw new Error('registry refused the observation'); } : production.markAccountBroken,
     recordSession: async (work, handle) => { const result = await workers.api(coordinator, 'POST', `work/${work.id}/session`, handle); assert.equal(result.status, 200, JSON.stringify(result.body)); },
     dispatch: async (_work, _profile, _agents, _snapshot, launch) => {
       excluded = [...launch?.exclude ?? []];
@@ -195,6 +195,13 @@ test('unit:quick-exit-cools-account — a session that calls the CLI, commits or
     const started = new Date(Date.parse((long.item as Work & CoordinationRounds).attemptEnd!.endedAt!) - 3 * 60_000).toISOString();
     await health(long.item, { ...long.session, startedAt: started, runtimeStartedAt: started });
     assert.deepEqual(state.launchCooldowns, {}, 'a session past two minutes is not cooled');
+    // With no effect that reads a run record or marks an account (a session this installation holds no durable record of),
+    // the same quick exit keeps its failed launch on the item, as before this rule.
+    const bare = loopState(config);
+    const bareReason = await workerLaunchHealth({ config, state: bare, effects: loopEffects({ sessionScreen: async () => '' }), clock: Date.now() } as Cycle, long.item, long.session);
+    assert.match(bareReason ?? '', /worker exited unsuccessfully \(code 1\)/);
+    assert.equal(bare.actions[earlyExitKey(long.item)]?.state, 'failed', 'charged to the item');
+    assert.deepEqual(bare.launchCooldowns, {}, 'no account is cooled');
     // Inside the startup observation too: a session that called the CLI or committed keeps its failed launch on the item.
     for (const [account, kind] of [['calls-cli-at-once', 'claude'], ['commits-at-once', 'claude']] as const) {
       const work = await createItem(workers, `Charged ${account}`);
@@ -203,13 +210,15 @@ test('unit:quick-exit-cools-account — a session that calls the CLI, commits or
       assert.equal(state.launchBackoff[`${kind}:${work.id}`]?.failures, 1, `${account} keeps its failed launch on the item`);
       assert.equal(state.actions[earlyExitKey(work)]?.state, 'failed', `${account} is charged to the item`);
     }
-    for (let n = 1; n <= 3; n++) {
+    // The registry refuses the third failure's broken mark: the cooldown and the no-strike ending hold all the same, and the next failure marks the account.
+    for (let n = 1; n <= 4; n++) {
       const work = await createItem(workers, `Flaky ${n}`);
-      await cycle(workers, config, state, work.id, { startup: startupOn(), accounts: ['flaky'] });
+      await cycle(workers, config, state, work.id, { startup: startupOn(), accounts: ['flaky'], ...(n === 3 ? { refuseBrokenMark: true } : {}) });
       assert.equal(state.launchCooldowns[`flaky@${workers.hostId}`]!.failures.length, n);
+      assert.deepEqual(itemFailures(await workers.stored(work.id), state.actions), [], `launch failure ${n} charges no strike`);
       const account = (await workers.registry.snapshot(workers.hostId)).accounts.find(entry => entry.name === 'flaky')!;
-      assert.equal(account.quota === 'broken', n === 3, `after ${n} launch failures: ${account.quota}`);
-      if (n === 3) assert.match(account.reason ?? '', /panic: runtime failed to start its model client/, 'the last output is the reason');
+      assert.equal(account.quota === 'broken', n === 4, `after ${n} launch failures: ${account.quota}`);
+      if (n === 4) assert.match(account.reason ?? '', /panic: runtime failed to start its model client/, 'the last output is the reason');
     }
     const doc = await workers.registry.document(coordinator);
     const flaky = doc.accounts.find(entry => entry.name === 'flaky')!;

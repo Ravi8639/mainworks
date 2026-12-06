@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { runCycle } from '../src/daemon/cycle.js';
+import { runCycle, stepTimeoutMs, architectureWaitMs } from '../src/daemon/cycle.js';
 import { mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { defaultGit } from '../src/architecture/extract.js';
-import { architectureIdle, architectureWaitMs, type ArchitectureEffects, type GraphPost } from '../src/daemon/architecture-step.js';
+import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step.js';
 import type { WorkerProfile } from '../src/master/profiles.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -57,10 +57,9 @@ async function architecture(root: string, overrides: Partial<ArchitectureEffects
   return { effects, posts, catFiles, answers };
 }
 
-const cycle = async (effects: ArchitectureEffects, state = loopState(loopConfig()), wait = true) => {
+const cycle = async (effects: ArchitectureEffects, state = loopState(loopConfig())) => {
   const lines: string[] = [];
   const result = await runCycle(loopConfig(), state, loopEffects({ snapshot: async () => ({ work: [], now: iso(start) }), architecture: effects }), () => start, undefined, line => lines.push(line));
-  if (wait) await architectureIdle(state);
   return { result, lines, state };
 };
 
@@ -137,7 +136,7 @@ const gates = (passed: string[]) => ['ready', 'build', 'review', 'test', 'merge'
 const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
   createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start - 60_000), sessions: [], gates: gates(['ready']), ...fields });
 
-test('integration:architecture-loop-step — failed or pending architecture uploads leave dispatch and the merge writer running', async () => {
+test('integration:architecture-loop-step — a failing or hung architecture step is a step-failure line under the step timeout, and dispatch and the merge writer still run', async () => {
   const { repo } = await standIn({ 'src/app/main.ts': module('main') });
   const tip = sha('main-tip'), candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
   const work = () => [
@@ -171,19 +170,17 @@ test('integration:architecture-loop-step — failed or pending architecture uplo
   assert.ok(failed.lines.some(line => line.includes('the architecture step failed and runs again next cycle: Mainworks refused architecture/graphs (500): disk full')), failed.lines.join('\n'));
   assert.equal(failed.state.stepFailures.architecture?.count, 1);
 
-  // A pending upload does not consume the step timeout or hold dispatch and merge work.
-  let posted!: () => void, release!: () => void;
+  // A post that never answers is cut at the cycle's one step timeout.
+  let posted!: () => void;
   const reached = new Promise<void>(resolve => { posted = resolve; });
-  const held = new Promise<void>(resolve => { release = resolve; });
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
-    const hung = await run(() => { posted(); return held; }, async () => { await reached; mock.timers.tick(architectureWaitMs); });
-    assert.ok(!hung.lines.some(line => line.includes('the architecture step failed')), hung.lines.join('\n'));
+    const hung = await run(() => { posted(); return new Promise(() => {}); }, async () => { await reached; mock.timers.tick(stepTimeoutMs(config)); });
+    assert.ok(hung.lines.some(line => line.includes(`the architecture step failed and runs again next cycle: it ran past its ${stepTimeoutMs(config) / 1000}s timeout`)), hung.lines.join('\n'));
     assert.deepEqual(hung.dispatched, ['GY-1']);
     assert.ok(hung.merged.includes('GY-2:reconciled'));
-    release();
-    await architectureIdle(hung.state);
-  } finally { release(); mock.timers.reset(); }
+    assert.ok(hung.state.actions['step-running:architecture'], 'the hung step stands as still running');
+  } finally { mock.timers.reset(); }
 });
 
 test('integration:architecture-loop-step — the production step on an install with no operator-agent identity posts the graph under the loop\'s own identity', async () => {
@@ -216,7 +213,7 @@ test('unit:loop-step-bounded — a slow architecture upload does not hold the cy
   const state = loopState(loopConfig());
   let finished = false;
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const running = cycle(effects, state, false).then(result => { finished = true; return result; });
+  const running = cycle(effects, state).then(result => { finished = true; return result; });
   await uploading;
   t.mock.timers.tick(architectureWaitMs);
   const settle = async () => { for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve)); };
@@ -226,11 +223,11 @@ test('unit:loop-step-bounded — a slow architecture upload does not hold the cy
     const first = await running;
     assert.ok(first.result.metrics.steps?.includes('persist'));
     assert.equal(first.state.stepFailures.architecture, undefined);
-    await cycle(effects, state, false);
+    await cycle(effects, state);
     assert.equal(attempts, 1, 'a pending pass is not duplicated');
     fail = true;
     release();
-    await architectureIdle(state);
+    await settle();
     const failed = await cycle(effects, state);
     assert.ok(failed.lines.some(line => line.includes('architecture upload refused')), failed.lines.join('\n'));
     assert.equal(posts.length, 0, 'a refused upload is never recorded as posted');
@@ -243,5 +240,26 @@ test('unit:loop-step-bounded — a slow architecture upload does not hold the cy
     await cycle(effects, state);
     assert.equal(posts.length, 1, 'a successful upload is cached');
     assert.equal(state.stepFailures.architecture, undefined);
+  } finally { release(); t.mock.timers.reset(); }
+});
+
+test('unit:loop-step-bounded — an architecture pass still pending after the cycle ends retains its timeout alert on the next cycle', async t => {
+  const { repo } = await standIn({ 'src/app/main.ts': module('main') });
+  let reached!: () => void, release!: () => void;
+  const uploading = new Promise<void>(resolve => { reached = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { effects } = await architecture(repo.root, { postGraph: () => { reached(); return held; } });
+  const state = loopState(loopConfig());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const running = cycle(effects, state);
+    await uploading;
+    t.mock.timers.tick(architectureWaitMs);
+    await running;
+    t.mock.timers.tick(stepTimeoutMs(loopConfig()) - architectureWaitMs);
+    for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.ok(state.actions['step-running:architecture'], 'the pending pass remains visible');
+    await cycle(effects, state);
+    assert.ok(state.actions['loop-step-stall:architecture'], 'a timeout after the prior cycle ended still reaches fault reporting');
   } finally { release(); t.mock.timers.reset(); }
 });

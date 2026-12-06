@@ -11,7 +11,7 @@ import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
 import { detectLoggedOut, detectPaneLoggedOut, detectShellFailure } from '../master/runtime-prompt.js';
-import { isLoginUnavailableMessage } from '../login-home.js';
+import { extractRefusedLoginHome, isLoginUnavailableMessage } from '../login-home.js';
 export { earlyExitKey };
 /** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
 export const silentLaunchMs = 5 * 60_000;
@@ -50,7 +50,10 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const cleanExit = exit?.[2] === '0';
   if (!cleanExit && isLoginUnavailableMessage(screen)) {
     if (epoch === item.epoch) recovered();
-    return `The ${runtime ?? 'Builder'} session waited for a usable login`;
+    const refusedHome = extractRefusedLoginHome(screen);
+    return refusedHome
+      ? `Host fault: login-home refused ${refusedHome}`
+      : `The ${runtime ?? 'Builder'} session waited for a usable login`;
   }
   const login = !exit ? null : cleanExit ? detectPaneLoggedOut(screen)?.reason ?? null : detectLoggedOut(screen);
   if (login) {

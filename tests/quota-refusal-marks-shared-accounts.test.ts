@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
+import { headlessWorkers } from './helpers/headless-workers.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { memoryRegistry } from './helpers/registry-fixture.js';
 import { piHome } from './helpers/pi-fixture.js';
@@ -83,7 +83,7 @@ test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusa
   // The loop records the refusal as it reads it off the ended run; the account's own smoke would have passed.
   let smokes = 0;
   const hold = await recordObservedExhaustion({ credentialFile: '', hostId: HOST }, 'opencode-a', { at: refused, reason: notice!.reason, resetsAt: notice!.resetsAt, role: 'worker', profile: 'builder', work: 'GY-5087' }, refusedAt,
-    { registry: client, smoke: async () => { smokes++; return { ok: true, output: 'OK' }; } });
+    { registry: client, smoke: async () => { smokes++; return { ok: true, error: null, output: 'OK' }; } });
   assert.equal(smokes, 0, 'no smoke decides it: the run itself was the request the provider refused');
   assert.equal(hold.available, false);
   assert.equal(hold.until, recordedReset);
@@ -111,7 +111,7 @@ test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusa
 
   // A check that passes on the account's own model clears the hold before the reset; the same check naming no model (OpenCode's json run) does not.
   const runtime = registry.runtimes.find(entry => entry.name === 'opencode')!;
-  const naming = (ran: string | null) => async () => ({ ok: true, output: ran ? `> build · ${ran}\nOK` : 'OK' });
+  const naming = (ran: string | null) => async () => ({ ok: true, error: null, output: ran ? `> build · ${ran}\nOK` : 'OK' });
   const silent = await checkAccountLive(held('opencode-a'), runtime, { now: () => refusedAt + 10 * 60_000, smoke: naming(null) }, 'zai-coding-plan/glm-5.4');
   assert.equal(silent.state, 'exhausted', 'a passing OpenCode check that names no model leaves the hold');
   assert.equal(silent.resetsAt, recordedReset);
@@ -119,7 +119,7 @@ test('unit:quota-refusal-marks-shared-accounts — the recorded Z.AI 1308 refusa
   assert.equal(ownModel.state, 'available', 'a passing check on the model the account works with clears it');
   // pi-a's own check reports its model (pi's message_end), so a pass on glm-5.4 is its account's answer.
   const piRuntime = registry.runtimes.find(entry => entry.name === 'pi')!;
-  assert.equal((await checkAccountLive(held('pi-a'), piRuntime, { now: () => refusedAt + 10 * 60_000, smoke: async () => ({ ok: true, output: JSON.stringify({ type: 'message_end', message: { role: 'assistant', model: 'glm-5.4', content: [{ type: 'text', text: 'OK' }] } }) }) }, 'zai/glm-5.4')).state, 'available');
+  assert.equal((await checkAccountLive(held('pi-a'), piRuntime, { now: () => refusedAt + 10 * 60_000, smoke: async () => ({ ok: true, error: null, output: JSON.stringify({ type: 'message_end', message: { role: 'assistant', model: 'glm-5.4', content: [{ type: 'text', text: 'OK' }] } }) }) }, 'zai/glm-5.4')).state, 'available');
 });
 
 test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the refusal costs its item no attempt: its account and the other account on its key are held until the reset, a passing flash check leaves the hold, and a pass at the reset ends it', { timeout: 180_000 }, async () => {
@@ -163,15 +163,17 @@ test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the r
     }
     assert.equal(snapshot.accounts.find(entry => entry.name === 'next')!.eligible, true);
 
-    // No strike: the attempt ended as the provider's doing, the loop charges no launch failure, and the runtime is not backed off this item.
+    // No strike: whichever of the launcher and its supervisor ended the attempt, it ended as the provider's doing (its JSON
+    // error event read as a notice, as a banner is), the loop charges no launch failure, and the runtime is not backed off this item.
     const first = item.pipeline?.attempts.find(entry => entry.epoch === 1);
     assert.equal(first?.end, 'released');
-    assert.match(first?.cause ?? '', /stopped at once on its provider's limit notice/);
+    assert.match(first?.cause ?? '', /ran out of quota|stopped at once on its provider's limit notice/);
+    assert.doesNotMatch(first?.cause ?? '', /exited \(code/);
     assert.ok(!item.sessions!.some(session => /exited at once|exited unsuccessfully|stopped \(code/.test(session.outcome ?? '')), JSON.stringify(item.sessions));
     const config = await loadMasterConfig(workers.root), state = loopState(config);
     const sessions = item.sessions!.filter(session => session.kind === 'implementation');
     assert.equal(sessions.length, 2);
-    assert.deepEqual(await Promise.all(sessions.map(session => workerLaunchHealth({ config, state, effects: loopEffects({ sessionScreen: async () => runLogTail(workers.root, session.transcript.slice('run:'.length)) }), clock: Date.now() } as Cycle, item, session))), [null, null], 'no launch failure is charged');
+    assert.deepEqual(await Promise.all(sessions.map(session => workerLaunchHealth({ config, state, effects: loopEffects({ sessionScreen: async () => runLogTail(workers.root, session.transcript?.slice('run:'.length) ?? '') }), clock: Date.now() } as Cycle, item, session))), [null, null], 'no launch failure is charged');
     assert.deepEqual(itemFailures(item, state.actions), []);
     assert.deepEqual(state.actions, {});
     assert.deepEqual(state.launchBackoff, {});
@@ -191,7 +193,8 @@ test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the r
     assert.equal(kept.eligible, false);
     assert.equal(kept.resetsAt, resetAt, 'held until the reset it stated');
     // At the reset, the same passing check ends the hold.
-    const atReset = await checkAccountLive({ ...opencodeA, quota: { ...before, observedAt: new Date().toISOString() } }, runtime, { now: () => Date.parse(resetAt) + 1000, smoke }, 'zai-coding-plan/glm-5.4');
+    const heldAccount = (await workers.registry.document({ id: 'graphyard-master', role: 'coordinator' })).accounts.find(entry => entry.name === 'opencode-a')!;
+    const atReset = await checkAccountLive(heldAccount, runtime, { now: () => Date.parse(resetAt) + 1000, smoke }, 'zai-coding-plan/glm-5.4');
     assert.equal(atReset.state, 'available');
     assert.equal(atReset.resetsAt, null);
 

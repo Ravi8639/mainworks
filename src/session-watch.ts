@@ -12,7 +12,7 @@ import { maskSecrets } from './redaction.js';
 import { reservedCpuPrefix, reservedCpuProperties } from './reserved-cpus.js';
 import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './session-share.js';
 import { setting } from './setting.js';
-import { detectRuntimeExhaustion } from './master/runtime-prompt.js';
+import { detectHeadlessExhaustion } from './master/runtime-prompt.js';
 
 interface Renewal { lease: { epoch: number; expiresAt: string } | null; updatedAt: string }
 
@@ -568,7 +568,8 @@ const resumeFailure = /thread\/resume failed|no rollout found for thread id|no c
 const unresumable = (output: string) => resumeFailure.test(output);
 /**
  * GY-5065: whether a failed run's log ends with its runtime's own provider limit notice, judged as the loop
- * judges a stopped session's tail — the last of what the runtime printed, against its runtime's notices — so
+ * judges a stopped session — the last of what the runtime printed, against its runtime's notices, and the
+ * message of a JSON error event (OpenCode's provider.quota line is longer than a banner, GY-5124) — so
  * the attempt ends as the provider's doing (the loop holds the account and keeps the notice), never as the agent's exit.
  * An unreadable log reads as no notice: it never holds back the release.
  */
@@ -578,7 +579,7 @@ function limitNotice(log: string): boolean {
     const printed = end > from ? logSince(log, from).split('\n').flatMap(line => {
       try { const entry = JSON.parse(line); return typeof entry.text === 'string' ? [String(entry.text)] : []; } catch { return []; }
     }).join('\n').slice(-4000) : '';
-    return !!printed && !!detectRuntimeExhaustion(printed, setting('HERDR_AGENT_KIND') ?? null, Date.now());
+    return !!printed && !!detectHeadlessExhaustion(printed, setting('HERDR_AGENT_KIND') ?? null, Date.now(), false);
   } catch { return false; }
 }
 /** The first fatal runtime error the run log's stderr reports after byte FROM, and where the log ends. */

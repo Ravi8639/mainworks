@@ -128,6 +128,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const inSrc = layout.placements.filter(entry => entry.district === 'src');
       await expect(page.locator('[data-map-canvas] [data-building]')).toHaveCount(inSrc.length);
       for (const entry of inSrc) await expect(page.locator(`[data-map-canvas] [data-building="${entry.id}"]`)).toHaveAttribute('data-size-class', entry.size_class);
+      // Links between a district's buildings are its roads.
+      const srcIds = new Set(inSrc.map(entry => entry.id));
+      await expect(page.locator('[data-map-canvas] [data-road]')).toHaveCount(documents[districts]!.edges.filter(entry => srcIds.has(entry.from) && srcIds.has(entry.to)).length);
 
       // The packing building's panel: responsibility, size basis, sources opening at the revision, edges with evidence.
       const packing = documents[districts]!.components.find(entry => entry.name === 'src/packing')!;

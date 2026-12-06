@@ -4,6 +4,7 @@ import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, type ArchitectureLayout, typ
 import type { Work } from '../../src/model';
 import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
+import { EmptyState, PageHeader } from '../components/page-layout';
 
 /** Pipeline stations the factory building shows, from the same work snapshot Work reads. */
 export const lineStations = ['Ready', 'Build', 'Review', 'Merge', 'Gate', 'Live'] as const;
@@ -153,7 +154,7 @@ export default function MapPage(dashboard: Dashboard) {
   const panel: ReactNode = (() => {
     if (!reply?.graph || !layout) return null;
     if (selection?.kind === 'factory') {
-      return <aside className="map-panel" data-map-panel="factory" aria-label="Mainworks line">
+      return <aside className="panel map-panel" data-map-panel="factory" aria-label="Mainworks line">
         <h2>Mainworks line</h2>
         <p className="page-fact">{lineTotal} item{lineTotal === 1 ? '' : 's'} on the line</p>
         <ul className="map-line-stations" data-line-stations>
@@ -169,10 +170,10 @@ export default function MapPage(dashboard: Dashboard) {
     const placement = layout.placements.find(entry => entry.id === selection.id);
     const panelData = layout.panels.find(entry => entry.id === selection.id);
     const component = componentOf(reply.graph, selection.id);
-    if (!placement || !panelData || !component) return <aside className="map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
+    if (!placement || !panelData || !component) return <aside className="panel map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
     const edges = edgesOf(reply.graph, selection.id);
     const rev = reply.shown!;
-    return <aside className="map-panel" data-map-panel="building" data-building={selection.id} aria-label={component.name}>
+    return <aside className="panel map-panel" data-map-panel="building" data-building={selection.id} aria-label={component.name}>
       <h2 data-building-name>{component.name}</h2>
       <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
       <p data-responsibility>{panelData.responsibility.text}</p>
@@ -205,17 +206,10 @@ export default function MapPage(dashboard: Dashboard) {
   })();
 
   return <div className="map-page" data-map-page>
-    <div className="page-heading">
-      <div>
-        <h1>Map</h1>
-        <p className="page-fact" data-map-header>{error ? error : reply ? mapHeaderLabel(reply) : 'Reading the map…'}</p>
-      </div>
-      <div className="page-actions">
-        {zoom.kind === 'district' && <button type="button" onClick={() => go({ kind: 'campus' }, null)}>Campus</button>}
-      </div>
-    </div>
+    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
+      actions={zoom.kind === 'district' && <button type="button" onClick={() => go({ kind: 'campus' }, null)}>Campus</button>}/>
     <div className="map-stage" data-map-stage>
-      {reply && !reply.graph && <p className="muted">No map yet: the loop posts one when it maps a release.</p>}
+      {reply && !reply.graph && <EmptyState title="No map yet">The loop draws one when it maps a release.</EmptyState>}
       {layout && reply?.graph && <CampusCanvas
         layout={layout}
         graph={reply.graph}

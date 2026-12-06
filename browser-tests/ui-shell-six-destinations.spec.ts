@@ -306,6 +306,7 @@ test('e2e:ui-shell-six-destinations — AC-6: the owner design handoff is in the
   };
   for (const [file, digest] of Object.entries(handoff)) expect(createHash('sha256').update(readFileSync(`docs/design/factory-ui/${file}`)).digest('hex'), file).toBe(digest);
   const html = readFileSync('docs/design/factory-ui/index.html', 'utf8');
-  for (const name of destinations) expect(html).toContain(`data-view="${name}"`);
+  // The handoff predates Map (GY-4978), the seventh destination.
+  for (const name of destinations.filter(name => name !== 'Map')) expect(html).toContain(`data-view="${name}"`);
   expect(readFileSync('docs/design/factory-ui/BUILD.md', 'utf8')).toContain('Keep the desktop sidebar and compact phone navigation.');
 });

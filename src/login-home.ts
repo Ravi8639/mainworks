@@ -13,7 +13,8 @@ import { expandLoginHome } from './model/login-homes.js';
 
 // Only resumable runtime state travels with a work item; login files stay under the account lease.
 export const conversationPaths = ['projects', 'sessions', 'archived_sessions', 'session_index.jsonl', 'opencode/storage', 'opencode/opencode.db', 'opencode/opencode.db-wal', 'opencode/opencode.db-shm'];
-const standardLoginDirs = ['.coding_agents', '.claude', '.codex', '.config/opencode', '.cursor', '.pi', '.agy', '.muse'];
+// '.local/share' is OpenCode's default login home (XDG_DATA_HOME), lent like any other runtime's (GY-5004).
+const standardLoginDirs = ['.coding_agents', '.claude', '.codex', '.config/opencode', '.local/share', '.cursor', '.pi', '.agy', '.muse'];
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const field = (value: unknown) => String(value ?? '').trim();
 const trimSlash = (url: string) => url.replace(/\/+$/, '');

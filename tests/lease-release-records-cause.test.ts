@@ -69,7 +69,7 @@ test('unit:lease-release-records-cause — every lease release records a cause: 
     'fatal: a branch named graphyard/gy-1-1 already exists', 'Workspace preparation failed: disk full', unclaimedWithoutReason, releasedWithoutCause,
   ]);
 
-  const endings = (await readFlow(store.pool, works, Date.now() + 1_000))['6h'].endings;
+  const endings = (await readFlow(store.pool, works, Date.now() + 1_000))['6h'].endings!;
   assert.deepEqual(endings.map(ending => ending.reason).sort(), [
     'fatal: a branch named graphyard/gy-1-1 already exists', 'Workspace preparation failed: disk full', unclaimedWithoutReason, releasedWithoutCause,
   ].sort());

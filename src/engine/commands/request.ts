@@ -35,7 +35,7 @@ export function run(c: Ctx) {
     // than holding the item while its session waits for an answer.
     const release = data.release ?? data.type !== 'note';
     if (release && data.epoch !== undefined && work.lease?.epoch === data.epoch) {
-      endAttempt(work, data.epoch, 'released', now); work.lease = null; request.releasedLease = true;
+      endAttempt(work, data.epoch, 'released', now, `the worker handed the item off with a ${data.type} request`); work.lease = null; request.releasedLease = true;
     }
     work.agentRequests = boundedAgentRequests([...work.agentRequests, request], request);
   }

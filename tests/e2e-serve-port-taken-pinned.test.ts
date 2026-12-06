@@ -29,7 +29,7 @@ test('unit:e2e-smoke-pinned — a serve whose port another process took before i
     "  console.error(`listen EADDRINUSE: address already in use 127.0.0.1:${port}`); process.exit(1);",
     "}",
   ].join('\n'));
-  const command = (marker: string) => `${quoted(process.execPath)} ${quoted(script)} "$GRAPHYARD_E2E_SERVE_PORT" ${quoted(marker)} ${quoted(holder)}`;
+  const command = (marker: string) => `${quoted(process.execPath)} ${quoted(script)} "$PORT" ${quoted(marker)} ${quoted(holder)}`;
   const placeholder = (marker: string) => ({ command: command(marker), url: 'http://127.0.0.1:{port}/', readySeconds: 30 });
   const env = { PATH: process.env.PATH ?? '' }, options = { sha: 'a'.repeat(40), env, scratch: root, budgetMs: 60_000 }, declaredPort = await freePort();
   await mkdir(join(node, 'web'), { recursive: true });

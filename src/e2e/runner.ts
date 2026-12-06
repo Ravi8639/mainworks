@@ -67,7 +67,9 @@ export interface E2eReport {
 
 interface CreatedWork { id: string; key: string | null; case: string }
 /** GY-4951: where a case's concurrent command steps run: a machine's process runner, how many steps it takes at once, and its host reading for shard placement. */
-export interface StepLane { name: string; slots: number; run: ProcessRunner; reading?: HostReading }
+export interface StepLane { name: string; slots: number; run: ProcessRunner; reading?: HostReading;
+  /** GY-5035: the far side kills each command at its own timeout and always answers, so the runner adds no bound that would count the wait before the command starts. */
+  bounded?: true }
 /** One lane on this machine, a step slot for every four free cores (cores less the load) with per-step worker concurrency capped to share cores cleanly; GRAPHYARD_E2E_SERIAL=1 runs every step alone, as before GY-4951. */
 export const defaultStepLanes = (run: ProcessRunner, environment: NodeJS.ProcessEnv = process.env, cores = availableParallelism(), load = loadavg()[0] ?? 0): StepLane[] => {
   const slots = environment[serialStepsVariable] === '1' ? 1 : Math.max(1, Math.floor((cores - load) / 4));
@@ -80,7 +82,7 @@ export const laneRequest = /^\[e2e-lane\] (\S+) ([\w-]+)$/;
 export interface LaneAnswer { code?: number | null; output?: string; timedOut?: boolean; dropped?: string; busy?: boolean }
 /** GY-4951: a build machine's lane seen from inside the trial container: each step goes out as a request line and comes back as the trial's answer file. */
 export const relayLane = (directory: string, name: string, slots: number, log: (line: string) => void, pollMs = 250): StepLane => ({
-  name, slots: Math.max(1, slots),
+  name, slots: Math.max(1, slots), bounded: true,
   run: async (command, _args, options) => {
     const id = randomUUID(), answer = join(directory, `${id}.out.json`);
     await writeFile(join(directory, `${id}.json`), JSON.stringify({ command, timeoutMs: options.timeoutMs }));
@@ -328,7 +330,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
     remote: lane,
   }));
   const counted = new Set<number>();
-  const runOne = async (index: number, step: E2eStep, run: ProcessRunner) => {
+  const runOne = async (index: number, step: E2eStep, run: ProcessRunner, bounded = false) => {
     const stepBudgetMs = timeoutOf(step, context);
     // A process killed at its timeout can still hold its pipes open (its test files run in their own process groups),
     // so the step never settles; keep what it printed so the timeout below still names how far it got.
@@ -336,7 +338,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
     const onOutput = (text: string) => { printed = (printed + text).slice(-1_000_000); };
     const stepContext = { ...context, general: { ...context.general, run, onOutput } };
     try {
-      const record = await withTimeout(runStep(step, index, stepContext), stepBudgetMs + 1_000, `step ${index + 1}`);
+      const record = await (bounded ? runStep(step, index, stepContext) : withTimeout(runStep(step, index, stepContext), stepBudgetMs + 1_000, `step ${index + 1}`));
       steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'pass', output: [] });
     } catch (error) {
       if (error instanceof HostBusyError || error instanceof HostDroppedError) throw error;
@@ -385,7 +387,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
           if (options.signal?.aborted) { failures.push({ index: item.index, name: name(item.step), reason: 'the run was cancelled' }); return; }
           if (!counted.has(item.index)) { counted.add(item.index); executed++; }
           options.onProgress?.(`[e2e] ${definition.id} step ${item.index + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(item.step, context) / 1000)}s): ${name(item.step)}`);
-          await runOne(item.index, item.step, host.remote!.run);
+          await runOne(item.index, item.step, host.remote!.run, host.remote!.bounded);
         },
       });
     }

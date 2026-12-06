@@ -8,6 +8,7 @@ import { assembleServices, authenticate, configuredActor, confinedLaneProducer, 
 import { type Credential } from './principals.js';
 import { loopStateRoutes } from './routes/loop-state.js';
 import { releaseStageRoutes } from './routes/release-stage.js';
+import { sreActionRoutes } from './routes/sre-actions.js';
 import { homeVisitRoutes, productBriefRoutes } from './routes/product-brief.js';
 import { healthRoutes } from './routes/health.js';
 import { signinRoutes } from './routes/signin.js';
@@ -46,7 +47,7 @@ const publicRoutes: readonly RouteModule[] = [healthRoutes, signinRoutes, infraA
 export const apiRoutes: readonly RouteModule[] = [
   operatorAgentRoutes, ownerRoutes, infraRoutes, leadRepairRoutes,
   { name: 'operator-agent-scope', routes: [operatorAgentRouteGuard] },
-  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, architectureOverlayRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, caretakerRoutes, firstRunRoutes, architectureRoutes,
+  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, architectureOverlayRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, sreActionRoutes, caretakerRoutes, firstRunRoutes, architectureRoutes,
 ];
 
 async function body(req: IncomingMessage, limit = 1_000_000) {

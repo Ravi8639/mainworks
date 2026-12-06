@@ -13,7 +13,7 @@ import { workerRunHandle } from '../src/master/dispatch.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { itemFailures } from '../src/daemon/repeated-failure.js';
 import { liveRun } from '../src/runner/registry.js';
-import { coordinationSnapshot } from '../src/server/work-view.js';
+import { coordinationSnapshot, type CoordinationRounds } from '../src/server/work-view.js';
 import { runCycle, type Cycle } from '../src/daemon/cycle.js';
 import type { DaemonState } from '../src/daemon/state.js';
 import type { MasterConfig } from '../src/master/profiles.js';
@@ -132,7 +132,7 @@ test('unit:quick-exit-cools-account — a session that calls the CLI, commits or
     }
     // A session that ran past two minutes before the same ending is unaffected too.
     const long = await attempt(workers, await createItem(workers, 'Unaffected long run'), 'flaky');
-    const started = new Date(Date.parse(long.item.attemptEnd!.endedAt!) - 3 * 60_000).toISOString();
+    const started = new Date(Date.parse((long.item as Work & CoordinationRounds).attemptEnd!.endedAt!) - 3 * 60_000).toISOString();
     await health(long.item, { ...long.session, startedAt: started, runtimeStartedAt: started });
     assert.deepEqual(state.launchCooldowns, {}, 'a session past two minutes is not cooled');
 

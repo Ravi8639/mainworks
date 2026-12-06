@@ -48,6 +48,9 @@ const completeHelp = [
  * cannot be made (the Git directory read-only, say) the changes stay in the worktree and the record
  * names its head, branch and path, so the next attempt's request still points at them.
  */
+/** GY-5028: the cause an unclaim given no reason records. */
+export const unclaimedWithoutReason = 'the worker unclaimed the lease from the CLI without a reason';
+
 export function keepBlockedWork(work: { key: string; workspaces?: { epoch: number; branch: string; path: string }[] }, epoch: number, cwd = process.cwd()) {
   const git = (...args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const workspace = work.workspaces?.find(entry => entry.epoch === epoch);
@@ -133,8 +136,9 @@ export const leaseCommands = defineCommands([
   {
     name: 'unclaim',
     scope: 'work',
-    help: ['  unclaim GY-N EPOCH            Release current lease'],
-    run: async (context, work) => context.print(await workMutation(context, work)('release', { epoch: Number(context.args[0]) })),
+    help: ['  unclaim GY-N EPOCH [REASON]   Release current lease, recording REASON as why the attempt ended'],
+    // GY-5028: an unclaim always records why the attempt ended, a default when no reason is given.
+    run: async (context, work) => context.print(await workMutation(context, work)('release', { epoch: Number(context.args[0]), cause: context.args.slice(1).join(' ').trim() || unclaimedWithoutReason })),
   },
   {
     name: 'register',

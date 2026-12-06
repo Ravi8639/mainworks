@@ -114,7 +114,8 @@ test('e2e:reporter-identity — a reporter files an item and messages the Master
   const named = (await masterStatus()).filter(line => line.subject.includes('huck-master'));
   assert.equal(named.length, 1, JSON.stringify(named));
   assert.equal(named[0].subject, `message ${sent.id} from huck-master`);
-  assert.match(named[0].text, new RegExp(`huck-master wrote .* ago: Please look at ${created.key} soon`));
+  // GY-5106: the reporter's token verified, so the line names it as huck-master's Lead, a trusted agent of the same owner.
+  assert.match(named[0].text, new RegExp(`huck-master's Lead, a trusted agent of the same owner, wrote .* ago: Please look at ${created.key} soon`));
   assert.equal(named[0].next, `Act on it, then mainworks master reply ${sent.id} TEXT`);
 
   // The Master replies; the line clears, and the reporter reads back its item's stage and the reply.

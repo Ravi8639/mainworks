@@ -42,7 +42,8 @@ export const masterMessageRoutes = defineRoutes('master-messages', [
     demand(!input.source || actor.role === 'coordinator' || actor.role === 'admin', 'Only the loop\'s Slack app or the operator names a message\'s source', 403);
     demand(input.to ? actor.role === 'coordinator' || actor.role === 'admin' : actor.role === 'reporter' || actor.role === 'admin' || !!input.source, input.to ? 'Only the Master records a message it sent a peer' : 'Only a reporter or the operator messages the Master', 403);
     return services.engine.store.transaction(db => once(db, actor, context.idempotencyKey(), { command: 'master.message', ...input }, async () => {
-      const row = (await db.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3) RETURNING seq', [actor.id, messageKind, JSON.stringify(input)])).rows[0];
+      // GY-5106: a reporter's message is stored with the mark of its verified peer token: it came from another install's Lead.
+      const row = (await db.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3) RETURNING seq', [actor.id, messageKind, JSON.stringify(actor.role === 'reporter' ? { ...input, peer: true } : input)])).rows[0];
       return { id: Number(row.seq), sent: true, next: 'Read the Master\'s reply with mainworks messages' };
     }));
   } },
@@ -52,13 +53,13 @@ export const masterMessageRoutes = defineRoutes('master-messages', [
     // Unanswered messages come first: they are what wakes the Master session once and what master
     // status raises, so a busy exchange of answered messages never pushes one out of the window —
     // its wake subject would drop and it could be delivered a second time on re-entry.
-    const { rows } = await services.engine.store.pool.query(`SELECT m.seq, m.actor, m.payload->>'text' AS text, m.payload->>'thread' AS thread, m.payload->>'to' AS "to", m.payload->>'source' AS source, m.created_at,
+    const { rows } = await services.engine.store.pool.query(`SELECT m.seq, m.actor, m.payload->>'text' AS text, m.payload->>'thread' AS thread, m.payload->>'to' AS "to", m.payload->>'source' AS source, m.payload->>'peer' AS peer, m.created_at,
         COALESCE((SELECT json_agg(json_build_object('id', r.seq, 'by', r.actor, 'text', r.payload->>'text', 'at', r.created_at) ORDER BY r.seq)
           FROM events r WHERE r.kind=$2 AND (r.payload->>'message')::bigint = m.seq), '[]') AS replies
       FROM events m WHERE m.kind=$1 AND ($3::text IS NULL OR m.actor=$3)
       ORDER BY EXISTS (SELECT 1 FROM events r WHERE r.kind=$2 AND (r.payload->>'message')::bigint = m.seq), m.seq DESC LIMIT 100`, [messageKind, replyKind, own]);
-    // GY-3345: a message without a thread is its own; `to` marks one this Master sent a peer.
-    return { messages: rows.map(row => ({ id: Number(row.seq), from: row.actor, ...(row.to ? { to: row.to } : {}), ...(row.source ? { source: row.source } : {}), thread: row.thread ?? String(row.seq), text: row.text, at: row.created_at, replies: row.replies })) };
+    // GY-3345: a message without a thread is its own; `to` marks one this Master sent a peer. GY-5106: `peer` marks one whose sender's peer token verified.
+    return { messages: rows.map(row => ({ id: Number(row.seq), from: row.actor, ...(row.to ? { to: row.to } : {}), ...(row.source ? { source: row.source } : {}), ...(row.peer ? { peer: true } : {}), thread: row.thread ?? String(row.seq), text: row.text, at: row.created_at, replies: row.replies })) };
   } },
   { method: 'POST', path: /^\/api\/master\/messages\/(\d+)\/reply$/, async handle(context, [id]) {
     const { actor, services } = context;

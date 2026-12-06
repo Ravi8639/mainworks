@@ -17,16 +17,17 @@ import { until } from './helpers/until.js';
 // lane run cut from 849e326, a commit that predates GY-5064's fix (its stack trace names line 173 of
 // tests/runtime-screens.test.ts, where that commit held the assertion), although the case passed on
 // e430ebf's own rerun. A sweep adopts each catalog lane's recorded run across verified commits
-// (GY-3811, GY-3974), and adoptDiagnosticsTrial took the recorded run whatever its state: one that had
-// already finished on an earlier commit answered at once from its recorded verdict, so a failure the
-// newer commit never had was filed against it, under a fix that had already landed. A recorded run
-// that already reached its verdict on another commit is passed over now, and the lane runs afresh on
-// the commit being diagnosed; one still going, or one that ran this very commit, is adopted as before.
+// (GY-3811, GY-3974), and adoptDiagnosticsTrial took the recorded run whatever its verdict: one that
+// had already failed on an earlier commit answered at once from its recorded verdict, so a failure the
+// newer commit never had was filed against it, under a fix that had already landed. A recorded run of
+// another commit now stands in only while it is still going or when it passed; one that failed here
+// runs afresh on the commit it diagnoses.
 
 const repository = 'owner/project';
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } as NodeJS.ProcessEnv;
 /** The catalog lane's own run at `head`: its one case, and no affected test files. */
 const laneAt = (run: Pick<TrialRunRequest, 'head' | 'changedFiles' | 'e2eProofs'>, head: string) => run.head === head && !run.changedFiles.length && JSON.stringify(run.e2eProofs) === '["e2e:smoke"]';
+const affectedAt = (run: Pick<TrialRunRequest, 'head' | 'changedFiles'>, head: string) => run.head === head && run.changedFiles.length > 0;
 const passing = () => mergeTrialRunFixture() as unknown as MergeTrialRun;
 /** The catalog lane's verdict on the earlier commit: its one case failed there. */
 const failing = () => mergeTrialRunFixture({ e2e: [{ proof: 'e2e:smoke', case: 'smoke', executed: 1, failed: 1, failingStep: 'step 1 smoke: the case failed on the earlier commit' }] }) as unknown as MergeTrialRun;
@@ -40,16 +41,6 @@ async function fixture(label: string) {
   const earlier = git(checkout, 'rev-parse', 'HEAD');
   await writeGateRecord(gateRecordPath(checkout), { ...bootstrapGate(repository, earlier), diagnosticsAt: new Date(Date.now() - 3_600_000).toISOString(), swept });
   return { checkout, earlier };
-}
-
-/** A newer commit lands on main and is verified, as a merge the batch gate then verifies does. */
-async function verifyNewer(checkout: string, name: string) {
-  writeFileSync(join(checkout, `${name}.txt`), `${name}\n`);
-  git(checkout, 'add', '.'); git(checkout, 'commit', '-q', '-m', name); git(checkout, 'push', '-q', 'origin', 'HEAD:main');
-  const tip = git(checkout, 'rev-parse', 'HEAD');
-  const record = readGateRecord(gateRecordPath(checkout))!;
-  await writeGateRecord(gateRecordPath(checkout), { ...record, verified: tip, verifiedAt: new Date().toISOString() });
-  return tip;
 }
 
 type Watcher = { loop: number; resolve: (run: MergeTrialRun) => void };
@@ -109,27 +100,43 @@ function world(checkout: string) {
   return { launched, adopted, filed, loop, launchedRun, end };
 }
 
-test('unit:e2e-runtime-launch-real-progress-pinned — a sweep never adopts a catalog lane that already finished on an earlier verified commit: the lane runs afresh on the commit it diagnoses', async () => {
-  const { checkout, earlier } = await fixture('runtime-launch-stale-lane');
-  const line = world(checkout);
+type Line = ReturnType<typeof world>;
 
-  // The sweep of the earlier commit runs its affected tests, then launches the catalog lane's run, which rides the record.
+/** The first loop's sweep of `earlier`, up to its catalog lane: the affected tests end passing, and the lane's run is launched and rides the record. */
+async function sweepToLane(line: Line, checkout: string, earlier: string) {
   const first = await batchGateStep(line.loop());
   await first!.gate;
-  line.end(await line.launchedRun(run => run.head === earlier && run.changedFiles.length > 0, 'the sweep of the earlier commit launches its affected tests'), passing());
-  const stale = await line.launchedRun(run => laneAt(run, earlier), 'the sweep of the earlier commit launches the catalog lane');
-  await until(() => readGateRecord(gateRecordPath(checkout))!.diagnosticsTrials?.some(run => run.directory === stale), 'the lane rides the record');
+  line.end(await line.launchedRun(run => affectedAt(run, earlier), 'the sweep launches its affected tests'), passing());
+  const laneDirectory = await line.launchedRun(run => laneAt(run, earlier), 'the sweep launches the catalog lane');
+  await until(() => readGateRecord(gateRecordPath(checkout))!.diagnosticsTrials?.some(run => run.directory === laneDirectory), 'the lane rides the record');
+  return laneDirectory;
+}
 
-  // A deploy verifies a newer commit and restarts the loop; the lane's run finishes meanwhile with the earlier commit's failure.
-  const newer = await verifyNewer(checkout, 'the fix lands');
+/** A newer commit lands on main and is verified, and the loop restarts, as a deploy does; the second sweep runs up to its catalog lane once `restart` ends the runs it waits for. */
+async function restart(line: Line, checkout: string, restart: (newer: string) => Promise<void>) {
+  writeFileSync(join(checkout, 'a merge lands.txt'), 'a merge lands\n');
+  git(checkout, 'add', '.'); git(checkout, 'commit', '-q', '-m', 'a merge lands'); git(checkout, 'push', '-q', 'origin', 'HEAD:main');
+  const newer = git(checkout, 'rev-parse', 'HEAD');
+  const record = readGateRecord(gateRecordPath(checkout))!;
+  await writeGateRecord(gateRecordPath(checkout), { ...record, verified: newer, verifiedAt: new Date().toISOString() });
   const second = await batchGateStep(line.loop());
   await second!.gate;
-  line.end(stale, failing());
-  line.end(await line.launchedRun(run => run.head === newer && run.changedFiles.length > 0, 'the sweep of the newer commit launches its affected tests'), passing());
+  await restart(newer);
+  line.end(await line.launchedRun(run => affectedAt(run, newer), 'the newer sweep launches its affected tests'), passing());
+  return { newer, second };
+}
 
-  // The lane's turn: it runs afresh on the newer commit; the run that finished on the earlier one is not adopted.
-  await until(() => line.adopted.includes(stale) || line.launched.some(run => laneAt(run, newer)), 'the sweep of the newer commit takes the catalog lane');
-  assert.equal(line.adopted.includes(stale), false, `the lane's run finished on ${earlier.slice(0, 12)}: its verdict is that commit's, and adopting it files the earlier commit's failure against the newer one`);
+test('unit:e2e-runtime-launch-real-progress-pinned — a sweep never adopts a catalog lane that already failed on an earlier verified commit: the lane runs afresh on the commit it diagnoses', async () => {
+  const { checkout, earlier } = await fixture('runtime-launch-failed-lane');
+  const line = world(checkout);
+  const failed = await sweepToLane(line, checkout, earlier);
+
+  // The lane's run finishes while the loop restarts, with the earlier commit's failure.
+  const { newer, second } = await restart(line, checkout, async () => { line.end(failed, failing()); });
+
+  // The lane's turn: it runs afresh on the newer commit; the run that failed on the earlier one is not adopted.
+  await until(() => line.adopted.includes(failed) || line.launched.some(run => laneAt(run, newer)), 'the newer sweep takes the catalog lane');
+  assert.equal(line.adopted.includes(failed), false, `the lane's run failed on ${earlier.slice(0, 12)}: that verdict is that commit's, and adopting it files the earlier commit's failure against the newer one`);
   assert.ok(line.launched.some(run => laneAt(run, newer)), 'the catalog lane runs afresh on the commit the sweep diagnoses');
   line.end(await line.launchedRun(run => laneAt(run, newer), 'the fresh catalog lane is launched'), passing());
   await second!.diagnostics;
@@ -137,4 +144,21 @@ test('unit:e2e-runtime-launch-real-progress-pinned — a sweep never adopts a ca
   const record = readGateRecord(gateRecordPath(checkout))!;
   assert.deepEqual(line.filed, [], 'nothing is filed against the newer commit for the earlier commit\'s failure');
   assert.equal(record.diagnosticFailures?.['e2e:smoke'], undefined, 'the newer commit carries no failure of the case it passed');
+});
+
+test('unit:e2e-runtime-launch-real-progress-pinned — a catalog lane that already passed on an earlier verified commit is still adopted for the newer one, and is not run again', async () => {
+  const { checkout, earlier } = await fixture('runtime-launch-passed-lane');
+  const line = world(checkout);
+  const passed = await sweepToLane(line, checkout, earlier);
+
+  // The same restart, with the lane's run finishing on a pass.
+  const { newer, second } = await restart(line, checkout, async () => { line.end(passed, passing()); });
+  await until(() => line.adopted.includes(passed) || line.launched.some(run => laneAt(run, newer)), 'the newer sweep takes the catalog lane');
+  // Should the sweep have run the lane again, let that run end, so the sweep finishes and the assertions alone decide.
+  if (line.launched.some(run => laneAt(run, newer))) line.end((await line.launchedRun(run => laneAt(run, newer), 'the catalog lane run again')), passing());
+  await second!.diagnostics;
+
+  assert.deepEqual(line.adopted, [passed], 'the newer sweep adopts the lane\'s recorded run, as it does across verified commits');
+  assert.equal(line.launched.some(run => laneAt(run, newer)), false, 'a lane that passed is not run again for the newer commit');
+  assert.deepEqual(line.filed, []);
 });

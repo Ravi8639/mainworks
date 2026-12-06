@@ -151,7 +151,8 @@ export interface GatePorts {
   run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void): Promise<string[]>;
   waiting?(): boolean;
   without?(commit: string, reverted: readonly ServeLanding[]): Promise<string | null>;
-  revert(landing: OwnedLanding, tip: string, check: string, prior?: readonly OwnedLanding[], onStep?: (step: string) => void): Promise<{ revertSha: string } | { held: string } | { retry: string; revertSha?: string }>;
+  /** `alreadyRevertedAt` (GY-5046): main's tip already reverts this landing; the gate records it and verifies that tip. */
+  revert(landing: OwnedLanding, tip: string, check: string, prior?: readonly OwnedLanding[], onStep?: (step: string) => void): Promise<{ revertSha: string } | { held: string } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
   /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. */
   seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure> };
   file(input: { title: string; description: string; key: string; refile?: string }): Promise<{ item: string | null } | void>;
@@ -499,6 +500,14 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
           revertedOut = await tryRevert(culprit, `reverting ${culprit.item.key}, which added ${check}`);
         }
         if ('held' in revertedOut) return hold(revertedOut.held);
+        // GY-5046: main already carries a revert of this culprit — record only it, then verify that tip.
+        if ('alreadyRevertedAt' in revertedOut) {
+          const found = culprit!;
+          record.merges = pushBounded(record.merges.filter(merge => merge.sha !== found.sha), [{ sha: found.sha, item: found.item.key, reverted: true }], revertRateWindow);
+          record.reverts = pushBounded(record.reverts, [{ item: found.item.key, at: at() }], 50);
+          record.attempt = { ...record.attempt, recuts: record.attempt.recuts + 1 };
+          throw new SwitchTip(revertedOut.alreadyRevertedAt);
+        }
         if ('retry' in revertedOut && revertedOut.retry === baseStillFails) {
           await checkNewestTip();
           if (check !== smokeProof && !(await verifiedPasses(check))) return hold(`${short(tip)} fails ${check} on the verified commit too and its revert proved nothing`);

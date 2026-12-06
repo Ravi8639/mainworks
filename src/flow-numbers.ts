@@ -15,7 +15,7 @@ type ReworkCause = typeof reworkCauses[number];
  * ends) and whether it flaked (its failing tests passed on the rerun, or failed the same way on the
  * base); a `merge.serve-revert` whether it reverted.
  */
-export interface FlowEvent { kind: string; at: string; stage?: string | null; reason?: string | null; cause?: string | null; binding?: string | null; head?: string | null; base?: string | null; durationMs?: number | null; flaky?: boolean; flakes?: FlakeEvent[]; failures?: FlakeEvent[]; reverted?: boolean }
+export interface FlowEvent { kind: string; at: string; stage?: string | null; reason?: string | null; cause?: string | null; binding?: string | null; head?: string | null; base?: string | null; durationMs?: number | null; flaky?: boolean; unchangedBaseFailure?: boolean; flakes?: FlakeEvent[]; failures?: FlakeEvent[]; reverted?: boolean }
 /** GY-3849: one test file that failed a trial or release check then passed on its rerun, with its first failing assertion line when the run named one. */
 export interface FlakeEvent { file: string; at: string; assertion: string | null }
 export interface FlowItem {
@@ -37,10 +37,13 @@ function topChecks(failures: readonly FlakeEvent[]): CheckCount[] {
   return [...checks.values()].sort((a, b) => b.count - a.count).slice(0, 5);
 }
 interface StationWait { median: number; p90: number; samples: number; oldest: { key: string; title: string; minutes: number; waiting: boolean } }
+interface MergeCohort { items: number; attempts: number; attemptsPerMerge: number | null }
 export interface FlowNumbers {
   hours: number; attempts: number; attemptsPerHour: number; merges: number; mergesPerHour: number;
   /** Attempts merged with no rework request ÷ attempts ended; null when none ended. */
   firstPassYield: number | null;
+  /** Merged-in-window cohorts; counts every attempt through each merge, including attempts before the window. */
+  unchangedBaseFailures?: { affected: MergeCohort; unaffected: MergeCohort };
   rework: Record<ReworkCause, number>;
   /** GY-3839: the top three short reasons review and product review sent heads back for, read from each verdict's first BLOCKING line. */
   reviewReasons: { label: string; count: number }[];
@@ -172,7 +175,13 @@ function attemptOutcomes(item: FlowItem) {
 export function flowNumbers(items: readonly FlowItem[], hours: number, now: number, releaseFlakes: readonly FlakeEvent[] = []): FlowNumbers {
   const from = now - hours * 3_600_000, inWindow = (at: number) => at > from && at <= now;
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
-  const merges = items.filter(item => inWindow(ms(item.mergedAt))).length;
+  const merged = items.filter(item => inWindow(ms(item.mergedAt))), merges = merged.length;
+  const cohort = (affected: boolean): MergeCohort => {
+    const members = merged.filter(item => item.events.some(event => event.unchangedBaseFailure && ms(event.at) <= ms(item.mergedAt)) === affected);
+    const attempts = members.reduce((sum, item) => sum + item.attempts.filter(attempt => ms(attempt.claimedAt) <= ms(item.mergedAt)).length, 0);
+    return { items: members.length, attempts, attemptsPerMerge: members.length ? attempts / members.length : null };
+  };
+  const unchangedBaseFailures = { affected: cohort(true), unaffected: cohort(false) };
   const events = items.flatMap(item => item.events.filter(event => inWindow(ms(event.at))));
   const leads = new Map<string, { reason: string; count: number; keys: string[] }>();
   for (const item of items) for (const event of item.events) if (event.kind === 'rework' && inWindow(ms(event.at)) && reworkCause(event.reason ?? '', event.binding) === 'lead') {
@@ -222,7 +231,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const reverts = events.filter(event => event.kind === 'merge.serve-revert' && event.reverted).length;
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
-    hours, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
+    hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
   };

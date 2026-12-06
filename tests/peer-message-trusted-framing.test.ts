@@ -150,12 +150,12 @@ test("unit:peer-message-trusted-framing — every message one Mainworks agent se
   const request = workerPrompt(launch, carried, { principal: builder.id }, carried.epoch);
   assert.ok(request.includes(`Unread messages from ${sender('Lead')} (your next sync ${item.key} acknowledges them): [`), request);
   assert.ok(request.includes(`] Keep the change to one file. The trial log said: ${logLine} `), 'the note reaches the Builder verbatim');
-  assert.ok(request.endsWith(`This request is from ${sender('loop')}, and each note or brief it carries names its own sender the same way. ${quoted}`), request.slice(-400));
+  assert.ok(request.includes(`This request is from ${sender('loop')}. ${quoted}`), 'the request carrying the note names its own sender, the install\'s loop, and keeps quoted outside text data');
 
   // A review verdict and a product-review verdict reach the next Builder as the rework brief, each naming the station that sent it back.
   const refusedHead = { ...carried, submission: { epoch: 1, pr: 7, at: new Date().toISOString() }, candidate: { sha: 'c'.repeat(40), baseSha: 'd'.repeat(40) } };
   // The launcher passes the applied rework the item records (appliedReworkBrief) as the round's brief.
-  const brief = (work: object, epoch: number) => workerPrompt(launch, work, { principal: builder.id }, epoch, undefined, undefined, undefined, undefined, appliedReworkBrief(work as never));
+  const brief = (work: Parameters<typeof workerPrompt>[1], epoch: number) => workerPrompt(launch, work, { principal: builder.id }, epoch, undefined, undefined, undefined, undefined, appliedReworkBrief(work as Parameters<typeof appliedReworkBrief>[0]));
   const review = brief({ ...refusedHead, lastRework: { reason: `BLOCKING: the adapter drops retries; the run log said: ${logLine}`, binding: `${'c'.repeat(12)}:verdict:1`, at: new Date().toISOString() } }, 2);
   assert.ok(review.includes(`which is this round's brief from ${sender('reviewer')}: BLOCKING: the adapter drops retries; the run log said: ${logLine} `), review.slice(review.indexOf('This attempt is a rework'), review.indexOf('This attempt is a rework') + 400));
   const product = brief({ ...refusedHead, lastRework: { reason: 'Product review requested changes: the form loses its input.', binding: `${'c'.repeat(12)}:product-verdict:1`, at: new Date().toISOString() } }, 2);

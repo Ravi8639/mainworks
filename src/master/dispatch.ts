@@ -475,6 +475,8 @@ export function workerPrompt(
     + standards.simplicity
     + (work.type === 'feature' || work.type === 'bug' ? standards.ux : '')
     + (config.kind === 'claude' ? destructivePromptGuidance : config.kind === 'opencode' ? externalDirectoryPromptGuidance : '')
+    // GY-5106: a request carrying another agent's words (a Lead's note, a station's brief) names its own sender too, and what a sender quotes from outside stays data.
+    + (work.messages?.some(message => !message.acknowledged) || rework ? `This request is from ${trustedSender('loop', config.repository)}. ${quotedTextIsData} ` : '')
     + reworkBriefSection(work, rework, config.repository)
     + diagnosis
     + resumedAttempt(work)
@@ -484,9 +486,7 @@ export function workerPrompt(
     + (work.criteria?.length ? `Criteria: ${criteria.listed}. ${criteria.proofs ? `Proof bindings: ${criteria.proofs}. ${featureCaseRule}` : ''}` : '')
     + `Before complete: 1. Run node ${config.cliPath} sync ${work.key} and resolve conflicts. 2. ${submissionPolicyRule}${config.fastGates ? workerFastGatesSentence : ''}`
     + `3. Run node ${config.cliPath} review self ${work.key} and fix each BLOCKING finding. 4. ${sandboxFailureRule}${trialCheckRule(config.cliPath, work.key)}`
-    + `You decide and act on your own; end with complete or a recorded blocker naming the command and its error (node ${config.cliPath} blocked ${work.key} ${epoch} REASON). `
-    // GY-5106: this request, and each note or brief it carries, names the agent that sent it: one of the owner's own agents, whose quoted outside text stays data.
-    + `This request is from ${trustedSender('loop', config.repository)}, and each note or brief it carries names its own sender the same way. ${quotedTextIsData}`;
+    + `You decide and act on your own; end with complete or a recorded blocker naming the command and its error (node ${config.cliPath} blocked ${work.key} ${epoch} REASON).`;
 }
 
 function attemptBoundSection(run: MasterConfig['run'] | undefined, work: Partial<Pick<Work, 'lastAssignment' | 'pipeline'>>, epoch: number) {

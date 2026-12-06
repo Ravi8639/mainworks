@@ -9,6 +9,7 @@ import { isMiseShim, onSearchPath, realRuntimeBinary } from './runtime-binary.js
 import { runtimeAdapter, runtimeAdapters, reportedModel, providerUsageErrors, cursorLoginFile, cursorLoggedIn, accountHomeEnvironment } from './master/runtimes.js';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { expandLoginHome, localLoginHome as accountHomeHere, runtimeDefaultHome } from './model/login-homes.js';
 import { NoHealthyAccountError, defaultQuotaCeilingPercent, agentEnvironmentRoot, checkAgentEnvironment, discoverAgentEnvironments, type AccountSkip, type AccountSkipCause, type EnvironmentHealth, type EnvironmentProbe } from './master/environments.js';
 import { environmentKinds, type AgentEnvironment, type EnvironmentKind, type MasterConfig } from './master/profiles.js';
 import { readCredentialFile } from './private-file.js';
@@ -110,9 +111,11 @@ const builtinProbe = (runtime: FleetRuntime): EnvironmentKind | null =>
   runtime.launch.kind === 'pi' ? 'opencode'
   : (environmentKinds as readonly string[]).includes(runtime.launch.kind) ? runtime.launch.kind as EnvironmentKind
   : null;
+/** GY-5004: the one login home an account on this machine reads: its registered home, else its runtime's default under this user's home. */
+const localLoginHome = (account: FleetAccount, runtime: FleetRuntime) => accountHomeHere(runtime.launch.kind, account.credential.home, homedir());
 /** Read builtin login/quota probes, a custom runtime’s login file, or unknown when no home is named. */
 async function readAccount(account: FleetAccount, runtime: FleetRuntime, probe: EnvironmentProbe = {}, allAccounts: readonly FleetAccount[] = [account], model = account.model): Promise<{ quota: QuotaObservation; health: EnvironmentHealth | null }> {
-  const home = account.credential.home, kind = builtinProbe(runtime);
+  const home = localLoginHome(account, runtime), kind = builtinProbe(runtime);
   const unknown = { quota: { loggedIn: null, state: 'unknown' as const, usage: [], resetsAt: null, reason: null }, health: null };
   if (!home) return unknown;
   if (kind) {
@@ -122,7 +125,8 @@ async function readAccount(account: FleetAccount, runtime: FleetRuntime, probe: 
     const resets = health.usage.map(entry => entry.resetsAt).filter((value): value is string => !!value).sort();
     // No Z.AI credential found for a Pi account is not proof it is logged out: Pi may hold another provider's login,
     // so the smoke test it gets before first selection decides, with Pi's own error (GY-515, GY-1158).
-    if (runtime.launch.kind === 'pi' && !health.loggedIn) return { health, quota: { loggedIn: null, state: 'unknown', usage: [], resetsAt: null, reason: null } };
+    // GY-5004: likewise a runtime's default home holding no login file is not proof: the live check or the session's own refusal decides.
+    if ((runtime.launch.kind === 'pi' || !account.credential.home) && !health.loggedIn) return { health, quota: { loggedIn: null, state: 'unknown', usage: [], resetsAt: null, reason: null } };
     // A logged-in account that is not ready (its model is unavailable) is held like a logged-out one, with its reason (GY-3414).
     return { health, quota: { loggedIn: health.loggedIn && health.quota !== 'exhausted' ? health.healthy : health.loggedIn, state: health.loggedIn ? health.quota : 'unknown', usage: health.usage.map(entry => ({ window: entry.window, percent: entry.percent, resetsAt: entry.resetsAt, ...entry.limitList ? { limitList: true } : {} })),
       resetsAt: health.quota === 'exhausted' ? resets.at(-1) ?? null : null, reason: (health.reason ?? (health.quota === 'unknown' && health.loggedIn ? health.note : null))?.slice(0, 500) ?? null, identity: health.identity, ...health.key ? { key: health.key } : {}, ...health.spend ? { spend: health.spend } : {} } };
@@ -145,7 +149,7 @@ export const needsSmoke = (account: FleetAccount, runtime: FleetRuntime, now = D
 
 /** Live requests alone set availability: pass, provider limit until reset, or broken (GY-3555). */
 export async function checkAccountLive(account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe = {}, model: string | null = null, usage: QuotaObservation['usage'] = [], ownKey?: string): Promise<QuotaObservation> {
-  const home = account.credential.home, key = home ?? `${account.credential.host}/${account.name}`;
+  const home = localLoginHome(account, runtime), key = home ?? `${account.credential.host}/${account.name}`;
   const pending = checksInFlight.get(key);
   if (pending) return pending;
   const running = (async () => {
@@ -193,7 +197,7 @@ export const probeRegistryAccount = (registry: Pick<AgentRegistry, 'models'>, ac
 const usageReadIntervalMs = 5 * 60_000;
 /** The account's reading, from the host's record when one was taken within the interval on this login and key; otherwise one provider read, written back. */
 async function readAccountShared(account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe, allAccounts: readonly FleetAccount[], model: string | undefined, now: number): Promise<{ quota: QuotaObservation; health: EnvironmentHealth | null }> {
-  const home = account.credential.home, key = account.credential.key ?? null;
+  const home = localLoginHome(account, runtime), key = account.credential.key ?? null;
   // A read with quota off, or one that must be fresh, never touches the shared record.
   if (!home || probe.quota === false || probe.cacheMs === 0) return readAccount(account, runtime, probe, allAccounts, model);
   const fresh = () => {
@@ -210,10 +214,9 @@ async function readAccountShared(account: FleetAccount, runtime: FleetRuntime, p
 }
 
 export async function observeAccount(account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe = {}, allAccounts: readonly FleetAccount[] = [account], model?: string): Promise<{ quota: QuotaObservation; health: EnvironmentHealth | null }> {
-  const now = probe.now?.() ?? Date.now(), saved = account.credential.home ? hostAccountCheck(account.credential.home) : null;
+  const home = localLoginHome(account, runtime), now = probe.now?.() ?? Date.now(), saved = home ? hostAccountCheck(home) : null;
   const cached = saved && JSON.stringify(saved.key ?? null) === JSON.stringify(account.credential.key ?? null) ? saved : null;
   // Preserve the confined master's unreadable-home rule: only the host executor can test these logins.
-  const home = account.credential.home;
   if (home && await readdir(home).then(entries => !entries.length && !!setting(masterConfinementVariable), (error: NodeJS.ErrnoException) => error.code === 'EACCES'))
     return { quota: cached?.quota ?? { loggedIn: null, state: 'unknown', usage: [], resetsAt: null, reason: null }, health: null };
 
@@ -274,7 +277,8 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   clearEndedHostAccountSessions(install, new Set(liveSessions(registry).map(session => session.id)));
   const hostSessions: { account: string; install: string; at: string }[] = [];
   for (const observation of observations) {
-    const home = registry.accounts.find(account => account.name === observation.account)?.credential.home;
+    const account = registry.accounts.find(entry => entry.name === observation.account), runtime = registry.runtimes.find(entry => entry.name === account?.runtime);
+    const home = account && runtime ? localLoginHome(account, runtime) : null;
     if (!home) continue;
     try {
       for (const session of await hostAccountSessions(home)) if (session.install !== install) hostSessions.push({ account: observation.account, install: session.install, at: session.at });
@@ -289,20 +293,22 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   // GY-4086: hand remote login-home coordinates to the session so it borrows and renews in memory.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;
-  if (isRemoteLoginHome && chosen.account.credential.home) {
+  // GY-5004: an account naming no home reads its runtime's one default login home, locally and remotely alike.
+  const loginHomePath = chosen.account.credential.home ?? runtimeDefaultHome(chosen.runtime.launch.kind), home = localLoginHome(chosen.account, chosen.runtime);
+  if (isRemoteLoginHome && loginHomePath) {
     const lhUrl = config.loginHome?.url ?? registry.loginHome!.target;
     const lhTokenFile = config.loginHome?.tokenFile ?? setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();
     const fail = async (reason: string, error = reason) => { await client.end(chosen.session!.id, reason).catch(() => {}); throw new Error(error); };
     if (!lhUrl) await fail(`login home ${registry.loginHome!.host} has no target URL configured`);
     if (!existsSync(lhTokenFile)) await fail(`login home token file ${lhTokenFile} is missing`, `login home token file ${lhTokenFile} is missing; copy ~/.config/mainworks/login-home.token (mode 0600) from ${registry.loginHome!.host}`);
-    loginHomeInfo = { url: lhUrl!, host: registry.loginHome!.host, account: chosen.account.name, home: chosen.account.credential.home, tokenFile: lhTokenFile, sessionId: chosen.session.id, holder: host, factory: install, homeVariable: chosen.runtime.launch.homeVariable ?? null };
+    loginHomeInfo = { url: lhUrl!, host: registry.loginHome!.host, account: chosen.account.name, home: loginHomePath, tokenFile: lhTokenFile, sessionId: chosen.session.id, holder: host, factory: install, homeVariable: chosen.runtime.launch.homeVariable ?? null };
   }
   // GY-3333: register this install's session beside the login home (local accounts only).
-  const record = !isRemoteLoginHome && chosen.account.credential.home
-    ? await registerHostAccountSession(chosen.session.id, chosen.account.credential.home, { install, at, role, work: probe.work ?? null, account: chosen.account.name })
+  const record = !isRemoteLoginHome && home
+    ? await registerHostAccountSession(chosen.session.id, home, { install, at, role, work: probe.work ?? null, account: chosen.account.name })
     : null;
   const policy = chosen.policy ?? rolePolicy(registry.roles.find(entry => entry.name === role));
-  const account: FleetLaunchAccount = { name: chosen.account.name, kind: chosen.runtime.launch.kind, home: chosen.account.credential.home, key: chosen.account.credential.key ?? null,
+  const account: FleetLaunchAccount = { name: chosen.account.name, kind: chosen.runtime.launch.kind, home: isRemoteLoginHome ? loginHomePath && expandLoginHome(loginHomePath, homedir()) : home, key: chosen.account.credential.key ?? null,
     ...(loginHomeInfo ? { loginHome: loginHomeInfo } : {}),
     fleet: { runtime: chosen.runtime.name, contract: chosen.runtime.launch, model: chosen.model.name, modelId: chosen.model.id, session: chosen.session.id, reason: chosen.reason, role, policy, revision: chosen.revision } };
   return { account, health: observations.find(entry => entry.account === chosen.account!.name)?.health ?? null, skipped, selection: chosen, release: (reason: string, outcome?: RunOutcome) => { record?.clear(); return client.end(chosen.session!.id, reason, outcome).then(() => true, () => false); } };
@@ -317,7 +323,7 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   if (!fleet.managed) { if (logins && host && fleet.client?.observe) await fleet.client.observe({ host, observations: [], logins }).catch(() => undefined); return null; }
   const definition = fleet.registry.roles.find(entry => entry.name === role)!;
   const observations = await observeLocalAccounts(fleet.registry, host, probe, (account, runtime) =>
-    needsSmoke(account, runtime, now) || !!(account.credential.home && hostAccountCheck(account.credential.home)));
+    needsSmoke(account, runtime, now) || !!(localLoginHome(account, runtime) && hostAccountCheck(localLoginHome(account, runtime)!)));
   const install = config.repository ?? config.url ?? host ?? undefined;
   const loginHomeReachable = await probeRemoteLoginHome(fleet.registry, config, host, install, probe);
   const factory = fleet.registry.loginHome && install ? install : undefined;

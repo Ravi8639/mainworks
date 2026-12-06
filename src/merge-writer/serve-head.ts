@@ -10,7 +10,7 @@ import { buildStaticSite, groupBuildShell, type StaticBuildShell } from '../rele
 import { composeBounds, composeProjectName, composeStack, dockerEnvironment, type ComposeBounds, type Docker } from '../compose-preview.js';
 import type { PreviewableApplication } from '../project-applications.js';
 import { freePort, installCommand } from '../serve-app.js';
-import { resolveServePort } from '../e2e/serve-port.js';
+import { portHeld, resolveServePort } from '../e2e/serve-port.js';
 import { trialContainerWaiting } from './trial-load.js';
 import type { E2eServe } from '../model/repository-policy.js';
 
@@ -35,9 +35,9 @@ export const serveTailLines = 40;
  * prints without end never fills the trial run directory, and the head and the tail say why.
  */
 export const serveOutputHeadBytes = 256 * 1024;
-/** GY-3343: a serve command that never served the head: why, its last output lines, and when it ran. */
+/** GY-3343: a serve command that never served the head: why, its last output lines, and when it ran; GY-5141: and whether another process holds the port it was given. */
 export class ServeCommandError extends Error {
-  constructor(reason: string, readonly output: string[], startedAt: number, endedAt: number) {
+  constructor(reason: string, readonly output: string[], startedAt: number, endedAt: number, readonly portTaken = false) {
     super(`${reason} (it ran from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}, ${Math.round((endedAt - startedAt) / 100) / 10}s)`);
     this.name = 'ServeCommandError';
   }
@@ -151,6 +151,26 @@ export function serveHead(checkout: string, application: ServedApplication, opti
   return { ready, close: () => close(), ended: () => ended() };
 }
 
+/** GY-5141: how many ports a serve command is given: another process may take the one it was given before it binds it. */
+export const servePortAttempts = 3;
+
+/**
+ * GY-5141: a port chosen for the command is no one's until the command binds it, and a busy host hands
+ * it to the next listener first. When the command ends without serving because another process holds
+ * that port, it starts again on a fresh one, `servePortAttempts` ports at most and never past the budget.
+ */
+async function serveByCommand(declared: CommandApplication, worktree: string, env: Record<string, string>, budgetMs: number, log: (line: string) => void, wrapper: readonly string[] = [], outputFile?: string): Promise<{ origin: string; close(): Promise<void>; ended(): string | null }> {
+  const budgetEnd = Date.now() + budgetMs, ownPort = declared.url.includes('{port}') || declared.command.includes('{port}');
+  for (let attempt = 1; ; attempt++) {
+    const chosen = await resolveServePort(declared, env);
+    try { return await serveCommand(chosen.serve, worktree, chosen.env, budgetEnd, log, wrapper, outputFile); }
+    catch (error) {
+      if (!ownPort || attempt >= servePortAttempts || !(error instanceof ServeCommandError) || !error.portTaken) throw error;
+      log(`another process holds the port the serve command was given, so the command starts again on a fresh one`);
+    }
+  }
+}
+
 /**
  * A head served by its own `e2e.serve` declaration: `command` run in the trial checkout (the trial
  * environment, no credential) until `url` answers, waited for at most `readySeconds` and the
@@ -158,9 +178,8 @@ export function serveHead(checkout: string, application: ServedApplication, opti
  * `outputFile` when given (GY-3343) — the head as it arrives, the last of it once the command
  * ends — and a command that never serves fails with its last lines.
  */
-async function serveByCommand(serve: CommandApplication, worktree: string, env: Record<string, string>, budgetMs: number, log: (line: string) => void, wrapper: readonly string[] = [], outputFile?: string): Promise<{ origin: string; close(): Promise<void>; ended(): string | null }> {
-  ({ serve, env } = await resolveServePort(serve, env));
-  const startedAt = Date.now(), budgetEnd = startedAt + budgetMs, readyMs = serve.readySeconds * 1000;
+async function serveCommand(serve: CommandApplication, worktree: string, env: Record<string, string>, budgetEnd: number, log: (line: string) => void, wrapper: readonly string[], outputFile: string | undefined): Promise<{ origin: string; close(): Promise<void>; ended(): string | null }> {
+  const startedAt = Date.now(), readyMs = serve.readySeconds * 1000;
   let deadline = Math.min(startedAt + readyMs, budgetEnd);
   // An endpoint that answers before the command starts is another application's: its answers would not be the head's.
   const occupied = await fetch(serve.url, { signal: AbortSignal.timeout(2_000) }).then(() => true, () => false);
@@ -187,7 +206,7 @@ async function serveByCommand(serve: CommandApplication, worktree: string, env: 
   const fail = async (reason: string): Promise<never> => {
     await close();
     await endSink();
-    throw new ServeCommandError(reason, tail(), startedAt, Date.now());
+    throw new ServeCommandError(reason, tail(), startedAt, Date.now(), await portHeld(serve.url));
   };
   let exited: string | null = null;
   child.on('error', error => { exited = error.message; });

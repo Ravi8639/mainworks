@@ -9,10 +9,10 @@ import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { detachedLaunch, processIdentity, readRunMeta, runAlive, runContainment, runFiles, signalRun, type RunContainment, type RunMeta } from './runner/pi.js';
 import type { E2eServe } from './model/repository-policy.js';
-import { ServeCommandError, serveTailLines } from './merge-writer/serve-head.js';
+import { ServeCommandError, servePortAttempts, serveTailLines } from './merge-writer/serve-head.js';
 import { attachContainedStep, unwrappedLaunchArgv } from './model/contained-step.js';
 import { stateDirectory } from './install/layout.js';
-import { resolveServePort } from './e2e/serve-port.js';
+import { portHeld, resolveServePort } from './e2e/serve-port.js';
 import { freePort } from './serve-app.js';
 
 /** Where detached product-review serves keep their process meta and logs, beside headless-runs and trial-runs. */
@@ -87,7 +87,7 @@ export async function startReviewServe(input: {
   const fail = async (reason: string): Promise<never> => {
     const output = readOutput();
     await stopReviewServe(directory);
-    throw attachContainedStep(new ServeCommandError(reason, output, startedAt, Date.now()), {
+    throw attachContainedStep(new ServeCommandError(reason, output, startedAt, Date.now(), await portHeld(serve.url)), {
       step: 'review',
       label: 'review-serve',
       argv: reproArgv,
@@ -131,8 +131,14 @@ const discovering = new Map<string, Promise<unknown>>();
  */
 export async function serveReviewHead(input: Parameters<typeof startReviewServe>[0] & { refuseTurn?: boolean }): Promise<{ url: string; directory: string; close(): Promise<void> }> {
   if (input.serve.url.includes('{port}') || input.serve.command.includes('{port}')) {
-    const served = await startReviewServe(input);
-    return { ...served, close: () => stopReviewServe(served.directory) };
+    // GY-5141: a port another process took before the command could bind it gives the command a fresh one.
+    for (let attempt = 1; ; attempt++) {
+      try { const served = await startReviewServe(input); return { ...served, close: () => stopReviewServe(served.directory) }; }
+      catch (error) {
+        if (attempt >= servePortAttempts || !(error instanceof ServeCommandError) || !error.portTaken) throw error;
+        input.log?.('another process holds the port the review\'s serve command was given, so the command starts again on a fresh one');
+      }
+    }
   }
   const declared = input.serve.url;
   const onOwnPort = async (probeDeclared: boolean) => {

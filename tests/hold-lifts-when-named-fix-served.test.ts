@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
@@ -33,7 +34,7 @@ const worker: Principal = { id: 'builder', role: 'worker' };
 const credentials = [operator, coordinator, worker].map(principal => ({ ...principal, token: `named-${principal.id}-${'x'.repeat(32)}` }));
 const token = (id: string) => credentials.find(credential => credential.id === id)!.token;
 const loopId = 'named-fix-hold-operator';
-let engine: Engine, close: (() => Promise<void>) | undefined, url: string, checkout: string, config: MasterConfig, agentToken: string;
+let engine: Engine, close: (() => Promise<void>) | undefined, url: string, checkout: string, origin: string, config: MasterConfig, agentToken: string;
 
 const call = (bearer: string, method: 'GET' | 'POST', path: string, body?: unknown) =>
   apiOk(url, bearer, path, { method, body, headers: path === 'work-snapshot' ? { [coordinationViewHeader]: 'coordination' } : {} as Record<string, string> });
@@ -44,7 +45,7 @@ const lead = (id: string, ...args: string[]) => runAutonomyCommand(checkout, con
 
 useTestStore('hold-lifts-when-named-fix-served', { leaseSeconds: 300, repository }, async ctx => {
   const root = await realpath(await temporaryDirectory('named-fix-hold'));
-  ({ root: checkout } = await gitRepo({ root: join(root, 'checkout'), files: { 'README.md': '# Fixture\n' }, origin: true }));
+  ({ root: checkout, origin } = await gitRepo({ root: join(root, 'checkout'), files: { 'README.md': '# Fixture\n' }, origin: true }));
   ({ engine } = ctx); engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
   const secrets = await realpath(await temporaryDirectory('named-fix-hold-secrets'));
   agentToken = `loop-agent-${randomUUID()}`; const credentialFile = join(secrets, 'operator.token');
@@ -77,8 +78,12 @@ test('integration:hold-lifts-when-named-fix-served e2e:hold-lifts-when-named-fix
   const effects = loopEffects({
     snapshot: async () => ({ work: (await call(token(coordinator.id), 'GET', 'work-snapshot')).work as Work[], now: new Date().toISOString() }),
     release: (work, reason) => call(agentToken, 'POST', `work/${work.id}/ready`, { expectedRevision: work.revision, reason, by: 'loop' }),
-    deployed: sha => commitServed(sha, served, gitRunnerFor(checkout)),
+    // GY-5021: the loop's checkout first, then the checkout that built the served commit.
+    deployed: sha => commitServed(sha, served, [gitRunnerFor(checkout), gitRunnerFor(serving)]),
   });
+  // The deploy's own clone of origin, where the served build is checked out.
+  const serving = join(await realpath(await temporaryDirectory('named-fix-hold-serving')), 'serving');
+  execFileSync('git', ['clone', '-q', origin, serving]);
   const state = emptyDaemonState(config);
   const heldKeys = async () => (await Promise.all(waiters.map(item => reload(item.id)))).filter(item => item.hold).map(item => item.key);
 
@@ -101,9 +106,24 @@ test('integration:hold-lifts-when-named-fix-served e2e:hold-lifts-when-named-fix
   await runCycle(config, state, effects);
   assert.deepEqual(await heldKeys(), waiters.map(item => item.key));
 
-  // AC-1: a descendant of the merge is served — the next reconcile lifts both, naming the fix and the served commit.
-  await writeFile(join(checkout, 'later.txt'), 'later\n'); git(checkout, 'add', '-A'); git(checkout, 'commit', '-q', '-m', 'later');
-  served = git(checkout, 'rev-parse', 'HEAD');
+  // AC-2: a served commit no checkout holds — the loop notes it once per item and revision and keeps both held.
+  served = 'c'.repeat(40);
+  await runCycle(config, state, effects); await runCycle(config, state, effects);
+  assert.deepEqual(await heldKeys(), waiters.map(item => item.key));
+  for (const item of waiters) {
+    const notes = Object.entries(state.actions).filter(([key]) => key.startsWith(`hold-check:${item.id}:`));
+    assert.equal(notes.length, 1, `one note for ${item.key}`);
+    assert.match(notes[0]![1].detail ?? '', new RegExp(`${item.key}.*${mergeSha.slice(0, 12)}.*${served.slice(0, 12)}.*(bad object|Not a valid|not a valid)`, 's'));
+  }
+
+  // AC-1: a later merge, not the fix's own, is served, and only the deploy's clone holds it — the next reconcile lifts both, naming the fix and the served commit.
+  git(checkout, 'push', '-q', 'origin', 'main');
+  git(serving, 'fetch', '-q', 'origin'); git(serving, 'checkout', '-q', '-b', 'later', 'origin/main');
+  await writeFile(join(serving, 'later.txt'), 'later\n'); git(serving, 'add', '-A'); git(serving, 'commit', '-q', '-m', 'later');
+  git(serving, 'checkout', '-q', '--detach', 'origin/main'); git(serving, 'merge', '-q', '--no-ff', '-m', 'Merge a later item', 'later');
+  served = git(serving, 'rev-parse', 'HEAD');
+  assert.throws(() => git(checkout, 'cat-file', '-e', `${served}^{commit}`), 'the loop\'s checkout lacks the served commit');
+  assert.notEqual(served, mergeSha);
   await runCycle(config, state, effects);
   assert.deepEqual(await heldKeys(), []);
   for (const item of waiters) {

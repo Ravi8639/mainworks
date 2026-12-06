@@ -687,36 +687,14 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 /* GY-4066: Home's day-one checklist. One column at every width; its lines wrap, never widening the page. */
 .first-time ol{margin:0;padding-left:22px;display:grid;gap:var(--space-2);font-size:var(--type-body);line-height:1.65;color:var(--text-2)}
 .first-time li,.first-time p{overflow-wrap:anywhere}.first-time p{margin:0}.first-time>button{align-self:flex-start}
-/* GY-4763: Home factory console — Needs You strip, 4 KPI tiles, Active/Bottlenecks split, compact incidents. */
-.home-console{display:flex;flex-direction:column;gap:var(--space-3);padding-top:var(--space-3)}
-.home-console .page-heading{margin:0}
-.home-console .since-looked{gap:6px;padding:12px 14px}.home-console .since-looked p,.home-console .since-looked ul{margin:0}
+/* Factory health diagnostics, retained behind Overview Details. */
 .home-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-2)}
 .kpi-tile{gap:4px;padding:12px 14px;min-width:0}
 .kpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3)}
 .kpi-value{font-size:19px;font-weight:600;line-height:1.25;color:var(--text);overflow-wrap:anywhere}
 .kpi-sub{font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}
-.home-needs-strip .shipped-list li{padding:6px var(--space-4);gap:8px 12px}
-.home-need-ask{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
-.home-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);align-items:start}
-.home-split-col{padding:12px 14px;gap:var(--space-2);min-width:0}
-.home-split-col h2{display:flex;align-items:center;margin:0;font-size:15px}
-.home-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-.home-list-row{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--border);font-size:var(--type-small)}
-.home-list-row:first-child{border-top:0}
-.home-stage-pill{font-size:11px;color:var(--moving);white-space:nowrap}
-.home-row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:var(--text);font-size:var(--type-small);padding:0;min-height:0}
-.home-row-age{font-size:11px;white-space:nowrap}
-.home-list-more{font-size:11px;padding-top:4px}
-.home-bottleneck{padding:6px 0;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:4px;min-width:0}
-.home-bottleneck:first-child{border-top:0}
-.home-bottleneck-head{display:flex;align-items:baseline;gap:8px;min-width:0}
-.bottleneck-count{margin-left:0;flex-shrink:0;color:var(--blocked)}
-.home-bottleneck-reason{font-size:var(--type-small);color:var(--text);overflow-wrap:anywhere}
-.home-bottleneck-items{display:flex;flex-wrap:wrap;gap:4px 10px}
-.bottleneck-item-btn{font-size:11px;padding:0;min-height:0;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .compact-btn{align-self:flex-start;flex-shrink:0;width:auto;padding:7px 12px;font-size:var(--type-small)}
-@media(max-width:960px){.home-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.home-split{grid-template-columns:1fr}}
+@media(max-width:960px){.home-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.home-kpis{grid-template-columns:1fr}}
 .state-moving{color:var(--shipped)}.state-idle{color:var(--text-2)}.state-slowed{color:var(--needs-you)}.state-stopped{color:var(--blocked)}
 .incidents{display:grid;gap:var(--space-2)}
@@ -847,6 +825,39 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .run-steps{list-style:none;margin:8px 0 0;padding-left:0;display:grid;gap:6px;max-width:100%}
 .run-step{font-size:12px;overflow-wrap:anywhere}
 .run-step-output{margin:4px 0 0;padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;font-size:11px;max-width:100%;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Overview mirrors the owner handoff: five stations, decisions, goals, then details. */
+.overview-console { max-width: 1040px; }
+.overview-console .page-heading { margin-bottom: 16px; }
+.overview-console .page-fact:empty { display: none; }
+.overview-row { background: var(--surface); color: var(--text); border-color: var(--border); font-weight: 500; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; text-align: left; margin: 5px 0; padding: 10px 12px; }
+.overview-row > span { min-width: 0; overflow-wrap: anywhere; }
+.overview-row > span:last-child { color: var(--text-2); font-size: 12px; flex-shrink: 0; max-width: 50%; text-align: right; }
+.overview-alert { background: color-mix(in srgb, var(--blocked) 15%, var(--surface)); color: var(--blocked); }
+.overview-stations { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 14px 0; }
+.overview-stations button { background: var(--surface); color: var(--text); border-color: var(--border); text-align: left; padding: 10px; min-width: 0; }
+.overview-stations strong { display: block; font-size: 24px; }
+.overview-goals h2 { font-size: 14px; margin: 18px 0 8px; }
+.overview-goals .track { display: block; height: 4px; margin-top: 6px; background: var(--border); border-radius: 5px; overflow: hidden; }
+.overview-goals .track b { display: block; height: 100%; background: var(--accent); }
+.overview-more { margin-top: 12px; }
+.overview-more summary { cursor: pointer; padding: 8px 0; }
+.overview-detail-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.overview-detail-links button { background: var(--surface); color: var(--text); border-color: var(--border); font-weight: 500; }
+.overview-detail-links button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.overview-details { margin-top: 14px; overflow-wrap: anywhere; }
+.overview-details .since-looked, .overview-details .tell-lead { padding: 0; border: 0; background: transparent; }
+.overview-details h2 { display: flex; gap: 12px; align-items: center; }
+.overview-details > button { margin: 4px; }
+.overview-items { list-style: none; padding: 0; }
+@media (max-width: 575px) {
+  .overview-stations { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .overview-stations button { font-size: 12px; }
+  .overview-row { padding: 9px; gap: 8px; }
+}
+
+.overview-console [data-host-action] { padding: var(--space-3); }
+.overview-console [hidden] { display: none !important; }
 /* GY-4959: Settings — five tabs, each a short list of rows that unfold the page they stand for. */
 .settings-page{display:flex;flex-direction:column;gap:var(--space-3);min-width:0}
 .settings-rows{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}

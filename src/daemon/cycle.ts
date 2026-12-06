@@ -43,6 +43,7 @@ import { backedOffAccounts, canaryOffer, canaryVerdict, profileHealth, recordLau
 import { pinnedInstall, repinRuntime, type CanaryOffer } from '../model/registry.js';
 import { type DaemonEffects, record } from './effects.js';
 import { mergeWriterStep, quietedBaseFailures, snapshotLedger } from './cycle-merge-writer.js';
+import { architectureStep } from './architecture-step.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
 import { heavyJobLimit, heavyJobsDirectory, readHeavyDrain, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
@@ -71,7 +72,8 @@ import { reworkWorktreePath } from '../cli/workspace-worktree.js';
 export const defaultLaunchConcurrency = 3;
 /** The cycle's steps, in order: the cycle record names exactly these. */
 export const cycleSteps = ['snapshot', 'close', 'dispatch', 'merge writer', 'persist'] as const;
-export type CycleStep = typeof cycleSteps[number];
+/** GY-4976: the architecture step runs beside the merge writer where the loop maps its base checkout. */
+export type CycleStep = typeof cycleSteps[number] | 'architecture';
 /** GY-3293: consecutive equal step failures before raising a standing operator attention line. */
 export const stepFailureThreshold = 10;
 /** The cursor key of one step's standing repeated-failure line. */
@@ -255,6 +257,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
   });
   // GY-3119, GY-3634: batch gate and trial benchmark start beside the cycle once the merge writer's step ran.
   if (!config.forPerson) await step('merge writer', () => mergeWriterStep(cycle).then(() => batchGateStep(cycle)).then(() => { benchStep(cycle); }));
+  if (!config.forPerson && effects.architecture) await step('architecture', () => architectureStep(cycle));
   if (own) { await launches.idle(); performed.push(...launches.drain()); }
   await step('persist', async () => {
     if (effects.recordedMasterMemory) state.projectMemory = reconcileMasterMemory(state.projectMemory, await effects.recordedMasterMemory());

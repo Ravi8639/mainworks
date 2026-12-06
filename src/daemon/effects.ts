@@ -42,6 +42,8 @@ export function refusedBodyDetail(result: unknown): string {
 }
 
 export interface DaemonEffects {
+  /** GY-4976: the base checkout the architecture step maps after each merge, and where it posts; absent, no map is kept. */
+  architecture?: import('./architecture-step.js').ArchitectureEffects;
   inventory?: () => Promise<SessionInventory>;
   /** The coordination read: the work snapshot, one GET. */
   snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; host: string; state: string }[] }>;

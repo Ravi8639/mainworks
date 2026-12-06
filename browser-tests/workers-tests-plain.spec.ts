@@ -41,9 +41,12 @@ async function go(page: Page, tab: 'Workers' | 'Costs' | 'Tests' | 'Test cases')
   const place = tab === 'Workers' || tab === 'Costs' ? 'Settings' : 'Delivery';
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  // Tests opens with its destination; Workers and Costs are Settings rows (GY-4959).
+  // Workers and Costs are Settings rows (GY-4959); Tests and Test cases are Delivery tabs (GY-4957).
   if (place === 'Settings') await openSetting(page, tab === 'Workers' ? 'workers' : 'costs');
-  else if (tab !== 'Tests') await tabs.getByRole('button', { name: tab, exact: true }).click();
+  else {
+    await tabs.getByRole('button', { name: tab, exact: true }).click();
+    if (tab === 'Tests') await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
+  }
 }
 
 /** The text a person sees in the main pane: rendered, and outside the body of a closed fold. Titles are attributes, never text. */
@@ -103,7 +106,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
 
     // Tests: only the place a case ran, one line for the one category (GY-4829) holding its passing case, the failing and never-run cases above it; an empty cell a dash; the rest in titles and folds.
     await go(page, 'Tests');
-    await expect(main.getByRole('heading', { name: 'Tests', level: 1 })).toBeVisible();
+    await expect(main.getByRole('heading', { name: 'Delivery', level: 1 })).toBeVisible();
     const matrix = main.getByRole('table', { name: 'Where each case runs' });
     await expect(matrix).toBeVisible();
     await expect(main).not.toContainText('Every proof an item must pass');
@@ -118,7 +121,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     // Test cases: an empty library is one line and one button for an admin.
     await go(page, 'Test cases');
     await expect(main).toContainText('No test cases yet.');
-    await expect(main.locator('button:not(.page-header button)')).toHaveCount(1);
+    await expect(main.locator('.scenario-list button, .empty button')).toHaveCount(1);
     await expect(main.getByRole('button', { name: '＋ New test case' })).toBeVisible();
     await expect(main).not.toContainText('Versioned scenarios');
     await expect(main).not.toContainText('Definitions live here');
@@ -130,6 +133,6 @@ test('e2e:workers-tests-plain — with an empty library the Test cases tab is hi
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, 'reader');
   await go(page, 'Tests');
-  await expect(page.getByRole('main').getByRole('heading', { name: 'Tests', level: 1 })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Delivery', level: 1 })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Test cases', exact: true, includeHidden: true })).toHaveCount(0);
 });

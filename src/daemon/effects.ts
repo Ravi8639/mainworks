@@ -194,6 +194,8 @@ export interface DaemonEffects {
   dispatchTick?: (snapshot: { work: Work[]; now: string }, held?: string) => Promise<unknown>;
   /** GY-3432: the commit the deploy unit serves, for the stall alarm's stale-loop cause; absent or null when none is recorded. */
   servingCommit?: () => string | null;
+  /** GY-5104: one goal review of a goal a deploy just made live (src/goal-review.ts), run beside the cycle. */
+  goalReview?: (input: import('../goal-review.js').GoalReviewInput) => Promise<unknown>;
   /** GY-4917: the served commit when it is `sha` or descends from it, else null, for a hold until a commit is deployed. */
   deployed?: (sha: string) => Promise<string | null>;
   /** The loop's own master session (GY-898): absent, none is launched. */

@@ -1,0 +1,130 @@
+// Concern: GY-5104 — the goal review. When a deploy makes a goal's last open item live, one review
+// walks the goal's pages on the install's own running dashboard at 1280x800 and 390x844, judges them
+// against the goal's stated outcome (not item criteria), and files each shortfall as an item under
+// the goal. The review is kept on the goal's first item; the goal is delivered only once it finds none.
+import type { Work } from './work.js';
+import { isClosed } from './closure.js';
+import { goalName } from './project-memory.js';
+
+export const goalReviewStates = ['running', 'delivered', 'shortfalls', 'could-not-run'] as const;
+export type GoalReviewState = typeof goalReviewStates[number];
+/** One thing the live pages fail the goal's outcome on, with the screenshot that shows it and the item filed for it. */
+export interface GoalShortfall { text: string; screenshot: string; key?: string }
+export interface GoalReview {
+  goal: string; state: GoalReviewState; at: string;
+  /** The goal's items the review walked, so a later deploy of an item filed for a shortfall reviews the goal again. */
+  items: string[];
+  /** The screenshot names kept on the goal's first item (`GET /api/work/:id/product-review/screenshots/:name`). */
+  screenshots: string[];
+  shortfalls: GoalShortfall[];
+  /** Why the review could not run, in one line. */
+  reason?: string;
+}
+
+declare module './work.js' {
+  interface Work {
+    /** GY-5104: the goal review of this item's goal, kept on the goal's first item. */
+    goalReview?: GoalReview | null;
+  }
+}
+
+/** The viewports every goal page is captured at. */
+export const goalReviewViewports = [{ width: 1280, height: 800 }, { width: 390, height: 844 }] as const;
+/** A could-not-run (or a running review the loop lost) is tried again after this long. */
+export const goalReviewRetryMs = 60 * 60_000;
+/** How far back a goal the loop finds already live is reviewed: the week the Goals page keeps an unreviewed goal open. */
+export const goalReviewLookbackMs = 7 * 24 * 3_600_000;
+export const goalShotName = (page: string, width: number) => `goal-review-${page}-${width}.png`;
+
+/** The goal's items: every open or delivered item under it, closed ones excluded, oldest first. */
+export const goalItems = (work: readonly Work[], goal: string) =>
+  work.filter(item => item.goal && goalName(item.goal) === goal && !isClosed(item)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+/** The goal's first item: the one Delegate goal filed, titled as the goal, else the oldest. It carries the outcome (its why) and the review. */
+export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title === goalName(item.goal)) ?? items[0];
+const sameItems = (review: GoalReview, items: readonly Work[]) => review.items.length === items.length && items.every(item => review.items.includes(item.key));
+
+/** Delivered: every item merged and the goal review of exactly these items found no shortfall. */
+export function goalDelivered(items: readonly Work[]): boolean {
+  const review = items.length ? goalAnchor(items)?.goalReview : null;
+  return !!review && review.state === 'delivered' && items.every(item => item.stage === 'done') && sameItems(review, items);
+}
+
+/**
+ * What the Goals page says of a goal whose items are all merged, or null while any is open. Short enough
+ * for a row; why a review could not run is the review's own reason (`GoalReview.reason`).
+ */
+export function goalReviewLine(items: readonly Work[]): string | null {
+  if (!items.length || items.some(item => item.stage !== 'done')) return null;
+  const review = goalAnchor(items)?.goalReview;
+  if (!review || !sameItems(review, items)) return 'Goal review waits for the deploy';
+  if (review.state === 'running') return 'Goal review running';
+  if (review.state === 'could-not-run') return 'Goal review could not run';
+  if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
+  return 'Delivered';
+}
+
+/** The goals whose every item is merged and one of which this deploy newly serves: the goals it made live. */
+export function goalsMadeLive(work: readonly Work[], newlyServed: ReadonlySet<string>): string[] {
+  const goals = [...new Set(work.flatMap(item => item.goal && !isClosed(item) && item.delivery?.mergeSha && newlyServed.has(item.delivery.mergeSha) ? [goalName(item.goal)] : []))];
+  return goals.filter(goal => goalItems(work, goal).every(item => item.stage === 'done' && item.delivery?.mergeSha));
+}
+
+/**
+ * The goals a deploy made live (`pending`, kept on the loop's cursor) and what each owes: `due` when every
+ * item is merged and no review of exactly these items is running or settled — or one could not run, or was
+ * lost while running, an hour ago — and `settled` once a review of them stands, or an item reopened the goal.
+ */
+export function goalReviewsOwed(work: readonly Work[], pending: readonly string[], now: number): { due: { goal: string; anchor: Work; items: Work[] }[]; settled: string[] } {
+  const due: { goal: string; anchor: Work; items: Work[] }[] = [], settled: string[] = [];
+  for (const goal of pending) {
+    const items = goalItems(work, goal), anchor = goalAnchor(items);
+    if (!anchor || items.some(item => item.stage !== 'done')) { settled.push(goal); continue; }
+    const review = anchor.goalReview?.goal === goal && sameItems(anchor.goalReview, items) ? anchor.goalReview : null;
+    if (review?.state === 'delivered' || review?.state === 'shortfalls') settled.push(goal);
+    else if (!review || now - Date.parse(review.at) >= goalReviewRetryMs) due.push({ goal, anchor, items });
+  }
+  return { due, settled };
+}
+
+/** The dashboard pages a goal review opens: the goal on the Goals page, and each page its outcome or items name. */
+const namedPages: Record<string, RegExp> = { map: /\bmap\b/i, work: /\bwork page\b/i, home: /\bhome\b/i, releases: /\breleases?\b/i, tests: /\btests? page\b/i, product: /\bproduct page\b/i, settings: /\bsettings\b/i, lead: /\blead\b/i, 'needs-you': /\bneeds you\b/i, scenarios: /\bscenarios?\b/i };
+export function goalPages(goal: string, outcome: string | null, items: readonly Pick<Work, 'title'>[]): string[] {
+  const text = [goal, outcome ?? '', ...items.map(item => item.title)].join('\n');
+  return ['goals', ...Object.entries(namedPages).filter(([, pattern]) => pattern.test(text)).map(([page]) => page)].slice(0, 4);
+}
+
+/** The judge's request: the outcome, the items, the screenshots (each with what the capture measured of its page) — one JSON answer naming each shortfall and its screenshot. */
+export function goalReviewPrompt(input: { goal: string; outcome: string | null; items: readonly Pick<Work, 'key' | 'title'>[]; url: string; shots: readonly { name: string; path: string; note?: string }[] }): string {
+  return [
+    `You are the goal reviewer for the goal "${input.goal}". Every item of the goal is live on the install's running dashboard at ${input.url}, with its own repository and data.`,
+    `The goal's stated outcome: ${input.outcome ?? input.goal}`,
+    `Its items: ${input.items.map(item => `${item.key} ${item.title}`).join('; ')}.`,
+    'Judge the finished goal as its owner would use it, on these screenshots of the live pages (each beside a .txt of the page text). Judge the stated outcome, not any item\'s criteria. A page that is unreadable, cramped, scrolls sideways, or does not show what the outcome promises falls short. Read every screenshot:',
+    ...input.shots.map(shot => `- ${shot.name}: ${shot.path}${shot.note ? ` (${shot.note})` : ''}`),
+    'Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"}]}. Leave shortfalls empty when the live pages deliver the outcome.',
+  ].join('\n');
+}
+
+/** The answer's shortfalls; a screenshot it names that was not captured is replaced by the first one taken. */
+export function parseGoalReviewAnswer(output: string, shots: readonly string[]): GoalShortfall[] {
+  const from = [...output.matchAll(/\{\s*"shortfalls"/g)].at(-1)?.index ?? -1, to = output.lastIndexOf('}');
+  let parsed: { shortfalls?: unknown };
+  try { parsed = from < 0 ? {} : JSON.parse(output.slice(from, to + 1)); }
+  catch { throw new Error('the goal reviewer answered no {"shortfalls": [...]} JSON object'); }
+  if (!Array.isArray(parsed.shortfalls)) throw new Error('the goal reviewer\'s answer has no shortfalls list');
+  return parsed.shortfalls.flatMap((entry: any) => typeof entry?.finding === 'string' && entry.finding.trim()
+    ? [{ text: entry.finding.trim().slice(0, 1000), screenshot: shots.includes(entry.screenshot) ? entry.screenshot : shots[0]! }] : []);
+}
+
+/** The item one shortfall files under the goal: a draft the Lead writes criteria for, naming its screenshot. */
+export function goalShortfallItem(goal: string, anchor: Pick<Work, 'id' | 'key'>, shortfall: GoalShortfall) {
+  return {
+    title: `Goal review: ${shortfall.text}`.slice(0, 200),
+    description: `The goal review of "${goal}" found this on the live dashboard:\n\n${shortfall.text}\n\nScreenshot: ${shortfall.screenshot} (on ${anchor.key}, /api/work/${anchor.id}/product-review/screenshots/${shortfall.screenshot})`,
+    why: `The goal "${goal}" is not delivered until its live pages meet its outcome.`.slice(0, 300),
+    simplest: `Fix only what the goal review saw: ${shortfall.text}`.slice(0, 300),
+    goal, type: 'bug' as const, priority: 1, criteria: [],
+    // The operator agent that files it must state why, as every mutation of its does.
+    reason: `The goal review of "${goal}" found this shortfall on the live dashboard`,
+  };
+}

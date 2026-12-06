@@ -6,7 +6,7 @@ import type { Work } from '../../src/model';
 import type { Figure, Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
-import { EmptyState, PageHeader } from '../components/page-layout';
+import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 
 /** Pipeline stations the factory building shows, from the same work snapshot Work reads. */
 export const lineStations = ['Ready', 'Build', 'Review', 'Merge', 'Gate', 'Live'] as const;
@@ -93,11 +93,20 @@ export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending
   return `map of ${shown}`;
 }
 
+const MAX_READ_ERROR_DETAIL = 240;
+
 /** Plain empty-state explanation when no graph exists for the repository yet. */
 export function mapEmptyMessage(reply: Pick<ArchitectureReply, 'emptyReason' | 'readError'>): string {
+  if (reply.readError) return 'Could not read the main branch — check that main exists and the loop can fetch it.';
   if (reply.emptyReason) return reply.emptyReason;
-  if (reply.readError) return `Reading the main branch failed: ${reply.readError}`;
   return 'The map appears here once the main branch has been read.';
+}
+
+/** Shortened raw read error for the collapsed Details disclosure, or null when none. */
+export function mapReadErrorDetail(reply: Pick<ArchitectureReply, 'readError'>): string | null {
+  const raw = reply.readError?.trim();
+  if (!raw) return null;
+  return raw.length > MAX_READ_ERROR_DETAIL ? `${raw.slice(0, MAX_READ_ERROR_DETAIL - 1)}…` : raw;
 }
 
 /** A list over five rows shows five and a count that expands. */
@@ -302,7 +311,10 @@ export default function MapPage(dashboard: Dashboard) {
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
       actions={zoom.kind === 'district' && <button type="button" onClick={() => go({ kind: 'campus' }, null)}>Campus</button>}/>
     <div className="map-stage" data-map-stage>
-      {reply && !reply.graph && <EmptyState title="No map yet">{mapEmptyMessage(reply)}</EmptyState>}
+      {reply && !reply.graph && <EmptyState title="No map yet" action={(() => {
+        const detail = mapReadErrorDetail(reply);
+        return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : undefined;
+      })()}>{mapEmptyMessage(reply)}</EmptyState>}
       {layout && view && <CampusCanvas
         layout={layout}
         graph={view}

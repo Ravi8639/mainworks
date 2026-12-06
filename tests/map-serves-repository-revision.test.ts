@@ -10,7 +10,11 @@ import { extractArchitecture } from '../src/architecture/extract.js';
 import { ProductionWatch } from '../src/production-watch.js';
 import { buildIdentity } from '../src/protocol-version.js';
 import { server } from '../src/server.js';
-import { mapEmptyMessage, mapHeaderLabel } from '../web/pages/map.js';
+import { runCycle } from '../src/daemon/cycle.js';
+import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step.js';
+import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { mapEmptyMessage, mapHeaderLabel, mapReadErrorDetail } from '../web/pages/map.js';
 import type { Principal } from '../src/model.js';
 
 // GY-5057:
@@ -142,16 +146,34 @@ test('unit:map-serves-repository-revision — AC-3: empty state names why no map
   assert.equal(mapHeaderLabel(empty), '', 'header never says update pending when no graph exists');
   assert.match(mapEmptyMessage(empty), /main branch has been read/i);
 
-  // When the loop reports a read failure for the repository, the empty state names that error.
+  // When the loop reports a read failure for the repository, the empty state gives one plain actionable line
+  // and keeps the raw error shortened for Details.
+  const longStderr = `git rev-parse --verify: fatal: origin/main not found — ${'x'.repeat(500)}`;
   await apiOk(url, token(loop), 'architecture/graphs', {
-    body: { repository: unreadRepo, error: 'git rev-parse: origin/main not found' },
+    body: { repository: unreadRepo, error: longStderr },
   });
   const failed = await apiOk(url, token(owner), `architecture?repository=${unreadRepo}`);
   assert.equal(failed.graph, null);
   assert.equal(failed.pending, null);
-  assert.equal(failed.readError, 'git rev-parse: origin/main not found');
+  assert.equal(failed.readError, longStderr);
   assert.equal(mapHeaderLabel(failed), '');
-  assert.match(mapEmptyMessage(failed), /git rev-parse: origin\/main not found/);
+  const primary = mapEmptyMessage(failed);
+  assert.doesNotMatch(primary, /git rev-parse|fatal:|xxxx/, 'primary view never dumps raw git stderr');
+  assert.match(primary, /check that main exists/i, 'primary view gives a plain next action');
+  assert.ok(!primary.includes('\n') && primary.length <= 120, 'primary error is one short plain line');
+  assert.equal(failed.emptyReason, primary);
+  const detail = mapReadErrorDetail(failed);
+  assert.ok(detail && detail.includes('git rev-parse') && detail.length <= 240 && detail.endsWith('…'), 'Details holds the raw error cut to a short length');
+
+  // A subsequent partial pass clears the stored read error so an in-progress read does not falsely show failed.
+  await apiOk(url, token(loop), 'architecture/graphs', {
+    body: { repository: unreadRepo, revision: headB, partial: true, counts: { blobs: 100, read: 40, remaining: 60 } },
+  });
+  const inProgress = await apiOk(url, token(owner), `architecture?repository=${unreadRepo}`);
+  assert.equal(inProgress.graph, null);
+  assert.equal(inProgress.readError, null, 'partial post clears prior read error');
+  assert.equal(mapReadErrorDetail(inProgress), null);
+  assert.match(mapEmptyMessage(inProgress), /main branch has been read/i);
 
   // Once a graph is posted for the repository, the error clears and the graph is served.
   const doc = await extractArchitecture({ repo: rootB, revision: headB });
@@ -160,4 +182,53 @@ test('unit:map-serves-repository-revision — AC-3: empty state names why no map
   assert.equal(recovered.shown, headB);
   assert.equal(recovered.readError, null);
   assert.equal(recovered.emptyReason, null);
+});
+
+test('unit:map-serves-repository-revision — AC-3: postGraph transport failures are not posted as failures to read main', async () => {
+  const posts: GraphPost[] = [];
+  const start = Date.parse('2030-04-01T00:00:00Z');
+  const transportRepo = 'owner/transport-fail';
+  const effects: ArchitectureEffects = {
+    repo: rootB,
+    ref: 'refs/heads/main',
+    repository: transportRepo,
+    cacheDir: await temporaryDirectory('arch-transport-fail'),
+    postGraph: async body => {
+      posts.push(structuredClone(body));
+      if (!('error' in body)) throw new Error('Mainworks refused architecture/graphs (413): payload too large');
+    },
+    postOverlays: async () => {},
+  };
+  await runCycle(
+    loopConfig(),
+    loopState(loopConfig()),
+    loopEffects({ snapshot: async () => ({ work: [], now: new Date(start).toISOString() }), architecture: effects }),
+    () => start,
+  );
+  assert.equal(posts.length, 1, 'postGraph was attempted once with the extracted document');
+  assert.ok('document' in posts[0]!, 'attempted post was the document');
+  assert.equal(posts.filter(p => 'error' in p).length, 0, 'transport failure is never re-posted as a main-branch read error');
+
+  // Contrast: a real read/extraction failure IS posted as a read error.
+  const readPosts: GraphPost[] = [];
+  const readEffects: ArchitectureEffects = {
+    repo: rootB,
+    ref: 'refs/heads/main',
+    repository: transportRepo,
+    cacheDir: await temporaryDirectory('arch-read-fail'),
+    git: () => async args => {
+      if (args[0] === 'rev-parse') return `${headB}\n`;
+      throw new Error('git ls-tree: bad object');
+    },
+    postGraph: async body => { readPosts.push(structuredClone(body)); },
+    postOverlays: async () => {},
+  };
+  await runCycle(
+    loopConfig(),
+    loopState(loopConfig()),
+    loopEffects({ snapshot: async () => ({ work: [], now: new Date(start).toISOString() }), architecture: readEffects }),
+    () => start,
+  );
+  assert.equal(readPosts.length, 1);
+  assert.ok('error' in readPosts[0]! && /bad object/.test(readPosts[0]!.error), 'real extraction error is posted');
 });

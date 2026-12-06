@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { defineRoutes, parseJson, type Services } from '../routes.js';
 import { demand } from '../../model.js';
-import { loopRegistry } from '../../model/loop-presence.js';
 import { mainworksRepository } from '../../scenarios.js';
 import { servingReport } from '../../deploy-watch.js';
 import { stateDirectory } from '../../install/layout.js';
@@ -37,6 +36,7 @@ const postSchema = z.object({
 const ancestorWindow = 1000;
 const sameRepository = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const defaultEmptyReason = 'The map appears here once the main branch has been read.';
+const readFailedEmptyReason = 'Could not read the main branch — check that main exists and the loop can fetch it.';
 
 /** The serve history's last commit other than `served` — a rollback when `served` is its ancestor. */
 function previousServed(root: string, served: string): string | null {
@@ -92,7 +92,10 @@ export const architectureRoutes = defineRoutes('architecture', [
       return { repository: body.repository, revision: body.revision ?? null, stored: false, error: body.error };
     }
     const revision = body.revision!;
-    if (body.partial) return { repository: body.repository, revision, stored: false, partial: true, counts: body.counts };
+    if (body.partial) {
+      await pool.query("DELETE FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [body.repository.toLowerCase()]);
+      return { repository: body.repository, revision, stored: false, partial: true, counts: body.counts };
+    }
     let sameAs = body.sameAs ?? null;
     if (sameAs) {
       const target = (await pool.query('SELECT same_as FROM architecture_graphs WHERE repository = $1 AND revision = $2', [body.repository, sameAs])).rows[0];
@@ -113,12 +116,11 @@ export const architectureRoutes = defineRoutes('architecture', [
   } },
   { method: 'GET', path: '/api/architecture', async handle({ url, services }) {
     const repository = url.searchParams.get('repository') || services.repository;
-    const { own, servingRoot, read, serving, served, target, ancestors, row, graph } = await shownArchitecture(services, repository);
+    const { servingRoot, read, serving, served, target, ancestors, row, graph } = await shownArchitecture(services, repository);
     let readError: string | null = null;
     if (!graph) {
       const errorRow = (await services.engine.store.pool.query("SELECT data->>'error' AS error FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [repository.toLowerCase()])).rows[0];
-      const stepFailure = own ? loopRegistry(services.engine).live(new Date())?.stepFailure ?? null : null;
-      readError = (typeof errorRow?.error === 'string' && errorRow.error) || (stepFailure && /\barchitecture step\b/i.test(stepFailure) ? stepFailure : null);
+      readError = typeof errorRow?.error === 'string' && errorRow.error ? errorRow.error : null;
     }
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
@@ -128,7 +130,7 @@ export const architectureRoutes = defineRoutes('architecture', [
       repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
       pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
       sameAs: row?.same_as ?? null, graph, readError,
-      emptyReason: graph ? null : (readError ? `Reading the main branch failed: ${readError}` : defaultEmptyReason),
+      emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason),
       rulings, asks,
       view: graph ? applyRulings(graph, rulings, asks) : null,
     };

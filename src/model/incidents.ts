@@ -1,4 +1,5 @@
 import type { Work } from './work.js';
+import { accountLoginHome, loginHomeCommand, type AccountLoginHome } from './login-homes.js';
 import type { DashboardCounts } from './dashboard-snapshot.js';
 import { conflictRefusalHeld } from './merge-queue.js';
 import { isBaseMovedRework } from './rework-ground.js';
@@ -11,6 +12,7 @@ import { isBaseMovedRework } from './rework-ground.js';
 interface StatusAccount {
   name: string;
   host?: string;
+  home?: string | null;
   runtime?: string;
   reason?: string | null;
   enabled?: boolean;
@@ -194,15 +196,21 @@ export function releaseCheckSince(gate: { verifiedAt: string | null; inFlight: {
 }
 
 
-/** One recovery line shared by Status and Home, removed by a fresh successful login. */
+/** One recovery line per signed-out login home, shared by Status and Home, naming the one command that signs it in; removed by a fresh successful login. */
 export function signedOutLines(fleet: { runtimes?: { name: string; launch: { kind: string } }[]; accounts?: StatusAccount[]; roles?: { role: string; live: number; next?: string | null }[] } | null | undefined) {
   const accounts = fleet?.accounts ?? [], lead = fleet?.roles?.find(role => role.role === 'master');
-  return accounts.filter(account => account.enabled !== false && account.roles.length && account.loggedIn === false).map(account => {
-    const kind = fleet?.runtimes?.find(runtime => runtime.name === account.runtime)?.launch.kind ?? account.runtime;
-    const runtime = kind === 'claude' ? 'Claude' : kind === 'codex' ? 'Codex' : kind ?? 'Agent';
-    const login = kind === 'claude' ? '/login' : kind === 'codex' ? 'codex login' : kind === 'cursor' ? 'agent login' : kind === 'opencode' ? 'opencode auth login' : `${kind ?? 'agent'} login`;
-    const noLead = account.roles.some(role => role.role === 'master') && lead?.live === 0 && lead.next === null;
-    return { account: account.name, text: `${runtime} sign-in ${/expired|please run .{0,20}login/i.test(account.reason ?? '') ? 'expired' : 'needed'} on ${account.host ?? 'its machine'} (${account.name}): run ${login} there${noLead ? '; Lead has no eligible account' : ''}` };
+  const homes = new Map<string, { login: AccountLoginHome; accounts: StatusAccount[] }>();
+  for (const account of accounts.filter(entry => entry.enabled !== false && entry.roles.length && entry.loggedIn === false)) {
+    const login = accountLoginHome({ runtimes: (fleet?.runtimes ?? []) as never }, { runtime: account.runtime ?? '', credential: { host: account.host ?? 'its machine', home: account.home ?? null } });
+    const key = `${login.host}\0${login.kind}\0${login.home}`;
+    homes.set(key, { login, accounts: [...homes.get(key)?.accounts ?? [], account] });
+  }
+  return [...homes.values()].map(({ login, accounts: signedOut }) => {
+    const runtime = login.kind === 'claude' ? 'Claude' : login.kind === 'codex' ? 'Codex' : login.kind === 'cursor' ? 'Cursor' : login.kind || 'Agent';
+    const names = signedOut.map(account => account.name);
+    const noLead = signedOut.some(account => account.roles.some(role => role.role === 'master')) && lead?.live === 0 && lead.next === null;
+    const expired = signedOut.some(account => /expired|please run .{0,20}login/i.test(account.reason ?? ''));
+    return { account: names[0]!, accounts: names, text: `${runtime} sign-in ${expired ? 'expired' : 'needed'} on ${login.host} (${names.join(', ')}): run ${loginHomeCommand(login)} there${noLead ? '; Lead has no eligible account' : ''}` };
   });
 }
 

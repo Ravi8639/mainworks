@@ -9,6 +9,7 @@ import { isMiseShim, onSearchPath, realRuntimeBinary } from './runtime-binary.js
 import { runtimeAdapter, runtimeAdapters, reportedModel, providerUsageErrors, cursorLoginFile, cursorLoggedIn, accountHomeEnvironment } from './master/runtimes.js';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { expandLoginHome, runtimeDefaultHome } from './model/login-homes.js';
 import { NoHealthyAccountError, defaultQuotaCeilingPercent, agentEnvironmentRoot, checkAgentEnvironment, discoverAgentEnvironments, type AccountSkip, type AccountSkipCause, type EnvironmentHealth, type EnvironmentProbe } from './master/environments.js';
 import { environmentKinds, type AgentEnvironment, type EnvironmentKind, type MasterConfig } from './master/profiles.js';
 import { readCredentialFile } from './private-file.js';
@@ -289,20 +290,23 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   // GY-4086: hand remote login-home coordinates to the session so it borrows and renews in memory.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;
-  if (isRemoteLoginHome && chosen.account.credential.home) {
+  // GY-5004: an account naming no home reads its runtime's one default login home, locally and remotely alike.
+  const defaultHome = runtimeDefaultHome(chosen.runtime.launch.kind), loginHomePath = chosen.account.credential.home ?? defaultHome;
+  const home = chosen.account.credential.home ?? (defaultHome ? expandLoginHome(defaultHome, homedir()) : null);
+  if (isRemoteLoginHome && loginHomePath) {
     const lhUrl = config.loginHome?.url ?? registry.loginHome!.target;
     const lhTokenFile = config.loginHome?.tokenFile ?? setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();
     const fail = async (reason: string, error = reason) => { await client.end(chosen.session!.id, reason).catch(() => {}); throw new Error(error); };
     if (!lhUrl) await fail(`login home ${registry.loginHome!.host} has no target URL configured`);
     if (!existsSync(lhTokenFile)) await fail(`login home token file ${lhTokenFile} is missing`, `login home token file ${lhTokenFile} is missing; copy ~/.config/mainworks/login-home.token (mode 0600) from ${registry.loginHome!.host}`);
-    loginHomeInfo = { url: lhUrl!, host: registry.loginHome!.host, account: chosen.account.name, home: chosen.account.credential.home, tokenFile: lhTokenFile, sessionId: chosen.session.id, holder: host, factory: install, homeVariable: chosen.runtime.launch.homeVariable ?? null };
+    loginHomeInfo = { url: lhUrl!, host: registry.loginHome!.host, account: chosen.account.name, home: loginHomePath, tokenFile: lhTokenFile, sessionId: chosen.session.id, holder: host, factory: install, homeVariable: chosen.runtime.launch.homeVariable ?? null };
   }
   // GY-3333: register this install's session beside the login home (local accounts only).
-  const record = !isRemoteLoginHome && chosen.account.credential.home
-    ? await registerHostAccountSession(chosen.session.id, chosen.account.credential.home, { install, at, role, work: probe.work ?? null, account: chosen.account.name })
+  const record = !isRemoteLoginHome && home
+    ? await registerHostAccountSession(chosen.session.id, home, { install, at, role, work: probe.work ?? null, account: chosen.account.name })
     : null;
   const policy = chosen.policy ?? rolePolicy(registry.roles.find(entry => entry.name === role));
-  const account: FleetLaunchAccount = { name: chosen.account.name, kind: chosen.runtime.launch.kind, home: chosen.account.credential.home, key: chosen.account.credential.key ?? null,
+  const account: FleetLaunchAccount = { name: chosen.account.name, kind: chosen.runtime.launch.kind, home: isRemoteLoginHome ? chosen.account.credential.home : home, key: chosen.account.credential.key ?? null,
     ...(loginHomeInfo ? { loginHome: loginHomeInfo } : {}),
     fleet: { runtime: chosen.runtime.name, contract: chosen.runtime.launch, model: chosen.model.name, modelId: chosen.model.id, session: chosen.session.id, reason: chosen.reason, role, policy, revision: chosen.revision } };
   return { account, health: observations.find(entry => entry.account === chosen.account!.name)?.health ?? null, skipped, selection: chosen, release: (reason: string, outcome?: RunOutcome) => { record?.clear(); return client.end(chosen.session!.id, reason, outcome).then(() => true, () => false); } };

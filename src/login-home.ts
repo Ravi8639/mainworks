@@ -1,20 +1,28 @@
 // Concern: GY-4086 — one machine as the login home. Factories on other Lead machines ask it over
 // the tailnet for an account's login for one session, through the same file handover remote sessions
 // use; refreshed tokens go back only to the login home, under one refresh lease per account.
+// GY-5114 — the lease holder hands each refresh back while it runs and a session without the lease
+// borrows again for it, so a login lent to a remote session never goes stale because a session on the
+// login home refreshed it; an account a session there reads outside the lease is not lent to another host.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import type { ChildRun } from './child-runner.js';
 import { readHosts, shareHostKeySigned, sshEd25519PublicKeyPattern, type ClusterJoinResult } from './hosts.js';
-import { loginFiles } from './remote-session.js';
+import { loginFiles, remoteRuntimes } from './remote-session.js';
 import { expandLoginHome, runtimeDefaultHome } from './model/login-homes.js';
+import { runtimeAdapter } from './master/runtimes.js';
+import { setting } from './setting.js';
 import { installConfigHomes } from './install/paths.js';
 import { unitCheckout } from './install/units.js';
 
 // Only resumable runtime state travels with a work item; login files stay under the account lease.
 export const conversationPaths = ['projects', 'sessions', 'archived_sessions', 'session_index.jsonl', 'opencode/storage', 'opencode/opencode.db', 'opencode/opencode.db-wal', 'opencode/opencode.db-shm'];
+// GY-5114: the login files that hold a sign-in's tokens. While a session runs they alone travel between the login home and
+// its sessions, so a session without the lease gets the holder's refresh and keeps its own runtime state.
+export const tokenFiles = ['.credentials.json', 'auth.json', 'opencode/auth.json', 'cursor/auth.json'];
 // '.local/share' is OpenCode's default login home (XDG_DATA_HOME), lent like any other runtime's (GY-5004).
 const standardLoginDirs = ['.coding_agents', '.claude', '.codex', '.config/opencode', '.local/share', '.cursor', '.pi', '.agy', '.gemini/antigravity-cli', '.muse'];
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -78,9 +86,9 @@ function writePrivateFile(path: string, base64: string) {
   renameSync(staged, path);
 }
 
-function readLoginFiles(dir: string, keyDir = dir, map?: (data: Buffer, name: string) => Buffer): Record<string, string> {
+function readLoginFiles(dir: string, keyDir = dir, map?: (data: Buffer, name: string) => Buffer, names: readonly string[] = loginFiles): Record<string, string> {
   const files: Record<string, string> = {};
-  for (const name of loginFiles) {
+  for (const name of names) {
     const path = join(dir, name);
     if (!existsSync(path)) continue;
     const raw = readFileSync(path);
@@ -112,7 +120,7 @@ export const defaultLoginHomePort = 4395;
 export const defaultLoginHomeUrl = `http://127.0.0.1:${defaultLoginHomePort}`;
 export const loginHomeUnitName = 'mainworks-login-home.service';
 
-const loginUnavailablePattern = /login home unreachable|login home token file .* is missing|no usable login|login home [^\n]+ answered (?:401|403|404|5\d\d)|is outside allowed login homes/i;
+const loginUnavailablePattern = /login home unreachable|login home token file .* is missing|no usable login|live session outside the lease|login home [^\n]+ answered (?:401|403|404|5\d\d)|is outside allowed login homes/i;
 const refusedHomePattern = /\bhome\s+([^\s'"]+)\s+is outside allowed login homes/i;
 export const extractRefusedLoginHome = (text: string): string | null => refusedHomePattern.exec(text)?.[1] ?? null;
 /** Raised when a session cannot borrow a usable login; callers wait or try another account without recording a strike (GY-5056). */
@@ -170,10 +178,12 @@ function stripRefreshTokens(data: Buffer, fileName: string): Buffer {
   return Buffer.from(JSON.stringify(strip(parsed)));
 }
 
-type LendRequest = { account: string; home: string; sessionId: string; holder: string; conversation?: string; factory?: string; ttlMs?: number };
+/** GY-5114: `remote` asks for a session on another host, which a session reading the home outside the lease keeps from the login; `tokens` asks for the token files alone. */
+type LendRequest = { account: string; home: string; sessionId: string; holder: string; conversation?: string; factory?: string; ttlMs?: number; remote?: boolean; tokens?: boolean };
 type ConversationDigest = { size: number; sha256: string };
 type LendResponse = { ok: true; account: string; home: string; files: Record<string, string>; conversationFiles?: Record<string, string>; conversationDigests?: Record<string, ConversationDigest>; conversationSkipped?: string; canRefresh: boolean; leaseId: string | null; expiresAt: string | null };
-type ReturnRequest = { account: string; home: string; leaseId: string; files: Record<string, string>; conversation?: string; conversationFiles?: Record<string, string> };
+/** GY-5114: `keep` hands a refreshed login back mid-session and leaves the lease with its holder. */
+type ReturnRequest = { account: string; home: string; leaseId: string; files: Record<string, string>; conversation?: string; conversationFiles?: Record<string, string>; keep?: boolean };
 type ReturnResponse = { ok: true; accepted: boolean; written: string[]; reason?: string };
 type RefreshLease = { leaseId: string; account: string; holder: string; sessionId: string; expiresAt: number };
 type LoginHomeServerOptions = { host: string; token: string; allowedHomes: string[]; bind?: string; port?: number; leaseTtlMs?: number; hostsFile?: string; knownHosts?: string; configHome?: string; home?: string; fetch?: typeof fetch; registryHomes?: () => Promise<string[]>; run?: ChildRun };
@@ -183,11 +193,44 @@ export interface LoginHomeReachability { host: string; reachable: boolean; error
 export interface LoginHomeClient {
   host: string;
   probe(): Promise<LoginHomeReachability>;
-  checkHome(home: string): Promise<void>;
+  checkHome(home: string, options?: { remote?: boolean; account?: string }): Promise<void>;
   lend(request: LendRequest): Promise<LendResponse>;
   renew(request: { account: string; leaseId: string; ttlMs?: number }): Promise<{ ok: boolean; expiresAt?: string }>;
   returnFiles(request: ReturnRequest): Promise<ReturnResponse>;
   release(request: { account: string; leaseId: string }): Promise<{ ok: true; released: boolean }>;
+}
+
+// GY-5114: the programs a session on a build machine can run, each naming the kind whose login home it reads: the kind, its recipe's program and its one-task form's.
+let programs: Map<string, string> | undefined;
+const runtimePrograms = () => programs ??= new Map(remoteRuntimes.flatMap(kind => [kind, runtimeAdapter(kind)?.recipe?.program, runtimeAdapter(kind)?.headless?.program]
+  .filter((name): name is string => !!name).flatMap(name => [[name, kind], [`${name}.exe`, kind]] as const)));
+
+/**
+ * GY-5114: the pids of runtime sessions on this machine that read `home` itself, outside the lease. Such a session
+ * refreshes on its own, so it would rotate the single-use refresh token under a borrower on another host.
+ */
+export function sessionsOutsideLease(home: string): number[] {
+  const own = statSync(home, { throwIfNoEntry: false });
+  if (!own || !existsSync('/proc')) return [];
+  const pids: number[] = [];
+  for (const entry of readdirSync('/proc')) {
+    if (entry === String(process.pid) || !/^\d+$/.test(entry)) continue;
+    try {
+      const kind = readFileSync(`/proc/${entry}/cmdline`, 'utf8').split('\0').slice(0, 2).map(word => runtimePrograms().get(basename(word))).find(Boolean);
+      if (!kind) continue;
+      const words = readFileSync(`/proc/${entry}/environ`, 'utf8').split('\0'), value = (name: string) => words.find(word => word.startsWith(`${name}=`))?.slice(name.length + 1);
+      const variable = runtimeAdapter(kind)!.home!.variable, named = value(variable);
+      // A session borrowing through the lease reads the in-memory copy the login home lent it, never the home itself.
+      if (named?.includes('/mainworks-login-')) continue;
+      // A session names the home it reads, or reads its runtime's default under its own user.
+      const fallback = runtimeDefaultHome(kind), userHome = value('HOME');
+      if (!words.some(word => word.slice(word.indexOf('=') + 1) === home) && !(named === undefined && fallback && userHome && expandLoginHome(fallback, userHome) === home)) continue;
+      // The same folder as this machine sees it: a sandbox's or container's folder of that name is its own copy.
+      const seen = statSync(`/proc/${entry}/root${home}`);
+      if (seen.dev === own.dev && seen.ino === own.ino) pids.push(Number(entry));
+    } catch { /* gone, or another user's process */ }
+  }
+  return pids;
 }
 
 const sendJson = (res: ServerResponse, status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -311,6 +354,13 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     return isAllowedHome(target, registered) ? null : [403, { error: `home ${home} is outside allowed login homes` }];
   };
 
+  // GY-5114: a session on this machine reading the home outside the lease refreshes on its own, so it would rotate the
+  // refresh token under a borrower on another host: while one runs, the login is not lent to another host.
+  const outsideLease = (remote: unknown, account: string, home: string): RouteResult | null => {
+    if (remote !== true) return null;
+    const outside = sessionsOutsideLease(onDisk(home));
+    return outside.length ? [409, { error: `${account} has a live session outside the lease on ${options.host} (pid ${outside.join(', ')}); its login is not lent to another host until that session ends` }] : null;
+  };
   const postRoutes: Record<string, (body: any, req: IncomingMessage, now: number) => Promise<RouteResult> | RouteResult> = {
     '/hosts/join': async (body, req) => {
       const publicKey = field(body.publicKey);
@@ -333,7 +383,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       if (!home) return [400, { error: 'home is required' }];
       const denied = await forbiddenHome(home);
       if (denied) return denied;
-      return [200, { ok: true, home }];
+      // GY-5114: a launch on another host asks before it claims an attempt, so a refusal there costs none.
+      return outsideLease(body.remote, field(body.account) || basename(onDisk(home)), home) ?? [200, { ok: true, home }];
     },
     '/lend': async (body, req, now) => {
       const account = field(body.account), home = field(body.home), sessionId = field(body.sessionId), holder = field(body.holder);
@@ -345,8 +396,10 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       const grant = !existing || existing.sessionId === sessionId
         ? { leaseId: existing?.leaseId ?? randomUUID(), account, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
         : null;
+      const outside = grant ? outsideLease(body.remote, account, home) : null;
+      if (outside) return outside;
       if (grant) leases.set(account, grant);
-      const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens);
+      const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens, body.tokens === true ? tokenFiles : loginFiles);
       const conversation = typeof body.conversation === 'string' ? lendConversation(conversationHome(onDisk(home), body.conversation)) : {};
       return [200, { ok: true, account, home, files, ...conversation, canRefresh: Boolean(grant), leaseId: grant?.leaseId ?? null, expiresAt: grant ? new Date(grant.expiresAt).toISOString() : null } satisfies LendResponse];
     },
@@ -370,7 +423,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       for (const [path, base64] of Object.entries((body.files && typeof body.files === 'object' ? body.files : {}) as Record<string, string>)) {
         if (allowedPaths.has(path) && typeof base64 === 'string') { writePrivateFile(join(onDisk(home), path.slice(home.length)), base64); written.push(path); }
       }
-      leases.delete(account);
+      // GY-5114: a checkpoint hands a refreshed login back mid-session, for sessions without the lease; the lease stays with its holder.
+      if (body.keep !== true) leases.delete(account);
       return [200, { ok: true, accepted: true, written } satisfies ReturnResponse];
     },
     '/release': (body, _req, now) => {
@@ -459,13 +513,13 @@ export function createLoginHomeClient(options: { url: string; token: string; hos
   return {
     host: options.host,
     probe: () => probeLoginHome(base, options.host, { token: options.token, fetch: fetcher, timeoutMs }),
-    checkHome: async (home: string) => {
+    checkHome: async (home: string, ask: { remote?: boolean; account?: string } = {}) => {
       let response: Response;
       try {
         response = await fetcher(`${base}/check`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${options.token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ home }),
+          body: JSON.stringify({ home, ...(ask.remote ? { remote: true } : {}), ...(ask.account ? { account: ask.account } : {}) }),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {
@@ -488,7 +542,11 @@ export function createLoginHomeClient(options: { url: string; token: string; hos
   };
 }
 
-/** Borrow an account's login into an ephemeral tmpfs directory, return refreshed files to the login home, and clean up. */
+/**
+ * Borrow an account's login into an ephemeral tmpfs directory, return refreshed files to the login home, and clean up.
+ * GY-5114: while it runs, the lease holder hands each refresh straight back, and a session without the lease borrows
+ * again for it, so neither waits for the other to end and neither refreshes against the other's token.
+ */
 export async function withBorrowedLogin<T>(
   client: LoginHomeClient,
   request: LendRequest,
@@ -502,28 +560,56 @@ export async function withBorrowedLogin<T>(
     throw new LoginUnavailableError(`no usable login files for ${request.account} from login home ${client.host}`);
   }
   const memoryHome = mkdtempSync(join(options.memoryRoot ?? (existsSync('/dev/shm') ? '/dev/shm' : tmpdir()), 'mainworks-login-'));
-  let returned = false, prepared = false;
-  const timer = lent.canRefresh && lent.leaseId
-    ? setInterval(() => { void client.renew({ account: request.account, leaseId: lent.leaseId!, ttlMs: request.ttlMs }).catch(() => {}); }, Math.max(50, Math.floor((request.ttlMs ?? 60_000) / 3)))
-    : null;
-  timer?.unref();
+  let leaseId = lent.canRefresh ? lent.leaseId : null, seen = lent.files, returned = false, prepared = false, ticking = false;
+  const changedSince = (files: Record<string, string>, names: readonly string[]) => Object.fromEntries(Object.entries(readLoginFiles(memoryHome, request.home, undefined, names)).filter(([path, data]) => data !== files[path]));
+  // A checkpoint may read a token file its runtime is still writing, so one that is not yet whole JSON waits for the next tick.
+  const whole = (data: string) => { try { JSON.parse(Buffer.from(data, 'base64').toString('utf8')); return true; } catch { return false; } };
+  const refreshedSince = (files: Record<string, string>) => Object.fromEntries(Object.entries(changedSince(files, tokenFiles)).filter(([path, data]) => !path.endsWith('.json') || whole(data)));
+  const syncSeconds = Number(setting('SESSION_SYNC_SECONDS'));
+  // Every five seconds, as a remote session syncs its work, unless SESSION_SYNC_SECONDS says otherwise.
+  const tick = async () => {
+    if (leaseId) {
+      await client.renew({ account: request.account, leaseId, ttlMs: request.ttlMs }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
+      if (!leaseId) return;
+      const refreshed = refreshedSince(seen);
+      if (Object.keys(refreshed).length) {
+        if ((await client.returnFiles({ account: request.account, home: request.home, leaseId, files: refreshed, keep: true })).accepted) seen = { ...seen, ...refreshed };
+        else leaseId = null;
+      }
+      return;
+    }
+    const again = await client.lend({ ...request, conversation: undefined, tokens: true });
+    for (const name of tokenFiles) {
+      const path = join(request.home, name);
+      if (again.files[path] !== undefined && again.files[path] !== seen[path]) writePrivateFile(join(memoryHome, name), again.files[path]!);
+    }
+    seen = { ...seen, ...again.files };
+    if (again.canRefresh && again.leaseId) leaseId = again.leaseId;
+  };
+  const timer = setInterval(() => {
+    if (!prepared || ticking) return;
+    ticking = true;
+    void tick().catch(() => {}).finally(() => { ticking = false; });
+  }, Number.isFinite(syncSeconds) && syncSeconds > 0 ? Math.max(50, syncSeconds * 1000) : 5_000);
+  timer.unref();
   try {
     writeConversationFiles(memoryHome, lent.conversationFiles ?? {});
     for (const name of loginFiles) if (lent.files[join(request.home, name)] !== undefined) writePrivateFile(join(memoryHome, name), lent.files[join(request.home, name)]!);
     prepared = true;
     return await fn({ memoryHome, files: lent.files, canRefresh: lent.canRefresh, leaseId: lent.leaseId });
   } finally {
-    if (timer) clearInterval(timer);
+    clearInterval(timer);
+    while (ticking) await new Promise(resolve => setTimeout(resolve, 10));
     try {
       if (prepared) {
-        const changed = Object.fromEntries(Object.entries(lent.canRefresh ? readLoginFiles(memoryHome, request.home) : {}).filter(([path, data]) => data !== lent.files[path]));
+        const refreshed = leaseId ? changedSince(seen, loginFiles) : {};
         const conversationFiles = request.conversation && !lent.conversationSkipped ? readConversationFiles(memoryHome) : undefined;
-        if (Object.keys(changed).length || conversationFiles) {
-          returned = (await client.returnFiles({ account: request.account, home: request.home, leaseId: lent.leaseId ?? '', files: changed, conversation: request.conversation, conversationFiles })).accepted;
+        if (Object.keys(refreshed).length || conversationFiles) {
+          returned = (await client.returnFiles({ account: request.account, home: request.home, leaseId: leaseId ?? '', files: refreshed, conversation: request.conversation, conversationFiles })).accepted;
         }
       }
     } finally {
-      if (lent.canRefresh && lent.leaseId && !returned) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
+      if (leaseId && !returned) await client.release({ account: request.account, leaseId }).catch(() => {});
       try { rmSync(memoryHome, { recursive: true, force: true }); } catch { /* ignore cleanup error */ }
     }
   }

@@ -10,7 +10,7 @@ import { record } from './effects.js';
 import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
-import { detectLoggedOut, detectPaneLoggedOut } from '../master/runtime-prompt.js';
+import { detectLoggedOut, detectPaneLoggedOut, detectShellFailure } from '../master/runtime-prompt.js';
 import { isLoginUnavailableMessage } from '../login-home.js';
 export { earlyExitKey };
 /** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
@@ -58,6 +58,13 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
     if (epoch === item.epoch) recovered();
     // Close also records this for an already-finished handle, so later cycles do not report it again.
     return `The ${runtime ?? 'Builder'} account is signed out: ${login}`;
+  }
+  // GY-5055: a shell that never started fails every command on this host; the runtime is held there, not the item.
+  const shell = exit ? detectShellFailure(maskedTail(screen, profile?.environment, 20)) : null;
+  if (shell) {
+    await effects.holdBrokenRuntime?.(session, shell, end?.endedAt ? Date.parse(end.endedAt) : clock);
+    if (epoch === item.epoch) recovered();
+    return `The ${runtime ?? 'Builder'} runtime cannot start its shell on this host: ${shell}`;
   }
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.

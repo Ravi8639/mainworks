@@ -1,3 +1,4 @@
+import './map.css';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ArchitectureDocument, Component } from '../../src/architecture/extract';
 import type { ArchitectureView, AskView, RuledEdge, Ruling } from '../../src/architecture/rulings';

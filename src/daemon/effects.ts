@@ -65,6 +65,8 @@ export interface DaemonEffects {
   sessionAccount?: (session: SessionHandle) => string | null | Promise<string | null>;
   /** Marks `account` broken with `reason` until its live check passes (GY-5069: its third quick launch failure in an hour). */
   markAccountBroken?: (account: string, reason: string, at: number) => Promise<void>;
+  /** GY-5055: marks the ended Builder's runtime broken on its host, with the shell failure line as the reason. */
+  holdBrokenRuntime?: (session: SessionHandle, line: string, endedAt: number) => Promise<void>;
   /** Whether a launched headless worker session has written at least one run log line; null when not a local headless run (GY-4719). */
   sessionHasLog?: (session: Pick<SessionHandle, 'agentName' | 'transcript'>) => boolean | null | Promise<boolean | null>;
   /** Ends a silent Builder launch: cancels its live run and releases its lease on the control plane (GY-4719). */

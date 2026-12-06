@@ -35,7 +35,7 @@ import { inspectWorkerCredentials } from '../master/config.js';
 import { dispatchWork } from '../master/dispatch.js';
 import { removeAttemptWorktree, worktreesDirectory } from '../master/worktrees.js';
 import { stopOrphansOfRemovedWorktrees } from '../session-processes.js';
-import { recordBrokenAccount, recordLoggedOut, recordObservedExhaustion } from '../master/environments.js';
+import { recordBrokenAccount, recordLoggedOut, recordObservedExhaustion, recordRuntimeBroken } from '../master/environments.js';
 import { type DaemonState, writeDaemonState } from './state.js';
 import { writeProjectMemory, recordedMasterMemory } from '../project-memory.js';
 import { mergeCandidateHoldCause } from '../merge-writer/executor.js';
@@ -187,6 +187,11 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     },
     sessionAccount: session => { const id = transcriptRun(session.transcript); return (id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account) || null; },
     markAccountBroken: (account, reason, at) => recordBrokenAccount(current(), account, reason, at),
+    holdBrokenRuntime: async (session, line, endedAt) => {
+      const id = transcriptRun(session.transcript);
+      const account = id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account;
+      if (account) await recordRuntimeBroken(current(), account, line, undefined, endedAt);
+    },
     // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.
     sessionHasLog: session => {
       const id = transcriptRun(session.transcript);

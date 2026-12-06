@@ -7,10 +7,12 @@ import { basename, dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { submittedEpochCode, unknownWorkCode } from './model/refusal.js';
+import { quotaExhaustedEnding } from './model/capacity.js';
 import { maskSecrets } from './redaction.js';
 import { reservedCpuPrefix, reservedCpuProperties } from './reserved-cpus.js';
 import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './session-share.js';
 import { setting } from './setting.js';
+import { detectRuntimeExhaustion } from './master/runtime-prompt.js';
 
 interface Renewal { lease: { epoch: number; expiresAt: string } | null; updatedAt: string }
 
@@ -484,19 +486,23 @@ export async function supervise(command: string, args: string[], epoch: number, 
           if (options.log) for (const stream of ['stdout', 'stderr'] as const) runLogLines(child[stream]!, stream, options.log);
           child.on('error', error => { console.error(error.message); stop(1); });
           child.on('exit', async (code, signal) => {
-            if (code && fresh && options.log && !stopping) {
-              const exited = child!;
+            const exited = child!;
+            // The run log's last lines land once the pipes close. A failed run is then read for its runtime's own
+            // limit notice (GY-5065): three Builders that ended in under a minute on cursor's weekly-limit message
+            // were each ended as a process exit and charged a launch failure, though the loop read the notice.
+            if (code && options.log && !stopping) {
               restarting = true;
               await new Promise(done => { exited.once('close', done); setTimeout(done, 1000).unref(); });
               restarting = false;
-              if (unresumable(stderrSince(options.log, logStart)) && !stopping) {
-                const [next, ...rest] = fresh; fresh = null;
-                appendRunLogLine(options.log, 'stderr', 'mainworks: the earlier conversation could not be resumed; starting a fresh session with the usual prompt');
-                launch(next!, rest);
-                return;
-              }
             }
-            endAttempt(`the agent process exited (${signal ?? `code ${code}`}) while its lease was live`, code ?? 1);
+            if (code && fresh && options.log && !stopping && unresumable(stderrSince(options.log, logStart))) {
+              const [next, ...rest] = fresh; fresh = null;
+              appendRunLogLine(options.log, 'stderr', 'mainworks: the earlier conversation could not be resumed; starting a fresh session with the usual prompt');
+              launch(next!, rest);
+              return;
+            }
+            const spent = code && options.log && !stopping && limitNotice(options.log);
+            endAttempt(spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live`, code ?? 1);
           });
         };
         launch(containment?.command ?? command, containment?.args ?? args);
@@ -547,6 +553,21 @@ export async function supervise(command: string, args: string[], epoch: number, 
 
 const resumeFailure = /thread\/resume failed|no rollout found for thread id|no conversation found/i;
 const unresumable = (output: string) => resumeFailure.test(output);
+/**
+ * GY-5065: whether a failed run's log ends with its runtime's own provider limit notice, judged as the loop
+ * judges a stopped session's tail — the last of what the runtime printed, against its runtime's notices — so
+ * the attempt ends as the provider's doing (the loop holds the account and keeps the notice), never as the agent's exit.
+ * An unreadable log reads as no notice: it never holds back the release.
+ */
+function limitNotice(log: string): boolean {
+  try {
+    const end = fileSize(log), from = Math.max(0, end - 16_384);
+    const printed = end > from ? logSince(log, from).split('\n').flatMap(line => {
+      try { const entry = JSON.parse(line); return typeof entry.text === 'string' ? [String(entry.text)] : []; } catch { return []; }
+    }).join('\n').slice(-4000) : '';
+    return !!printed && !!detectRuntimeExhaustion(printed, setting('HERDR_AGENT_KIND') ?? null, Date.now());
+  } catch { return false; }
+}
 /** The first fatal runtime error the run log's stderr reports after byte FROM, and where the log ends. */
 function fatalRuntimeError(log: string, from: number): { line: string | null; end: number } {
   const end = fileSize(log);

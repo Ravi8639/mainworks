@@ -1,4 +1,5 @@
 import { detectLoggedOut } from './runtime-prompt.js';
+import { shellFailurePrefix } from '../model/account-quota.js';
 import { PRODUCT_NAME } from '../model/product.js';
 import { registryToolsArgs } from '../registry-tools.js';
 // Concern: agent environments and accounts — discovery, health, quota, selection and the launch plan.
@@ -257,6 +258,16 @@ export async function recordBrokenAccount(config: Pick<MasterConfig, 'credential
   const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
   if (!client?.observe || !config.hostId) throw new Error('Marking an account broken requires the control-plane registry');
   await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: true, state: 'broken', usage: [], resetsAt: null, reason: reason.slice(0, 500), since: new Date(now).toISOString() } }] });
+}
+
+/** GY-5055: a session's shell failed before running commands, so every account of its runtime on its host is broken until a live check runs a shell command. */
+export async function recordRuntimeBroken(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, account: string, line: string, registry?: Pick<FleetClient, 'observe' | 'document'>, now = Date.now()) {
+  const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
+  if (!client?.observe || !config.hostId) throw new Error('Holding a broken runtime requires the control-plane registry');
+  const accounts = (await client.document()).accounts, failed = accounts.find(entry => entry.name === account);
+  if (!failed) return;
+  const quota = { loggedIn: true, state: 'broken' as const, usage: [], resetsAt: null, reason: `${shellFailurePrefix}${line}`.slice(0, 500), since: new Date(now).toISOString() };
+  await client.observe({ host: failed.credential.host, observations: accounts.filter(entry => entry.runtime === failed.runtime && entry.credential.host === failed.credential.host).map(entry => ({ account: entry.name, quota })) });
 }
 
 /** Current exhaustion is read from the registry, never from the executor's environment log. */

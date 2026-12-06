@@ -119,8 +119,7 @@ test('unit:e2e-blocker-escalates-pinned — the shipped case passes against the 
     seed = join('.graphyard', `e2e-serve-${serving.port}.json`);
     await mkdir(dirname(seed), { recursive: true });
     await writeFile(seed, JSON.stringify({ databaseUrl: connection }), { mode: 0o600 });
-    // The case's first step is the loop-side proof's own test file (tests/blocker-escalates.test.ts), which the suite runs itself.
-    assert.equal(definition.steps[0]?.kind, 'command', 'the case opens with that test run');
+    assert.equal(definition.steps[0]?.kind, 'command', 'the case opens with the loop-side proof\'s own test run');
     const report = await runCases([{ file, definition: { ...definition, steps: definition.steps.slice(1) } }],
       { url: serving.url, token, withholdSecrets: true, artifactsDirectory: await temporaryDirectory('e2e-blocker-escalates-pinned') });
     assert.equal(report.cases[0]?.verdict, 'passed', summarize(report));

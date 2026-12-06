@@ -3,10 +3,12 @@ import { WorkerSandboxError } from '../worker-sandbox.js';
 import type { Work } from '../model/work.js';
 import { workersAllowed } from '../master/worker-pool.js';
 import { assertDispatchable, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
+import { BaseFetchError } from '../master/worktrees.js';
 import { providerLimit, type ExhaustionSignal } from '../model/capacity.js';
 import { checkoutTrustLine } from '../harness.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
-import { capacityRefusal } from '../fleet.js';
+import { capacityRefusal, capacityWaitHint } from '../fleet.js';
+import { isSlotWait } from './master-stalled-delivery.js';
 import { isLoginUnavailableError } from '../login-home.js';
 import { reworkCapHeld } from '../model/rework-ground.js';
 import { sessionName } from '../session-name.js';
@@ -191,9 +193,12 @@ async function dispatchScope(cycle: Cycle) {
             else state.canaries[offer.runtime] = { ...claimed, epoch: epoch ?? item.epoch + 1, startedAt: startedAt ?? iso(cycle.now()), inconclusive: null };
           }
         };
-        const attempts = (state.actions[key]?.attempts ?? 0) + 1, since = iso(cycle.now());
-        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts, since });
-        await entry('started', `Dispatching ${item.key} to ${profile.name}`);
+        const standing = state.actions[key], attempts = (standing?.attempts ?? 0) + 1, at = iso(cycle.now());
+        // GY-5082: a standing slot wait keeps its record while it is retried, `since` being when the wait began, so
+        // the two-hour wake (master-stalled-delivery.ts) comes once per wait; every other outcome keeps its own clock.
+        const slotWait = standing?.state === 'waiting' && isSlotWait(standing.detail);
+        const entry = (outcome: DaemonAction['state'], detail: string) => recordAction(cycle, key, 'dispatch', item.key, outcome, detail, { principal: profile.principal, epoch: item.epoch, attempts, since: outcome === 'waiting' && slotWait ? standing.since ?? standing.at : at });
+        if (!slotWait) await entry('started', `Dispatching ${item.key} to ${profile.name}`);
         try {
           const onRun = async (run: WorkerRun) => effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, run));
           const launched = await effects.dispatch(item, profile, herdr.agents, snapshot, { diagnosis: diagnosisSection(state.failureRuns[item.id]), canaries, exclude, onRuntime: kind => { runtime = kind; }, onRun }) as { run?: string; epoch?: number; runtime?: string | null; initialHead?: string | null; runtimeStartedAt?: string | null; canary?: { runtime: string; failed: string | null } | null; account?: { environment: string } | null } | undefined;
@@ -205,9 +210,11 @@ async function dispatchScope(cycle: Cycle) {
         } catch (error) {
           await settle(null);
           const full = capacityRefusal(error);
-          if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot, retried on the first cycle one frees: ${full}`)); return; }
+          if (full) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a worker slot (${capacityWaitHint(full)}), retried on the first cycle one frees: ${full}`)); return; }
           if (isLoginUnavailableError(error)) { sink.push(await entry('waiting', `Dispatch of ${item.key} waits for a usable login, retried next cycle: ${message(error)}`)); return; }
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
+          // GY-5105: a failed fetch of origin/main is the host's step; it backs off no runtime or account.
+          if (error instanceof BaseFetchError) { sink.push(await entry('failed', `Dispatch of ${item.key} failed before launch: ${message(error)}; it is retried next cycle on any eligible account`)); return; }
           // GY-5069: a worker that exited at once with no commit and no Mainworks call fails its account on this host, which cools down; the item keeps no strike and is relaunched elsewhere.
           const launchFailure = error instanceof HeadlessWorkerExit ? await launchObservationExit(cycle, item, error, profile.environment) : null;
           if (!launchFailure) {

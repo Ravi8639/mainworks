@@ -15,6 +15,8 @@ import type { CheckoutTrustFleet, CheckoutTrustRefusal } from '../harness.js';
 import type { MasterSessionEffects } from '../master/master-session.js';
 import type { MasterMessage } from './master-stalled-delivery.js';
 import type { NotMovingItem } from './stall-alarm.js';
+import type { SreActionsView } from '../server/routes/sre-actions.js';
+import type { FlowNumbers } from '../flow-numbers.js';
 import { type DaemonState, type DiskKind, type LeftoverDisk, type LoopRelease, record } from './state.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import type { AdoptedRun } from './run-adoption.js';
@@ -210,6 +212,8 @@ export interface DaemonEffects {
   masterMessages?: () => Promise<MasterMessage[]>;
   /** GY-4000: the control plane's flow read (`GET flow`), carrying not-moving open items. Absent, none are read. */
   flow?: () => Promise<{ notMoving?: NotMovingItem[] } | null>;
+  /** GY-5078: the SRE action log (`GET sre-actions`), the current flow numbers (`GET flow`) and an action's after value (`POST sre-actions/after`). Absent, none is measured. */
+  sreActions?: { read: () => Promise<SreActionsView>; flow: () => Promise<Record<'6h', FlowNumbers>>; record: (action: number, after: number) => Promise<unknown> };
   personalMasterSession?: (config: MasterConfig) => MasterSessionEffects;
   /** The control-plane merge executor's reads (cycle-merge-writer.ts); absent, the merge writer does nothing. */
   mergeWriter?: MergeWriterReads | null;

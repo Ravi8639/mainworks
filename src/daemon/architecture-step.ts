@@ -22,6 +22,8 @@ export interface ArchitectureEffects {
   postGraph: (body: GraphPost) => Promise<unknown>;
   /** POST the changed paths of this host's live attempt worktrees. */
   postOverlays: (body: OverlayPost) => Promise<unknown>;
+  /** GY-4980: file at most five investigator asks per pass for inferred links without a standing ruling. */
+  investigate?: (body: { repository: string; revision: string }) => Promise<unknown>;
 }
 
 export type GraphPost = { repository: string; revision: string }
@@ -32,6 +34,7 @@ export interface OverlayPost { repository: string; host: string; overlays: Overl
 /** The step's record: the last revision posted, and the document it maps to. */
 interface Saved { posted: string | null; document: ArchitectureDocument | null }
 const lastOverlays = new WeakMap<ArchitectureEffects, string>();
+const investigatedRevision = new WeakMap<ArchitectureEffects, string>();
 
 async function readSaved(file: string): Promise<Saved> {
   try { return JSON.parse(await readFile(file, 'utf8')) as Saved; }
@@ -113,6 +116,12 @@ async function architecturePass(cycle: Cycle) {
   try { next = await graphPass(effects, saved, gitFor(effects.repo)); }
   catch (error) { failure = error; }
   if (next !== saved) await writeSaved(effects.cacheDir, file, next);
+  if (effects.investigate && next.document && investigatedRevision.get(effects) !== next.document.revision && next.document.edges.some(edge => edge.confidence === 'inferred')) {
+    try {
+      const result = await effects.investigate({ repository: effects.repository, revision: next.document.revision }) as { asks?: unknown[] } | undefined;
+      if (!result?.asks?.length) investigatedRevision.set(effects, next.document.revision);
+    } catch (error) { failure ??= error; }
+  }
   await overlayPass(cycle, effects, next.document, gitFor);
   if (failure) throw failure;
 }

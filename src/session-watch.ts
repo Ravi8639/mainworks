@@ -120,6 +120,8 @@ export function signalTrackedProcesses(rootPid: number, supervisedPids: Map<numb
 export interface SupervisedSession {
   /** Records the cause on the assignment and releases the lease. */
   surrender?: (cause: string) => Promise<void>;
+  /** What the session still waits on from the host (GY-5029), or null when it waits on nothing. */
+  waitingOn?: () => Promise<string | null>;
 }
 
 const processAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as { code?: string }).code === 'EPERM'; } };
@@ -141,6 +143,23 @@ export function assignmentSurrender(epoch: number, argv: string[] = process.argv
   return async (cause: string) => {
     const body = { epoch, cause: `Watch supervisor ended attempt ${epoch}: ${cause}`.slice(0, 2000) };
     await throughRestart(() => post(url, token, `work/${assignment.key}/release`, body), performance.now() + controlPlaneRestartWindowMs);
+  };
+}
+
+/**
+ * GY-5029: the host verification this attempt's session waits on, read from the control plane. `check trial` and
+ * `complete` hold their request open until a build machine runs the head (up to 55 minutes) and print nothing meanwhile.
+ */
+export function assignmentWaiting(epoch: number, argv: string[] = process.argv, env: NodeJS.ProcessEnv = process.env) {
+  const assignment = watchAssignment(argv);
+  const url = setting('URL', env), token = setting('TOKEN', env);
+  if (!assignment || Number(assignment.epoch) !== epoch || !url || !token) return undefined;
+  return async () => {
+    const response = await fetch(`${url.replace(/\/+$/, '')}/api/work/${assignment.key}/worker-verification`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) return null;
+    const { waiting = [] } = await response.json() as { waiting?: { epoch: number; mode: string; check?: string; state: string }[] };
+    const wait = waiting.find(entry => entry.epoch === epoch);
+    return wait ? `its ${wait.mode === 'trial' ? 'check trial' : wait.mode === 'check' ? `check ${wait.check}` : 'host verification'} (${wait.state})` : null;
   };
 }
 
@@ -334,6 +353,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
   if (!detached && platform !== 'linux' && !options.containment) throw new Error(`Foreground worker supervision requires durable containment and is not supported on ${platform}`);
   const containment = options.containment ?? (!detached && platform === 'linux' ? systemdContainment(command, args) : undefined);
   const surrender = options.session?.surrender ?? assignmentSurrender(epoch);
+  const waitingOn = options.session?.waitingOn ?? assignmentWaiting(epoch);
 
   return new Promise<number>((resolve, reject) => {
     let child: ReturnType<typeof spawn> | undefined;
@@ -496,7 +516,13 @@ export async function supervise(command: string, args: string[], epoch: number, 
             }
             if (active) {
               if (active()) activeAt = clock.now();
-              else if (clock.now() - activeAt >= sessionIdleMs) { await surrenderOrphaned(`the session wrote no output, used no CPU and changed no file for ${Math.round(sessionIdleMs / 60_000)} minutes`); return; }
+              else if (clock.now() - activeAt >= sessionIdleMs) {
+                // GY-5029: a session silent only because it waits on its host verification is not stalled; it goes on.
+                const waiting = await waitingOn?.().catch(() => null);
+                if (!waiting) { await surrenderOrphaned(`the session wrote no output, used no CPU and changed no file for ${Math.round(sessionIdleMs / 60_000)} minutes`); return; }
+                activeAt = clock.now();
+                appendRunLogLine(options.log!, 'stderr', `mainworks: quiet for ${Math.round(sessionIdleMs / 60_000)} minutes while waiting on ${waiting}; the session goes on`);
+              }
             }
             const renewal = await renewWithRetry();
             if (typeof renewal === 'object') await surrenderOrphaned(renewal.orphaned);

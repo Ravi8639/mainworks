@@ -58,10 +58,11 @@ test('unit:review-launch-skips-spent-accounts — first reviewer exhausted, brok
   assert.equal(c1.account?.name, 'claude-b', 'exhausted first reviewer is skipped for the second');
 
   // 2. Broken and not-logged-in reviewers are skipped.
+  // Three separate logins, each on its own login home (GY-5004: accounts on one home share its sign-in).
   const brokenDoc = baseDoc([
-    { name: 'claude-a', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: null }, quota: { ...unobservedQuota, state: 'broken', loggedIn: true, reason: 'auth failed' }, smoke: null },
-    { name: 'claude-b', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: null }, quota: { ...unobservedQuota, state: 'unknown', loggedIn: false, reason: 'not logged in' }, smoke: null },
-    { name: 'claude-c', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: null }, quota: { ...unobservedQuota, state: 'available', loggedIn: true }, smoke: null },
+    { name: 'claude-a', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: '/logins/claude-a' }, quota: { ...unobservedQuota, state: 'broken', loggedIn: true, reason: 'auth failed' }, smoke: null },
+    { name: 'claude-b', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: '/logins/claude-b' }, quota: { ...unobservedQuota, state: 'unknown', loggedIn: false, reason: 'not logged in' }, smoke: null },
+    { name: 'claude-c', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: '/logins/claude-c' }, quota: { ...unobservedQuota, state: 'available', loggedIn: true }, smoke: null },
   ]);
   const c2 = chooseSession(brokenDoc, { role: 'reviewer', host: fx.hostId, work: 'GY-102' }, now);
   assert.equal(c2.account?.name, 'claude-c', 'broken and logged-out accounts are skipped');
@@ -79,8 +80,9 @@ test('unit:review-launch-skips-spent-accounts — first reviewer exhausted, brok
   await fx.registry.mutate(productReviewCoordinator, 'apply', {
     runtimes: proposedRuntimes.filter(r => r.name === 'claude'),
     models: [{ name: 'opus', id: 'opus', provider: 'anthropic', cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }],
+    // Two separate logins: claude-a on its own login home, claude-b on the runtime default (GY-5004).
     accounts: [
-      { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: fx.hostId, home: null } },
+      { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: fx.hostId, home: `${fx.root}/logins/claude-a` } },
       { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: fx.hostId, home: null } },
     ],
     roles: [{ name: 'reviewer', accounts: ['claude-a', 'claude-b'], concurrency: 4 }],

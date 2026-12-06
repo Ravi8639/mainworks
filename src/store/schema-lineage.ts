@@ -115,8 +115,10 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:5ea0213b457df966c9c4861744bac5078dbe8a76ccacbda237a3ffc4285b436a',
   // GY-5019: the work index keeps each attempt's recorded end cause, so the flow groups endings by reason.
   'sha256:74be1e5ab22fc0200614367c2c249254d77cd246a2fee438598a086d1480c036',
+  // GY-4980: rulings on an architecture map's inferred links (keyed by evidence fingerprint) and the investigator asks behind them.
+  'sha256:e3bcbb88177a08ab1e291729f27261f3add94a6d442f6d86187264807bd269c6',
   // GY-5034: the append-only SRE action log, with the owner's off switch flips.
-  'sha256:08303554db802266eedb79ec00f06aeb880ad42a70a537de2a58abf08f12f5b1',
+  'sha256:7adcf5f6ecc8445c4f2958052200cc94d598e07929ffb632c0c94932586e9b0e',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

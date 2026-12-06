@@ -15,6 +15,7 @@ import {
   withBorrowedLogin,
 } from '../src/login-home.js';
 import { runRemoteSession } from '../src/remote-session.js';
+import { defaultChildRun } from '../src/child-runner.js';
 import { alignLoopUnit, deployUnitText, loopUnitText } from '../src/install/loop-unit.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { runCycle } from '../src/daemon/cycle.js';
@@ -288,7 +289,7 @@ writeFileSync(${JSON.stringify(reportFile)}, JSON.stringify({ sawLogin }));
     argv: [process.execPath, probeScript],
     env: { CLAUDE_CONFIG_DIR: remoteSandboxDir },
   });
-  const baseRun = options.run!;
+  const baseRun = options.run ?? defaultChildRun;
   options.run = async (cmd, args, runOpts) => {
     const input = (runOpts as { stdin?: unknown } | undefined)?.stdin;
     if (cmd === 'ssh' && typeof input === 'string') {

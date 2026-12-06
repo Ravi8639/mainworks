@@ -532,7 +532,7 @@ export async function collectStepScreenshots(caseId: string, steps?: readonly St
 }
 
 const recordScenarioRun = async (
-  api: Api, report: E2eReport, id: string, revision: number, runId: string,
+  api: Api, report: E2eReport, id: string, revision: number | undefined, runId: string,
   attempt: Pick<AttemptResult, 'durationMs' | 'outcome' | 'executed' | 'failingStep' | 'steps'>, pending?: boolean,
 ) => {
   const failingStep = attempt.failingStep && pending ? { ...attempt.failingStep, reason: `${attempt.failingStep.reason}${pendingNote}`.slice(0, 2500) } : attempt.failingStep;
@@ -550,18 +550,18 @@ export async function recordRuns(api: Api, cases: readonly CaseFile[], report: E
   catch (error) { for (const outcome of report.cases) outcome.recorded = { error: `could not read the scenario registry: ${message(error)}` }; return report; }
   for (const outcome of report.cases) {
     if (outcome.verdict === 'unrun') continue;
-    const entry = cases.find(candidate => candidate.definition.id === outcome.id)!;
-    const revision = registeredRevision(registry, scenarioDefinition(entry));
-    if (revision === null) { outcome.recorded = { error: `no registered revision matches ${entry.file}; run mainworks e2e sync` }; continue; }
+    const entry = cases.find(candidate => candidate.definition.id === outcome.id);
+    let revision = entry ? registeredRevision(registry, scenarioDefinition(entry)) ?? undefined : undefined;
     const attempts = outcome.attemptResults?.length ? outcome.attemptResults : [{ attempt: outcome.attempts, outcome: outcome.outcome ?? 'fail', durationMs: outcome.durationMs, executed: outcome.executed, failingStep: outcome.failingStep }];
     try {
       for (const attempt of attempts) {
         const runId = attempts.length > 1 ? `${report.runId}:attempt-${attempt.attempt}` : report.runId;
-        await recordScenarioRun(api, report, outcome.id, revision, runId, attempt, outcome.pending);
+        const recorded = await recordScenarioRun(api, report, outcome.id, revision, runId, attempt, outcome.pending);
+        revision = recorded.scenarioRevision;
       }
       const failed = outcome.pending && outcome.verdict === 'flaky' ? attempts.find(attempt => attempt.failingStep) : undefined;
       if (failed?.failingStep) await recordScenarioRun(api, report, outcome.id, revision, `${report.runId}:pending`, { ...failed, outcome: 'fail' }, true);
-      outcome.recorded = { revision };
+      outcome.recorded = { revision: revision! };
     } catch (error) { outcome.recorded = { error: message(error) }; }
   }
   return report;

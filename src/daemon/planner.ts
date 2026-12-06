@@ -1,6 +1,6 @@
-// Concern: GY-3835, GY-3865, GY-4292, GY-4314, GY-4591, GY-4636 — launch one headless planner session to draft up to three
-// unreleased items (why + simplest) when ready supply is below low-water with free builder slots (or the
-// empty-board alarm holds 30m) and no draft was filed within the active cooldown (30m when freeSlots > 0, ready + releasable < supplyLowWater and draftsAwaiting < maxPlannerDrafts, 2h otherwise).
+// Concern: GY-3835, GY-3865, GY-4292, GY-4314, GY-4591, GY-4636, GY-5043 — launch one headless planner session to draft up to three
+// unreleased items (why + simplest) when waiting drafts plus ready items fall below plannerDraftBuffer with free builder slots (or the
+// empty-board alarm holds 30m) and no draft was filed within the active cooldown (30m when freeSlots > 0, ready + releasable < plannerDraftBuffer and draftsAwaiting < maxPlannerDrafts, 2h otherwise).
 import type { GateRecord } from '../batch-gate.js';
 import type { Cycle } from './cycle.js';
 import { consumePlannerRunRequest } from './state.js';

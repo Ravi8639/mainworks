@@ -89,7 +89,7 @@ test('integration:expired-login-fails-over — a Lead login prompt holds the acc
   assert.equal(state.master.account, 'codex', 'another runtime launches in the same cycle');
   assert.deepEqual(observed.closed, ['pM']);
   const view = fleetView(doc, clock);
-  const line = 'Claude sign-in expired on machine-a (claude-c): run /login there';
+  const line = 'Claude sign-in expired on machine-a (claude-c): run CLAUDE_CONFIG_DIR=~/.claude claude, then /login there';
   assert.equal(loggedOutAttention(view)[0]?.text, line);
   const renderHome = (fleet: typeof view) => renderToStaticMarkup(createElement(HomeStatus, { work: [], status: { fleet }, now: clock, setView: () => {}, setSelected: () => {} }));
   assert.equal(renderHome(view).split(line).length - 1, 1, 'Home renders the recovery line exactly once');
@@ -122,7 +122,7 @@ test('integration:expired-login-fails-over — no alternate account leaves the L
   await runCycle(master, state, await effectsFor(master, agents, observed, registry), () => clock + 1000);
   assert.deepEqual(observed.closed, ['pM']);
   const view = fleetView(await registry.client.document(), clock + 1000);
-  assert.match(loggedOutAttention(view)[0]!.text, /run \/login there; Lead has no eligible account$/);
+  assert.match(loggedOutAttention(view)[0]!.text, /run CLAUDE_CONFIG_DIR=~\/\.claude claude, then \/login there; Lead has no eligible account$/);
   agents.length = 0;
   for (let n = 2; n <= 4; n++) await runCycle(master, state, await effectsFor(master, agents, observed, registry), () => clock + n * 60_000);
   assert.deepEqual(observed.launched, [], 'selection refuses the signed-out account on subsequent cycles');

@@ -28,6 +28,8 @@ import { adoptConversation, assertConversationRuntime, awaitConversation, captur
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { worktreeRoot } from '../install/worktree-root.js';
 import type { MasterSessionState } from '../daemon/state.js';
+import { localLoginHome } from '../model/login-homes.js';
+import { homedir } from 'node:os';
 import { stateDirectory } from '../install/layout.js';
 import { stableCliPath } from '../install/cli-release.js';
 
@@ -174,7 +176,8 @@ export const masterSessionEffects = (root: string, config: () => MasterConfig, r
     if (kind === 'agy') throw Object.assign(new Error('An agy master records no native conversation to recover'), { noNativeConversation: true });
     assertConversationRuntime(kind);
     const variable = runtime?.launch.homeVariable ?? (kind === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME');
-    const environment = { ...runtime?.launch.environment, ...(login?.credential.home ? { [variable]: login.credential.home } : {}), ...accountHomeEnvironment(kind, login?.credential.home) };
+    const home = login ? localLoginHome(kind, login.credential.home, homedir()) : null;
+    const environment = { ...runtime?.launch.environment, ...(home ? { [variable]: home } : {}), ...accountHomeEnvironment(kind, home) };
     const request = await readFile(master.launchRequestRecord ?? join(stateDirectory(root), 'launch', `${master.agentName ?? current.masterAgentName}.request`), 'utf8').catch(() => null);
     if (request !== null) {
       const record = join(masterRecords(root), `${createHash('sha256').update(request).digest('hex')}.request`);

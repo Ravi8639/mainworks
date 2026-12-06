@@ -12,6 +12,8 @@ import { implementerAccount, implementerProvider, type ReviewDiversity } from '.
 import { recordSessionModel, requestLimitNoticeCheck } from './model/account-quota.js';
 import { availableLogins } from './model/registry-sessions.js';
 import { proposeFleet } from './fleet.js';
+import { localLoginHome } from './model/login-homes.js';
+import { homedir } from 'node:os';
 
 /**
  * The agent registry as control-plane state.
@@ -175,7 +177,7 @@ export class AgentRegistry {
         account: account.name,
         runtime: runtime.name,
         kind: runtime.launch.kind,
-        home: account.credential.home,
+        home: localLoginHome(runtime.launch.kind, account.credential.home, homedir()),
         homeVariable: runtime.launch.homeVariable,
         environment: runtime.launch.environment,
       });

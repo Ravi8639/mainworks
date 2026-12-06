@@ -23,6 +23,7 @@ import { actionDetailMax, actionLine, cycleMetricsSchema, message, pruneDaemonSt
 import { normalizeFailureReason } from './repeated-failure.js';
 import { reconcilePendingActions } from './reconcile.js';
 
+/** How many session launches the launcher runs at once when master.json sets no `run.launchConcurrency` (GY-616). */
 export const defaultLaunchConcurrency = 3;
 /** The cycle's steps, in order: the cycle record names exactly these. */
 export const cycleSteps = ['snapshot', 'close', 'dispatch', 'merge writer', 'persist'] as const;

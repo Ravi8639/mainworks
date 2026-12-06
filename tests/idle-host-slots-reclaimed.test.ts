@@ -86,15 +86,15 @@ test('integration:idle-host-slots-reclaimed — local-only holders yield both ho
       const admitted = slotHolders(slots).filter(holder => holder.host === 'host-a').map(holder => holder.label);
       return ['test merge GY-3', 'test merge GY-4'].every(label => admitted.includes(label));
     }, 'waiting trials take the reclaimed host slots within the cycle', 10_000, 20);
-    f.state.hosts[1]!.runs = 1;
-    await f.cycle();
-    assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null, 'first cycle with a host shard clears the alarm');
     await writeFile(localGo, '');
     await new Promise(done => setTimeout(done, 100));
     assert.ok(!(await lines()).some(line => /^GY-[12] remote$/.test(line)), 'original holders cannot run on a full host');
     await writeFile(remoteGo, '');
     await until(async () => { const written = await lines(); return ['GY-1 remote', 'GY-2 remote'].every(line => written.includes(line)); }, 'original holders resume on the host', 30_000, 20);
     assert.deepEqual(slotHolders(slots).filter(holder => holder.host === 'host-a').map(holder => holder.label).sort(), ['test merge GY-1', 'test merge GY-2'], 'both original holders retook host slots before their host writes');
+    f.state.hosts[1]!.runs = 1;
+    await f.cycle();
+    assert.equal((await plannerMasterStatus(f.config, f.state, [])).stallAlarm, null, 'first cycle with a host shard clears the alarm');
     await writeFile(originalsGo, '');
     const results = await Promise.all(jobs);
     for (const result of results) { assert.equal(result.build, 'pass', result.logTail); assert.deepEqual(result.tests.failed, [], result.logTail); }

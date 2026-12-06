@@ -73,16 +73,26 @@ export function lineCounts(work: Work[], live: { commit?: unknown; waiting?: unk
   return { Ready: at('ready'), Build: at('build'), Review: at('review'), Merge: at('test', 'acceptance', 'merge'), Gate: waiting, Live: shipped };
 }
 
-function shortRev(sha: string | null | undefined) {
-  return sha ? sha.slice(0, 12) : 'unknown';
+function shortRev(sha: string) {
+  return sha.slice(0, 12);
 }
 
-/** Header line for what the map shows vs what serves. */
-export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom' | 'served'>): string {
-  const shown = shortRev(reply.shown ?? reply.served);
+/** Header line for what the map shows vs what serves; empty while no map is shown. */
+export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'>): string {
+  if (!reply.shown) return reply.pending ? `update pending for ${shortRev(reply.pending)}` : '';
+  const shown = shortRev(reply.shown);
   if (reply.pending) return `map of ${shown} · update pending for ${shortRev(reply.pending)}`;
   if (reply.rolledBackFrom) return `map of ${shown} · rolled back from ${shortRev(reply.rolledBackFrom)}`;
   return `map of ${shown}`;
+}
+
+/** A list over five rows shows five and a count that expands. */
+function FirstFive<T>({ items, className, data, children }: { items: T[]; className?: string; data?: string; children(item: T): ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  return <>
+    <ul className={className} {...(data ? { [data]: true } : {})}>{items.slice(0, expanded ? items.length : 5).map(children)}</ul>
+    {items.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${items.length - 5} more`}</button>}
+  </>;
 }
 
 const footprint = (size: SizeClass) => SIZE_CLASS_THRESHOLDS.find(entry => entry.size_class === size)!.footprint;
@@ -161,9 +171,9 @@ export default function MapPage(dashboard: Dashboard) {
         <p className="page-fact">{lineTotal} item{lineTotal === 1 ? '' : 's'} on the line</p>
         <ul className="map-line-stations" data-line-stations>
           {lineStations.map(station => <li key={station} data-station={station}><strong>{station}</strong> · <span data-count>{line[station].length}</span>
-            {line[station].length > 0 && <ul>{line[station].map(item => <li key={item.id}>
+            {line[station].length > 0 && <FirstFive items={line[station]}>{item => <li key={item.id}>
               <button type="button" className="text-button" onClick={() => { location.hash = `#${item.key}`; }}>{item.key} · {item.title}</button>
-            </li>)}</ul>}
+            </li>}</FirstFive>}
           </li>)}
         </ul>
       </aside>;
@@ -180,19 +190,19 @@ export default function MapPage(dashboard: Dashboard) {
       <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
       <p data-responsibility>{panelData.responsibility.text}</p>
       <section aria-label="Source paths"><h3>Source</h3>
-        <ul className="map-sources" data-sources>{(component.modules.length ? component.modules : component.paths).map(path => (
+        <FirstFive items={component.modules.length ? component.modules : component.paths} className="map-sources" data="data-sources">{path => (
           <li key={path}><button type="button" className="text-button mono" data-source-path={path} onClick={() => {
             setSource({ path, text: 'Reading…' });
             void api(`architecture/blob?revision=${rev}&path=${encodeURIComponent(path)}`).then(
               (body: { text: string }) => setSource({ path, text: body.text }),
               (err: Error) => setSource({ path, text: err.message }));
           }}>{path}</button></li>
-        ))}</ul>
+        )}</FirstFive>
         {source && <pre className="map-source" data-source-text={source.path}><strong>{source.path} at {shortRev(rev)}</strong>{'\n'}{source.text}</pre>}
       </section>
       <section aria-label="Links"><h3>Links</h3>
         {!edges.length && <p className="muted">No edges.</p>}
-        <ul className="map-edges" data-edges>{edges.map(edge => {
+        <FirstFive items={edges} className="map-edges" data="data-edges">{edge => {
           const otherId = edge.from === selection.id ? edge.to : edge.from;
           const other = componentOf(reply.graph!, otherId);
           const evidence = edge.evidence[0];
@@ -202,7 +212,7 @@ export default function MapPage(dashboard: Dashboard) {
             </button>
             {evidence && <small className="mono" data-evidence>{evidence.path}:{evidence.line}</small>}
           </li>;
-        })}</ul>
+        }}</FirstFive>
       </section>
     </aside>;
   })();
@@ -211,7 +221,7 @@ export default function MapPage(dashboard: Dashboard) {
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
       actions={zoom.kind === 'district' && <button type="button" onClick={() => go({ kind: 'campus' }, null)}>Campus</button>}/>
     <div className="map-stage" data-map-stage>
-      {reply && !reply.graph && <EmptyState title="No map yet">The loop draws one when it maps a release.</EmptyState>}
+      {reply && !reply.graph && <EmptyState title="No map yet">The map appears here once the main branch has been read.</EmptyState>}
       {layout && reply?.graph && <CampusCanvas
         layout={layout}
         graph={reply.graph}

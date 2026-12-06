@@ -74,6 +74,16 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       return JSON.parse(text);
     };
     try {
+      // Before any graph exists: no false revision in the header, and a plain empty state.
+      await signInWithLink(page, plane.url, 'map');
+      await expect(page.locator('[data-map-page]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      await expect(page.getByText('No map yet')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      await expect(header(page)).toHaveText('');
+      await expect(page.locator('[data-map-stage]')).toContainText('The map appears here once the main branch has been read.');
+      await expect(page.locator('[data-map-page]')).not.toContainText(/unknown|loop/i);
+      await shot('empty');
+      await noSideScroll(page, `empty at ${viewport.width}`);
+
       // The loop posts each mapped revision's graph, as it does after a release.
       const documents: Record<string, ArchitectureDocument> = {};
       let previous: ArchitectureDocument | null = null;
@@ -89,6 +99,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         return item as { id: string; key: string };
       };
       const ready = await file('Label boxes by route');
+      // Six items wait at Ready, so its list shows five and a count that expands.
+      for (const title of ['Label boxes by colour', 'Label boxes by date', 'Label boxes by owner', 'Label boxes by depot', 'Label boxes by shelf']) await file(title);
       const building = await file('Pack boxes by weight');
       const reviewing = await file('Pack boxes by size');
       await call('test-worker', `work/${building.id}/claim`, {});
@@ -98,8 +110,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // Workshop: the first revision, a single bench.
       await serve(workshop);
-      await signInWithLink(page, plane.url, 'map');
-      await expect(page.locator('[data-map-page]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await expect(header(page)).toHaveText(`map of ${short(workshop)}`, { timeout: VERIFY_TIMEOUT_MS });
 
       // Seven destinations, Map current; the existing ones still open.
@@ -188,7 +198,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const factory = page.locator('[data-factory="true"]');
       await factory.click();
       const line = page.locator('[data-map-panel="factory"]');
-      for (const [station, count, item] of [['Ready', 1, ready], ['Build', 1, building], ['Review', 1, reviewing], ['Merge', 0], ['Gate', 0], ['Live', 0]] as const) {
+      // Over five rows: five shown and a count that expands to all six.
+      const readyItems = line.locator('[data-station="Ready"] li');
+      await expect(readyItems).toHaveCount(5);
+      await line.locator('[data-station="Ready"]').getByRole('button', { name: 'Show 1 more' }).click();
+      await expect(readyItems).toHaveCount(6);
+      for (const [station, count, item] of [['Ready', 6, ready], ['Build', 1, building], ['Review', 1, reviewing], ['Merge', 0], ['Gate', 0], ['Live', 0]] as const) {
         await expect(factory.locator(`[data-station-count="${station}"]`)).toHaveText(`${station} ${count}`);
         await expect(line.locator(`[data-station="${station}"] > [data-count]`)).toHaveText(String(count));
         if (item) await expect(line.locator(`[data-station="${station}"]`)).toContainText(item.key);

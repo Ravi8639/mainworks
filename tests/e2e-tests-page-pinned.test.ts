@@ -23,7 +23,6 @@ useTestStore('e2e_tests_page_pinned', { repository: 'owner/project', credentials
 test('unit:e2e-tests-page-pinned — the shipped tests-page case passes in a real browser against the served dashboard, each click landing on a control the open page has', { timeout: 180_000 }, async () => {
   // The trial serves a scratch repository whose main holds no case file, so the tests-page row sits in the fold of items not built yet.
   engine.gitRunner = null;
-  engine.operatorAuthorizer = async (_db, _now, actor) => actor;
   await ensureDashboardBuilt(process.cwd());
   const file = 'e2e/cases/tests-page.json';
   const report = await runCases([{ file, definition: parseCase(file, await readFile(file, 'utf8')) }],

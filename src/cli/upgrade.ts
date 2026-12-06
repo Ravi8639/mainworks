@@ -38,6 +38,7 @@ import { cliCommit } from '../protocol-version.js';
 import { processStartTicks } from '../tmp-reclaim.js';
 import { gateLimitMs } from '../batch-gate.js';
 import { smokeProof } from '../model/proof.js';
+import { readConfig } from '../model/repository-policy.js';
 import { runMergeTrial, trialFailureReason } from '../merge-writer/executor.js';
 import { trialHiddenPaths } from '../merge-writer/trial-environment.js';
 import { defaultWorktreeRoot } from '../install/worktree-root.js';
@@ -388,7 +389,7 @@ export function managedServePorts(input: { root: string; baseBranch: string; run
   };
   return {
     fetch: fetchBranch(rootGit, input.baseBranch),
-    declaration: async () => { const shown = await rootGit('show', `${ref}:graphyard.json`).catch(() => null); return shown === null ? null : servedApplication(shown); },
+    declaration: async () => { const shown = await readConfig(file => rootGit('show', `${ref}:${file}`)).catch(() => null); return shown === null ? null : servedApplication(shown); },
     checkout: commit => checkoutWorktree(checkout, commit),
     install: () => withHeavyJob('serve install', () => installIn(checkout), { step: 'serve install' }),
     build: application => withHeavyJob('serve build', () => buildIn(checkout, application), { step: 'serve build' }),

@@ -66,10 +66,11 @@ export function nextHeartbeatLine(master: MasterSessionState, open: readonly Wor
 
 async function collectMasterCauses(cycle: Cycle, open: Work[], sessions: NonNullable<DaemonEffects['masterSession']>, extra: MasterCause[] = []): Promise<MasterCause[]> {
   const { config, state, effects } = cycle;
-  const notMoving = config.forPerson ? [] : (await Promise.resolve(effects.flow?.() ?? null).catch(() => null))?.notMoving ?? [];
+  const flow = config.forPerson ? null : await Promise.resolve(effects.flow?.() ?? null).catch(() => null);
+  const notMoving = flow?.notMoving ?? [];
   const checks = cycle.snapshot.workerVerifications?.filter(job => job.state === 'queued' && job.host === config.hostId).map(job => job.key);
   // GY-4779: a base failure the merge writer's own revert answered or is answering is no cause: the hold lifts by itself.
-  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }, quietedBaseFailures(state.mergeWriter)), ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
+  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }, quietedBaseFailures(state.mergeWriter), flow?.bottleneck), ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
 }
 
 /** The loop's master: launched when absent, adopted when visible, failed over on limit/exit (GY-2949), woken on changed causes. */

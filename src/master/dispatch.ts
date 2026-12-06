@@ -1,4 +1,5 @@
 // Concern: dispatching a worker — dispatchability, the worker launch, its prompt and environment.
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
@@ -29,7 +30,8 @@ import { attachContainedStep, containedStepOf, type ContainedStepInput } from '.
 import { hostLoadLine, loadWaitText, overCores, remoteSessionHost } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { runtimeSessionId } from '../model/token-costs.js';
-import { isLoginUnavailableError, isLoginUnavailableMessage, LoginUnavailableError } from '../login-home.js';
+import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
+import { setting } from '../setting.js';
 import { readAttemptLaunch } from './session-resume.js';
 import { liveRun } from '../runner/registry.js';
 import { releaseOfPath, resolvedLauncher } from '../install/cli-release.js';
@@ -145,6 +147,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   });
   const loginUnavailableAccounts: string[] = [];
   let lastLoginUnavailable: string | null = null;
+  let lastLoginError: LoginUnavailableError | null = null;
   let startError: unknown = null, lastContainedStep: ContainedStepInput | null = null;
   const failWorker = async <T>(error: T): Promise<T> => {
     const step = containedStepOf(error) ?? lastContainedStep;
@@ -160,7 +163,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     const excludedAccounts = [...startFailures.map(failure => failure.account), ...loginUnavailableAccounts];
     const accounts = profile.accounts?.length ? profile.accounts.filter(name => !excludedAccounts.includes(name)) : undefined;
     if (accounts && !accounts.length) {
-      if (lastLoginUnavailable && !startFailures.length) throw new LoginUnavailableError(lastLoginUnavailable);
+      if (lastLoginUnavailable && !startFailures.length) throw lastLoginError ?? new LoginUnavailableError(lastLoginUnavailable);
       throw await exhaustFallback(`no further account of profile ${profile.name} to fall back to`);
     }
     try {
@@ -168,7 +171,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts], ...(continuing ? { only: continuing.account } : {}) });
     } catch (error) {
       if (continuing && error instanceof NoHealthyAccountError) { fresh = `${continuing.account} is not available: ${failureText(error).slice(0, 300)}`; continuing = null; continue; }
-      if (lastLoginUnavailable && !startFailures.length && error instanceof NoHealthyAccountError) throw new LoginUnavailableError(lastLoginUnavailable, { cause: error });
+      if (lastLoginUnavailable && !startFailures.length && error instanceof NoHealthyAccountError) throw lastLoginError ?? new LoginUnavailableError(lastLoginUnavailable, { cause: error });
       if (!startFailures.length || !(error instanceof NoHealthyAccountError)) throw error;
       throw await exhaustFallback(`no further account of profile ${profile.name} could be launched: ${failureText(error).slice(0, 300)}`, error);
     }
@@ -188,6 +191,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     options.onRuntime?.(launch.kind ?? profile.kind ?? 'unknown');
     try {
       assertClaimDeadline(work.key, options.claimBy);
+      if (launch.loginHome) await verifyLoginHomeAllowed(launch.loginHome, config, Boolean(options.headless));
       result = await launchWorker(root, config, work, profile, launch, prepare, release, { probe: options.probe, settleReservation: async reason => chosen.release?.(reason), onRun: options.onRun, sandboxProbe: options.sandbox ?? (prepare === prepareWorkerLaunch ? 'host' : null), claimBy: options.claimBy, coordinatorRoot,
         renew: options.renew ?? (prepare === prepareWorkerLaunch ? renewWorkerLaunch : null), renewIntervalMs: options.renewIntervalMs, verificationMaps: options.verificationMaps ?? readVerificationMaps, rework, cycle: observedAt,
         diagnosis: options.diagnosis ?? '', maskProbe: options.maskProbe, headless: options.headless ?? defaultHeadlessExec(), startupMs: options.startupMs, capacity: options.capacity, continuing: chosen.account?.name === continuing?.account ? continuing : null, remoteHost: options.remoteHost, failedHosts, leadLoad: options.leadLoad });
@@ -204,12 +208,16 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       await chosen.release?.(`worker launch for ${work.key} failed: ${failureText(error).slice(0, 300)}`);
       if (isLoginUnavailableError(error)) {
         lastLoginUnavailable = failureText(error).slice(0, 500);
+        const refusedHome = isLoginHomeRefusalError(error) ? error.home : extractRefusedLoginHome(lastLoginUnavailable);
+        lastLoginError = refusedHome
+          ? (isLoginHomeRefusalError(error) ? error : new LoginHomeRefusedError(refusedHome, lastLoginUnavailable, { cause: error }))
+          : new LoginUnavailableError(lastLoginUnavailable, { cause: error });
         if (chosen.account && !loginUnavailableAccounts.includes(chosen.account.name)) {
           loginUnavailableAccounts.push(chosen.account.name);
           if (continuing) { fresh = `${continuing.account} could not borrow a login: ${lastLoginUnavailable}`; continuing = null; }
           continue;
         }
-        throw new LoginUnavailableError(lastLoginUnavailable, { cause: error });
+        throw lastLoginError;
       }
       if (!chosen.account || !(error instanceof HeadlessWorkerExit && error.moveOn || error instanceof HeadlessConfigurationError)) throw await failWorker(error);
       startError = error;
@@ -266,6 +274,26 @@ export async function clearAccountStartFailures(config: Pick<MasterConfig, 'cred
 export const describeStartFailures = (failures: readonly AccountStartFailure[], launchedOn: string | null) =>
   `${failures.map(failure => `${failure.account} failed to start: ${failure.reason}`).join('; ')}; launched on ${launchedOn ?? 'no named account'}`;
 
+
+/** GY-5115: preflight the login-home service before claiming an attempt so a 403 refusal never burns an epoch. */
+async function verifyLoginHomeAllowed(
+  loginHome: { url: string; host: string; home: string; tokenFile: string },
+  config: Pick<MasterConfig, 'loginHome'>,
+  mockedHeadless: boolean,
+) {
+  const configured = Boolean(config.loginHome?.url || config.loginHome?.tokenFile || setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE') || loginHome.url !== defaultLoginHomeUrl);
+  if (mockedHeadless && !configured) return;
+  if (!existsSync(loginHome.tokenFile)) {
+    if (mockedHeadless) return;
+    throw new LoginUnavailableError(`login home token file ${loginHome.tokenFile} is missing`);
+  }
+  const client = createLoginHomeClient({ url: loginHome.url, host: loginHome.host, token: readFileSync(loginHome.tokenFile, 'utf8').trim() });
+  try {
+    await client.checkHome(loginHome.home);
+  } catch (error) {
+    if (isLoginHomeRefusalError(error) || !mockedHeadless) throw error;
+  }
+}
 
 interface WorkerLaunchOptions { probe?: FleetProbe; settleReservation?: (reason: string) => Promise<unknown>; onRun?: DispatchOptions['onRun']; sandboxProbe: SandboxExec | 'host' | null; claimBy?: number; coordinatorRoot?: string; renew: LeaseRenewer | null; renewIntervalMs?: number; verificationMaps: NonNullable<DispatchOptions['verificationMaps']>; rework: AppliedRework | null; cycle?: string; diagnosis: string; maskProbe?: MaskProbe; headless: HeadlessExec; startupMs?: HeadlessWorker['startupMs']; capacity?: DispatchOptions['capacity']; continuing?: Builder | null; remoteHost?: DispatchOptions['remoteHost']; failedHosts?: ReadonlySet<string>; leadLoad?: DispatchOptions['leadLoad'] }
 async function launchWorker(root: string, config: MasterConfig, work: Work, profile: WorkerProfile, launch: Awaited<ReturnType<typeof workerSessionLaunch>>, prepare: WorkerPreparer, release: (root: string, key: string, epoch: number, profileName: string, blocker?: string, run?: WorkerCommand, cause?: string) => Promise<void>, { probe, settleReservation, onRun, sandboxProbe, claimBy, coordinatorRoot, renew, renewIntervalMs, verificationMaps, rework, cycle, diagnosis, maskProbe, headless, startupMs, capacity, continuing, remoteHost, failedHosts, leadLoad }: WorkerLaunchOptions) {
@@ -375,7 +403,11 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       return;
     }
     try {
-      if (loginUnavailable) throw new LoginUnavailableError(output.trim().slice(-300) || 'no usable login available');
+      if (loginUnavailable) {
+        const detail = output.trim().slice(-300) || 'no usable login available';
+        const refusedHome = extractRefusedLoginHome(output);
+        throw refusedHome ? new LoginHomeRefusedError(refusedHome, detail) : new LoginUnavailableError(detail);
+      }
       const exit = (detail: string, moveOn: boolean) => {
         const error = new HeadlessWorkerExit(`the ${launch.kind} worker ${detail}`, moveOn, prepared.epoch);
         return containedStep && !signedOut ? attachContainedStep(error, { ...containedStep, step: 'worker', error: error.message }) : error;

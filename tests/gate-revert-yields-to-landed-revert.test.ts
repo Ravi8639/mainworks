@@ -8,6 +8,7 @@ import { daemonStateSchema } from '../src/daemon/state.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { revertMergeCommit } from '../src/merge-writer/serve-revert.js';
+import { TrialCancelledError } from '../src/merge-writer/trial.js';
 import type { Work } from '../src/model.js';
 import { git } from './helpers/git-repo.js';
 import { gateWorld, passingTrial as passing } from './helpers/gate-world.js';
@@ -24,17 +25,19 @@ const repository = 'owner/project';
 type MidTrial = (ctx: {
   tip: string;
   state: object;
+  signal?: AbortSignal;
   pushOutsideRevert: () => Promise<string>;
 }) => Promise<MergeTrialRun>;
 
 /** A main whose verified base is followed by one `Merge GY-2` landing that breaks `check`. */
-async function world(label: string, midTrial: MidTrial) {
+async function world(label: string, midTrial: MidTrial, options: { revertWatchMs?: number; failNextFetch?: () => boolean } = {}) {
   const yard = await gateWorld(label, { change: land => land.merge('gy-2', 'a.ts', 'broken\n', 'GY-2: change', 'Merge GY-2: change') });
   const { origin, tip, verified, coordinator } = yard;
   const state = daemonStateSchema.parse({ version: 1, url: 'https://graphyard.example', repository });
   const relands: string[] = [];
   const gatePushes: string[] = [];
   let outsideRevert: string | null = null;
+  let fetches = 0;
   const pushOutsideRevert = async () => {
     // Same revert-commit shape the gate/merge-writer make, pushed onto main from outside the trial.
     const before = git(coordinator, 'rev-parse', `${tip}^1`);
@@ -50,11 +53,12 @@ async function world(label: string, midTrial: MidTrial) {
     outsideRevert = made.revertSha;
     return outsideRevert;
   };
-  const reads = yard.reads({
+  const baseReads = yard.reads({
     now: Date.now,
-    trial: async (_sha, _files, _item, _base, onStep) => {
+    ...(options.revertWatchMs !== undefined ? { revertWatchMs: options.revertWatchMs } : {}),
+    trial: async (_sha, _files, _item, _base, onStep, _onTiming, _heads, _share, signal) => {
       onStep?.('install');
-      return midTrial({ tip, state, pushOutsideRevert });
+      return midTrial({ tip, state, signal, pushOutsideRevert });
     },
     push: async (sha, baseTip) => {
       try {
@@ -67,6 +71,14 @@ async function world(label: string, midTrial: MidTrial) {
     },
     createWork: async (_input, key) => { relands.push(key ?? ''); return { key: 'GY-3' }; },
   }) as MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> };
+  const reads: typeof baseReads = {
+    ...baseReads,
+    fetch: async () => {
+      fetches += 1;
+      if (options.failNextFetch?.()) throw new Error('transient fetch timeout');
+      return baseReads.fetch();
+    },
+  };
   const record: GateRecord = yard.bootstrap();
   // Pass on the verified base and on any tip that already reverts the culprit; fail the landing tip.
   const ports = {
@@ -82,20 +94,39 @@ async function world(label: string, midTrial: MidTrial) {
       return want;
     },
   };
-  return { state, origin, tip, verified, record, relands, gatePushes, outside: () => outsideRevert, gate: () => runGate(ports, record) };
+  return { state, origin, tip, verified, record, relands, gatePushes, fetches: () => fetches, outside: () => outsideRevert, gate: () => runGate(ports, record) };
 }
 
-test('unit:gate-revert-yields-to-landed-revert — an outside revert pushed mid-trial ends the gate revert, pushes no second revert, files no re-land, records the culprit reverted, lifts the push hold, and verifies the newest tip', { timeout: 60_000 }, async () => {
+test('unit:gate-revert-yields-to-landed-revert — an outside revert pushed mid-trial aborts the gate revert trial, survives transient fetch errors, pushes no second revert, files no re-land, records the culprit reverted, lifts the push hold, and verifies the newest tip', { timeout: 60_000 }, async () => {
   let heldDuringTrial: ReturnType<typeof gatePushHold> = null;
-  const yard = await world('gate-revert-yields-mid', async ({ tip, state, pushOutsideRevert }) => {
+  let failWatchFetch = false;
+  let watchFetchFailed = false;
+  let trialAborted = false;
+  const yard = await world('gate-revert-yields-mid', async ({ tip, state, signal, pushOutsideRevert }) => {
     heldDuringTrial = gatePushHold(state);
     const landed = await pushOutsideRevert();
     assert.match(git(yard.origin, 'log', '-1', '--format=%B', landed), new RegExp(`This reverts commit ${tip}\\.`));
-    // Stay in the trial long enough for the gate's mid-trial tip check to see the landed revert.
-    await delay(1_500);
+    // Trigger one transient fetch error on the first watch tick; watching must survive and abort on the next tick.
+    failWatchFetch = true;
+    try {
+      await delay(10_000, undefined, { signal });
+    } catch (error) {
+      if (signal?.aborted) { trialAborted = true; throw new TrialCancelledError('cancelled for landed revert'); }
+      throw error;
+    }
     return passing;
+  }, {
+    revertWatchMs: 50,
+    failNextFetch: () => {
+      if (!failWatchFetch) return false;
+      failWatchFetch = false;
+      watchFetchFailed = true;
+      return true;
+    },
   });
   const outcome = await yard.gate();
+  assert.equal(trialAborted, true, 'the gate aborted the running revert trial via its AbortSignal');
+  assert.equal(watchFetchFailed, true, 'the watch loop survived a transient fetch error');
   assert.equal(outcome.outcome, 'verified', `the gate verifies the tip that already holds the revert: ${JSON.stringify(outcome)}`);
   const outside = yard.outside();
   assert.ok(outside, 'the outside revert was pushed');
@@ -109,10 +140,18 @@ test('unit:gate-revert-yields-to-landed-revert — an outside revert pushed mid-
   assert.deepEqual(yard.record.merges.filter(merge => merge.reverted).map(merge => merge.item), ['GY-2'], 'the culprit is recorded as reverted');
 });
 
-test('unit:gate-revert-yields-to-landed-revert — a revert trial with no outside revert still pushes the revert, files its re-land, and ends as reverted', { timeout: 60_000 }, async () => {
-  const yard = await world('gate-revert-yields-alone', async () => passing);
+test('unit:gate-revert-yields-to-landed-revert — a revert trial with no outside revert still pushes the revert, files its re-land, polls on a bounded loop interval, and ends as reverted', { timeout: 60_000 }, async () => {
+  let fetchesBeforeTrial = 0;
+  let fetchesDuringTrial = 0;
+  const yard = await world('gate-revert-yields-alone', async () => {
+    fetchesBeforeTrial = yard.fetches();
+    await delay(600);
+    fetchesDuringTrial = yard.fetches() - fetchesBeforeTrial;
+    return passing;
+  });
   const outcome = await yard.gate();
   assert.equal(outcome.outcome, 'reverted', `without an outside revert the gate still reverts: ${JSON.stringify(outcome)}`);
+  assert.equal(fetchesDuringTrial, 0, 'the default watch interval does not hammer fetch() during a 600 ms trial');
   assert.equal((outcome as { culprit: string }).culprit, 'GY-2');
   assert.equal(yard.gatePushes.length, 1, 'the gate pushed its revert');
   assert.equal(yard.relands.length, 1, 'the re-land is filed');

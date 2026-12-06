@@ -259,66 +259,78 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     // GY-4020: from main as it stands to the leased push, the merge writer's pushes on `state` wait for the revert.
     // GY-5046: before and while the trial runs, yield when main already reverts the culprit — no second push or re-land.
     revert: (landing, gated, check, prior = [], onStep) => holdingMergePushes(state, landing.item.key, reads.now, async () => {
-      const yieldIfLanded = async (): Promise<{ alreadyRevertedAt: string } | null> => {
-        const at = (await reads.fetch()).toLowerCase();
-        return (await tipRevertsMerge(git, at, landing.sha)) ? { alreadyRevertedAt: at } : null;
-      };
-      const landed = await yieldIfLanded();
-      if (landed) return landed;
+      const checkLanded = async (at: string): Promise<{ alreadyRevertedAt: string } | null> =>
+        (await tipRevertsMerge(git, at, landing.sha)) ? { alreadyRevertedAt: at } : null;
+      const yieldIfLanded = async () => checkLanded((await reads.fetch()).toLowerCase());
       // Merges may have landed while the gate ran: the revert goes onto main as it stands now.
       const tip = (await reads.fetch()).toLowerCase();
+      const landed = await checkLanded(tip);
+      if (landed) return landed;
       const all = [...prior, landing], applied = await revertOnto(git, tip, all);
       if (!('sha' in applied)) return { held: `the revert of ${applied.entry.item.key}'s merge ${applied.entry.sha.slice(0, 12)} does not apply cleanly on ${applied.at.slice(0, 12)}: ${applied.conflict.slice(0, 20).join(', ')}` };
       const current = applied.sha;
       const files = lines(await git(['diff', '--name-only', tip, current]));
-      const stop = new AbortController();
+      const stop = new AbortController(), watchMs = reads.revertWatchMs ?? 20_000;
       let yielded: { alreadyRevertedAt: string } | null = null;
       const watch = (async () => {
         while (!stop.signal.aborted) {
-          await new Promise<void>(resolve => { const t = setTimeout(resolve, 250); stop.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
+          await new Promise<void>(resolve => {
+            const t = setTimeout(resolve, watchMs);
+            t.unref?.();
+            stop.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+          });
           if (stop.signal.aborted) return;
-          yielded = await yieldIfLanded();
-          if (yielded) { stop.abort(); return; }
+          try {
+            yielded = await yieldIfLanded();
+            if (yielded) { stop.abort(); return; }
+          } catch {
+            // Transient fetch failure: keep watching on the next loop cycle.
+          }
         }
       })();
+      let pushed: Awaited<ReturnType<typeof trialAndPushRevert>>;
       try {
         const trial: ServeRevertPorts['trial'] = (sha, changed, item, options) =>
           reads.trial(sha, changed, item, undefined, options?.onStep, undefined, undefined, undefined,
             options?.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal);
-        const pushed = await trialAndPushRevert({
+        pushed = await trialAndPushRevert({
           trial,
           push: async (sha, baseTip) => {
-            yielded = await yieldIfLanded() ?? yielded;
+            yielded = (await yieldIfLanded().catch(() => null)) ?? yielded;
             if (yielded || stop.signal.aborted) return 'rejected';
+            // Stop watching before our own push so a tip check never races with or misreads our own revert.
+            stop.abort();
             return reads.push(sha, baseTip);
           },
         }, { revertSha: current, files, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs });
-        // Stop watching before reading the result: a tip check after our own push would look like an outside revert.
+      } catch (error) {
         stop.abort();
         await watch.catch(() => undefined);
-        // Yield only when main already held the revert before this push (trial aborted or leased push refused).
-        if (yielded && ('held' in pushed || 'retry' in pushed)) return yielded;
-        if ('held' in pushed) return { held: pushed.held };
-        if ('retry' in pushed) return { retry: pushed.retry, ...(pushed.retry === baseStillFails ? { revertSha: current } : {}) };
-        // GY-4068: the control plane judges a revert record against its checkout's refs/remotes/origin/<base>, which a push to an
-        // explicit URL leaves where it was: main is fetched first, as a merge is before it is reconciled. A fetch that fails here
-        // costs only the record below: the push already stands, and a refused record is owed to the loop.
-        await reads.fetch().catch(() => null);
-        const failingCase = check.startsWith('e2e:') ? check.slice(4) : null, failingReason = `the batch gate's check ${check} failed`;
-        for (const entry of all) {
-          const reland = relandItemFor(entry.item, { serve: gated, failingCase: failingCase ?? check, failingStep: null, failingReason, mergeSha: entry.sha, baseBranch: reads.baseBranch });
-          // A build or test failure names no case: the re-land carries the original criteria alone.
-          const filed = (await reads.createWork?.(failingCase ? reland : { ...reland, criteria: entry.item.criteria.map(({ id, text, proofs }) => ({ id, text, proofs: [...proofs] })) }, `gate-reland:${entry.sha}`).catch(() => null))?.key ?? null;
-          // GY-4068: the revert goes on the reverted item's ledger as a loop serve revert's does (settleServeRevertFlight), so the flow numbers count it.
-          const receipt = { serve: gated, mergeSha: entry.sha, revertSha: current, reland: filed, failingCase: failingCase ?? check, failingStep: null, failingReason, at: new Date(reads.now()).toISOString() };
-          // The push already stands, so the run goes on whatever the control plane answers; a record it does not take is owed to the loop, which writes it again.
-          await reads.record(entry.item, { kind: 'serve-revert', outcome: 'reverted', reason: null, ...receipt }).catch(() => oweServeRevertRecord(state, { culprit: entry.item.key, ...receipt }));
-        }
-        return { revertSha: current };
+        if (yielded) return yielded;
+        throw error;
       } finally {
         stop.abort();
         await watch.catch(() => undefined);
       }
+      // Yield only when main already held the revert before this push (trial aborted or leased push refused).
+      if (yielded && ('held' in pushed || 'retry' in pushed)) return yielded;
+      if ('held' in pushed) return { held: pushed.held };
+      if ('retry' in pushed) return { retry: pushed.retry, ...(pushed.retry === baseStillFails ? { revertSha: current } : {}) };
+      // GY-4068: the control plane judges a revert record against its checkout's refs/remotes/origin/<base>, which a push to an
+      // explicit URL leaves where it was: main is fetched first, as a merge is before it is reconciled. A fetch that fails here
+      // costs only the record below: the push already stands, and a refused record is owed to the loop.
+      await reads.fetch().catch(() => null);
+      const failingCase = check.startsWith('e2e:') ? check.slice(4) : null, failingReason = `the batch gate's check ${check} failed`;
+      for (const entry of all) {
+        const reland = relandItemFor(entry.item, { serve: gated, failingCase: failingCase ?? check, failingStep: null, failingReason, mergeSha: entry.sha, baseBranch: reads.baseBranch });
+        // A build or test failure names no case: the re-land carries the original criteria alone.
+        const filed = (await reads.createWork?.(failingCase ? reland : { ...reland, criteria: entry.item.criteria.map(({ id, text, proofs }) => ({ id, text, proofs: [...proofs] })) }, `gate-reland:${entry.sha}`).catch(() => null))?.key ?? null;
+        // GY-4068: the revert goes on the reverted item's ledger as a loop serve revert's does (settleServeRevertFlight), so the flow numbers count it.
+        const receipt = { serve: gated, mergeSha: entry.sha, revertSha: current, reland: filed, failingCase: failingCase ?? check, failingStep: null, failingReason, at: new Date(reads.now()).toISOString() };
+        // The push already stands, so the run goes on whatever the control plane answers; a record it does not take is owed to the loop, which writes it again.
+        await reads.record(entry.item, { kind: 'serve-revert', outcome: 'reverted', reason: null, ...receipt }).catch(() => oweServeRevertRecord(state, { culprit: entry.item.key, ...receipt }));
+      }
+      return { revertSha: current };
     }),
     file,
     faultDedup: key => work.some(item => item.faultKey === key),
@@ -510,7 +522,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       async handle => { gated.inFlight = { ...gated.inFlight!, run: { commit: sha, input, directory: handle.directory } }; await checkpoint().catch(() => undefined); }, progress, true)
       .then(result => { if (!stopped.has(cycle.state) && gated.inFlight?.run?.commit === sha && gated.inFlight.run.input === input) { gated.inFlight = { ...gated.inFlight, run: undefined, progress: undefined }; void checkpoint().catch(() => undefined); } return result; }));
   };
-  const ports = { ...batchGatePorts({ ...reading, git, trial }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state), runsSmoke: () => live.runsSmoke!() };
+  const ports = { ...batchGatePorts({ ...reading, git, trial, revertWatchMs: reading.revertWatchMs ?? (cycle.config?.run.intervalSeconds ?? 20) * 1000 }, cycle.snapshot.work, () => readGateRecord(file)?.verified ?? null, cycle.state), runsSmoke: () => live.runsSmoke!() };
   live.runsSmoke = () => cycle.config?.run.gateSmoke?.enabled !== false; // GY-4960: every batch a flight cuts reads the setting as the cycle that reloaded it, so gateSmoke=off reaches a flight already retrying
   // Only this gate's heavy-slot/container-start waits extend its deadline (GY-3444, GY-3474).
   ports.waiting = () => heavyWait || (!!gated.inFlight && trialStartWaiting('gate', gate.slots, trialStartOwner(gate.root, gated.inFlight.tip)));

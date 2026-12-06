@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
+import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { boardFromStatus } from '../src/model/board';
@@ -257,16 +258,19 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const goalsList = page.getByRole('region', { name: 'Open goals' });
       const rows = goalsList.locator('.goal-row');
       await expect(rows).toHaveCount(5, { timeout: 15_000 });
-      await expect(goalsList.getByRole('button', { name: 'Show 3 more', exact: true })).toBeVisible();
       for (const text of await rows.allTextContents()) expect(text, 'a goal row is a name and a count').toMatch(/^[^.]+\d+\/\d+ verified live ›$/);
       await check('Goals');
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
+      // GY-5104: this crowded fixture holds eight open goals — five rows, then all eight, then five again.
+      await checkBuilderList(goalsList, '.goal-row', 8);
       await goalsList.getByRole('button', { name: 'Show 3 more', exact: true }).click();
       await expect(rows).toHaveCount(8);
       // GY-5104: a goal is delivered only once its goal review found nothing short; it lists apart.
-      await expect(page.getByRole('region', { name: 'Delivered goals' }).locator('.goal-row[data-goal="Clear deploys"]')).toContainText('verified live ›');
+      const deliveredList = page.getByRole('region', { name: 'Delivered goals' });
+      await checkBuilderList(deliveredList, '.goal-row', 1);
+      await expect(deliveredList.locator('.goal-row[data-goal="Clear deploys"]')).toContainText('verified live ›');
       await expect(rows.filter({ hasText: 'Clear deploys' })).toHaveCount(0);
       await expect(page.locator('.goal-row[data-goal="Factory clarity"]')).toContainText('1000/4014 verified live');
       await expect(page.locator('.goal-row[data-goal="Faster trials"]')).toContainText('0/14 verified live');

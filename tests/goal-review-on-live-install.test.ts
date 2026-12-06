@@ -18,7 +18,7 @@ import { goalReviewStep } from '../src/daemon/goal-review.js';
 import type { GoalReviewInput } from '../src/goal-review.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { goalReviewOnInstall } from '../src/master/goal-review.js';
-import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewViewports, goalShotName } from '../src/model/goal-review.js';
+import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalShotName, parseGoalReviewAnswer } from '../src/model/goal-review.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
@@ -237,4 +237,14 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   await cycle(fastSha);
   assert.deepEqual(launched.slice(5), ['Fast search', 'Fast search'], 'and never again for the same items');
   assert.deepEqual(state.goalReview.pending, [], 'settled once its review stands');
+});
+
+test('unit:goal-review-on-live-install — a judge that answers no JSON fails its review, one that names a screenshot never taken gets the first, and a goal naming no page is reviewed on the Goals page alone', () => {
+  assert.throws(() => parseGoalReviewAnswer('The Map looks cramped at 1280 px.', ['goal-review-goals-1280.png']), /the goal reviewer's answer has no shortfalls list/);
+  assert.throws(() => parseGoalReviewAnswer('{"verdict": "approve"}', ['goal-review-goals-1280.png']), /the goal reviewer's answer has no shortfalls list/);
+  assert.throws(() => parseGoalReviewAnswer('{"shortfalls": [{"finding": "Cramped.", ', ['goal-review-goals-1280.png']), /the goal reviewer answered no \{"shortfalls": \[\.\.\.\]\} JSON object/);
+  assert.deepEqual(parseGoalReviewAnswer('I read all four.\n{"shortfalls": [{"finding": " Cramped. ", "screenshot": "goal-review-map-390.png"}, {"finding": "Unreadable.", "screenshot": "never-taken.png"}]}\nDone.', ['goal-review-goals-1280.png', 'goal-review-map-390.png']),
+    [{ text: 'Cramped.', screenshot: 'goal-review-map-390.png' }, { text: 'Unreadable.', screenshot: 'goal-review-goals-1280.png' }], 'the last answer counts, a blank finding is dropped, and a screenshot never taken falls back to the first');
+  assert.deepEqual(goalPages('Quiet deploys', 'Ship without noise', [{ key: 'GY-1', title: 'Ship it' }]), ['goals']);
+  assert.deepEqual(goalPages('Map and settings', null, [{ key: 'GY-1', title: 'Read the map' }]), ['goals', 'map', 'settings']);
 });

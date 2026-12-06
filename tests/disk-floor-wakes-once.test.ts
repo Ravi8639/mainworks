@@ -73,6 +73,11 @@ test('unit:disk-floor-wakes-once — below the floor across many passes the mast
   assert.doesNotMatch(diskWakes()[2]!, /GY-2/, 'an item already raised is not raised again');
   assert.match(String((await status()).diskHeadroom?.shortage), /below the 30\.0 GB floor/, 'lead status still shows the shortage');
 
+  // An item already raised moving on to its merge is not a new wait.
+  work = work.map(entry => entry.key === 'GY-2' ? { ...entry, stage: 'merge' as const } : entry);
+  await passes(10);
+  assert.equal(diskWakes().length, 3, diskWakes().join('\n---\n'));
+
   // Room returns, and nobody is woken for it; the condition leaves lead status.
   free = () => [{ path: '/var/lib/docker', freeBytes: 80e9 }, { path: '/home', freeBytes: 80e9 }];
   await passes(5);

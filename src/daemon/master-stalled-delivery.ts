@@ -128,7 +128,7 @@ export function masterCauses(work: readonly Work[], actions: DaemonState['action
       causes.push({ ...cause(key, action.detail), digest: 'episode' });
       for (const item of open) {
         const step = item.hold || item.blocker ? null : item.stage === 'ready' && item.ready || item.stage === 'build' ? 'build' : item.stage === 'test' ? 'trial' : item.stage === 'merge' ? 'merge' : null;
-        if (step) causes.push({ ...cause(`disk-headroom:${item.id}`, `${item.key}'s ${step} waits on the disk floor`), digest: step });
+        if (step) causes.push({ ...cause(`disk-headroom:${item.id}`, `${item.key}'s ${step} waits on the disk floor`), digest: 'waiting' });
       }
       continue;
     }

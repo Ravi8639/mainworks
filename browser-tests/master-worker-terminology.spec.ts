@@ -13,10 +13,10 @@ test('e2e:master-worker-terminology — navigation, the Lead heading and its acc
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
 
   const menu = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-  await expect(menu).toHaveText(['Overview', 'Work', 'Goals', 'Delivery', /^Lead/, 'Settings']);
+  await expect(menu).toHaveText(['Overview', 'Work', 'Goals', 'Delivery', 'Map', /^Lead/, 'Settings']);
 
   // GY-3598, GY-3602: the master lives under Lead; its heading and its conversation region say Lead.
-  await menu.nth(4).click();
+  await menu.nth(5).click();
   await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Conversation with the Lead' })).toBeVisible();
   // GY-4958: Product is a tab of the Lead page, beside the conversation.

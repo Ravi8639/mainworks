@@ -1,6 +1,6 @@
 import { checkBuilderList } from './builder-ui-preflight';
 import { test, expect } from '@playwright/test';
-import { openLivePlane, signIn } from './signed-in';
+import { answered, openLivePlane, signIn } from './signed-in';
 
 test('e2e:ui-overview — real Overview opens state details and unfinished onboarding', async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -248,6 +248,14 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
   };
+  // GY-5135: a recheck reads the snapshot, status and board together, and the page changes once all
+  // three have answered; on a loaded host that outlasted the 5 s an expect allows. Each click waits for
+  // its own reads, so the expect after it covers only the render (GY-4922).
+  const recheck = async (button: 'Check connection' | 'Refresh status') => {
+    const reads = Promise.all([answered(page, 'work-snapshot', query => !query.has('view') && !query.has('since')), answered(page, 'status'), answered(page, 'board')]);
+    await page.getByRole('button', { name: button, exact: true }).click();
+    await reads;
+  };
   try {
     await apiOk(plane.url, 'test-loop', 'work-snapshot', { headers: { [loopPresenceHeader]: '5', [loopFetchRefusalHeader]: 'Repository access failed.' } });
     await signIn(page, '#overview', token);
@@ -258,11 +266,11 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '1');
     await page.locator('[data-terminal-equivalent] summary').click();
     await expect(page.locator('[data-terminal-equivalent]')).toContainText('mainworks up --repo fixture/shop');
-    await page.getByRole('button', { name: 'Check connection', exact: true }).click();
+    await recheck('Check connection');
     await expect(page.locator('.first-run')).toContainText('Repository access failed.');
     await expect(page.getByRole('button', { name: 'Check connection', exact: true })).toBeEnabled();
     await apiOk(plane.url, 'test-loop', 'work-snapshot', { headers: { [loopPresenceHeader]: '5' } });
-    await page.getByRole('button', { name: 'Check connection', exact: true }).click();
+    await recheck('Check connection');
     await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '2');
     await page.getByRole('button', { name: 'Connect Builder account', exact: true }).click();
     await expect(page).toHaveURL(/#connect$/);
@@ -273,7 +281,7 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
       { host: 'test-update', away: true, update: true, since },
       { host: 'test-owner-add', away: false, updateError: 'MAINWORKS_SIGNERS is unset', updateFailedAt: since, login: 'owner@test-owner-add' },
     ])) } });
-    await page.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await recheck('Refresh status');
     await expect(page.getByRole('button', { name: 'Machine setup', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Machine setup', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('[data-host-action="test-update"]')).toBeVisible();
@@ -295,7 +303,7 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
       roles: [{ name: 'worker', accounts: ['builder'], concurrency: 1 }], reason: 'Connect test Builder',
     } });
     await apiOk(plane.url, 'test-loop', 'agent-registry/observe', { body: { host: 'build-host', observations: [{ account: 'builder', quota: { loggedIn: true, state: 'broken', usage: [], resetsAt: null, reason: 'Account rejected.' }, smoke: { result: 'fail', reason: 'Account rejected.' } }] } });
-    await page.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await recheck('Refresh status');
     await expect(page.locator('.first-run')).toContainText('Account rejected.');
     // Diagnostics retains the configured account incident and its route for both roles.
     await page.getByRole('button', { name: 'Incidents and health' }).click();
@@ -305,7 +313,7 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await onboarding();
     await apiOk(plane.url, 'test-loop', 'first-run/issues', { body: { issues: [{ number: 1, title: 'Fix the About typo', body: 'Correct teh to the.', labels: ['small'], url: 'https://github.com/fixture/shop/issues/1' }] } });
     await apiOk(plane.url, 'test-loop', 'agent-registry/observe', { body: { host: 'build-host', observations: [{ account: 'builder', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null }, smoke: { result: 'pass', reason: null } }] } });
-    await page.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await recheck('Refresh status');
     await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '3');
     await page.getByLabel('Or describe a change').fill('Correct the footer spelling');
     if (role === 'reader') {

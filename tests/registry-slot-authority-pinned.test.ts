@@ -10,6 +10,16 @@ import { recordObservedExhaustion, selectAccount } from '../src/master/environme
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
 import type { FleetClient } from '../src/fleet.js';
 import { claudeAccountsWithOwnHomes } from './helpers/registry-slot-fixture.js';
+import { opensDashboard } from './helpers/run-tests.js';
+
+// GY-3674: tests/registry-slot-authority.test.ts runs the dashboard E2E cases through the e2e
+// runner against dist/. A remote shard's fresh checkout has no dist/, so the runner must build the
+// dashboard for it, or the sign-in page never appears and work-item-detail times out.
+const repo = new URL('..', import.meta.url).pathname;
+
+test('unit:registry-slot-authority-pinned — a test file that runs E2E cases gets the dashboard built on a fresh shard checkout', () => {
+  assert.equal(opensDashboard(repo, ['tests/registry-slot-authority.test.ts']), true);
+});
 
 // GY-5128: the slot-authority fixture's two home-less accounts were one login (GY-5004), so a limit on
 // one held both. Accounts at their own homes are separate logins; accounts sharing a home are one.

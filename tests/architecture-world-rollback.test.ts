@@ -8,7 +8,7 @@ const w = useArchitectureWorld('architecture-world-rollback');
 
 test('e2e:architecture-served-revision-rollback — on the fixture, the shown revision follows the serve record from growth to shrink, back to growth as a rollback, forward again and to the rollback commit', async () => {
   await w.replay();
-  const read = async () => { const map = await w.read(); return { shown: map.shown, served: map.served, pending: map.pending, rolledBackFrom: map.rolledBackFrom, main: map.main, components: map.graph.components.length }; };
+  const read = async () => { const map = await w.read(); return { shown: map.shown, served: map.served, pending: map.pending, rolledBackFrom: map.rolledBackFrom, main: map.main, components: map.knowledge.components.length }; };
   const [growth, shrink, rollback] = [w.sha('growth'), w.sha('shrink'), w.sha('rollback')];
 
   await w.serve('growth');

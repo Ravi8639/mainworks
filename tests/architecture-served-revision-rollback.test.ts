@@ -8,6 +8,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 import { servingFixture } from './helpers/architecture-serve.js';
 import { extractArchitecture } from '../src/architecture/extract.js';
+import { knowledgeAt } from '../src/architecture/knowledge.js';
 import type { Principal } from '../src/model.js';
 
 // GY-4975 AC-2/AC-3, end to end over the real server and the real serve pass: a release of B before its
@@ -49,5 +50,5 @@ test('e2e:architecture-served-revision-rollback — release B shows A with B pen
 
   await serve(a);
   assert.deepEqual(await read(), { shown: a, served: a, pending: null, rolledBackFrom: b, main: b }, 'the rollback shows on the next read; main still names the merged tip');
-  assert.deepEqual((await apiOk(url, token(owner), `architecture?repository=${repository}`)).graph, docA);
+  assert.deepEqual((await apiOk(url, token(owner), `architecture?repository=${repository}`)).knowledge, knowledgeAt(docA, [], []));
 });

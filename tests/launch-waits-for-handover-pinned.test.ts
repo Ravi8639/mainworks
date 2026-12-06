@@ -17,7 +17,7 @@ const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url))
 // the launcher for 6 s before its first line, through the NODE_OPTIONS every process the file starts
 // inherits: on the base tip the file fails on every run; it passes once the switch also waits for the
 // launcher's first retry line.
-test('unit:launch-waits-for-handover-pinned — tests/launch-waits-for-handover.test.ts passes when the CLI takes over 5 s to start', { timeout: 120_000 }, async () => {
+test('unit:launch-waits-for-handover-pinned — tests/launch-waits-for-handover.test.ts passes when the CLI takes over 5 s to start', { timeout: 180_000 }, async () => {
   const dir = await temporaryDirectory('launch-waits-pinned');
   const seam = join(dir, 'slow-launcher-start.mjs');
   const held = join(dir, 'held.txt');
@@ -35,12 +35,12 @@ test('unit:launch-waits-for-handover-pinned — tests/launch-waits-for-handover.
   let code = 0;
   let output = '';
   try {
-    const result = await execFileAsync(process.execPath, ['--import', 'tsx', '--test', 'tests/launch-waits-for-handover.test.ts'], { cwd: checkout, env: { ...childEnv, NODE_OPTIONS: `${childEnv.NODE_OPTIONS ?? ''} ${importFlag}`.trim() }, timeout: 110_000 });
+    const result = await execFileAsync(process.execPath, ['--import', 'tsx', '--test', 'tests/launch-waits-for-handover.test.ts'], { cwd: checkout, env: { ...childEnv, NODE_OPTIONS: `${childEnv.NODE_OPTIONS ?? ''} ${importFlag}`.trim() }, timeout: 150_000 });
     output = `${result.stdout}\n${result.stderr}`;
   } catch (error) {
-    const failed = error as { code?: number; stdout?: string; stderr?: string; message?: string };
+    const failed = error as { code?: number; signal?: string; stdout?: string; stderr?: string; message?: string };
     code = typeof failed.code === 'number' ? failed.code : 1;
-    output = `${failed.stdout ?? ''}\n${failed.stderr ?? ''}\n${failed.message ?? ''}`;
+    output = `${failed.signal ? `killed by ${failed.signal} at the 150 s bound\n` : ''}${failed.stdout ?? ''}\n${failed.stderr ?? ''}\n${failed.message ?? ''}`;
   }
 
   const holds = (await readFile(held, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).length;

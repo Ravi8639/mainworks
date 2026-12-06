@@ -54,14 +54,15 @@ test('unit:e2e-catalog-pinned — a catalog shard whose build eats its budget st
   assert.match(entries[0]!.failingStep ?? '', /outlasts the budget/, `the record names the step the budget stopped: ${entries[0]!.failingStep}`);
 });
 
-test('unit:e2e-catalog-pinned — catalogHosts gives a remote shard a budget that ends before the coordinator kills its ssh run', { timeout: 60_000 }, async () => {
+test('unit:e2e-catalog-pinned — catalogHosts gives a remote shard a budget, read after the host is prepared, that ends before the coordinator kills its ssh run', { timeout: 60_000 }, async () => {
   const sent: { budgetMs: number; killMs: number }[] = [];
   const reading = (name: string): HostReading => ({ name, cores: 8, busy: 0, steal: 0, celsius: 50, limit: 92, away: false });
   const run: ChildRun = async (command, args, options) => {
     if (command === 'ssh' && args.includes('-G')) return 'hostname box\nuser gy-compute\n';
     if (command === 'docker' && args[0] === 'image' && args[1] === 'inspect') return `sha256:${'a'.repeat(64)}`;
     if (command === 'git') return 'a'.repeat(40);
-    if (command === 'ssh' && args.at(-1)?.startsWith('prepare-run ')) return 'run trial-cat05062';
+    // The host takes 3 s to receive the commit and warm image, as a cold host takes minutes.
+    if (command === 'ssh' && args.at(-1)?.startsWith('prepare-run ')) { await new Promise(done => setTimeout(done, 3_000)); return 'run trial-cat05062'; }
     const payload = command === 'sh' ? /printf '%s' '([^']+)'/.exec(args[1] ?? '') : null;
     if (payload) {
       const body = JSON.parse(payload[1]!) as { argv: string[]; nonce?: string };

@@ -99,9 +99,9 @@ if (typeof document !== 'undefined') document.addEventListener('keydown', (event
   const { dashboard, setPalette, setSheet } = current;
   if (!dashboard || !setPalette || !setSheet) return;
   const { setSelected, setView, status } = dashboard;
+  const chord = afterG; afterG = false;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (!document.querySelector('[role="dialog"]')) { setSelected(null); setPalette(true); } return; }
   if (typing(event.target) || document.querySelector('[role="dialog"]')) return;
-  const chord = afterG; afterG = false;
   const move = (delta: number) => {
     const list = rows(); if (!list.length) return;
     const at = list.findIndex(row => row.classList.contains('kb-cursor'));

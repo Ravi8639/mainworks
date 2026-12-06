@@ -20,6 +20,12 @@ const emptyBoardWakeRepeatMs = 30 * 60_000;
 export const notMovingWakeRepeatMs = 60 * 60_000;
 /** GY-4029: an attention action no one has claimed for this long launches or wakes the master, which answers it. */
 export const unclaimedAttentionMs = 30 * 60_000;
+/** GY-5082: a worker slot wait older than this wakes the master once with its reason. */
+export const capacityWaitWakeMs = 2 * 60 * 60_000;
+/** GY-5082: the loop's record of a dispatch that waits only for a worker slot (src/daemon/cycle.ts). */
+export const isSlotWait = (detail: string) => /^Dispatch of \S+ waits for a worker slot \(/.test(detail);
+/** GY-5082: lead status's line for a standing slot wait — the wait and its earliest slot or reset, without the registry's account list. */
+export const slotWaitLine = (detail: string) => /^Dispatch of \S+ (waits for a worker slot \([^)]*\))/.exec(detail)?.[1] ?? detail;
 
 /** GY-4029: open items' pending attention actions no executor claimed for over 30 minutes. */
 export function unclaimedAttention(work: readonly Work[], now: number) {
@@ -147,6 +153,13 @@ export function masterCauses(work: readonly Work[], actions: DaemonState['action
     const item = open.find(item => item.key === action.work);
     const earlyExit = key.startsWith('early-exit:');
     if (!item || (!earlyExit && action.epoch !== null && action.epoch !== item.epoch)) continue;
+    // GY-5082: a worker slot wait is normal queueing and wakes nobody, until it has stood for two hours: then once.
+    if (action.state === 'waiting' && action.kind === 'dispatch' && isSlotWait(action.detail)) {
+      const since = Date.parse(action.since ?? action.at);
+      if (Number.isFinite(since) && now - since > capacityWaitWakeMs)
+        causes.push(quiet(item, { ...cause(subject('cursor', key), `${action.work} ${action.kind}: ${action.detail}; waiting since ${new Date(since).toISOString()}`), digest: 'slot-wait' }));
+      continue;
+    }
     if ((action.state === 'failed' || action.state === 'indeterminate') && ['dispatch', 'review', 'proof', 'attention'].includes(action.kind)) {
       const entry = cause(subject('cursor', key), `${action.work} ${action.kind}: ${action.detail}`);
       // An unchanged crash on a new lease is the same incident; its prompt still names the exact epoch.

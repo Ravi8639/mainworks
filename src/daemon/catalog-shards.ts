@@ -1,10 +1,6 @@
 // Concern: the daily catalog's placement (GY-3874, GY-3974): its cases dealt into shards across the
 // ready test machines and lanes on this machine, each shard's failures read back as gate checks.
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
 import type { CatalogShard } from '../batch-gate.js';
-import { caseDirectory, loadCase, scenarioDefinition } from '../e2e/case.js';
-import { dataDirectory } from '../install/worktree-root.js';
 import type { TrialE2eCase } from '../merge-writer/e2e-trial.js';
 import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCores, type HostReading } from '../merge-writer/remote-shards.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
@@ -22,23 +18,8 @@ export const caseDetails = (entries: readonly TrialE2eCase[]): Record<string, st
 export const caseOutputs = (entries: readonly TrialE2eCase[]): Record<string, string[]> =>
   Object.fromEntries(entries.filter(entry => entry.output?.length).map(entry => [entry.proof, entry.output!.slice(-outputLines)]));
 
-/** GY-5024: case `name` as `commit` defines it, its `<case>.d/` steps included: the scenario `e2e sync` would register; none when `commit` holds no such case. */
-async function caseAt(git: NonNullable<MergeWriterReads['git']>, commit: string, name: string) {
-  const file = `${caseDirectory}/${name}.json`, scratch = resolve(dataDirectory(), 'scratch');
-  await mkdir(scratch, { recursive: true });
-  const dir = await mkdtemp(join(scratch, 'gate-case-'));
-  try {
-    for (const path of lines(await git(['ls-tree', '-r', '--name-only', commit, '--', file, `${caseDirectory}/${name}.d`]))) {
-      await mkdir(dirname(join(dir, path)), { recursive: true });
-      await writeFile(join(dir, path), await git(['show', `${commit}:${path}`]));
-    }
-    return scenarioDefinition(await loadCase(dir, file));
-  } catch { return undefined; } finally { await rm(dir, { recursive: true, force: true }); }
-}
-
 /**
  * GY-4732: persist completed batch-gate E2E case runs — the target and time they ran, their step evidence and PNG screenshots; best-effort, it never blocks gating.
- * GY-5024: a run of a case no `e2e sync` registered is sent again carrying the case as the gate commit defines it, which registers it.
  */
 export async function recordGateE2eRuns(reads: Pick<MergeWriterReads, 'recordCaseRun' | 'now' | 'git'>, commit: string, entries: readonly TrialE2eCase[] | undefined) {
   const record = reads.recordCaseRun;
@@ -55,11 +36,7 @@ export async function recordGateE2eRuns(reads: Pick<MergeWriterReads, 'recordCas
       ...(entry.steps?.length ? { steps: entry.steps } : {}),
       ...(entry.screenshot ? { screenshots: [{ name: `${entry.case.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80)}.png`, data: entry.screenshot }] } : {}),
     }, key = `gate-run:${commit}:${entry.case}:${runId}`;
-    await record(entry.case, body, key).catch(async (error: unknown) => {
-      const scenario = /is not registered/.test(message(error)) && reads.git ? await caseAt(reads.git, commit, entry.case) : undefined;
-      if (!scenario) throw error;
-      return record(entry.case, { ...body, scenario }, key);
-    }).catch((error: unknown) => console.error(`The batch gate could not record the run of ${entry.proof}: ${message(error)}`));
+    await record(entry.case, body, key).catch((error: unknown) => console.error(`The batch gate could not record the run of ${entry.proof}: ${message(error)}`));
   }
 }
 

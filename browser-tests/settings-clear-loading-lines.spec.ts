@@ -104,6 +104,9 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await page.locator('summary').filter({ hasText: 'Latest test runs' }).click();
   await expect(main).toContainText('Add the first one with Define test cases; its runs show here.');
   await expect(main.getByRole('button', { name: 'Define test cases' })).toBeVisible();
-  await expect(main.getByText('mainworks e2e sync')).toBeHidden();
+  await expect(main.getByText('mainworks e2e run')).toBeHidden();
+  await main.getByText('From the repository', { exact: true }).click();
+  await expect(main.getByText('mainworks e2e run')).toBeVisible();
+  await expect(main).not.toContainText('mainworks e2e sync');
   await fits(page, 'Tests');
 });

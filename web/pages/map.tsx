@@ -113,7 +113,7 @@ export default function MapPage(dashboard: Dashboard) {
         if (!active) return;
         setReply(body);
         setError('');
-      }, (err: Error) => { if (active) setError(err.message || 'Map could not be read'); });
+      }, (err: Error) => { if (active) setError(`The map could not be read (${err.message}); it retries every 5 seconds.`); });
     };
     load();
     const timer = setInterval(load, 5000);

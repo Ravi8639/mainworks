@@ -132,7 +132,6 @@ export function groupTestFiles(files: readonly string[], size = trialTestGroupSi
   for (let at = 0; at < files.length; at += bound) groups.push(files.slice(at, at + bound));
   return groups;
 }
-export { trialShardLanes };
 export function trialShardBreadth(cores: number, shards: number, affordableFiles: number | null = null): { lanes: number; breadth: number } {
   let lanes = Math.max(1, Math.min(trialShardLanes(cores), shards));
   let breadth = Math.max(1, Math.floor(cores / lanes));

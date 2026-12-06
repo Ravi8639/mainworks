@@ -42,13 +42,9 @@ async function homeAt(page: Page, width: number) {
   await expect(page.locator('[data-incident]')).toHaveCount(2);
   // The top bar omits its duplicate activity strip on Home so working/merged counts appear once.
   await expect(page.locator('.top-bar .activity-strip')).toHaveCount(0);
-  // The status line comes first in the page's content.
-  const first = await page.evaluate(() => {
-    const line = document.querySelector('[data-status-line]')!, top = line.getBoundingClientRect().top;
-    return [...document.querySelectorAll('.main *')].filter(el => !line.contains(el) && !el.closest('.top-bar') && !el.closest('[role=alert]') && [...el.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim()) && (el as HTMLElement).offsetParent)
-      .every(el => el.getBoundingClientRect().top >= top);
-  });
-  expect(first).toBe(true);
+  // Primary Overview stays short; health is reached through Details.
+  expect(await page.locator('.overview-stations').evaluate(el => el.getBoundingClientRect().top))
+    .toBeLessThan(await line.evaluate(el => el.getBoundingClientRect().top));
   expect(await noSideScroll(page)).toBe(true);
 }
 
@@ -62,5 +58,8 @@ test('e2e:home-incidents — the status line and both incident cards at 1280 and
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Overview(\s+\d+)?$/ }).click();
   await expect(page).toHaveURL(/#overview$/);
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.locator('[data-status-line]')).toHaveCount(0);
+  await page.locator('.overview-more summary').click();
+  await page.getByRole('button', { name: 'Incidents and health' }).click();
   for (const width of [1280, 390]) await homeAt(page, width);
 });

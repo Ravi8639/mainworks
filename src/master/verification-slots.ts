@@ -720,7 +720,8 @@ export async function acquireVerificationSlot(options: AcquireOptions): Promise<
         notify('heat', `mainworks: ${options.label} waits: the host's strict heavy-job cap (until ${strict!.until}) starts nothing while the CPU ${heat.mean === null ? 'reads' : 'averages'} ${heat.celsius}C, ${trialHotCelsius}C or more`);
         await sleep(pollMs); continue;
       }
-      // GY-4834: the batch gate leaves the reserved slot to a waiting deploy; GY-5224: one that queues while the gate takes it makes the gate step back, so the take re-reads queue/ once it holds the slot.
+      // GY-4834: the batch gate leaves the reserved slot to a waiting deploy. GY-5224: a deploy can queue while the gate takes that slot,
+      // so once the take holds it the take re-reads queue/ and steps back for the deploy.
       const yieldsToDeploys = options.reserved === true;
       const reserved = options.reserved && !strict && !(yieldsToDeploys && await deployQueued(options.directory))
         ? await tryTake(options.directory, 1, owner, gateSlot, yieldsToDeploys ? async () => { await options.onBeforeQueueRead?.(); return !await deployQueued(options.directory); } : undefined)

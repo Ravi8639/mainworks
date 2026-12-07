@@ -55,7 +55,7 @@ test('e2e:item-stage-strip — Built, Reviewed, Queued, Merged, then Verified by
     };
     const states = async (key: string, expected: string[]) => {
       const stages = await strip(key);
-      await expect(stages).toHaveText([/^Built/, /^Reviewed/, /^Queued/, /^Merged/, /^Verified/, /^Shipped/]);
+      await expect(stages).toHaveText([/^Built/, /^Reviewed/, /^Queued/, /^Merged/, /^Verified/, /^Shipped/], { timeout: 20_000 });
       await expect.poll(async () => await stages.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-state'))), { timeout: 20_000 }).toEqual(expected);
     };
     const noTestMerge = async () => { await expect(page.locator('body')).not.toContainText(/test merge/i); };

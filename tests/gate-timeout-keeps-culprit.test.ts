@@ -5,7 +5,7 @@ import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { afterGateRevert, gatePushHold } from '../src/daemon/gate-revert-hold.js';
 import type { MergeRecordEvent, MergeTrialRun } from '../src/merge-writer/executor.js';
 import { revertMergeCommit, tipRevertsMerge } from '../src/merge-writer/serve-revert.js';
-import { gateTrialKey } from '../src/merge-writer/trial-load.js';
+import { gateTrialKey, TrialHeatError } from '../src/merge-writer/trial-load.js';
 import { TrialHostFaultError, TrialTimeoutError } from '../src/merge-writer/trial-log.js';
 import type { Work } from '../src/model.js';
 import { gateWorld, passingTrial } from './helpers/gate-world.js';
@@ -219,6 +219,33 @@ test('integration:gate-timeout-keeps-culprit — a kept revert that fails or wai
     said(moved, 'retry', 'the leased push of the revert of GY-2\'s merge was rejected; the base moved'),
     said(under, 'reverted', `reverted GY-2 for failing ${check}`),
   ], 'the loop said what each run came to');
+});
+
+test('integration:gate-timeout-keeps-culprit — a kept revert whose trial the host\'s heat ends waits and starts with the revert again: no batch is adopted re-cut to the failed test file, which would verify main untested', { timeout: 60_000 }, async () => {
+  let newer = '';
+  const yard = await world('gate-timeout-keeps-culprit-heat', async (revert) => {
+    if (revert === 1) {
+      newer = await yard.merge('gy-5', 'five.ts', 'five\n', 'GY-5: change', 'Merge GY-5: change');
+      throw timedOut();
+    }
+    // The retry's revert trial fails a test file after its containers waited out the heat.
+    if (revert === 2) throw new TrialHeatError('tests', 120, ['tests/a.test.ts']);
+    return passingTrial;
+  });
+
+  await yard.gate();
+  const first = timedOutRun(yard.calls);
+  assert.deepEqual(first.at(-1), { revert: 'GY-2' }, `the first run bisected ${check} to GY-2 and started its revert: ${JSON.stringify(yard.calls)}`);
+  let record = readGateRecord(yard.file)!;
+  assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.tip, record.culprit, record.inFlight],
+    ['retry', newer, { sha: yard.culpritSha, check }, null], 'the run waits to retry with the verdict kept, and keeps no batch of its own to adopt');
+
+  await yard.gate();
+  record = readGateRecord(yard.file)!;
+  assert.deepEqual(yard.calls.slice(first.length), [{ revert: 'GY-2' }, { revert: 'GY-2' }], `the next cycle started with the revert again, and no check ran: ${JSON.stringify(yard.calls)}`);
+  assert.deepEqual([record.lastOutcome?.outcome, record.culprit, record.verified], ['reverted', undefined, yard.verified], 'the revert landed and ended the verdict; the last verified commit is still the one served');
+  assert.deepEqual(yard.pushes, [git(yard.origin, 'rev-parse', 'main')], 'the one revert on main is the retry\'s');
+  assert.match(git(yard.origin, 'log', '-1', '--format=%s', 'main'), /^Revert "Merge GY-2: change"$/);
 });
 
 test('integration:gate-timeout-keeps-culprit — a timeout anywhere else names no culprit: a batch run that times out is retried from its checks, which bisect once', { timeout: 60_000 }, async () => {

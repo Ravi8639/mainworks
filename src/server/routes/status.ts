@@ -24,7 +24,7 @@ import { executorHost } from './agent-registry.js';
 import { projectDelivery } from '../../model-boundary/project-applications.js';
 import { repositoryPolicy } from '../../model-boundary/repository-policy.js';
 import { productionEnvironmentFromEnv } from '../../production-environment.js';
-import { liveRelease, observedServing, managedDeploy, readDeployHistory, readMainAndPending, repositoryToplevel, servingReport } from '../../deploy-watch.js';
+import { controlPlaneRecordPath, deployWaitLine, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, repositoryToplevel, servingReport } from '../../deploy-watch.js';
 import { mainworksRepository } from '../../scenarios.js';
 import { gitRunnerFor } from '../../merge-writer/local-observation.js';
 import { boardFromStatus } from '../../model/board.js';
@@ -207,7 +207,9 @@ export const statusRoutes = defineRoutes('status', [
         lastReconcile: (tick => tick ? { at: tick.at, ms: tick.ms } : null)(engine.reconcileTicks.at(-1)),
         now: observedAt.toISOString(), release: releaseInfo(), schema: schemaVersion };
       // GY-5123: the Overview's bottleneck, the same one the loop wakes the Lead with once it has stood 30 minutes.
-      return { ...status, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime()) };
+      // GY-5148: a verified deploy the watch still holds is what the release line names, unless the release check itself is held on a failed batch: that red check is the thing to fix.
+      const deployWait = servingRoot && !gate?.held ? deployWaitLine(readControlPlaneRecord(controlPlaneRecordPath(servingRoot)), observedAt.getTime()) : null;
+      return { ...status, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime(), deployWait) };
     },
   },
   {

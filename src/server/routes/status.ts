@@ -24,11 +24,9 @@ import { executorHost } from './agent-registry.js';
 import { projectDelivery } from '../../model-boundary/project-applications.js';
 import { repositoryPolicy } from '../../model-boundary/repository-policy.js';
 import { productionEnvironmentFromEnv } from '../../production-environment.js';
-import { controlPlaneRecordPath, deployWaitLine, healthUrlIn, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, repositoryToplevel, servingReport } from '../../deploy-watch.js';
+import { controlPlaneRecordPath, deployWaitLine, healthUrlIn, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, servingReport } from '../../deploy-watch.js';
 import { mainworksRepository } from '../../scenarios.js';
-import { gitRunnerFor } from '../../merge-writer/local-observation.js';
 import { boardFromStatus } from '../../model/board.js';
-import { resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
@@ -45,22 +43,13 @@ import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
 import { setting } from '../../setting.js';
 import { overviewBottleneck } from '../../model/overview-bottleneck.js';
+import { servingCheckout } from '../serving-checkout.js';
 import { goalSeamsSql, withGoalSeams } from '../../model/goal-seam.js';
-import type { Engine } from '../../engine.js';
-
 
 /** Control-plane status and the work reads every client polls. */
 
-/**
- * The checkout this process serves from — GRAPHYARD_REPOSITORY_ROOT, else its own working directory's
- * git toplevel — with a git runner and a reader that throws on a failed command, for every read of what serves.
- */
-export function servingCheckout(engine: Engine) {
-  const runner = engine.gitRunner === undefined ? engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd()) : engine.gitRunner;
-  const servingRoot = setting('REPOSITORY_ROOT')?.trim() ? resolve(setting('REPOSITORY_ROOT')!) : runner ? repositoryToplevel(process.cwd()) : null;
-  const read = runner ? async (args: readonly string[]) => { const result = await runner(args); if (result.status !== 0) throw new Error(result.stderr); return result.stdout; } : null;
-  return { runner, servingRoot, read };
-}
+// GY-5113: `servingCheckout` lives in ../serving-checkout.ts, a leaf outside this module's import cycle, so readers inside it re-export it.
+export { servingCheckout };
 
 export const statusRoutes = defineRoutes('status', [
   { method: 'GET', path: '/api/work-replay', async handle({ services, url, operatorVisible }) {

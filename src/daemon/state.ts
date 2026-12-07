@@ -225,6 +225,9 @@ export const daemonStateSchema = z.object({
   actions: z.record(z.string(), daemonActionSchema).default({}),
   /** GY-3103: worker launch failures by `runtime:item id`, each backing off until `until` (launchBackoffMs). */
   launchBackoff: z.record(z.string(), z.object({ failures: z.number().int().min(1), reason: z.string().max(500), until: z.string() }).strict()).default({}),
+  /** GY-5069: an account whose Builder session ended within two minutes of launch with no commit and no CLI call, by `account@host`: held off that host until `until`; `failures` are the launch failures of the last hour. */
+  launchCooldowns: z.record(z.string(), z.object({ account: z.string(), host: z.string(), reason: z.string().max(500), until: z.string(),
+    failures: z.array(z.object({ attempt: z.string(), at: z.string() }).strict()).max(20) }).strict()).default({}),
   /** GY-3103: per registry runtime, the newer installed version one session runs on before the fleet switches; `failed` holds a failed canary's error until a newer version appears.
    *  GY-3883: `inconclusive` holds the provider limit notice (and its reset) a canary stopped on; such a canary runs again on the runtime's next launch. */
   canaries: z.record(z.string(), z.object({ entry: z.string().max(1000), version: z.string().max(100), work: z.string().nullable(), epoch: z.number().int().nullable(), startedAt: z.string().nullable(), failed: z.string().max(500).nullable(),

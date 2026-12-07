@@ -25,7 +25,7 @@ import { snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
 import { heavyJobLimit, heavyJobsDirectory, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
-import { earlyExitKey } from './worker-launch-health.js';
+import { earlyExitKey, launchObservationExit } from './worker-launch-health.js';
 import { cpuWaiting } from './cpu-pressure.js';
 import { clearedHolds } from './hold-release.js';
 import { plannerStep } from './planner.js';
@@ -170,7 +170,7 @@ async function dispatchScope(cycle: Cycle) {
       || launcher.busy(key) || state.actions[key]?.state === 'done' || item.priority > slotHeldAbove) continue;
     const free = health.filter(entry => entry.busy || taken.has(entry.profile.name)).length < allowed ? health.find(entry => entry.healthy && !taken.has(entry.profile.name)) : undefined;
     if (!free) continue;
-    const held = backedOffAccounts(state, registry, free.profile, item, clock);
+    const held = backedOffAccounts(state, registry, free.profile, item, clock, config.hostId);
     if (held.all) continue;
     taken.add(free.profile.name);
     const canaries = offers;
@@ -204,8 +204,8 @@ async function dispatchScope(cycle: Cycle) {
           const onRun = async (run: WorkerRun) => effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, run));
           const launched = await effects.dispatch(item, profile, herdr.agents, snapshot, { diagnosis: diagnosisSection(state.failureRuns[item.id]), canaries, exclude, onRuntime: kind => { runtime = kind; }, onRun }) as { run?: string; epoch?: number; runtime?: string | null; initialHead?: string | null; runtimeStartedAt?: string | null; canary?: { runtime: string; failed: string | null } | null; account?: { environment: string } | null; passedOver?: { account: string; reason: string }[] } | undefined;
           await settle(launched?.canary, launched?.epoch, launched?.runtimeStartedAt);
-          if (launched?.run && launched.epoch) await effects.recordSession?.(item, { ...workerRunHandle(item, profile, config.hostId, { epoch: launched.epoch, run: launched.run, runtime: launched.runtime ?? profile.kind ?? profile.mode, account: null, outcome: null }),
-            ...(launched.runtimeStartedAt ? { runtimeStartedAt: launched.runtimeStartedAt } : {}), ...(launched.initialHead ? { initialHead: launched.initialHead } : {}) })?.catch(() => undefined);
+          if (launched?.run && launched.epoch) await effects.recordSession?.(item, workerRunHandle(item, profile, config.hostId, { epoch: launched.epoch, run: launched.run, runtime: launched.runtime ?? profile.kind ?? profile.mode, account: null, outcome: null,
+            initialHead: launched.initialHead, runtimeStartedAt: launched.runtimeStartedAt }))?.catch(() => undefined);
           const builder = launched?.account ? `${launched.account.environment} (${launched.runtime ?? 'unknown runtime'})` : profile.name;
           // GY-5114: an account the dispatch could not borrow is named with why, beside the account that took the item.
           const passedOver = launched?.passedOver ?? [];
@@ -221,6 +221,9 @@ async function dispatchScope(cycle: Cycle) {
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
           // GY-5105: a failed fetch of origin/main is the host's step; it backs off no runtime or account.
           if (error instanceof BaseFetchError) { sink.push(await entry('failed', `Dispatch of ${item.key} failed before launch: ${message(error)}; it is retried next cycle on any eligible account`)); return; }
+          // GY-5069: a worker that exited at once with no commit and no Mainworks call fails its account on this host, which cools down; the item keeps no strike, wakes nobody and is relaunched elsewhere.
+          const launchFailure = error instanceof HeadlessWorkerExit ? await launchObservationExit(cycle, item, error, profile.environment) : null;
+          if (launchFailure) { sink.push(await entry('done', `Dispatch of ${item.key} to ${profile.name} ended at once: ${launchFailure}; the account is cooled down on this host and the item is relaunched off it`)); return; }
           recordLaunchFailure(state, runtime, item, message(error), cycle.now());
           if (error instanceof HeadlessWorkerExit) await recordAction(cycle, earlyExitKey(item), 'dispatch', item.key, 'failed', `${item.key} epoch ${error.epoch}: ${error.message}`.slice(0, 500), { principal: profile.principal, epoch: error.epoch });
           sink.push(await entry('failed', `Dispatch of ${item.key} to ${profile.name} failed: ${message(error)}; it is retried next cycle`));
@@ -242,6 +245,8 @@ async function dispatchScope(cycle: Cycle) {
     const id = key.slice(key.indexOf(':') + 1);
     if (!live.has(id) || Date.parse(entry.until) <= clock && !launching.has(id)) delete state.launchBackoff[key];
   }
+  // GY-5069: a cooldown is kept while it holds or its last launch failure is within the hour it counts.
+  for (const [key, entry] of Object.entries(state.launchCooldowns)) if (Date.parse(entry.until) <= clock && entry.failures.every(failure => clock - Date.parse(failure.at) >= 3_600_000)) delete state.launchCooldowns[key];
   // GY-3432, GY-3835, GY-4334: update stall alarm, supply reading and headless planner when ready work is low.
   if (!config.forPerson) {
     const freeSlots = allowed - runningWorkers();

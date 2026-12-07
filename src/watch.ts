@@ -53,6 +53,8 @@ export async function runWatch(context: CliContext) {
   process.exitCode = await supervise(args[separator + 1], args.slice(separator + 2), epoch, renew, {
     detached: true,
     ...(setting('RUN_LOG') ? { log: setting('RUN_LOG') } : {}),
+    // GY-5069: the launch names where the agent's Mainworks calls leave their mark; the supervisor's own calls do not.
+    ...(setting('AGENT_CLI_MARK') ? { cliMark: setting('AGENT_CLI_MARK') } : {}),
   });
 }
 

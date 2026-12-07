@@ -133,7 +133,8 @@ The detail the [getting-started guide](setup.md) leaves out.
 - Ids carry over by manifest name, then path, then Git rename following when half a component's modules moved.
 - A merge keeps the largest contributor's id; the others are listed under `retired` with `merged_into`.
 - The loop posts each revision's document to `POST /api/architecture/graphs` (`document`, or `sameAs` an unchanged earlier revision). Revisions are immutable, so a repeat post stores nothing.
-- `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and the graph. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
+- `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and `knowledge`. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
+- `knowledge` is the knowledge base at the shown revision, the one read the Map and agents share: the document's components, each with its `district` and `purpose`, and its links with the rulings applied (`ruled_out` holds the denied ones).
 - Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
 
 ```json

@@ -219,14 +219,18 @@ const item = (n: number, title: string, fields: Record<string, unknown> = {}) =>
   blocker: null, reworkRequested: false, createdAt: at(-30 * hour), updatedAt: at(-5 * minute), stage: 'build', stageEnteredAt: at(-20 * minute), ...fields,
 });
 const trialsTarget = 'A merge trial finishes within 20 minutes';
+const flowGoal = 'Red main never blocks Builders', flowTarget = 'Attempts per merge under 1.5';
+// The flow numbers lead status reports: 24 attempts for 10 merges over 6 h, 42 for 20 over 24 h.
+const flowWindow = (attempts: number, merges: number, hours: number) => ({ hours, attempts, merges, attemptsPerHour: attempts / hours, mergesPerHour: merges / hours, firstPassYield: 0.4 });
 
 function crowdedProject() {
   const goalItem = item(99, 'Faster trials', { goal: 'Faster trials', createdAt: at(-40 * hour), stage: 'ready', stageEnteredAt: at(-40 * hour), why: trialsTarget });
   const stuck = Array.from({ length: 25 }, (_, n) => item(100 + n, `Not moving ${n + 1}`, { goal: n % 2 ? 'Faster trials' : 'Factory clarity', stage: n % 3 ? 'test' : 'build', stageEnteredAt: at(-(n + 2) * hour), blocker: 'Trial host unreachable', blockedAt: at(-(n + 2) * hour) }));
   const held = Array.from({ length: 5 }, (_, n) => item(200 + n, `Held ${n + 1}`, { stage: 'ready', stageEnteredAt: at(-3 * hour), hold: true, holdReason: 'Waiting for goal order' }));
   // Extra open goals so the Goals list is longer than five rows and must collapse.
-  const extraGoals = Array.from({ length: 5 }, (_, n) => item(400 + n, `Extra goal ${n + 1}`, {
-    goal: `Extra goal ${n + 1}`, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour), createdAt: at(-(n + 1) * hour),
+  // GY-5177: the first is a goal whose target is a flow number, so its outcome check reads the flow numbers.
+  const extraGoals = Array.from({ length: 5 }, (_, n) => item(400 + n, n ? `Extra goal ${n + 1}` : flowGoal, {
+    goal: n ? `Extra goal ${n + 1}` : flowGoal, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour), createdAt: at(-(n + 1) * hour), ...(n ? {} : { why: flowTarget }),
   }));
   // Failed: the item that checks the goal's target failed its trusted check on its current head.
   const failed = item(300, 'Shorten the browser check', {
@@ -277,6 +281,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       }
       if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
       if (path === 'work/GY-99') return route.fulfill({ json: open[0] });
+      if (path === 'work/GY-400') return route.fulfill({ json: open.find(w => w.key === 'GY-400') });
+      if (path === 'flow') return route.fulfill({ json: { '6h': flowWindow(24, 10, 6), '24h': flowWindow(42, 20, 24), '7d': flowWindow(100, 50, 168), asOf: at(0), ageSeconds: 30 } });
       if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: png });
       if (path === 'work/GY-500') return route.fulfill({ json: delivered.find(w => w.key === 'GY-500') });
       if (path === 'status' && route.request().method() === 'GET') {
@@ -371,6 +377,21 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await check('Faster trials');
       await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Faster trials');
       await page.screenshot({ path: `${shots}/goal-failing-${viewport.width}.png`, fullPage: true });
+
+      // GY-5177: a goal whose target is attempts per merge reads its 6 h and 24 h values from the flow numbers against the target.
+      await page.getByRole('button', { name: '← All goals' }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
+      await expect(facts).toContainText(flowTarget);
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing · 2.4 over 6 h · 2.1 over 24 h');
+      // Under the target in both windows, it is met.
+      await page.route('**/api/flow', route => route.fulfill({ json: { '6h': flowWindow(14, 10, 6), '24h': flowWindow(26, 20, 24), '7d': flowWindow(60, 50, 168), asOf: at(0), ageSeconds: 30 } }));
+      await page.getByRole('button', { name: '← All goals' }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 1.4 over 6 h · 1.3 over 24 h');
+      await check(flowGoal);
+      await page.screenshot({ path: `${shots}/goal-flow-${viewport.width}.png`, fullPage: true });
     } finally {
       await page.close();
       await close();

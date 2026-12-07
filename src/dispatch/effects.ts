@@ -32,7 +32,7 @@ export interface DispatchEffects {
   reconcileProducers: (work: Work[], agents: RuntimeSession[] | null) => Promise<{ producers: ProducerRecord[] }>;
   launchReview: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
   /** GY-2989: the product review of a user-facing feature, launched like a review on the same reviewer lanes. A dispatcher wired without it waits the request instead. */
-  launchProductReview?: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
+  launchProductReview?: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string, handoff: <T>(start: () => Promise<T>) => Promise<T>) => Promise<unknown>;
   launchProducer: (work: Work, request: DispatchRequest, profile: ProducerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
   /**
    * Records a launched reviewer or producer session's durable handle on the item. Without it a
@@ -121,7 +121,7 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
     // limit notice is failed over below rather than counted as a refusal.
     launchReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, ...(deps.headlessStartupMs !== undefined ? { headlessStartupMs: deps.headlessStartupMs } : {}), ...(deps.probe ? { probe: deps.probe } : {}), coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision } }),
     // The product review (GY-2989): the same session machinery, with the product prompt and a product launch registration.
-    launchProductReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, product: true, refuseServeTurn: true }),
+    launchProductReview: (work, request, profile, agents, observedAt, handoff) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, product: true, refuseServeTurn: true, handoff }),
     launchProducer: (work, request, profile, agents, observedAt) => { const watch = watchInstantExit(run, deps.now); return launchProducer(root, work, request, profile, agents, observedAt, { run: watch.run, start: watch.start, coordinatorRoot: deps.coordinatorRoot }).catch(error => { throw watch.classify(error); }); },
     // Post-merge reviews (GY-1525): launched like a review of the delivered merge commit; the follow-ups
     // are filed as the master's operator-agent identity, the one that may create work, never the coordinator's.

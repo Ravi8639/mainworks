@@ -20,7 +20,7 @@
 .lead-conversation{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
 .lead-status{flex-shrink:0;display:flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
 .lead-dot{width:8px;height:8px;border-radius:50%;background:var(--backlog);flex-shrink:0}
-.lead-status[data-lead-state='working'] .lead-dot{background:var(--shipped)}
+.lead-status[data-lead-state='working'] .lead-dot,.lead-status[data-lead-state='running'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}
 .lead-status[data-lead-state='refused'] .lead-dot,.lead-status[data-lead-state='unattached'] .lead-dot{background:var(--blocked)}
 /* GY-4822: a message's mark — Queued while no Lead session is attached, Delivered once it is typed into the pane. */

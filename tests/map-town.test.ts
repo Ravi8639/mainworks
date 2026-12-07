@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
 import { extractArchitecture, type Component, type Edge } from '../src/architecture/extract.js';
 import { spiralCoord } from '../src/architecture/layout.js';
-import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, type Shape, type TagLabel } from '../web/pages/map-town.js';
+import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, frameBounds, freeRegion, type Box, type Shape, type TagLabel } from '../web/pages/map-town.js';
 
 /** The shapes design/map/README.md gives the roles. */
 const shapes: readonly Shape[] = ['tower', 'warehouse', 'tanks', 'plant', 'depot', 'office', 'hut'];
@@ -153,6 +153,27 @@ test('unit:map-town — links are roads: one road per pair of buildings, carryin
   assert.deepEqual(big.roads.map(entry => [entry.from, entry.to, entry.toBlock ?? entry.fromBlock, entry.links, entry.confidence]).sort(), [[a.id, largestPart.id, null, 1, 'observed'], ['block:packages', a.id, 'packages', 3, 'inferred']].sort());
 });
 
+test('unit:map-town — the base takes the larger of the room beside the minimap and the room above it, and fits whole inside it', () => {
+  const bounds = { minX: -132, maxX: 132, minZ: -104, maxZ: 104 };
+  const box = (room: Box) => [room.left, room.top, room.width, room.height];
+  // Wide, with the side card: the room beside the minimap is the larger.
+  const wide = freeRegion(bounds, { width: 1280, height: 570 }, 356, { left: 12, top: 373, width: 230, height: 185 });
+  assert.deepEqual(box(wide), [254, 0, 670, 570]);
+  // Narrow: the room above the minimap.
+  const narrow = freeRegion(bounds, { width: 358, height: 472 }, 0, { left: 12, top: 322, width: 170, height: 138 });
+  assert.deepEqual(box(narrow), [0, 0, 358, 310]);
+  // Before the minimap is on the page, the room is the view, clear of the side card.
+  assert.deepEqual(box(freeRegion(bounds, { width: 1280, height: 570 }, 356, null)), [0, 0, 924, 570]);
+  // The view holds the bounds with a margin inside the room, centred in it.
+  for (const [size, room] of [[{ width: 1280, height: 570 }, wide], [{ width: 358, height: 472 }, narrow]] as const) {
+    const view = frameBounds(bounds, room, size), scale = size.width / view.w;
+    const left = (bounds.minX - view.x) * scale, right = (bounds.maxX - view.x) * scale, top = (bounds.minZ - view.y) * scale, bottom = (bounds.maxZ - view.y) * scale;
+    assert.ok(left >= room.left && right <= room.left + room.width && top >= room.top && bottom <= room.top + room.height, `the base lies inside the room ${box(room)}`);
+    assert.ok(Math.abs(left - room.left - (room.left + room.width - right)) < 1 && Math.abs(top - room.top - (room.top + room.height - bottom)) < 1, `the base is centred in the room ${box(room)}`);
+    assert.ok(right - left < room.width && bottom - top < room.height, 'a margin stays around the base');
+  }
+});
+
 test('unit:map-town — labels never overlap: every district sign is placed, and a building name that would overlap one is left out', () => {
   let seed = 5;
   const next = (bound: number) => { seed = (Math.imul(seed, 48271) + 11) >>> 1; return seed % bound; };
@@ -160,12 +181,14 @@ test('unit:map-town — labels never overlap: every district sign is placed, and
     const labels: TagLabel[] = Array.from({ length: 1 + next(12) }, (_, index) => ({ id: `d${index}`, kind: 'district', x: next(390), y: next(200), width: 40 + next(80), height: 20, order: index }));
     labels.push(...Array.from({ length: 30 }, (_, index): TagLabel => ({ id: `b${index}`, kind: 'building', x: next(390), y: next(200), width: 30 + next(70), height: 16, order: 100 + index })));
     labels.push({ id: 'sel', kind: 'selected', x: next(390), y: next(200), width: 60, height: 16, order: -1 });
-    const placed = placeLabels(labels, { width: 390, height: 300 });
+    // The minimap stands in the corner bottom left: no label is placed over it.
+    const placed = placeLabels(labels, { width: 390, height: 300 }, [{ left: 12, top: 222, width: 170, height: 66 }]);
     for (const label of labels.filter(entry => entry.kind === 'district' || entry.kind === 'selected')) assert.ok(placed.has(label.id), `${label.kind} ${label.id} is always placed`);
     const boxes = [...placed].map(([id, box]) => ({ id, ...box }));
     for (let i = 0; i < boxes.length; i++) {
       const a = boxes[i]!;
       assert.ok(a.left >= 0 && a.left + labels.find(entry => entry.id === a.id)!.width <= 390, `${a.id} lies inside the view`);
+      assert.ok(!(a.left < 182 && a.left + labels.find(entry => entry.id === a.id)!.width > 12 && a.top < 288 && a.top + labels.find(entry => entry.id === a.id)!.height > 222), `${a.id} is clear of the minimap`);
       for (let j = i + 1; j < boxes.length; j++) {
         const b = boxes[j]!;
         const apart = a.left + labels.find(entry => entry.id === a.id)!.width <= b.left || b.left + labels.find(entry => entry.id === b.id)!.width <= a.left || a.top + labels.find(entry => entry.id === a.id)!.height <= b.top || b.top + labels.find(entry => entry.id === b.id)!.height <= a.top;

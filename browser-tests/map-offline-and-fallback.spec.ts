@@ -10,11 +10,14 @@ import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
 import { proxyApi } from './architecture-world';
 import { checkBuilderList } from './builder-ui-preflight';
-import { building, clickBuilding, clickFactory, clickYard, hoverBuilding, noSideScroll, sceneState, wholeBase } from './map-scene';
+import { building, clickBuilding, clickFactory, clickYard, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, hoverBuilding, noSideScroll, sceneState, settled, wholeBase } from './map-scene';
 
 // e2e:map-offline-and-fallback — GY-5117 AC-3. The 3D scene (Three.js, bundled) loads with no request to
 // any host other than the Mainworks server the page came from. A browser without WebGL gets the 2D view
 // with the same panels: the same side card for a building, the same factory board, the same minimap.
+// The 2D view is legible at its default zoom at 1280x800 and 390x844, with a side card open: the six
+// station counts lie apart on the factory's board, no district is clipped at the canvas edge, and no
+// label is under the minimap.
 
 const repository = 'fixture/python';
 const coordinatorToken = `map-offline-coordinator-${'x'.repeat(32)}`;
@@ -130,6 +133,11 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     expect(scene2d.districts).toEqual(scene3d.districts);
     expect(scene2d.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines, entry.width, entry.height])).toEqual(scene3d.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines, entry.width, entry.height]));
     expect(scene2d.roads).toEqual(scene3d.roads);
+    // The 2D view at its default zoom is legible at 1280x800: the six station counts apart on the factory's board, every lot whole inside the canvas, every sign placed clear of the minimap.
+    await expectStationsLegible(flatPage, 'the 2D view at 1280');
+    await expectLotsWhole(flatPage, 'the 2D view at 1280');
+    expect((await expectLabelsPlaced(flatPage, 'the 2D view at 1280')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(scene2d.districts.map(entry => entry.id).sort());
+    await flatPage.screenshot({ path: join(shots, '2d-no-webgl-home-1280x800.png'), fullPage: true });
     // The same panels: the side card of the same building reads word for word as it does in 3D, and so does the factory's board.
     await clickBuilding(flatPage, app.id);
     const flatPanel = flatPage.locator('[data-map-panel="building"]');
@@ -159,8 +167,18 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     await expect(flatPage.locator('[data-map-panel="yard"]')).toContainText('Waiting yard · 0');
     await expect(flatPage.locator('[data-map-minimap] [data-minimap-building]')).toHaveCount(knowledge.components.length);
     await expect(flatPage.locator('[data-map-page]')).not.toContainText('could not start|did not load|reading the map…', { useInnerText: true });
+    // With a side card open on the whole base, the view is still legible and nothing it labels is under the minimap.
+    await settled(flatPage, building(flatPage, app.id));
+    await expectStationsLegible(flatPage, 'the 2D view at 1280 with a card open');
+    await expectLotsWhole(flatPage, 'the 2D view at 1280 with a card open');
+    expect((await expectLabelsPlaced(flatPage, 'the 2D view at 1280 with a card open')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(scene2d.districts.map(entry => entry.id).sort());
+    await flatPage.screenshot({ path: join(shots, '2d-no-webgl-card-1280x800.png'), fullPage: true });
     await noSideScroll(flatPage, 'the 2D map at 1280');
     await flatPage.setViewportSize({ width: 390, height: 844 });
+    await settled(flatPage, building(flatPage, app.id));
+    await expectStationsLegible(flatPage, 'the 2D view at 390');
+    await expectLotsWhole(flatPage, 'the 2D view at 390');
+    expect((await expectLabelsPlaced(flatPage, 'the 2D view at 390')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(scene2d.districts.map(entry => entry.id).sort());
     await noSideScroll(flatPage, 'the 2D map at 390');
     await flatPage.screenshot({ path: join(shots, '2d-no-webgl-390x844.png'), fullPage: true });
     // At 390 px the panels stack under the base: the yard's card is still there, whole.

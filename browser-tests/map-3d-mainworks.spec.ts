@@ -16,17 +16,18 @@ import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
 import { layoutArchitecture } from '../src/architecture/layout';
 import type { AskView, Ruling } from '../src/architecture/rulings';
 import type { ArchitectureReply } from '../web/pages/map';
-import { buildingSize, largestModuleLines, shapeOf } from '../web/pages/map-town';
+import { buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickBuilding, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags, wholeBase } from './map-scene';
+import { building, clickBuilding, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
 // base, the real serve pass marks it served, and the 3D Map in a real browser (WebGL) draws every
 // component once as a building in its district, sized by its lines and shaped by its role, with every
 // link as a road. Labels never overlap: district signs always, building names when near, hovered or
-// selected. Screenshots at 1280x800 and 390x844 for review against design/map.
+// selected; none is under the minimap, at either width, with a side card open; a selected tall building
+// keeps its name. Screenshots at 1280x800 and 390x844 for review against design/map.
 
 const repository = 'mainworks/map-3d';
 const coordinatorToken = `map-3d-coordinator-${'x'.repeat(32)}`;
@@ -137,13 +138,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(home.factory?.stations && Object.keys(home.factory.stations).sort()).toEqual(['Build', 'Gate', 'Live', 'Merge', 'Ready', 'Review']);
     await expect(page.locator('[data-map-canvas] [data-yard]')).toHaveCount(1);
 
-    // Labels at the default view: every district's sign, no building name (nothing is near, hovered or selected), and nothing overlaps.
-    const tagsAt = async (what: string) => {
-      const tags = await visibleTags(page);
-      expectTagsApart(tags, what);
-      for (const tag of tags) { expect(tag.x, `${what}: "${tag.text}" starts inside the view`).toBeGreaterThanOrEqual(0); expect(tag.right, `${what}: "${tag.text}" ends inside the view`).toBeLessThanOrEqual(page.viewportSize()!.width); }
-      return tags;
-    };
+    // Labels at the default view: every district's sign, no building name (nothing is near, hovered or selected), and nothing overlaps or sits under the minimap.
+    const tagsAt = (what: string) => expectLabelsPlaced(page, what);
     const defaultTags = await tagsAt('the default view at 1280');
     expect(defaultTags.filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
     expect(defaultTags.filter(tag => tag.kind === 'building')).toEqual([]);
@@ -197,6 +193,25 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     }, { timeout: VERIFY_TIMEOUT_MS, message: 'the camera rests on the double-clicked building' }).toBeLessThan(3);
     await shot('flown-1280x800');
 
+    // A selected tall building keeps its own name (AC-4): the tallest on the base, and src/merge-writer, a plant with tall chimneys, where the knowledge base has it.
+    const topOf = (entry: { shape: string; width: number; depth: number; height: number }) => shapeTop(entry.shape as Shape, { width: entry.width, depth: entry.depth, height: entry.height });
+    const tallest = [...home.buildings].sort((a, b) => topOf(b) - topOf(a))[0]!;
+    const mergeWriter = knowledge.components.find(component => component.name === 'src/merge-writer');
+    for (const [index, tall] of [tallest, ...(mergeWriter && mergeWriter.id !== tallest.id ? [mergeWriter] : [])].entries()) {
+      await wholeBase(page);
+      await clickBuilding(page, tall.id);
+      await expect(panel).toHaveAttribute('data-building', tall.id);
+      await expect.poll(async () => {
+        const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tall.id)!;
+        return Math.hypot(state.camera[0]! - target.x, state.camera[1]! - target.z);
+      }, { timeout: VERIFY_TIMEOUT_MS, message: `the camera rests on ${tall.name}` }).toBeLessThan(3);
+      await settled(page, building(page, tall.id));
+      const name = page.locator(`[data-map-canvas] .map-tag[data-tag="building"][data-tag-id="${tall.id}"]`);
+      await expect(name, `${tall.name}'s own name shows while it is selected`).toBeVisible();
+      expect((await tagsAt(`${tall.name} selected at 1280`)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toContain(tall.id);
+      if (index === 0) await shot('selected-tall-1280x800');
+    }
+
     // The minimap draws the same base; a building clicked on it is selected and flown to.
     const minimap = page.locator('[data-map-minimap]');
     await expect(minimap.locator('[data-minimap-building]')).toHaveCount(knowledge.components.length);
@@ -230,6 +245,17 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await expect(tooltip).toBeVisible();
     await tagsAt('a hovered building at 390');
     await shot('hover-390x844');
+    // The tall building keeps its name at 390 too, with its card stacked under the view.
+    await clickBuilding(page, tallest.id);
+    await expect(panel).toHaveAttribute('data-building', tallest.id);
+    await expect.poll(async () => {
+      const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tallest.id)!;
+      return Math.hypot(state.camera[0]! - target.x, state.camera[1]! - target.z);
+    }, { timeout: VERIFY_TIMEOUT_MS }).toBeLessThan(3);
+    await settled(page, building(page, tallest.id));
+    await expect(page.locator(`[data-map-canvas] .map-tag[data-tag="building"][data-tag-id="${tallest.id}"]`), `${tallest.name}'s own name shows at 390`).toBeVisible();
+    expect((await tagsAt(`${tallest.name} selected at 390`)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toContain(tallest.id);
+    await shot('selected-tall-390x844');
 
     // The 2D switch shows the same base from above with the same side card.
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -239,10 +265,23 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(flat.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines])).toEqual(home.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines]));
     expect(flat.districts).toEqual(districts);
     expect(flat.roads).toEqual(roads);
-    await expect(panel).toHaveAttribute('data-building', guide.id);
+    await expect(panel).toHaveAttribute('data-building', tallest.id);
     await expect(page.locator('[data-map-view="2d"]')).toHaveAttribute('aria-pressed', 'true');
+    // The 2D view at its default zoom with the side card open is legible at 1280x800: the six station counts apart on the factory's board, every lot whole inside the canvas, no label under the minimap.
+    await page.getByRole('button', { name: 'Whole base' }).click();
+    await settled(page, building(page, store.id));
+    await expectStationsLegible(page, 'the 2D view at 1280 with a card open');
+    await expectLotsWhole(page, 'the 2D view at 1280 with a card open');
+    expect((await tagsAt('the 2D view at 1280 with a card open')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
     await shot('2d-1280x800');
     await noSideScroll(page, 'the 2D map at 1280');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settled(page, building(page, store.id));
+    await expectStationsLegible(page, 'the 2D view at 390');
+    await expectLotsWhole(page, 'the 2D view at 390');
+    expect((await tagsAt('the 2D view at 390')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
+    await shot('2d-390x844');
+    await noSideScroll(page, 'the 2D map at 390');
     await page.locator('[data-map-view="3d"]').click();
     await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();
   } finally {

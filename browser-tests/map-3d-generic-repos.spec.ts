@@ -11,7 +11,7 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, mainworksOnlyNames, pointRepositoryRoot, storeRepository, warehouseRepository } from './map-world';
-import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags, wholeBase } from './map-scene';
+import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, wholeBase } from './map-scene';
 
 // e2e:map-3d-generic-repos — GY-5117 AC-2. Repositories that are not this one, in another language and
 // layout (Python services started from their own directories and plain packages), through a real
@@ -63,13 +63,8 @@ function expected(knowledge: Knowledge) {
   };
 }
 
-/** Every label showing now lies inside the view and no two overlap. */
-const apart = async (page: Page, what: string) => {
-  const tags = await visibleTags(page);
-  expectTagsApart(tags, what);
-  for (const tag of tags) { expect(tag.x, `${what}: "${tag.text}" starts inside the view`).toBeGreaterThanOrEqual(0); expect(tag.right, `${what}: "${tag.text}" ends inside the view`).toBeLessThanOrEqual(page.viewportSize()!.width); }
-  return tags;
-};
+/** Every label showing now lies inside the view, no two overlap and none is under the minimap. */
+const apart = (page: Page, what: string) => expectLabelsPlaced(page, what);
 
 test('e2e:map-3d-generic-repos — a Python store draws its own districts and buildings from its knowledge base, with no name of this repository', async ({ page, context }) => {
   test.setTimeout(240_000);

@@ -188,9 +188,8 @@ export interface MapViewProps {
   onAsk(ask: AskView): void;
 }
 
-/** The side card's width on a wide screen, which the 3D camera keeps the base clear of, and how far the base sits from the minimap's corner. */
+/** The side card's width on a wide screen, which the scene keeps the base clear of. */
 const CARD_WIDTH = 356;
-const MINIMAP_CLEARANCE = { x: 110, y: 46 };
 
 /**
  * GY-4978: Map — seventh shell destination. GY-5109: everything it draws comes from the knowledge
@@ -227,6 +226,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   const [wide, setWide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
   const [focus, setFocus] = useState(0);
   const cameraMark = useMemo<{ current: SVGGElement | null }>(() => ({ current: null }), []);
+  const minimap = useMemo<{ current: SVGSVGElement | null }>(() => ({ current: null }), []);
 
   // The 3D scene is a chunk of the dashboard's own bundle: it loads from the same server, only when a browser can draw it.
   useEffect(() => {
@@ -384,11 +384,11 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   const scene = town && knowledge && layout && <div className="map-scene" data-map-scene>
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
-        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} shift={wide ? MINIMAP_CLEARANCE : { x: 0, y: 0 }} onNavigate={go}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
         onUnavailable={() => { setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
-        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} insetRight={wide && panel ? CARD_WIDTH : 0} shift={wide ? MINIMAP_CLEARANCE : { x: 0, y: 0 }} onNavigate={go}/>}
-    <Minimap town={town} selection={selection} cameraMark={cameraMark} onPick={go}/>
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}/>}
+    <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
   return <div className="map-page" data-map-page>
@@ -438,8 +438,8 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   </div>;
 }
 
-/** The whole base at a glance, bottom left: its lots and buildings, what is selected, and where the camera looks. A click flies to the nearest thing. */
-function Minimap({ town, selection, cameraMark, onPick }: { town: Town; selection: MapSelection; cameraMark: { current: SVGGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
+/** The whole base at a glance, bottom left: its lots and buildings, what is selected, and where the camera looks. A click flies to the nearest thing. The scenes read its box, so the base and its labels keep clear of it. */
+function Minimap({ town, selection, cameraMark, minimap, onPick }: { town: Town; selection: MapSelection; cameraMark: { current: SVGGElement | null }; minimap: { current: SVGSVGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
   const bounds = town.bounds, width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
   const selected = selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : selection?.kind === 'factory' ? FACTORY_ID : selection?.kind === 'yard' ? 'yard' : null;
   const lots = new Map(town.districts.map(lot => [lot.id, lot]));
@@ -452,7 +452,7 @@ function Minimap({ town, selection, cameraMark, onPick }: { town: Town; selectio
       .sort((a, b) => (a.x - x) ** 2 + (a.z - z) ** 2 - ((b.x - x) ** 2 + (b.z - z) ** 2))[0]!;
     onPick(near.kind === 'building' || near.kind === 'block' ? { kind: 'district', id: near.district } : { kind: 'campus' }, { kind: near.kind, id: near.id.replace(/^block:/, '') } as MapSelection);
   };
-  return <svg className="map-minimap" data-map-minimap viewBox={`${bounds.minX} ${bounds.minZ} ${width} ${depth}`} role="img" aria-label="Minimap of the base" onClick={click}>
+  return <svg ref={minimap} className="map-minimap" data-map-minimap viewBox={`${bounds.minX} ${bounds.minZ} ${width} ${depth}`} role="img" aria-label="Minimap of the base" onClick={click}>
     <rect x={bounds.minX} y={bounds.minZ} width={width} height={depth} className="map-mini-ground"/>
     {town.roads.map(road => <line key={`${road.from}->${road.to}`} className="map-mini-road" x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to}/>)}
     {town.districts.map(lot => <rect key={lot.id} data-minimap-lot={lot.id} className="map-mini-lot" x={lot.x - lot.half} y={lot.z - lot.halfDepth} width={lot.half * 2} height={lot.halfDepth * 2} style={{ '--lot': lot.colour } as CSSProperties}/>)}

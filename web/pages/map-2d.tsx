@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SVGProps } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, LINE_STATIONS, fitBounds, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels,
-  type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
+  DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, frameBounds, freeRegion,
+  type Box, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
+import FactoryBoard from './map-board';
 
 /**
  * GY-5117: the Map's 2D view — the same town from above, a little from the south-east, drawn with SVG
  * so a browser without WebGL has it (AC-3). The same districts, buildings, blocks, factory, yard and
- * roads as the 3D scene, the same labels under the same rule, the same clicks.
+ * roads as the 3D scene, the same labels under the same rule, the same clicks. The base takes the room
+ * the side card and the minimap leave; the factory's board is the page's own, so its six station counts
+ * never pile up whatever the zoom.
  */
 
 /** How far a building's roof rises up-left for its height: the town seen from above. */
@@ -19,17 +22,22 @@ const SIGN_HEIGHT = 22;
 /** The width, in town units, of the box under a building that names who is changing it: one slot. */
 const FIGURE_BOX = 13;
 
-type Handlers = Pick<SVGProps<SVGElement>, 'onPointerEnter' | 'onPointerLeave' | 'onClick' | 'onDoubleClick' | 'onFocus' | 'onBlur'>;
+/** What a thing on the base answers — a hover, a click, a double-click and the keyboard's focus — in the SVG and on the page's board alike. */
+type Handlers = Record<'onPointerEnter' | 'onPointerLeave' | 'onClick' | 'onDoubleClick' | 'onFocus' | 'onBlur', () => void>;
 /** The district's colour, for the stylesheet: every part of what stands in the lot is tinted from it. */
 const style = (colour: string): CSSProperties => ({ '--lot': colour } as CSSProperties);
 
-export default function MapScene2D({ town, knowledge, figures, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, onNavigate, insetRight = 0, shift = { x: 0, y: 0 } }: SceneProps & { insetRight?: number }) {
+export default function MapScene2D({ town, knowledge, figures, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, insetRight = 0 }: SceneProps & { insetRight?: number }) {
   const host = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
+  const board = useRef<HTMLButtonElement>(null);
   // The view needs a shape before the scene is measured: a plain one stands in for the first moment (and for a page rendered on the server).
   const [size, setSize] = useState({ width: 1280, height: 720 });
+  const [mini, setMini] = useState<Box | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [labels, setLabels] = useState<Map<string, { left: number; top: number }>>(new Map());
+  /** The factory board's size on the page, read once it shows; until then a guess from its text. */
+  const [boardSize, setBoardSize] = useState({ width: labelWidth(`Mainworks line · ${lineTotal}`) + 80, height: 50 });
   const drag = useRef<{ x: number; y: number; view: View } | null>(null);
   const swallowClick = useRef(false);
   const flight = useRef(0);
@@ -37,28 +45,31 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
 
   useEffect(() => {
     const element = host.current!;
-    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
+    const measure = () => {
+      const here = element.getBoundingClientRect(), map = minimap?.current?.getBoundingClientRect();
+      setSize({ width: element.clientWidth, height: element.clientHeight });
+      setMini(here.height && map?.height ? { left: map.left - here.left, top: map.top - here.top, width: map.width, height: map.height } : null);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, []);
+  }, [minimap]);
+  useLayoutEffect(() => {
+    const element = board.current;
+    if (element?.offsetWidth && (element.offsetWidth !== boardSize.width || element.offsetHeight !== boardSize.height)) setBoardSize({ width: element.offsetWidth, height: element.offsetHeight });
+  });
 
-  // The side card covers the scene's right side on a wide screen: the view is fitted to what is left of it.
-  const free = { width: Math.max(1, size.width - insetRight), height: size.height };
-  const elementShape = size.width > 0 && size.height > 0 ? size.width / size.height : 16 / 9;
-  /** A view `width` units wide with the host's shape, whose centre of interest `x` sits in the middle of the free width, right and up of the minimap's corner. */
-  const around = (x: number, z: number, width: number): View => {
-    const scale = size.width / width, h = width / elementShape;
-    return { x: x - free.width / 2 / scale - shift.x / scale, y: z - h / 2 + shift.y / scale, w: width, h };
-  };
-  const home = useMemo(() => {
-    // Before the scene has a size on the page, the view is the whole base at a plain shape.
-    if (!(size.width > 0 && size.height > 0)) return fitBounds(town.bounds, size);
-    const fitted = fitBounds(town.bounds, free), scale = free.width / fitted.w;
-    return around((town.bounds.minX + town.bounds.maxX) / 2, (town.bounds.minZ + town.bounds.maxZ) / 2, size.width / scale);
-  }, [town, free.width, free.height]);
+  // The side card covers the scene's right side on a wide screen and the minimap its corner bottom left: the base takes the larger of the room beside the minimap and the room above it.
+  const room = useMemo(() => freeRegion(town.bounds, size, insetRight, mini), [town, size, insetRight, mini]);
+  const elementShape = size.width / size.height;
+  const home = useMemo(() => frameBounds(town.bounds, room, size), [town, room, size]);
   const lots = useMemo(() => new Map(town.districts.map(lot => [lot.id, lot])), [town]);
+  /** The view `width` units wide with the host's shape, whose centre of interest `(x, z)` sits in the middle of the room. */
+  const around = (x: number, z: number, width: number): View => {
+    const scale = size.width / width, h = width * size.height / size.width;
+    return { x: x - (room.left + room.width / 2) / scale, y: z - (room.top + room.height / 2) / scale, w: width, h };
+  };
   /** Where the view goes for a zoom and selection: the whole base, else the selected building or block, else the district's lot. */
   const targetFor = (at: MapZoom, picked: MapSelection): View => {
     if (at.kind === 'campus') return home;
@@ -122,23 +133,21 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
   const screen = (x: number, z: number) => ({ x: (x - view.x) / view.w * size.width, y: (z - view.y) / view.h * size.height });
   const selectedId = selection?.kind === 'building' ? selection.id : null;
   const isSelected = (id: string) => selected(selection, id);
-  /** The factory's board, on its roof: two rows of stations, where it always stands. */
-  const board = { left: screen(town.factory.x - town.factory.width / 2, 0).x + 6, top: screen(0, town.factory.z - town.factory.depth / 2 - RISE * town.factory.height).y + 2, width: town.factory.width * scale - 12, height: 30 };
 
-  // Labels under the Map's one rule (AC-4): district signs always, a block's name always, the selected and the hovered building's, and the names of the buildings around once near.
+  // Labels under the Map's one rule (AC-4): district signs always, a block's name and the factory's board always, the selected and the hovered building's, and the names of the buildings around once near; none over the minimap.
   useEffect(() => {
     if (!(scale > 0) || !size.width) return;
     const candidates: TagLabel[] = [];
-    const push = (id: string, kind: TagKind, tag: TagLabel['tag'], x: number, z: number, text: string, order: number) => {
+    const push = (id: string, kind: TagKind, tag: TagLabel['tag'], x: number, z: number, text: string, order: number, box?: { width: number; height: number }) => {
       const point = screen(x, z);
       if (point.x < -30 || point.x > size.width + 30 || point.y < -30 || point.y > size.height + 30) return;
-      candidates.push({ id, kind, tag, x: point.x, y: point.y, width: labelWidth(text), height: kind === 'building' ? LABEL_HEIGHT : SIGN_HEIGHT, order });
+      candidates.push({ id, kind, tag, x: point.x, y: point.y, width: box?.width ?? labelWidth(text), height: box?.height ?? (kind === 'building' ? LABEL_HEIGHT : SIGN_HEIGHT), order });
     };
     for (const lot of town.districts) push(`district:${lot.id}`, 'district', 'district', lot.x, lot.z + lot.halfDepth + 2.2 + 5 / scale, lot.label, lot.index);
     for (const block of town.blocks) push(`block:${block.district}`, 'block', 'block', block.x, block.z - block.size.depth / 2 - RISE * block.size.height, `${block.count} more`, 0);
-    push(FACTORY_ID, 'block', 'factory', town.factory.x, town.factory.z - town.factory.depth / 2 - RISE * town.factory.height, 'Mainworks line', 0);
+    push(FACTORY_ID, 'block', 'factory', town.factory.x, town.factory.z - town.factory.depth / 2 - RISE * town.factory.height, 'Mainworks line', 0, boardSize);
     if (waiting > 0) push('yard', 'block', 'yard', town.yard.x, town.yard.z - town.yard.depth / 2, `Waiting · ${Math.min(waiting, 99)}`, 1);
-    const centre = { x: size.width / 2, y: size.height / 2 };
+    const centre = { x: room.left + room.width / 2, y: room.top + room.height / 2 };
     for (const building of town.buildings) {
       const x = building.x, z = building.z - building.size.depth / 2 - RISE * building.size.height;
       if (building.id === selectedId) push(building.id, 'selected', 'building', x, z, building.label, 0);
@@ -148,8 +157,8 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
         push(building.id, 'building', 'building', x, z, building.label, Math.round((point.x - centre.x) ** 2 + (point.y - centre.y) ** 2));
       }
     }
-    setLabels(placeLabels(candidates, size, [board]));
-  }, [town, view, size, near, hovered, selectedId, scale, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+    setLabels(placeLabels(candidates, size, mini ? [mini] : []));
+  }, [town, view, size, near, hovered, selectedId, scale, waiting, mini, boardSize, room]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (id: string) => { const next = navigationFor(town, id); onNavigate(next.zoom, next.selection); };
   // A click selects after a moment in case a second click follows: a double-click flies there instead, once.
@@ -228,14 +237,12 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
         <polygon className="map-wall" points={`${-block.size.width / 2},${block.size.depth / 2} ${block.size.width / 2},${block.size.depth / 2} ${block.size.width / 2 - RISE * block.size.height},${block.size.depth / 2 - RISE * block.size.height} ${-block.size.width / 2 - RISE * block.size.height},${block.size.depth / 2 - RISE * block.size.height}`}/>
         <rect className="map-roof" x={-block.size.width / 2 - RISE * block.size.height} y={-block.size.depth / 2 - RISE * block.size.height} width={block.size.width} height={block.size.depth} rx={0.5}/>
       </g>)}
-      <g data-factory="true" data-building={FACTORY_ID} data-x={town.factory.x} data-z={town.factory.z}
+      <g data-factory-body="true" data-x={town.factory.x} data-z={town.factory.z}
         className={isSelected(FACTORY_ID) ? 'map-factory selected' : 'map-factory'} style={style('#d4874a')} transform={`translate(${town.factory.x},${town.factory.z})`}
         {...handlers(FACTORY_ID)} role="button" tabIndex={0} aria-label="The Mainworks line">
         <rect className="map-footprint" x={-town.factory.width / 2} y={-town.factory.depth / 2} width={town.factory.width} height={town.factory.depth} rx={0.8}/>
         <polygon className="map-wall" points={`${-town.factory.width / 2},${town.factory.depth / 2} ${town.factory.width / 2},${town.factory.depth / 2} ${town.factory.width / 2 - RISE * town.factory.height},${town.factory.depth / 2 - RISE * town.factory.height} ${-town.factory.width / 2 - RISE * town.factory.height},${town.factory.depth / 2 - RISE * town.factory.height}`}/>
         <rect className="map-roof" x={-town.factory.width / 2 - RISE * town.factory.height} y={-town.factory.depth / 2 - RISE * town.factory.height} width={town.factory.width} height={town.factory.depth} rx={0.8}/>
-        {LINE_STATIONS.map((station, index) => <text key={station} data-station-count={station} className="map-station"
-          style={{ fontSize: 10 / scale }} x={-town.factory.width / 2 - RISE * town.factory.height + 1.4 + (index % 3) * (town.factory.width / 3)} y={-town.factory.depth / 2 - RISE * town.factory.height + (index < 3 ? 13 : 27) / scale}>{station} {stations[station]}</text>)}
       </g>
       <g data-yard="true" data-count={waiting} className={isSelected('yard') ? 'map-yard selected' : 'map-yard'} style={style('#d4874a')} transform={`translate(${town.yard.x},${town.yard.z})`}
         {...handlers('yard')} role="button" tabIndex={0} aria-label="The waiting yard">
@@ -247,7 +254,6 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
       <g className="map-labels">
         {town.districts.map(lot => sign(`district:${lot.id}`, lot.label, lot.colour, 'district', { 'data-district': lot.id, 'data-tag-id': lot.id }))}
         {town.blocks.map(block => sign(`block:${block.district}`, `${block.count} more`, lots.get(block.district)!.colour, 'block', { 'data-tag-id': block.district }))}
-        {sign(FACTORY_ID, 'Mainworks line', '#d4874a', 'factory', { 'data-tag-id': FACTORY_ID })}
         {waiting > 0 && sign('yard', `Waiting · ${Math.min(waiting, 99)}`, '#d4874a', 'yard', { 'data-tag-id': 'yard' })}
         {town.buildings.map(building => {
           // A name that has found no place yet (far, neither hovered nor selected) stays in the page, out of sight.
@@ -257,6 +263,12 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
         })}
       </g>
     </svg>
+    {/* The factory's board is the page's own, placed like every other label: its six station counts are laid out by the page, never by the view's scale. */}
+    <div className="map-overlay map-overlay-flat">
+      <FactoryBoard ref={board} lineTotal={lineTotal} stations={stations} aria-pressed={isSelected(FACTORY_ID)} {...handlers(FACTORY_ID)}
+        style={{ display: labels.get(FACTORY_ID) ? undefined : 'none', transform: (() => { const spot = labels.get(FACTORY_ID); return spot ? `translate(${spot.left.toFixed(1)}px,${spot.top.toFixed(1)}px)` : undefined; })() }}
+        data-x={town.factory.x} data-z={town.factory.z}/>
+    </div>
     {card && anchor && <div className="map-tip" data-map-tooltip role="tooltip" style={{ left: anchor.left, top: anchor.top }}>
       <strong className="map-tip-name" style={{ color: card.colour }}>{card.name}</strong>
       <p>{card.purpose}</p>

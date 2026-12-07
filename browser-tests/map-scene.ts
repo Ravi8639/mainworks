@@ -49,12 +49,70 @@ export const visibleTags = (page: Page): Promise<TagBox[]> => page.locator('[dat
   return [{ kind: node.getAttribute('data-tag') ?? '', id: node.getAttribute('data-tag-id') ?? '', text: node.textContent ?? '', x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }];
 }));
 
+/** Whether two boxes on the page share a pixel. */
+export const boxesOverlap = (a: Pick<TagBox, 'x' | 'y' | 'right' | 'bottom'>, b: Pick<TagBox, 'x' | 'y' | 'right' | 'bottom'>) =>
+  Math.min(a.right, b.right) - Math.max(a.x, b.x) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 0.5;
+
 /** No two shown labels share a pixel of the page. */
 export function expectTagsApart(tags: TagBox[], what: string) {
   for (let i = 0; i < tags.length; i++) for (let j = i + 1; j < tags.length; j++) {
     const a = tags[i]!, b = tags[j]!;
-    const overlap = Math.min(a.right, b.right) - Math.max(a.x, b.x) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 0.5;
-    expect(overlap, `${what}: the ${a.kind} label "${a.text}" overlaps the ${b.kind} label "${b.text}"`).toBe(false);
+    expect(boxesOverlap(a, b), `${what}: the ${a.kind} label "${a.text}" overlaps the ${b.kind} label "${b.text}"`).toBe(false);
+  }
+}
+
+/** The minimap's box on the page, bottom left of the scene. */
+export const minimapBox = (page: Page) => page.locator('[data-map-minimap]').evaluate(node => {
+  const rect = node.getBoundingClientRect();
+  return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+});
+
+/** No shown label — a district sign, the factory's board, a block's or the yard's, a building's name — is under the minimap (AC-4). */
+export function expectTagsClearOfMinimap(tags: TagBox[], minimap: Pick<TagBox, 'x' | 'y' | 'right' | 'bottom'>, what: string) {
+  for (const tag of tags) expect(boxesOverlap(tag, minimap), `${what}: the ${tag.kind} label "${tag.text}" is covered by the minimap`).toBe(false);
+}
+
+/** Every label the scene shows lies inside the view, no two overlap and none is under the minimap. */
+export async function expectLabelsPlaced(page: Page, what: string): Promise<TagBox[]> {
+  const [tags, minimap] = await Promise.all([visibleTags(page), minimapBox(page)]);
+  expectTagsApart(tags, what);
+  expectTagsClearOfMinimap(tags, minimap, what);
+  for (const tag of tags) { expect(tag.x, `${what}: "${tag.text}" starts inside the view`).toBeGreaterThanOrEqual(0); expect(tag.right, `${what}: "${tag.text}" ends inside the view`).toBeLessThanOrEqual(page.viewportSize()!.width); }
+  return tags;
+}
+
+/** The factory's board is legible: its six station counts each render at 10 px or more, lie apart from each other and inside the board (AC-3). */
+export async function expectStationsLegible(page: Page, what: string) {
+  const board = page.locator('[data-map-canvas] [data-factory="true"]');
+  const [frame, chips] = await Promise.all([
+    board.evaluate(node => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }; }),
+    board.locator('[data-station-count]').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect(), ctm = (node as unknown as SVGGraphicsElement).getScreenCTM?.();
+      return { text: node.textContent ?? '', size: parseFloat(getComputedStyle(node).fontSize) * (ctm ? Math.max(Math.abs(ctm.a), Math.abs(ctm.d)) : 1), x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+    })),
+  ]);
+  expect(chips.map(chip => chip.text), `${what}: the board carries the six stations`).toHaveLength(6);
+  for (const chip of chips) {
+    expect(chip.size, `${what}: "${chip.text}" renders at 10 px or more`).toBeGreaterThanOrEqual(9.9);
+    expect(chip.x, `${what}: "${chip.text}" starts inside the board`).toBeGreaterThanOrEqual(frame.x);
+    expect(chip.right, `${what}: "${chip.text}" ends inside the board`).toBeLessThanOrEqual(frame.right);
+    expect(chip.y, `${what}: "${chip.text}" starts inside the board`).toBeGreaterThanOrEqual(frame.y);
+    expect(chip.bottom, `${what}: "${chip.text}" ends inside the board`).toBeLessThanOrEqual(frame.bottom);
+  }
+  for (let i = 0; i < chips.length; i++) for (let j = i + 1; j < chips.length; j++) expect(boxesOverlap(chips[i]!, chips[j]!), `${what}: the station counts "${chips[i]!.text}" and "${chips[j]!.text}" overlap`).toBe(false);
+}
+
+/** In the 2D view every district's lot lies whole inside the canvas, clipped at no edge and under no minimap (AC-3). */
+export async function expectLotsWhole(page: Page, what: string) {
+  const [canvas, minimap, lots] = await Promise.all([
+    page.locator('[data-map-canvas]').evaluate(node => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }; }),
+    minimapBox(page),
+    page.locator('[data-map-canvas] [data-lot] .map-zone').evaluateAll(nodes => nodes.map(node => ({ id: node.parentElement!.getAttribute('data-lot') ?? '', ...(() => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }; })() }))),
+  ]);
+  expect(lots.length, `${what}: the lots are drawn`).toBeGreaterThan(0);
+  for (const lot of lots) {
+    expect(lot.x >= canvas.x - 0.5 && lot.right <= canvas.right + 0.5 && lot.y >= canvas.y - 0.5 && lot.bottom <= canvas.bottom + 0.5, `${what}: the lot ${lot.id} is clipped at the canvas edge`).toBe(true);
+    expect(boxesOverlap(lot, minimap), `${what}: the lot ${lot.id} is under the minimap`).toBe(false);
   }
 }
 

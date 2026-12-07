@@ -22,9 +22,10 @@
 .map-overlay .map-sign{background:var(--lot);border:1px solid color-mix(in srgb,var(--map-ink) 40%,transparent);border-radius:999px;padding:3px 11px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .map-overlay .map-building-label{background:color-mix(in srgb,#0a122a 74%,transparent);border:1px solid color-mix(in srgb,var(--map-ink) 18%,transparent);border-radius:999px;padding:2px 9px}
 .map-overlay .map-building-label.selected,.map-overlay .map-building-label:hover{background:#ffc35c;color:#1b1407;border-color:#ffc35c}
-.map-board{display:flex;flex-direction:column;gap:3px;background:color-mix(in srgb,#14161a 86%,transparent);border:1px solid color-mix(in srgb,var(--map-ink) 16%,transparent);border-radius:10px;padding:6px 8px;color:#e8edf6;backdrop-filter:blur(8px)}
+.map-board{display:flex;flex-direction:column;gap:3px;max-width:calc(100% - 4px);background:color-mix(in srgb,#14161a 86%,transparent);border:1px solid color-mix(in srgb,var(--map-ink) 16%,transparent);border-radius:10px;padding:6px 8px;color:#e8edf6;backdrop-filter:blur(8px)}
 .map-board strong{font:600 12px var(--font-sans)}
-.map-stations{display:flex;gap:4px}
+/* The six station counts are laid out by the page, in a row that wraps rather than pile up, whatever the zoom. */
+.map-stations{display:flex;flex-wrap:wrap;gap:4px}
 .map-stations span{background:color-mix(in srgb,var(--map-ink) 8%,transparent);border-radius:6px;padding:2px 5px;font:600 10px var(--font-sans);color:#e8edf6}
 .map-tip{position:absolute;left:0;top:0;pointer-events:none;max-width:290px;padding:10px 12px;border-radius:8px;background:color-mix(in srgb,#14161a 88%,transparent);border:1px solid color-mix(in srgb,var(--map-ink) 16%,transparent);color:#e8edf6;backdrop-filter:blur(12px);box-shadow:0 10px 30px rgba(0,0,0,.4)}
 .map-tip strong{display:block;font:700 14px/1.3 var(--font-sans)}
@@ -55,7 +56,8 @@
 .map-factory .map-wall{fill:#cdbf9f}
 .map-yard-body{fill:var(--map-pad);stroke:rgba(0,0,0,.12);stroke-width:1px;vector-effect:non-scaling-stroke}
 .map-crate{fill:var(--map-crate);stroke:rgba(0,0,0,.2);stroke-width:.8px;vector-effect:non-scaling-stroke}
-.map-station{fill:var(--map-ink);font-weight:600}
+/* The 2D view's page-laid board takes the pointer, as its SVG does. */
+.map-overlay-flat .map-tag{pointer-events:auto}
 /* A focused thing on the base is marked by its own edge below, never by the browser's ring, which an SVG scales with the view. */
 .map-building:focus,.map-block:focus,.map-factory:focus,.map-yard:focus,.map-district:focus,.map-sign:focus{outline:none}
 .map-building:focus-visible .map-footprint,.map-block:focus-visible .map-roof,.map-factory:focus-visible .map-roof,.map-yard:focus-visible .map-yard-body{stroke:var(--map-ink);stroke-width:2.5px}

@@ -249,7 +249,7 @@ const KIND_ORDER: Record<TagKind, number> = { district: 0, block: 1, selected: 2
  * Where each label goes so no two overlap (AC-4): districts' signs first and always, then the blocks',
  * the selected building's name, the hovered one's, then the names of the buildings around; a label
  * tries its place and a few steps up and down, and a building's name that finds none is left out.
- * `occupied` is what already stands on the view (the factory's board): no label is placed over it.
+ * `occupied` is what already stands on the view (the minimap, bottom left): no label is placed over it.
  */
 export function placeLabels(labels: readonly TagLabel[], view: { width: number; height: number }, occupied: readonly { left: number; top: number; width: number; height: number }[] = []): Map<string, { left: number; top: number }> {
   const placed: { left: number; top: number; right: number; bottom: number }[] = occupied.map(box => ({ left: box.left, top: box.top, right: box.left + box.width, bottom: box.top + box.height }));
@@ -305,17 +305,35 @@ export const LABEL_HEIGHT = 20;
 /** How long a click waits for a second click, which would make it a double-click that flies instead. */
 export const DOUBLE_CLICK_MS = 220;
 
-/** The view that holds `bounds` with a margin, at the view's own shape. */
-export function fitBounds(bounds: Town['bounds'], size: { width: number; height: number }, margin = 0.06): { x: number; y: number; w: number; h: number } {
-  const w = Math.max(1, bounds.maxX - bounds.minX), h = Math.max(1, bounds.maxZ - bounds.minZ);
-  const shape = size.width > 0 && size.height > 0 ? size.width / size.height : 16 / 9;
-  let viewW = w, viewH = h;
-  if (w / h > shape) viewH = w / shape; else viewW = h * shape;
-  viewW *= 1 + margin * 2; viewH *= 1 + margin * 2;
-  return { x: (bounds.minX + bounds.maxX) / 2 - viewW / 2, y: (bounds.minZ + bounds.maxZ) / 2 - viewH / 2, w: viewW, h: viewH };
+export type View = { x: number; y: number; w: number; h: number };
+/** A rectangle in the view's CSS pixels. */
+export interface Box { left: number; top: number; width: number; height: number }
+
+/**
+ * The room the base has in a view of `size`: the side card (`insetRight` wide, on the right) and the
+ * minimap (`minimap`, in the corner bottom left) leave the larger of the room beside the minimap and
+ * the room above it, so nothing of the base stands under either.
+ */
+export function freeRegion(bounds: Town['bounds'], size: { width: number; height: number }, insetRight: number, minimap: Box | null, gap = 12): Box {
+  const right = Math.max(1, size.width - insetRight);
+  if (!minimap) return { left: 0, top: 0, width: right, height: size.height };
+  const beside: Box = { left: minimap.left + minimap.width + gap, top: 0, width: right - minimap.left - minimap.width - gap, height: size.height };
+  const above: Box = { left: 0, top: 0, width: right, height: minimap.top - gap };
+  const width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
+  const scaleOf = (room: Box) => Math.min(room.width / width, room.height / depth);
+  return scaleOf(beside) >= scaleOf(above) ? beside : above;
 }
 
-export type View = { x: number; y: number; w: number; h: number };
+/** The view, of `size`'s shape, that holds `bounds` with a margin inside `room`, centred there. */
+export function frameBounds(bounds: Town['bounds'], room: Box, size: { width: number; height: number }, margin = 0.06): View {
+  const width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
+  const scale = Math.max(1e-6, Math.min(room.width * (1 - margin * 2) / width, room.height * (1 - margin * 2) / depth));
+  return {
+    x: (bounds.minX + bounds.maxX) / 2 - (room.left + room.width / 2) / scale,
+    y: (bounds.minZ + bounds.maxZ) / 2 - (room.top + room.height / 2) / scale,
+    w: size.width / scale, h: size.height / scale,
+  };
+}
 
 /** Whether this browser can draw with WebGL. Server-side rendering has no canvas, so it draws the 2D view. */
 export function webglAvailable(): boolean {
@@ -372,8 +390,8 @@ export interface SceneProps {
   focus: number;
   /** The minimap's mark for where the camera looks, which the scene keeps at its target. */
   cameraMark?: { current: SVGGElement | null };
-  /** Pixels to keep the whole base clear of the minimap's corner, bottom left: the base sits right and up by this much. */
-  shift?: { x: number; y: number };
+  /** The minimap itself, in the corner bottom left: the base takes the room it leaves, and no label is placed over it. */
+  minimap?: { current: SVGSVGElement | null };
   onNavigate(zoom: MapZoom, selection: MapSelection): void;
 }
 

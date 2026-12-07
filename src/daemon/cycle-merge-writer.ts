@@ -26,7 +26,7 @@ import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
 import { isBaseRepair, isGateRepair, isHotfix, checkProofsOf, criterionProofs, e2eProofsOf, firstParentHolds, keyReusedRefusal, mergeOne, mergeRecordStatus, mergeQueue, previewRecordEvent, proofTestFiles, pushArgs, pushEnvironment, mergeWriterRemote, pushFailureWithStderr, reconcileIntents, runMergeTrial, smokeStepCount, staleLeaseRejection, conflictRefusalHeld, type MergeOutcome, type MergePorts, type MergeRecordEvent } from '../merge-writer/executor.js';
 import { baseRevertAttempt, fileOwedRelands, reconcileServeRevert, reworkOwedCulprits, serveRevertAttempt, settleFlights, syncServeRevertLedger, type Flight } from './cycle-merge-reverts.js';
-export { answeredBaseFailures, mergeWriterKeptBaseReverts, oweServeRevertRecord, quietedBaseFailures, type RevertSettled } from './cycle-merge-reverts.js';
+export { answeredBaseFailures, mergeWriterKeptBaseReverts, oweServeRevertRecord, quietedBaseFailures } from './cycle-merge-reverts.js';
 import { mainworksVerifiedRef, publishedVersion } from '../release.js';
 import { storeAction, type DaemonActionKind, type DaemonState } from './state.js';
 import { reworkReasonMax } from './rework.js';

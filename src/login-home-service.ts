@@ -226,6 +226,11 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
         writeConversationFiles(conversationHome(onDisk(home), body.conversation), body.conversationFiles, true);
       }
       if (!matchingLease(account, field(body.leaseId), now)) return [200, { ok: true, accepted: false, written: [], reason: 'another session holds the refresh lease' } satisfies ReturnResponse];
+      // GY-5296: if a person's own session started reading the home since the lease was granted, never overwrite its login file.
+      if (sessionsOutsideLease(onDisk(home)).length) {
+        leases.delete(account);
+        return [200, { ok: true, accepted: false, written: [], reason: 'a session outside the lease reads this home' } satisfies ReturnResponse];
+      }
       const allowedPaths = new Set(loginFiles.map(name => join(home, name))), written: string[] = [];
       for (const [path, base64] of Object.entries((body.files && typeof body.files === 'object' ? body.files : {}) as Record<string, string>)) {
         if (allowedPaths.has(path) && typeof base64 === 'string') { writePrivateFile(join(onDisk(home), path.slice(home.length)), base64); written.push(path); }

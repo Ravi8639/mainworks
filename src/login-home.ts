@@ -315,13 +315,14 @@ export async function withBorrowedLogin<T>(
   const tick = async () => {
     if (leaseId) {
       await client.renew({ account: request.account, leaseId, ttlMs: request.ttlMs }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
-      if (!leaseId) return;
-      const refreshed = refreshedSince(seen);
-      if (Object.keys(refreshed).length) {
-        if ((await client.returnFiles({ account: request.account, home: request.home, leaseId, files: refreshed, keep: true })).accepted) seen = { ...seen, ...refreshed };
-        else leaseId = null;
+      if (leaseId) {
+        const refreshed = refreshedSince(seen);
+        if (Object.keys(refreshed).length) {
+          if ((await client.returnFiles({ account: request.account, home: request.home, leaseId, files: refreshed, keep: true })).accepted) seen = { ...seen, ...refreshed };
+          else leaseId = null;
+        }
+        if (leaseId) return;
       }
-      return;
     }
     const again = await client.lend({ ...request, conversation: undefined, tokens: true });
     for (const name of tokenFiles) {

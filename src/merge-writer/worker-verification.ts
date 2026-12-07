@@ -64,7 +64,8 @@ export const runningVerificationChildren = new Map<string, number>();
 export async function runWorkerVerification(root: string, work: Work, input: WorkerVerificationInput, baseBranch: string, parent = workerVerificationRoot(),
   progress: (line: string) => void = () => {}, options: WorkerVerificationOptions = {}): Promise<WorkerVerificationResult> {
   const label = workerVerificationLabel(work.key), directory = heavyJobsDirectory();
-  const machine = await tryTakeOffloadHostTrialSlot(directory, label, setting(projectVariable), 'worker verification');
+  // A completion's flake rerun runs only here, so `complete` stays on this machine.
+  const machine = input.mode === 'complete' ? null : await tryTakeOffloadHostTrialSlot(directory, label, setting(projectVariable), 'worker verification');
   if (machine) {
     try {
       options.onHost?.(machine.host);

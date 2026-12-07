@@ -1,5 +1,6 @@
-import type { ButtonHTMLAttributes, Ref } from 'react';
+import { useState, type ButtonHTMLAttributes, type CSSProperties, type Ref } from 'react';
 import { FACTORY_ID, LINE_STATIONS, type HoverCard, type LineStation } from './map-town';
+import type { MergeTrain } from './map-live';
 
 /**
  * What the 3D scene and the 2D view both draw on the page: the factory's board and the hover card.
@@ -32,4 +33,26 @@ export function Hover({ card }: { card: HoverCard }) {
       <ul className="map-tip-list">{card.recent.map(item => <li key={item.key} data-hover-recent-item={item.key}>{item.key} · {item.title}</li>)}</ul>
     </div>}
   </>;
+}
+
+/**
+ * GY-5119: what the line does to the base, over either view. A merge plays the train along the railway
+ * to the Production depot at the end of the line, with a banner naming the item; while main is red a
+ * storm hangs over the base and the gate alarm says why; at night the base darkens. Under reduced
+ * motion the train is already at the depot.
+ */
+export function LiveLayer({ train, alarm, night, insetRight }: { train: MergeTrain | null; alarm: string | null; night: boolean; insetRight: number }) {
+  const [arrived, setArrived] = useState<string | null>(null);
+  const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return <div className="map-live" style={{ '--map-inset': `${insetRight}px` } as CSSProperties}>
+    {night && <div className="map-night" data-map-night aria-hidden="true"/>}
+    {alarm && <div className="map-storm" data-map-storm aria-hidden="true"/>}
+    {alarm && <p className="map-alarm" data-map-gate-alarm role="alert">{alarm}</p>}
+    {train && <p className="map-banner" data-map-banner={train.key} role="status">{train.key} merged · {train.title}</p>}
+    <div className="map-rail" data-map-rail>
+      {train && <span key={train.key} className="map-train" data-map-train={train.key} data-arrived={reduced || arrived === train.key ? 'true' : 'false'}
+        onAnimationEnd={() => setArrived(train.key)} aria-hidden="true"/>}
+      <span className="map-depot" data-map-depot>Production</span>
+    </div>
+  </div>;
 }

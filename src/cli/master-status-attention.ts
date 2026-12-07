@@ -8,14 +8,11 @@ import { herdrSnapshotKey } from '../daemon/cycle.js';
 import { liveCooldowns } from '../daemon/sessions.js';
 import { unlaunchableLine, unlaunchableNext, workerAccounts } from '../master/worker-pool.js';
 import { unspecifiedModel, type FleetView } from '../model/registry.js';
-import { humanDecisionLabel } from '../model/human-request.js';
-import { humanAsk } from '../model/human-ask.js';
 import { formatAge } from '../model/duration.js';
 import { standingHostCauses, type DispatchCursor } from '../dispatch/cursor.js';
 import { liveReviewRequest } from '../model/dispatch.js';
 import { staleReviewReason, type ReviewRecord } from '../reviewer.js';
 import { allowanceSentence, allowanceWarning } from '../model/allowance.js';
-import { ownerAttentionLine } from '../check-in-author.js';
 import type { LockHold, SlowQuery } from '../store/slow-queries.js';
 /**
  * GY-5108: one line per hold with no release condition held for over 12 hours (an older hold without
@@ -112,36 +109,6 @@ export const brokenShellAttention = (fleet: Pick<FleetView, 'accounts'> | null) 
 /** GY-3788: each enabled account whose live check hit its own environment fault, recorded once as attention while leaving the account usable. */
 export const checkFaultAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.fault).map(account =>
   ({ subject: `account ${account.name}`, text: `${account.name}: ${account.fault}`, next: `Fix the live check environment for ${account.name}; the account stays usable and its next passing check clears this` }));
-/** GY-4302: every remaining owner ask in one plain line with the reason it needs a person. */
-export function ownerAskLines(input: {
-  openHumanRequests: readonly { work: string; request: { kind: string; ask?: string | null; needed: string } }[];
-  loggedOutAccounts: readonly { name: string; roles: readonly { role: string }[] }[];
-  missingCommitOwner: boolean;
-  hostOwnerAdds?: readonly { host: string; machine: string; command: string }[];
-  appArmorNeeded?: boolean;
-}): string[] {
-  const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const lines: string[] = [];
-  for (const row of input.openHumanRequests) {
-    const reason = (humanDecisionLabel as Record<string, string>)[row.request.kind] ?? row.request.kind;
-    lines.push(oneLine(`${row.work}: ${humanAsk(row.request)} (needs a person: ${reason})`));
-  }
-  for (const account of input.loggedOutAccounts) {
-    const roles = account.roles.map(entry => entry.role).join(', ');
-    lines.push(oneLine(`${account.name}: log in again${roles ? ` for ${roles}` : ''} (needs a person: account credential)`));
-  }
-  if (input.missingCommitOwner) {
-    lines.push(oneLine(`Commit author: ${ownerAttentionLine} (needs a person: owner identity)`));
-  }
-  for (const entry of input.hostOwnerAdds ?? []) {
-    lines.push(oneLine(`${entry.machine}: run ${entry.command} once to update its old helper (needs a person: sudo password once)`));
-  }
-  if (input.appArmorNeeded) {
-    lines.push(oneLine(`Trial AppArmor profile: rerun mainworks up to load mainworks-trial (needs a person: sudo password once)`));
-  }
-  return lines;
-}
-
 /** GY-3302: each enabled account serving a role whose model names no concrete id runs its runtime's default, perhaps a free model. */
 export const unspecifiedModelAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.roles.length).flatMap(account => {
   const text = unspecifiedModel(account);

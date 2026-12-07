@@ -55,7 +55,7 @@ import { observeApplications } from '../production-watch.js';
 import { appRelease } from '../app-url.js';
 import { applicationAttention, reworkAttention } from '../master/attention.js';
 import { trialFloorAttention, trialMemoryAttention } from '../merge-writer/trial-load.js';
-import { openHumanRequests, parkedOnHuman } from '../model/human-request.js';
+import { humanDecisionLabel, openHumanRequests, parkedOnHuman } from '../model/human-request.js';
 import { hostsNeedingOwnerAdd } from '../model/loop-presence.js';
 import { humanAsk } from '../model/human-ask.js';
 import { blockerSince } from '../model/work.js';
@@ -76,8 +76,8 @@ import { readImagePulls, slowPullAttention } from '../install/image-pulls.js';
 import { githubCallsSummary } from '../daemon/github-calls.js';
 import { activeContainedFailures, containedStepLabel } from '../model/contained-step.js';
 import type { LockHold, SlowQuery } from '../store/slow-queries.js';
-import { accountAllowances, allowanceAttention, brokenShellAttention, checkFaultAttention, gateHostCauseAttention, herdrSnapshotAttention, hostCauseAttention, launchCooldownAttention, lockHoldAttention, loggedOutAttention, ownerAskLines, reconciliationLine, reviewLaunchAttention, slowQueryAttention, slowReconcileAttention, staleHoldAttention, unlaunchableWorkerAttention, unspecifiedModelAttention, wrongModelAttention, workerFleet, type LastReconcile } from './master-status-attention.js';
-export { accountAllowances, allowanceAttention, brokenShellAttention, checkFaultAttention, gateHostCauseAttention, herdrSnapshotAttention, hostCauseAttention, launchCooldownAttention, lockHoldAttention, loggedOutAttention, ownerAskLines, reconciliationLine, reviewLaunchAttention, slowQueryAttention, slowReconcileAttention, slowReconcileBoundMs, unspecifiedModelAttention, wrongModelAttention, type LastReconcile } from './master-status-attention.js';
+import { accountAllowances, allowanceAttention, brokenShellAttention, checkFaultAttention, gateHostCauseAttention, herdrSnapshotAttention, hostCauseAttention, launchCooldownAttention, lockHoldAttention, loggedOutAttention, reconciliationLine, reviewLaunchAttention, slowQueryAttention, slowReconcileAttention, staleHoldAttention, unlaunchableWorkerAttention, unspecifiedModelAttention, wrongModelAttention, workerFleet, type LastReconcile } from './master-status-attention.js';
+export { accountAllowances, allowanceAttention, brokenShellAttention, checkFaultAttention, gateHostCauseAttention, herdrSnapshotAttention, hostCauseAttention, launchCooldownAttention, lockHoldAttention, loggedOutAttention, reconciliationLine, reviewLaunchAttention, slowQueryAttention, slowReconcileAttention, slowReconcileBoundMs, unspecifiedModelAttention, wrongModelAttention, type LastReconcile } from './master-status-attention.js';
 
 /** GY-3105: an item's whole non-routine ledger, oldest first, paged by cursor to the end; null when any page cannot be read.
  *  GY-3762: each row's stage alone; the whole documents were 580 MB a run on the live install. */
@@ -543,4 +543,33 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     reviewSessions: runningReviewPlaces(root),
     freeWorkers: health.filter(entry => entry.healthy).map(entry => entry.profile.name),
   };
+}
+/** GY-4302: every remaining owner ask in one plain line with the reason it needs a person. */
+export function ownerAskLines(input: {
+  openHumanRequests: readonly { work: string; request: { kind: string; ask?: string | null; needed: string } }[];
+  loggedOutAccounts: readonly { name: string; roles: readonly { role: string }[] }[];
+  missingCommitOwner: boolean;
+  hostOwnerAdds?: readonly { host: string; machine: string; command: string }[];
+  appArmorNeeded?: boolean;
+}): string[] {
+  const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const lines: string[] = [];
+  for (const row of input.openHumanRequests) {
+    const reason = (humanDecisionLabel as Record<string, string>)[row.request.kind] ?? row.request.kind;
+    lines.push(oneLine(`${row.work}: ${humanAsk(row.request)} (needs a person: ${reason})`));
+  }
+  for (const account of input.loggedOutAccounts) {
+    const roles = account.roles.map(entry => entry.role).join(', ');
+    lines.push(oneLine(`${account.name}: log in again${roles ? ` for ${roles}` : ''} (needs a person: account credential)`));
+  }
+  if (input.missingCommitOwner) {
+    lines.push(oneLine(`Commit author: ${ownerAttentionLine} (needs a person: owner identity)`));
+  }
+  for (const entry of input.hostOwnerAdds ?? []) {
+    lines.push(oneLine(`${entry.machine}: run ${entry.command} once to update its old helper (needs a person: sudo password once)`));
+  }
+  if (input.appArmorNeeded) {
+    lines.push(oneLine(`Trial AppArmor profile: rerun mainworks up to load mainworks-trial (needs a person: sudo password once)`));
+  }
+  return lines;
 }

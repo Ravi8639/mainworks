@@ -9,6 +9,8 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
 import { clickBuilding, noSideScroll, sceneState, wholeBase } from './map-scene';
+import { checkBuilderList } from './builder-ui-preflight';
+import { proxyApi } from './architecture-world';
 
 // e2e:map-themes — GY-5118 AC-1 and AC-2. Over a real control plane serving a Python repository's
 // knowledge base, the Map's top bar switches Frontier, Highlands and Colony and between 2D and 3D.
@@ -92,7 +94,7 @@ async function expectHudIn(page: Page, key: string) {
 /** On a wide screen the stage behind the scene is the theme's sky (a phone stacks the panels and the stage has no background). */
 const expectSky = async (page: Page, key: string) => expect(await computed(page.locator('[data-map-stage]'), 'backgroundColor'), `${key}: the stage behind the scene is the design's sky`).toBe(rgb(designs[key]!.sky));
 
-test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and 2D and 3D, each in its design palette, and remembers each viewer\'s choice', async ({ page, context }) => {
+test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and 2D and 3D, each in its design palette, and remembers each viewer\'s choice', async ({ page, context, browser, baseURL }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   mkdirSync(shots, { recursive: true });
@@ -143,6 +145,20 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     // The designs' grounds run Frontier, Highlands, Colony from light to dark; so does the scene's open ground.
     const paintedLight = open.map(([, light]) => light);
     for (let index = 1; index < paintedLight.length; index++) expect(paintedLight[index]!, `${open[index]![0]}'s open ground is darker than ${open[index - 1]![0]}'s`).toBeLessThan(paintedLight[index - 1]!);
+
+    // The side card is as on every page: its lists show five rows and a count that names the rest, expanding to all and back. The building with the most links stands in for a long list.
+    const busiest = knowledge.components.map(component => ({ id: component.id, links: knowledge.edges.filter(edge => edge.from === component.id || edge.to === component.id).length, sources: component.modules.length || component.paths.length })).sort((a, b) => b.links - a.links)[0]!;
+    await clickBuilding(page, busiest.id);
+    const card = page.locator('[data-map-panel="building"]');
+    await expect(card).toHaveAttribute('data-building', busiest.id);
+    await checkBuilderList(card.locator('section[aria-label="Source paths"]'), '[data-source-path]', busiest.sources);
+    await checkBuilderList(card.locator('section[aria-label="Links"]'), '[data-edge]', busiest.links);
+    // A district's sign opens its lot with nothing selected: the card closes, and Whole base returns to the default view.
+    await wholeBase(page);
+    await page.locator('[data-map-canvas] [data-tag="district"]:visible').first().click({ force: true });
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
+    await expect(card).toHaveCount(0);
+    await wholeBase(page);
 
     // Each theme in 2D: the same town from above, drawn in the theme's own ground, lot, walls, roads and district roofs.
     await viewButton(page, '2d').click();
@@ -213,6 +229,42 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
       expect(((await refused.json()) as { issues: { path: string[] }[] }).issues[0]!.path[0], JSON.stringify(body)).toBe(field);
     }
     expect(await read(operatorToken)).toEqual({ theme: 'highlands', view: '2d' });
+
+    // A choice that cannot be saved is shown all the same, and one line says what to do; choosing again saves it.
+    await page.route('**/api/map-preferences', route => route.request().method() === 'POST' ? route.fulfill({ status: 500, json: { error: 'The preferences are away' } }) : route.fallback());
+    await themeButton(page, 'colony').click();
+    await expectHudIn(page, 'colony');
+    const notice = page.locator('[data-map-save-error]');
+    await expect(notice).toHaveText('Your choice could not be saved, so it lasts this visit only. Choose it again to retry.');
+    expect((await notice.innerText()).trim().split('\n'), 'the notice is one line').toHaveLength(1);
+    expect(await read(operatorToken), 'nothing was saved').toEqual({ theme: 'highlands', view: '2d' });
+    await page.unroute('**/api/map-preferences');
+    await themeButton(page, 'highlands').click();
+    await expect(notice).toHaveCount(0);
+    expect(await read(operatorToken), 'the choice again saved it').toEqual({ theme: 'highlands', view: '2d' });
+
+    // A read that cannot be answered opens the default look and says so.
+    await page.route('**/api/map-preferences', route => route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'The preferences are away' } }) : route.fallback());
+    await openMap(page, plane.url);
+    await expectHudIn(page, 'frontier');
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '3d');
+    await expect(notice).toHaveText('Your saved look could not be read, so the default is shown. Choose a look to save it.');
+    await page.unroute('**/api/map-preferences');
+
+    // A browser without WebGL shows a stored 3D choice from above and says why; the choice is kept until the viewer changes it there.
+    expect((await save({ theme: 'highlands', view: '3d' })).status).toBe(200);
+    const older = await browser.newContext({ baseURL: baseURL!, viewport: { width: 1280, height: 800 } });
+    proxyApi(older, plane.url);
+    const olderPage = await older.newPage();
+    await openMap(olderPage, plane.url);
+    await expectHudIn(olderPage, 'highlands');
+    await expect(olderPage.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
+    await expect(viewButton(olderPage, '3d')).toBeDisabled();
+    await expect(olderPage.locator('[data-map-fallback]')).toHaveText(/cannot draw 3D/);
+    expect(await read(operatorToken), 'the stored choice is kept, not rewritten').toEqual({ theme: 'highlands', view: '3d' });
+    await viewButton(olderPage, '2d').click();
+    await expect.poll(() => read(operatorToken), 'choosing from above saves that choice').toEqual({ theme: 'highlands', view: '2d' });
+    await older.close();
   } finally {
     await plane.close();
     restoreRoot();

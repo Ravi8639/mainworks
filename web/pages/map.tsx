@@ -195,7 +195,7 @@ export interface MapViewProps {
   motion?: boolean;
   /** The device asks for reduced motion: nothing moves, and Resume is not offered. */
   reduced?: boolean;
-  /** Why the choice could not be kept for the viewer, in one line; empty while it could. */
+  /** Why the viewer's look is not the one kept for them — a read that failed, or a choice that could not be saved — in one line; empty while all is well. */
   saveError?: string;
   onPreference(preference: MapPreference): void;
   onPause(): void;
@@ -513,7 +513,7 @@ export default function MapPage(dashboard: Dashboard) {
     let active = true;
     void api('map-preferences').then(
       (body: unknown) => { if (active) setPreference(mapPreferenceSchema.safeParse(body).data ?? { ...DEFAULT_MAP_PREFERENCE }); },
-      () => { if (active) setPreference({ ...DEFAULT_MAP_PREFERENCE }); });
+      () => { if (active) { setPreference({ ...DEFAULT_MAP_PREFERENCE }); setSaveError('Your saved look could not be read, so the default is shown. Choose a look to save it.'); } });
     return () => { active = false; };
   }, [api]);
 

@@ -235,6 +235,8 @@ test(`${proof} — a blocker closes an item only when it says main already fixes
     ['main already has the fix: merge fff0001.', 'fff0001'],
     ['Already on main; GY-9 fixed it.', 'GY-9'],
     ['Already fixed on the base branch by GY-9.', 'GY-9'],
+    ['The fix already landed on main as merge fff0002.', 'fff0002'],
+    ['It already merged into main in GY-9.', 'GY-9'],
   ] as const) assert.deepEqual(alreadyFixedClosure(blocker, key), { ref }, blocker);
   for (const blocker of [
     'the staging credential expired; the owner must issue a new token',
@@ -245,5 +247,9 @@ test(`${proof} — a blocker closes an item only when it says main already fixes
     'waits on GY-5152 to go live',
     'I already ran the suite like GY-5152 did; nothing fails in main, but the staging credential expired',
     'on main the test already failed before my change; GY-5152 saw it too',
+    "The flaky test already failed on main in GY-5152's trial; a credential is needed to rerun it",
+    'GY-5152 already touched this on main, but the export still fails here: the staging credential expired',
+    'The sweep of this already ran on main; GY-5152 holds the slot I need',
+    'Already done on main, like GY-5152 was; a token is needed to finish',
   ]) assert.equal(alreadyFixedClosure(blocker, key), null, blocker);
 });

@@ -111,9 +111,12 @@ export async function closeStep(cycle: Cycle) {
     const space = item.workspaces?.find(entry => entry.epoch === epoch && entry.host === config.hostId);
     const reading = space ? await Promise.resolve(effects.worktreeState?.(space)).catch(() => null) ?? null : null;
     const baseline = !session.workTree && !!reading && !reading.dirty && (!session.initialHead || reading.head === session.initialHead);
-    const changed = !!reading && !baseline && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty);
-    if (reading && (changed || baseline) && !planeUnreachable) try {
-      await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { ...reading, at: baseline ? claimedAt : iso(clock) } }));
+    // GY-5259: a test script live in the checkout, or the attempt's own verification still pending, is progress like a file change.
+    const running = !!reading?.testing || !!snapshot.workerVerifications?.some(job => job.key === item.key && job.epoch === epoch);
+    const changed = (!!reading && !baseline && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty)) || running;
+    const tree = reading ?? (running ? { head: session.workTree?.head ?? session.initialHead ?? null, dirty: session.workTree?.dirty ?? null } : null);
+    if (tree && (changed || baseline) && !planeUnreachable) try {
+      await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { head: tree.head, dirty: tree.dirty, at: baseline && !running ? claimedAt : iso(clock) } }));
       session.updatedAt = iso(clock);
     } catch { /* the reading stands for the next cycle */ }
     const age = clock - Date.parse(claimedAt), ceiling = attemptCeilingMs(config.run);

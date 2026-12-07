@@ -22,6 +22,7 @@ import { poll } from './poll';
 import { ShippedToast, finishedGoal } from './fun';
 import { applyTheme } from './theme';
 import { boot } from './boot';
+import { faultPage, faultVersion } from './beacon';
 import KeyboardNav from './keyboard';
 
 applyTheme();
@@ -145,6 +146,9 @@ function App() {
   useEffect(() => { void readInstall().then(setInstall); }, []);
   const project = typeof status?.repository === 'string' && status.repository ? status.repository : install;
   useEffect(() => { document.title = pageTitle(project); }, [project]);
+  // GY-5269: the page reports its own faults (web/beacon.ts) from the page it shows and the commit it runs.
+  useEffect(() => { faultPage(selected ? 'item' : view); }, [view, selected]);
+  useEffect(() => { faultVersion(status?.build?.commit); }, [status?.build?.commit]);
   useEffect(() => { setEvents([]); setEditingRequirements(false); window.scrollTo?.(0, 0); }, [selected, token]);
   // GY-5243: every page opens from its top, however far down the last one was scrolled, so the side menu starts at the top bar.
   useEffect(() => { window.scrollTo?.(0, 0); }, [view]);

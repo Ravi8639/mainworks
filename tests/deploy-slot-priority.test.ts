@@ -16,10 +16,14 @@ import { until } from './helpers/until.js';
 const repository = 'owner/project', previous = 'a'.repeat(40);
 process.env.MAINWORKS_LOCK_ROOT ??= await temporaryDirectory('deploy-slot-priority-locks');
 
-/** A deploy of a verified commit; its restart records the slot it runs in. */
-const startDeploy = (slots: string, commit: string, order: string[]) => deployOnce(join(slots, `${commit[0]}-deploy.json`), deployPorts(commit, previous, {
-  restart: async () => { order.push(`deploy in slot ${heldSlots(slots).find(entry => entry.owner?.label === `deploy ${commit.slice(0, 12)}`)?.slot}`); },
-}), () => {});
+/** A deploy of a verified commit; its restart records the slot it runs in. A failed one's rejection is taken here, and `await` rethrows it. */
+const startDeploy = (slots: string, commit: string, order: string[]) => {
+  const deploy = deployOnce(join(slots, `${commit[0]}-deploy.json`), deployPorts(commit, previous, {
+    restart: async () => { order.push(`deploy in slot ${heldSlots(slots).find(entry => entry.owner?.label === `deploy ${commit.slice(0, 12)}`)?.slot}`); },
+  }), () => {});
+  deploy.catch(() => {});
+  return deploy;
+};
 
 test('e2e:deploy-takes-next-heavy-job-slot-ahead-of-merge-trials — with every heavy-job slot held by merge trials and a deploy waiting, the deploy takes the next slot that frees, ordinary or reserved, before any waiting merge trial or batch gate', { timeout: 60_000 }, async t => {
   const slots = await temporaryDirectory('deploy-slot-priority');
@@ -67,14 +71,15 @@ test('e2e:deploy-takes-next-heavy-job-slot-ahead-of-merge-trials — with every 
 });
 
 // GY-5224: the batch gate read queue/ (no deploy waiting) and took the reserved slot; a deploy whose ticket
-// landed before that take ended then waited behind the gate's whole run. The gate's take now reads queue/
-// again once it holds the slot and steps back for a deploy. The deploy queues during the take through the
-// onBeforeQueueRead seam, so this fails on a tip whose take keeps the slot.
+// landed before that take ended then waited behind the gate's whole run. The deploy queues as the gate's take
+// shows in the directory, during the take. The gate's take now reads queue/ again once it holds the slot and
+// steps back for the deploy; on a tip whose take keeps the slot, the deploy's ticket waits behind the gate.
 test('e2e:deploy-takes-next-heavy-job-slot-ahead-of-merge-trials — a batch gate that took the reserved slot while a deploy queued during its take steps back, and the deploy takes that slot ahead of the gate and a waiting merge trial', { timeout: 60_000 }, async t => {
   const slots = await temporaryDirectory('deploy-slot-priority-mid-take');
   await writeFile(join(slots, 'limit'), '2\n');
   patchEnv({ [slotsDirectoryVariable]: slots, [projectVariable]: repository, MAINWORKS_VERIFICATION_POLL_MS: '200' }, t);
   const queued = () => readdirSync(join(slots, 'queue')).length;
+  const deployTicket = () => readdirSync(join(slots, 'queue')).some(name => name.endsWith('-deploy'));
   const order: string[] = [], stop = new AbortController();
   // A waiter records the slot it takes in `order`, and gives up when `stop` aborts.
   const waiter = (label: string, reserved = false, onBeforeQueueRead?: () => Promise<void>) => {
@@ -87,22 +92,29 @@ test('e2e:deploy-takes-next-heavy-job-slot-ahead-of-merge-trials — a batch gat
   const holder = await acquireVerificationSlot({ directory: slots, label: 'test merge batch-gate', project: repository, reserved: true, pollMs: 10 });
   const trial1 = await acquireVerificationSlot({ directory: slots, label: 'test merge GY-1', project: repository, pollMs: 10 });
   const trial2 = await acquireVerificationSlot({ directory: slots, label: 'test merge GY-2', project: repository, pollMs: 10 });
-  let deploying: Promise<string> | undefined, markMidTake!: () => void;
+  let deploying: Promise<string> | undefined, markMidTake!: () => void, firstRead = true;
+  const deploy = () => deploying ??= startDeploy(slots, 'd'.repeat(40), order);
   const midTake = new Promise<void>(resolve => { markMidTake = resolve; });
-  // The next gate holds the reserved slot and reads queue/ again: the deploy queues now, during its take.
+  // A take that re-reads queue/ does so while it holds the reserved slot: the deploy's ticket is in queue/ before that read.
   const gate = waiter('test merge batch-gate', true, async () => {
-    if (deploying) return; // a later read, once the deploy has run
-    deploying = startDeploy(slots, 'd'.repeat(40), order);
-    await until(() => queued() === 3, 'the deploy queues while the gate holds the reserved slot');
+    if (!firstRead) return; // a later read, once the deploy has run
+    firstRead = false;
+    deploy();
+    await until(deployTicket, 'the deploy queues while the gate holds the reserved slot');
     markMidTake();
   });
   const trial3 = waiter('test merge GY-3');
+  // The gate's take of the reserved slot shows in the directory as its staging entry or as the slot itself.
+  const taking = () => readdirSync(slots).some(name => name === `slot-${gateSlot}` || name.startsWith(`.taking-${gateSlot}-`));
   try {
     await until(() => queued() === 2, 'the batch gate and the merge trial queue');
     holder.release();
+    await until(taking, 'the gate takes the reserved slot', 10_000, 1);
+    deploy(); // during the take: after its read of queue/ and before it is settled
     const first = await Promise.race([midTake.then(() => 'the deploy queued during the take'), gate.then(() => 'the gate kept the reserved slot', () => 'the gate stopped')]);
+    if (first === 'the gate kept the reserved slot') await until(deployTicket, 'the deploy queues behind the gate holding the reserved slot');
     assert.equal(first, 'the deploy queued during the take',
-      `${first}: the take of slot ${gateSlot} reads queue/ only before it, so a deploy queueing while the gate takes it waits behind the gate's whole run (${order.join(', ')})`);
+      `${first} with the deploy's ticket waiting in queue/: the take of slot ${gateSlot} reads queue/ only before it, so a deploy queueing while the gate takes it waits behind the gate's whole run (${order.join(', ')})`);
     await until(() => order.length > 0, 'the deploy takes the reserved slot');
     assert.equal(order[0], `deploy in slot ${gateSlot}`, `the deploy takes the reserved slot first: ${order.join(', ')}`);
     assert.equal(await deploying, 'deployed');

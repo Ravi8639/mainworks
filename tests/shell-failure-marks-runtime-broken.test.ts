@@ -29,10 +29,10 @@ const museEnding = [
 ];
 const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
 
-async function createItem(workers: HeadlessWorkers) {
+async function createItem(workers: HeadlessWorkers, title = 'Shell failure moves the work') {
   const admin = { id: 'fixture-admin', role: 'admin' as const };
   const created = await workers.api(admin, 'POST', 'work', {
-    title: 'Shell failure moves the work', why: 'A broken shell is a host fault, not the item.', simplest: 'Hold the runtime on the host.',
+    title, why: 'A broken shell is a host fault, not the item.', simplest: 'Hold the runtime on the host.',
     type: 'chore', priority: 1, criteria: [{ id: 'AC-1', text: 'The worker submits its change.', proofs: ['e2e:create-work-item'] }],
     policy: { checks: ['test'], review: false },
   });
@@ -146,5 +146,55 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
     assert.equal(restored.accounts.find(entry => entry.name === 'muse')!.quota, 'available');
     const selected = await workers.registry.select(coordinator, { host: workers.hostId, role: 'worker', principal: 'worker-a', work: null, group: null, exclude: ['next', 'muse-twin'], observations: [] }, randomUUID());
     assert.equal((selected.account as { name: string } | null)?.name, 'muse', 'the restored account is selected again');
+  } finally { await workers.stop(); }
+});
+
+// GY-5189: at 06:50Z on 2026-12-07 an opencode Builder's summary said nested bubblewrap failed in a test
+// while its own shell commands ran, and the runtime was held as unable to start its shell. Only what the
+// runtime printed as a tool result or error counts; the agent's own words never do.
+const bwrapError = 'bwrap: Failed to make / slave: Operation not permitted';
+const opencodeRow = (type: string, part: Record<string, unknown>) => JSON.stringify({ type, timestamp: 1796600000000, sessionID: 'ses_gy5189', part: { id: `prt_${type}`, sessionID: 'ses_gy5189', messageID: 'msg_gy5189', ...part } });
+const bashTool = (command: string, state: Record<string, unknown>) => opencodeRow('tool_use', { type: 'tool', callID: 'call_1', tool: 'bash', state: { input: { command, description: command }, time: { start: 1, end: 2 }, ...state } });
+const talkerEnding = [
+  bashTool('npm run build', { status: 'completed', output: 'build ok\n', title: 'npm run build', metadata: { output: 'build ok\n', exit: 0 } }),
+  bashTool('node --test tests/sandbox.test.ts', { status: 'completed', output: `not ok 1 - nested sandbox\n  error: '${bwrapError}'\n`, title: 'node --test', metadata: { exit: 1 } }),
+  opencodeRow('text', { type: 'text', text: `The nested bubblewrap test failed: \`${bwrapError}\`; bwrap setup failed inside the test sandbox, so I left that test to the merge trial.` }),
+];
+const brokenEnding = [
+  bashTool('node $CLI status GY-5189', { status: 'error', error: `bubblewrap setup failed before command execution: ${bwrapError}` }),
+  opencodeRow('text', { type: 'text', text: 'My shell does not run commands here, so I stopped.' }),
+];
+
+test('unit:shell-failure-marks-runtime-broken — an opencode Builder whose words mention bwrap failing keeps its runtime; one whose bash tool result shows the bwrap error holds it', { timeout: 120_000 }, async () => {
+  const workers = await headlessWorkers('shell-failure-words', 120, 'shell-words', false);
+  try {
+    const ending = (rows: string[]) => `for (const line of ${JSON.stringify(rows)}) console.log(line); process.exit(0);`;
+    await workers.configure([
+      { name: 'talker', kind: 'opencode', wait: true, smokePass: true, afterWait: ending(talkerEnding) },
+      { name: 'broken', kind: 'opencode', wait: true, smokePass: true, afterWait: ending(brokenEnding) },
+    ]);
+    const config = await loadMasterConfig(workers.root);
+    const run = async (account: string) => {
+      const work = await createItem(workers, `Shell failure read from ${account}`), home = workers.homes.get(account)!;
+      const launched = await workers.dispatch(work, startupOn(name => name === account ? join(home, 'started.json') : null), { accounts: [account] });
+      await writeFile(join(home, 'release'), '');
+      let stopped = await workers.stored(work.id);
+      for (let n = 0; n < 2000 && (liveRun(workers.agentName) || !stopped.pipeline?.attempts.some(attempt => attempt.epoch === launched.epoch && attempt.endedAt)); n++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        stopped = await workers.stored(work.id);
+      }
+      const state = loopState(config);
+      const deps = { snapshot: async () => ({ work: [stopped], now: new Date().toISOString() }), mutate: async () => { throw new Error('unexpected mutation'); } };
+      const outcome = await workerLaunchHealth({ config, state, effects: daemonEffects(workers.root, config, deps), clock: Date.now() } as Cycle, stopped, { ...stopped.sessions![0]!, state: 'finished' });
+      return { outcome, quota: (await workers.registry.snapshot(workers.hostId)).accounts.find(entry => entry.name === account)!.quota };
+    };
+
+    const talker = await run('talker');
+    assert.doesNotMatch(talker.outcome ?? '', /cannot start its shell/, 'the agent\'s own words about bwrap hold nothing');
+    assert.notEqual(talker.quota, 'broken');
+
+    const broken = await run('broken');
+    assert.equal(broken.outcome, `The opencode runtime cannot start its shell on this host: bubblewrap setup failed before command execution: ${bwrapError}`);
+    assert.equal(broken.quota, 'broken');
   } finally { await workers.stop(); }
 });

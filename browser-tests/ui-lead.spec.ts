@@ -12,6 +12,8 @@ import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
 import { checkBuilderList } from './builder-ui-preflight';
+import { saveMasterState } from './master-state';
+import { encodeLoopPanes, loopPanesHeader, loopPresenceHeader } from '../src/model/loop-presence';
 
 // e2e:ui-lead — GY-4958 (Factory UI 6/7): the Lead page is four tabs — Conversation, Live session,
 // History and Product — with decisions, the latest update and the composer first, and held and
@@ -220,6 +222,47 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
     await expect(page.getByRole('article', { name: 'Thread with install-a' })).toContainText('Cross-install note', settled);
   } finally {
     for (const open of pages) await open.context().close().catch(() => {});
+    const ended = once(child, 'exit'); child.send('stop'); await ended;
+    await database.close(); await rm(site, { recursive: true, force: true });
+  }
+});
+
+// GY-5172: with the Lead running, the page shows it within 10 s at both widths, before its terminal answers.
+// The status line read the Lead only from the terminal socket, which on the live install answers late
+// (xterm.js from a CDN, then herdr reads on a loaded host), so the page said 'Lead is connecting…'. The loop
+// names the Lead's pane on its own read; the page shows the Lead running from that, then the terminal's state.
+test('e2e:ui-lead — GY-5172: a running Lead shows as running within 10 s at 1280 and 390 px while its terminal has not answered, then as working', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const database = await signInDatabase();
+  const site = await temporaryDirectory('ui-lead-running');
+  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  const stateFile = join(site, 'master.daemon.json');
+  await saveMasterState(stateFile, { master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'working', since: new Date().toISOString() });
+  const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HOME: site, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: stateFile, GRAPHYARD_TEST_BRIDGE_STATE: stateFile, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+  const [{ url }] = await once(child, 'message') as [{ url: string }];
+  const terminals = async (type: 'hold-terminals' | 'release-terminals') => { const answered = once(child, 'message'); child.send({ type }); await answered; };
+  try {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      // The loop's own read names the Lead's pane, as it does every cycle.
+      const read = await fetch(`${url}/api/status`, { headers: { Authorization: 'Bearer test-coordinator', [loopPresenceHeader]: '30',
+        [loopPanesHeader]: encodeLoopPanes({ configHome: null, session: null, host: 'host-1', running: true, master: 'w1:master' }) } });
+      expect(read.status).toBe(200);
+      // The page's terminal has not answered yet, as on a loaded host.
+      await terminals('hold-terminals');
+      const page = await openAs(browser, url, 'test-human-operator', '#master', viewport);
+      const status = page.locator('.lead-status');
+      await expect(status, `at ${viewport.width} px the Lead shows as running`).toHaveAttribute('data-lead-state', 'running', { timeout: 10_000 });
+      await expect(status).toHaveText('Lead is running');
+      expect(await sideways(page), `no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `${shots}/running-${viewport.width}.png`, fullPage: true });
+      // The terminal answers: its reading replaces the loop's.
+      await terminals('release-terminals');
+      await expect(status, `at ${viewport.width} px the Lead shows as working`).toHaveAttribute('data-lead-state', 'working', { timeout: 10_000 });
+      await expect(status).toContainText('Lead is working');
+      await page.context().close();
+    }
+  } finally {
     const ended = once(child, 'exit'); child.send('stop'); await ended;
     await database.close(); await rm(site, { recursive: true, force: true });
   }

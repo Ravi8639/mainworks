@@ -604,6 +604,8 @@ export async function launchReview(root: string, work: Work, profileName: string
   headlessStartupMs?: HeadlessSession<unknown>['startupMs'];
   replaceDead?: boolean;
   sessionHost?: (kind: string) => Promise<string | null>;
+  /** GY-5200: runs the hand-off to the runtime — the dispatcher's launch bound — once the head is served and captured. */
+  handoff?: <T>(start: () => Promise<T>) => Promise<T>;
 } = {}) {
   dependencies = { ...dependencies, coordinatorRoot: sessionCoordinatorRoot(root, dependencies) };
   const now = dependencies.now ?? (() => new Date()), run = dependencies.run ?? defaultChildRun;
@@ -869,7 +871,8 @@ export async function launchReview(root: string, work: Work, profileName: string
         const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(mainSha ? { mainSha } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(preview ? { previewUrl: `${config.url}${preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url, ...(serving.snapshot ? { snapshotAt: serving.snapshot.takenAt } : {}) } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}), ...(reference ? { reference } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
         const moveAccount = moveOffLoggedOutAccount(config, profile, work.key, on, dependencies.probe, next => prepareAccountLaunch(next.account));
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
-        ({ transcript } = await startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,
+        const context = headlessContext;
+        const startSession = () => startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,
           ...(prepared.loginHome ? { loginHome: prepared.loginHome } : {}),
           contract: prepared.contract, coordinatorRoot: dependencies.coordinatorRoot, credentialMask: prepared.credentialMask, role: prepared.role, exec: headless, moveAccount,
           ...(dependencies.headlessStartupMs !== undefined ? { startupMs: dependencies.headlessStartupMs } : {}),
@@ -889,7 +892,8 @@ export async function launchReview(root: string, work: Work, profileName: string
               .then(settle, async failure => { await reportProductFailure(failure); return settle(errorMessage(failure)); })
               .finally(() => { void serving?.close(); return on.current.release?.(`the headless review of ${work.key} finished`); });
           },
-          root, route: 'review', context: headlessContext }));
+          root, route: 'review', context });
+        ({ transcript } = await (dependencies.handoff ? dependencies.handoff(startSession) : startSession()));
       } catch (error) {
         finishLedger(false);
         await reportProductFailure(error);

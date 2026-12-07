@@ -320,8 +320,8 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 
 /* GY-3310: the served build, part of the sidebar foot (GY-3479), pinned to the bottom-left corner; the sidebar keeps its strip clear, and the page's own bottom padding (never the shell's, which would make the document scroll) clears it in main.
    On a phone the folded foot shows only the label; the open menu shows it in the foot's own flow. */
-.version-label{position:fixed;left:0;bottom:0;z-index:5;padding:2px 8px;font-size:10px;line-height:14px;color:var(--text-3);background:var(--bg);font-family:var(--font-mono,monospace);pointer-events:none}@media(min-width:651px){.sidebar-inner{padding-bottom:calc(var(--space-5) + 18px)}}
-@media(max-width:650px){.sidebar:not(.open) .sidebar-bottom{display:contents}.sidebar:not(.open) .sidebar-bottom>:not(.version-label){display:none}/* GY-3601: on a phone the label reads up the page's left gutter, so it never covers a control wherever the page flows. */.sidebar:not(.open) .version-label{writing-mode:vertical-rl;padding:6px 1px;line-height:12px}.sidebar.open .version-label{position:static;padding:0}}
+/* GY-5202: readable — 12 px in the secondary text colour, wrapping inside the 168 px sidebar on a laptop; a deploy this page saw lights it up. */.version-label{position:fixed;left:0;bottom:0;z-index:5;display:flex;flex-wrap:wrap;column-gap:4px;max-width:168px;padding:3px 8px;font-size:12px;line-height:16px;color:var(--text-2);background:var(--bg);cursor:default}.version-label.fresh{color:var(--on-accent);background:var(--accent);font-weight:600}@media(min-width:651px){.sidebar-inner{padding-bottom:calc(var(--space-5) + 18px)}}
+@media(max-width:650px){.sidebar:not(.open) .sidebar-bottom{display:contents}.sidebar:not(.open) .sidebar-bottom>*{display:none}}
 /* Figure tables (GY-3315, GY-3322): the shared table for numbers, right-aligned under their headers in tabular figures;
    it stays a table on a phone, where the detail columns fold away. Inside a card the table drops its own border. */
 .table-scroll{overflow-x:auto;max-width:100%}.panel .sessions-table{border:0}
@@ -354,7 +354,6 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
   .caretaker-pill{margin-left:0;font-size:12px;padding:0 10px;min-height:32px}
   .pause-team-btn{margin-left:auto;min-height:36px;padding:0 12px;font-size:13px}
   .main{padding:var(--space-4) 14px 80px}
-  .version-label{z-index:25;bottom:57px}
 }
 /* GY-4762: one compact 48px top bar — brand, repository pill with the live commit, one status pill, Pause team, ⌘K and a menu. */
 header.main-top-bar{height:48px;min-height:0;flex-wrap:nowrap;gap:12px;padding:0 24px}
@@ -398,5 +397,9 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
   .shell-body .nav-link{min-height:52px;padding:0 2px;justify-content:center;border-radius:0;font-size:11px}
   .shell-body .nav-badge{padding:0 4px;font-size:10px}
+  /* GY-5168: on every page the content ends, and anything the browser scrolls to stops, above the fixed bar and the version label. */
   .main{padding-bottom:76px}
+  html{scroll-padding-bottom:76px}
+  /* GY-5202: one line just above the bottom bar. */
+  .version-label{z-index:25;bottom:53px;max-width:none}
 }

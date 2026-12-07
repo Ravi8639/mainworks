@@ -7,7 +7,7 @@ import { firstDashboardLoad, openSignedIn } from './signed-in';
 // model, diff stats and one action; a pipeline row says where the time went; tabs hold the checks and
 // diff, the Builder's read-only session, the Lead's decisions and the details.
 // GY-5169: the strip reads the loop's one stage list (web/stages.ts). The per-head test stage went with
-// 193de141b6e6, so the row is Built, Reviewed, Queued and Ship, and the merge stage is the one that fails.
+// 193de141b6e6, so the row is Built, Reviewed, Queued, Merged, Verified and Shipped (GY-5163), and the merge stage is the one that fails.
 // GY-3975: one instant, read once: every fixture time and the snapshot's now count from it, so a worker that spends
 // minutes in this file still sees the same times in state.
 const fixtureNow = Date.now();
@@ -103,7 +103,7 @@ for (const width of [1280, 390]) {
     // The first three are done; the merge stage is where it stands, failed, with the 19 minutes its run on this head took.
     const pipeline = task.getByRole('region', { name: 'Pipeline' });
     await expect(pipeline.locator('[data-pipeline-total]')).toHaveText('This task 41 min so far · median 29 min');
-    await expect(pipeline.locator('[data-stage]')).toHaveText([/^Built\s*11 min$/, /^Reviewed\s*4 min$/, /^Queued\s*5 min$/, /^Ship\s*19 min/]);
+    await expect(pipeline.locator('[data-stage]')).toHaveText([/^Built\s*11 min$/, /^Reviewed\s*4 min$/, /^Queued\s*5 min$/, /^Merged\s*19 min/, /^Verified$/, /^Shipped$/]);
     await expect(pipeline.locator('[data-stage][data-state="done"]')).toHaveCount(3);
     const merge = pipeline.locator('[data-stage="merge"]');
     await expect(merge).toHaveAttribute('data-state', 'failed');
@@ -204,7 +204,7 @@ test('e2e:task-shows-evidence — a run in progress on the head shows its test o
   // Twenty-one minutes since the merge writer took the head: nothing has failed, so the merge stage is current and still counting.
   const merge = task.locator('[data-stage="merge"]');
   await expect(merge).toHaveAttribute('data-state', 'current');
-  await expect(merge).toHaveText(/^Ship\s*21 min/);
+  await expect(merge).toHaveText(/^Merged\s*21 min/);
   await expect(merge).toContainText('So far: tests 12/40');
   await expect(merge).toContainText('slowest: tests/shard-hosts.test.ts 4 min');
   expect(await noSideScroll(page)).toBe(true);

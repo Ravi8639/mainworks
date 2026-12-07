@@ -222,7 +222,7 @@ export async function ensureWarmImage(input: { root: string; commit: string; ima
         `mkdir -p ${warmDepsDirectory} ${warmDirectory}/build ${warmDirectory}/dist ${warmCompileCacheDirectory}`,
         `cd ${warmDirectory}/build && tar -xf -`,
         `if [ -f package-lock.json ]; then cp package.json package-lock.json ${warmDepsDirectory}/ && (cd ${warmDepsDirectory} && ${installDeps}) && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/build/node_modules && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/node_modules && ${linkDeps}; fi`,
-        `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node bin/graphyard.mjs --help >/dev/null; fi`,
+        `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node ${warmDirectory}/dist/cli.mjs --help >/dev/null; fi`,
         `rm -rf ${warmDirectory}/build`,
       ].join(' && ');
     const changes = (input.v1 ? [`GRAPHYARD_DEPS_DIR=${warmDepsDirectory}`] : [`GRAPHYARD_WARM_DIR=${warmDirectory}`, `GRAPHYARD_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
@@ -274,7 +274,7 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
 
 export const warmInUseDirectory = (home = homedir()) => join(home, '.graphyard', 'warm-in-use');
 
-/** GY-4198: abort a remote shard and bench its host when it goes silent with no CPU activity for `silenceMs`. */
+/** GY-4198: abort a remote shard that goes silent with no CPU activity for `silenceMs`, so it reruns elsewhere; GY-5238: bench its host only if its probe fails. */
 function watchShardSilence(target: string, id: number, silenceMs: number, pollMs: number, readHost: (target: string) => Promise<HostReading | null>, signal?: AbortSignal, hostsFile?: string, onLog?: (line: string) => void) {
   const abort = new AbortController(), onAbort = () => abort.abort(signal?.reason);
   if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
@@ -290,9 +290,12 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
       if (reading && !reading.away && reading.busy >= remoteHostBusyThreshold) { lastActiveAt = Date.now(); continue; }
       if (Date.now() - lastActiveAt >= silenceMs) {
         const duration = formatSilenceDuration(Date.now() - lastActiveAt);
+        // GY-5238: the silence is the shard's failure; its host is benched only when its own probe fails too.
+        const probeFailed = !reading || reading.away;
         silentReason = `shard ${id} silent for ${duration} with no CPU use or output`;
-        onLog?.(`[remote] dropped shard ${id} on ${target} after ${duration} with no CPU use or output; re-running elsewhere and benching ${target}`);
-        await benchHost(target, silentReason, { file: hostsFile }).catch(() => {}); abort.abort(); break;
+        onLog?.(`[remote] dropped shard ${id} on ${target} after ${duration} with no CPU use or output; re-running elsewhere${probeFailed ? ` and benching ${target}` : ''}`);
+        if (probeFailed) await benchHost(target, silentReason, { file: hostsFile }).catch(() => {});
+        abort.abort(); break;
       }
     }
   })();

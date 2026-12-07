@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { startHeadlessWorker } from '../src/headless-session.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
-import { sessionBoot } from '../src/remote-session.js';
+import { sessionBoot } from '../src/remote-session-scripts.js';
 import { createLoginHomeClient, ensureLoginHomeTokenFile, withBorrowedLogin } from '../src/login-home.js';
 import { startLoginHomeServer } from '../src/login-home-service.js';
 

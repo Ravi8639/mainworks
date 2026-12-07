@@ -37,7 +37,7 @@ function ShortList({ items, label, render }: { items: string[]; label: string; r
  * status.
  */
 export default function GoalsPage(dashboard: Dashboard) {
-  const { work, counts, status, setDelegating } = dashboard;
+  const { work, counts, status, setDelegating, historyLoaded } = dashboard;
   const [open, setOpen] = useState<string | null>(null);
   const release = releaseView(status);
   const tally = (goal: string) => {
@@ -49,8 +49,11 @@ export default function GoalsPage(dashboard: Dashboard) {
   // review, while older unreviewed goals rest as they did before.
   const now = Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;
   const all = [...new Set(work.flatMap(w => w.goal && !isClosed(w) ? [goalName(w.goal)] : []))].sort((a, b) => a.localeCompare(b));
-  const goals = all.filter(goal => goalOpen(work, goal, now));
-  const delivered = all.filter(goal => goalDelivered(work, goal));
+  // GY-5214: one list for every width, counted only once the done items have arrived; delivered needs
+  // the review's verdict and every item verified live, and every other goal the week keeps is open.
+  const delivered = all.filter(goal => goalDelivered(work, goal) && goalItems(work, goal).every(w => verifiedLive(w, release.environment, release)));
+  const goals = all.filter(goal => !delivered.includes(goal) && goalOpen(work, goal, now));
+  if (!historyLoaded) return <PageHeader title="Goals" fact="Loading goals…"/>;
   if (open && (goals.includes(open) || delivered.includes(open))) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={tally(open)} onBack={() => setOpen(null)}/>;
   const admin = status?.actor?.role === 'admin';
   const row = (goal: string) => { const { verifiedLive: verified = 0, total } = tally(goal), review = goalReviewLine(work, goal);
@@ -70,7 +73,6 @@ export default function GoalsPage(dashboard: Dashboard) {
 function goalOpen(work: Work[], goal: string, now: number): boolean {
   const items = goalItems(work, goal);
   if (items.some(w => w.stage !== 'done')) return true;
-  if (goalDelivered(work, goal)) return false;
   return !!goalReviewOn(work, goal) || items.some(w => now - Date.parse(w.delivery?.mergedAt ?? w.stageEnteredAt ?? w.updatedAt) < goalReviewLookbackMs);
 }
 

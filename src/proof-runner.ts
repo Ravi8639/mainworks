@@ -46,9 +46,9 @@ export function countJunitCases(cases: readonly JunitCase[], proof: string, runn
 }
 
 /**
- * GY-5187: a runner on a test machine brings its JUnit report back on its own output, between two marker lines, because the
- * machine counting cannot read that machine's scratch directory. `wrapReport` turns the runner's command into the argv that
- * prints its report after it ran; `read` takes the report back out of what the step printed.
+ * A runner on a test machine — a merge trial's since GY-4176, a `verify` run's since GY-5187 — brings its JUnit report back on its own
+ * output, between two marker lines, because the machine counting cannot read that machine's scratch directory. `wrapReport` turns the
+ * runner's command into the argv that prints its report after it ran; `read` takes the report back out of what the step printed.
  */
 export function wrapReport(command: string, args: readonly string[]) {
   const reportArg = args.find(arg => arg.startsWith('--outputFile=') || arg.startsWith('--junitxml='));

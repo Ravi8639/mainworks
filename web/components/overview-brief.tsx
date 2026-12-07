@@ -23,6 +23,7 @@ export default function OverviewBrief({ work, status, observedAt, setSelected, s
   const requests = itemHumanOnlyRows(humanOnlyRows(work, status, now));
   return <aside className="panel map-brief" aria-label="Needs attention" data-map-brief>
     {bottleneck && <div role="alert" className="map-brief-bottleneck">
+      {/* With an item the line opens it; without one it opens the Lead, who recovers it, as the Overview's recovery does. */}
       <button type="button" className="overview-alert overview-row" data-map-bottleneck onClick={() => bottleneck.item ? setSelected(bottleneck.item.id) : setView('lead')}>
         <span>{bottleneckLine(bottleneck, now)}</span><span>{bottleneckOwner(bottleneck)} · {bottleneck.count} affected ›</span>
       </button>

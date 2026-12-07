@@ -26,7 +26,7 @@ import { coordinationViewHeader } from '../src/server/work-view';
 // action and the owner's decision on a glass panel over the scene; the decision opens its item, and the
 // Overview is one click away with every fact it showed. No sideways scroll at 1280x800 or 390x844;
 // screenshots kept for review. A bottleneck with no item (a stall the loop reports) stays at full
-// strength and opens the Lead.
+// strength and opens the Lead, and leaves once the loop clears the stall.
 
 const repository = 'mainworks/home-is-map';
 const adminToken = 'test-human-operator';
@@ -156,10 +156,14 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
     // stays at full strength and opens the Lead, who recovers it.
     const current = await call<Work>(adminToken, `work/${stuck.id}`);
     await call(adminToken, `work/${stuck.id}/hold`, { reason: 'Waits for the export rewrite', expectedRevision: current.revision });
+    // The loop's own coordination read, as `master run` polls it: the stall it raised, or none.
+    const loopRead = async (alarm: string | null) => {
+      const read = await fetch(`${plane.url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${coordinatorToken}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '900', [loopStallAlarmHeader]: alarm ? encodeLoopCheckoutTrust(alarm) : 'off' } });
+      expect(read.status).toBe(200);
+      return (await call<{ bottleneck: { title: string; item: unknown } | null }>(adminToken, 'status')).bottleneck;
+    };
     const stall = 'No merge in 2 hours with 5 items ready';
-    const read = await fetch(`${plane.url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${coordinatorToken}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '900', [loopStallAlarmHeader]: encodeLoopCheckoutTrust(stall) } });
-    expect(read.status).toBe(200);
-    expect((await call<{ bottleneck: { title: string; item: unknown } }>(adminToken, 'status')).bottleneck).toMatchObject({ title: 'Work stalled', item: null });
+    expect(await loopRead(stall)).toMatchObject({ title: 'Work stalled', item: null });
     for (const [width, height] of [[1280, 800], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto('/');
@@ -174,6 +178,13 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
       await line.click();
       await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     }
+
+    // The loop's next read clears the stall, and the line leaves the panel.
+    expect(await loopRead(null)).toBeNull();
+    await page.goto('/');
+    await expect(page.locator('[data-map-canvas]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await expect(brief(page).locator('[data-map-bottleneck]')).toHaveCount(0, { timeout: VERIFY_TIMEOUT_MS });
+    await expect(brief(page).locator('[data-map-decision]')).toHaveCount(3);
   } finally {
     await plane.close();
     restoreRoot();

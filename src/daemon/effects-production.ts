@@ -20,6 +20,7 @@ import { fleetRequest } from '../fleet.js';
 import { growWorkerPool } from '../master/worker-pool.js';
 import { runCaretaker } from '../master/caretaker.js';
 import { runPlanner } from '../master/planner.js';
+import { testRunIn } from '../master/local-jobs.js';
 import { goalReviewOnInstall } from '../master/goal-review.js';
 import { endRegistrySlot, endRegistrySessionById, liveMasterSessions } from '../master/registry-slot.js';
 import { dispatchEffects } from '../dispatch/effects.js';
@@ -92,7 +93,12 @@ let runningRelease: ReturnType<typeof readRelease> | undefined;
  * change (tracked or untracked). Hashing each dirty/untracked file's contents (or stat for large
  * files) ensures repeated edits to the same file without committing still advance the fingerprint.
  */
-export async function readWorktreeState(path: string, run: ChildRun): Promise<{ head: string | null; dirty: string | null } | null> {
+export async function readWorktreeState(path: string, run: ChildRun): Promise<{ head: string | null; dirty: string | null; testing?: true } | null> {
+  const reading = await readGitState(path, run);
+  // GY-5259: a test script the attempt runs in its checkout counts as progress in the close step.
+  return reading && testRunIn(path) ? { ...reading, testing: true } : reading;
+}
+async function readGitState(path: string, run: ChildRun): Promise<{ head: string | null; dirty: string | null } | null> {
   let head: string | null;
   try { head = String(await run('git', ['-C', path, 'rev-parse', 'HEAD'], { timeoutMs: 30_000 })).trim() || null; } catch { return null; }
   let raw = '';

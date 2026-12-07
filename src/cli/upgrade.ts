@@ -26,7 +26,7 @@ import { migrateHerdr } from '../herdr-migration.js';
 import { loadMasterConfig } from '../master/config.js';
 import { cliReleasePath, activeCliRoot, ensureDeployCheckout, prepareCliRelease, publishCliRelease, writeUserLauncher } from '../install/cli-release.js';
 import { knownGoodState, pinKnownGood } from '../master/known-good.js';
-import { heavyJobsDirectory, joinHostHeavyBudget, liveSlots, withHeavyJob } from '../master/verification-slots.js';
+import { heavyJobsDirectory, joinHostHeavyBudget, liveSlots, withHeavyJob, type SlotOwner } from '../master/verification-slots.js';
 import { readReviewLedger } from '../reviewer.js';
 import { readProducerLedger } from '../producer.js';
 import { hasRunningWorker } from '../headless-session.js';
@@ -446,15 +446,14 @@ export async function installInFlight(root: string, repository: string, slots: s
 /**
  * Work a restart of the loop or control plane would kill on this install: a review being launched (a product review's build and
  * screenshots), a trial, or a verification. The batch gate resumes its batch after a restart, so it never holds one.
- * GY-5148: a Builder trial check, or a worker's own check (GY-5147), that the loop drives on a test machine (its slot names the
- * host) holds none either: its run is the test machine's, it records no proof, and its Builder asks again after a restart, while
- * under steady load a trial check is always running. A check's part on this machine runs in the loop's own process, which the
- * restart ends and nothing adopts, so it still holds one.
+ * GY-5148: a Builder trial check, or a worker's own check (GY-5147), on a test machine (its slot names the host) holds none
+ * either: it records no proof, its Builder asks again after a restart, and under steady load one is always running. A check's
+ * part on this machine runs in the loop's own process, which the restart ends and nothing adopts, so it still holds one.
  */
 export async function restartWouldKill(root: string, repository: string, slots: string = heavyJobsDirectory()): Promise<string | null> {
   if ((await readReviewLedger(root)).reviews.some(record => record.state === 'pending' && record.launching)) return 'a review is being launched';
-  const held = (await liveSlots(slots)).find(({ owner }) => owner?.project?.toLowerCase() === repository.toLowerCase() && owner.step !== 'batch gate'
-    && !(owner.host && /^(?:builder trial check|worker verification) /.test(owner.label)) && /^(?:merge trial|test merge|worker verification|builder trial check) /.test(owner.label));
+  const onTestMachine = (owner: SlotOwner) => !!owner.host && /^(?:builder trial check|worker verification) /.test(owner.label);
+  const held = (await liveSlots(slots)).find(({ owner }) => owner?.project?.toLowerCase() === repository.toLowerCase() && owner.step !== 'batch gate' && !onTestMachine(owner) && /^(?:merge trial|test merge|worker verification|builder trial check) /.test(owner.label));
   return held ? `${held.owner!.label} is running` : null;
 }
 

@@ -288,14 +288,14 @@ function MainworksMark() {
 
 /** Open a destination: its first page this session may see, with the destination's own address. */
 function goTo(dashboard: Dashboard, section: Section) {
-  openView(dashboard, firstViewOfSection(dashboard, section).id);
+  openView(dashboard, firstViewOfSection(dashboard, section).id, section);
 }
 
-/** Open one page by its view id, an open work item closed, with the page's own address. */
-function openView(dashboard: Pick<Dashboard, 'setSelected' | 'setView'>, view: string) {
+/** Open one page by its view id, an open work item closed, under the given address (the page's own unless named). */
+function openView(dashboard: Pick<Dashboard, 'setSelected' | 'setView'>, view: string, hash = view) {
   dashboard.setSelected(null);
   dashboard.setView(view);
-  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${view}`);
+  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${hash}`);
 }
 
 /**

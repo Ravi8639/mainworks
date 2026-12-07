@@ -574,6 +574,12 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     await expect(list).toBeHidden();
     await expect(page).toHaveURL(/#needs-you$/);
     await expect(page.locator('[data-worker-growth]')).toContainText(faults[4].summary);
+    // From another page the same count opens the same list, and leaving the page folds it away.
+    await count.click();
+    await expect(links).toHaveCount(5);
+    await page.screenshot({ path: `${shots}/status-pill-faults-needs-you-390.png` });
+    await page.locator('[data-nav="work"]').click();
+    await expect(list).toBeHidden();
     await count.click();
     await links.nth(0).click();
     await expect(page).toHaveURL(/#lead$/);
@@ -597,7 +603,6 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     await oneLine('at 1024 px');
     await expect(count).toHaveText('Caretaker: 5 faults · 0 min ago');
     await expect(count).toBeInViewport({ ratio: 1 });
-    mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: `${shots}/status-pill-1024.png` });
 
     // Back on the phone, three Builders stand blocked for the Lead to clear: the count reads 8, still on one line, and its list starts with five rows.

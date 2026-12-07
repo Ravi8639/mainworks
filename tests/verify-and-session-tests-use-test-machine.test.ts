@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { delimiter, join } from 'node:path';
@@ -11,6 +11,7 @@ import { shardHosts } from './helpers/shard-hosts.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
 import { runWorkerVerification } from '../src/merge-writer/worker-verification.js';
+import { trialHarness } from '../src/merge-writer/trial-container.js';
 import { workerVerificationPump } from '../src/daemon/worker-verification.js';
 import { heldSlots, slotsDirectoryVariable, verificationEnvironment, writeMachines } from '../src/master/verification-slots.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
@@ -24,6 +25,7 @@ import type { Work } from '../src/model.js';
 // free test machine, reporting as before.
 
 const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const checkout = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const computeHostTests = new URL('./helpers/compute-host-tests.ts', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const }, operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
 const credentials = [{ ...worker, token: 'worker-test-token' }, { id: 'host', role: 'coordinator' as const, token: 'host-test-token' }];
@@ -89,7 +91,12 @@ test('integration:verify-remote — records where it ran', () => {
   const run: ChildRun = (command, args, options = {}) => {
     if (command === 'npm') return '';
     const env = { ...process.env, ...options.env, PATH: `${hosts.bin}:${process.env.PATH}` };
-    if (command === 'node' && args.some(arg => arg.endsWith('verify.mjs'))) return defaultChildRun(command, args, { ...options, env, wrapper: undefined });
+    // Here, the verification runs without the trial container, so its harness paths name this checkout.
+    if (command === 'node' && args.some(arg => arg.endsWith('verify.mjs'))) {
+      const script = args.at(-1)!;
+      writeFileSync(script, readFileSync(script, 'utf8').replaceAll(trialHarness, checkout));
+      return defaultChildRun(command, args.map(arg => arg.replace(trialHarness, checkout)), { ...options, env, wrapper: undefined });
+    }
     return defaultChildRun(command, args, { ...options, env });
   };
   const mutate = (path: string, data: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body: data });
@@ -106,7 +113,7 @@ test('integration:verify-remote — records where it ran', () => {
     const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'worker-test-token', ...session };
     let stdout = '', status = 0;
     try { stdout = String(await defaultChildRun(process.execPath, [cli, 'verify', work.key], { cwd: repository, env, timeoutMs: 240_000 })); }
-    catch (error: any) { status = error.status ?? 1; stdout = String(error.stdout ?? ''); if (!stdout.trim()) throw new Error(`${error.stdout ?? ''}${error.stderr ?? ''}`); }
+    catch (error: any) { status = error.status ?? 1; stdout = String(error.stdout ?? ''); if (!stdout.trim()) throw new Error(`${error.stdout ?? ''}${error.stderr ?? ''}\ngit status: ${git(repository, 'status', '--porcelain')}`); }
     return { status, record: JSON.parse(stdout), ran: await readAnswers() };
   };
 

@@ -321,7 +321,7 @@ export function hostFilesystemWords(scratch: string, environment: NodeJS.Process
   const operatorHome = environment.HOME;
   const mise = environment.MISE_DATA_DIR || (operatorHome || environment.XDG_DATA_HOME ? resolve(environment.XDG_DATA_HOME || join(operatorHome!, '.local', 'share'), 'mise') : null);
   const miseData = home[2] !== operatorHome && mise && isAbsolute(mise) && existsSync(mise) ? [...bindSelf('--ro-bind', [mise]), '--setenv', 'MISE_DATA_DIR', mise] : [];
-  return [/*GY5186-HACK*/ '--ro-bind', '/', '/', '--dev', '/dev', ...sshConfig,
+  return ['--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', ...sshConfig,
     '--tmpfs', '/run', ...(resolver?.startsWith('/run/') ? ['--ro-bind', resolver, resolver] : []), '--bind', canonicalPath(scratch), canonicalPath('/tmp'), '--bind', canonicalPath(scratch), canonicalPath('/var/tmp'),
     ...variable('TMPDIR', '/tmp'), ...variable('TMP', '/tmp'), ...variable('TEMP', '/tmp'),
     '--dir', '/tmp/home', ...home, ...agyHome, ...miseData,
@@ -425,7 +425,7 @@ export async function sessionMountNamespaceWorks(bwrap = 'bwrap'): Promise<boole
   if (cached !== undefined) return cached;
   let probe = mountNamespaceProbes.get(bwrap);
   if (!probe) {
-    probe = defaultChildRun(bwrap, [/*GY5186-HACK*/ '--ro-bind', '/', '/', '--dev', '/dev', '--', 'true'], { timeoutMs: 20_000 })
+    probe = defaultChildRun(bwrap, ['--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--', 'true'], { timeoutMs: 20_000 })
       .then(
         () => { mountNamespaceAnswers.set(bwrap, { ok: true, expiresAt: Infinity }); return true; },
         () => { mountNamespaceAnswers.set(bwrap, { ok: false, expiresAt: Date.now() + mountNamespaceNegativeTtlMs }); return false; },

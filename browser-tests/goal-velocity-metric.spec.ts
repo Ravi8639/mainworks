@@ -83,10 +83,12 @@ for (const width of [390, 1140, 1440]) {
     let flowRead: 'hold' | 'pass' | 'fail' = 'hold', release!: () => void;
     const gate = new Promise<void>(done => { release = done; });
     await page.route('**/flow', async (route: Route) => {
-      if (flowRead === 'fail') return route.fulfill({ status: 500, body: '{"error":"down"}', contentType: 'application/json' });
-      const response = await route.fetch({ url: `${url}/api/flow` });
-      if (flowRead === 'hold') await gate;
-      await route.fulfill({ response }).catch(() => {});
+      try {
+        if (flowRead === 'fail') return await route.fulfill({ status: 500, body: '{"error":"down"}', contentType: 'application/json' });
+        const response = await route.fetch({ url: `${url}/api/flow` });
+        if (flowRead === 'hold') await gate;
+        await route.fulfill({ response });
+      } catch { /* the plane has closed: the test is over */ }
     });
     try {
       const seed = await seeder(engine, Date.now());

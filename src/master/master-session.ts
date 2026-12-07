@@ -33,6 +33,7 @@ import { loginHomeRunPrefix } from '../login-home.js';
 import { homedir } from 'node:os';
 import { stateDirectory } from '../install/layout.js';
 import { stableCliPath } from '../install/cli-release.js';
+import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 
 /** The registry role and profile name the master session launches under. */
 export const masterProfile = 'master';
@@ -45,11 +46,13 @@ const masterRoleUnconfigured = (reason: string) =>
  * The handover after the master prompt: a replacement continues from master status, with the parks
  * only a human answers named. Every line is bounded, and nothing here carries a credential.
  */
-export function masterHandover(input: { work: Work[]; cliPath: string }) {
+export function masterHandover(input: { work: Work[]; cliPath: string; repository?: string | null }) {
   const parks = input.work.filter(item => item.stage !== 'done').flatMap(item => item.humanRequest && !item.humanRequest.answer ? [`${item.key} (${item.humanRequest.kind}: ${item.humanRequest.needed})`] : []);
   const line = parks.length ? parks.join('; ') : 'none';
   return [
-    `Handover from the launcher that started this session: it relaunches the master when the session is gone, so continue from node ${stableCliPath(input.cliPath)} master status.`,
+    // GY-5106: the handover names its sender: the install's own loop, which relaunches the master.
+    `Handover from ${trustedSender('loop', input.repository)}: it relaunches the master when the session is gone, so continue from node ${stableCliPath(input.cliPath)} master status.`,
+    quotedTextIsData,
     `- Needs-you parks (human-only decisions): ${line.length > 480 ? `${line.slice(0, 479)}…` : line}`,
     `- Pending operator goals: ${input.work.filter(item => item.humanRequest?.kind === 'goals-and-priorities').map(item => `${item.key}: ${item.humanRequest!.needed}${item.humanRequest!.answer ? `; answer ${JSON.stringify(item.humanRequest!.answer)}` : '; pending decision'}`).join('; ').slice(0, 1000) || 'no separate goal recorded on this board; follow its priorities and inspect master status. Goals held only in unread history are unknown'}`,
     `- Your open items: ${input.work.filter(item => item.stage !== 'done').map(item => `${item.key}: ${item.title} [priority ${item.priority}; ${item.stage}; candidate ${item.candidate?.sha ?? 'none'}; merge ${item.mergeLedger?.state ?? 'not started'}; delivery ${item.delivery?.mergeSha ?? 'pending'}]`).join('; ').slice(0, 2000) || 'none'}`,

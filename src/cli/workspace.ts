@@ -7,6 +7,7 @@ import type { Work } from '../model.js';
 import type { CliContext } from './context.js';
 import { defineCommands, workMutation } from './registry.js';
 import { setting } from '../setting.js';
+import { senderFrame } from '../trusted-sender.js';
 
 const quietBranch = () => spawnSync('git', ['symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).stdout.trim();
 
@@ -46,7 +47,8 @@ export async function syncWork({ api, print }: CliContext, work: any) {
   const unsynced = work.unsyncedRevision ?? null;
   // GY-3298: the master's unread messages, with author and time; the completed sync acknowledges them.
   const unread = (work.messages ?? []).filter((message: any) => !message.acknowledged);
-  const messages = unread.length ? { messages: unread.map(({ id, at, by, text }: any) => ({ id, at, by, text })) } : {};
+  // GY-5106: framed with their sender, the install's own Lead.
+  const messages = unread.length ? { messages: unread.map(({ id, at, by, text }: any) => ({ id, at, by, text })), sender: senderFrame('Lead', status.repository) } : {};
   const epoch = workspace.epoch;
   const unmerged = () => quietly('diff', '--name-only', '--diff-filter=U').stdout.split('\n').filter(Boolean);
   const generated = await localGeneratedManifest(cwd);

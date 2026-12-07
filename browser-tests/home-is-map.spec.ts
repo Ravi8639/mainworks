@@ -19,10 +19,11 @@ import { noSideScroll } from './map-scene';
 
 // e2e:home-is-map — GY-5120 AC-1. A real control plane maps this repository's own checkout (the loop's
 // architecture pass, then the real serve pass). A worker blocks one item (the bottleneck) and parks
-// another on a decision only the owner can make. Signing in, by a link that names no page or with a token after signing out,
-// lands on the Map with the bottleneck line, its next action and the owner's decision on a glass panel
-// over the scene; the decision opens its item, and the Overview is one click away with every fact it
-// showed. No sideways scroll at 1280x800 or 390x844; screenshots kept for review.
+// another on a decision only the owner can make. Signing in by a link that names no page, reopening the
+// address, or signing out and back in with a token lands on the Map, with the bottleneck line, its next
+// action and the owner's decision on a glass panel over the scene; the decision opens its item, and the
+// Overview is one click away with every fact it showed. No sideways scroll at 1280x800 or 390x844;
+// screenshots kept for review.
 
 const repository = 'mainworks/home-is-map';
 const adminToken = 'test-human-operator';
@@ -121,7 +122,9 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
       await page.screenshot({ path: `${shots}/overview-${width}.png`, fullPage: true });
     }
 
-    // Signing out from the Overview and back in with a token lands on the Map too.
+    // Reopening the dashboard's address lands on the Map; signing out there and back in with a token lands on it again.
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.getByLabel('Account menu').click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.getByLabel('Access token').fill(adminToken);

@@ -9,6 +9,7 @@ import { mergedAt, shippedCounts } from '../groups';
 import { workersView } from '../workers-view';
 import type { Work } from '../../src/model';
 import { OpenApp } from './where-it-runs';
+import { formatAge } from '../../src/model/duration';
 import { masterOwes } from '../pages/master';
 import { setTheme, useTheme } from '../theme';
 
@@ -358,13 +359,25 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
 /** GY-3483: a role as the owner names it — Owner, Maintainer or Viewer. */
 const roleName = (role: unknown) => role === 'admin' ? 'Owner' : role === 'reader' ? 'Viewer' : 'Maintainer';
 
-/** GY-3310: the version and serving commit each status poll reports. */
+/**
+ * GY-3310, GY-5202: the version and serving commit each status poll reports, and when it was updated — the deploy time
+ * status reports for this commit, else when this page saw the commit change. A change this page saw reads "just now", highlighted.
+ */
 function VersionLabel({ status }: { status: any }) {
-  const commit: string | undefined = status.build?.commit;
+  const commit: string | undefined = status.build?.commit ?? undefined;
+  const now = Date.parse(status.now) || Date.now();
+  const [seen, setSeen] = useState<{ commit?: string; at?: number }>({ commit });
+  if (commit && commit !== seen.commit) setSeen({ commit, at: seen.commit ? now : undefined });
   const version: string | undefined = status.release?.version && !status.release.version.startsWith('unreleased') ? status.release.version : undefined;
   const parts = [version && `v${version}`, commit && commit.slice(0, 7)].filter(Boolean);
   if (!parts.length) return null;
-  return <span className="version-label" title={commit}>{PRODUCT_NAME} {parts.join(' · ')}</span>;
+  const deployed = status.serving?.commit === commit ? Date.parse(status.serving?.deployedAt ?? '') : NaN;
+  const at = Number.isFinite(deployed) ? deployed : seen.commit === commit ? seen.at : undefined;
+  const updated = at === undefined ? null : now - at < 60_000 ? 'Updated just now' : `Updated ${formatAge(at, now)} ago`;
+  const fresh = seen.commit === commit && seen.at !== undefined && now - seen.at < 60_000;
+  return <span className={fresh ? 'version-label fresh' : 'version-label'} title={[commit, at !== undefined && `Updated ${new Date(at).toLocaleString()}`].filter(Boolean).join('\n')}>
+    <span>{PRODUCT_NAME} {parts.join(' · ')}</span>{updated && <>{' '}<span>· {updated}</span></>}
+  </span>;
 }
 
 /**

@@ -82,9 +82,9 @@ function reworkCause(reason: string, binding: string | null | undefined): Rework
   return 'lead';
 }
 
-/** GY-3839 / GY-4171: a short label for a review's first BLOCKING finding (past its `PATH:LINE — ` or `SCREEN — ` prefix). */
+/** GY-3839 / GY-4171: a short label for a review's first BLOCKING finding (past its `PATH:LINE — ` or `SCREEN — ` prefix; GY-5229: under a `BLOCKING findings` heading, its first item). */
 function reviewReason(reason: string): string {
-  const blocking = /BLOCKING:?\s*(.*)/.exec(reason)?.[1];
+  const blocking = /BLOCKING(?: findings\s*\n\s*(?:\d+\.\s*)?|:?\s*)(.*)/.exec(reason)?.[1];
   const line = blocking ?? reason;
   const prefix = blocking ? /\s[-–—]\s/.exec(line) : null;
   const head = prefix ? line.slice(0, prefix.index) : '';
@@ -102,6 +102,11 @@ function reviewReason(reason: string): string {
   if (/\bUI\b|\bUX\b|page|screen|screenshot|layout|overflow|button|scroll|\d+ ?px|render|display|click|false state/i.test(finding) || /Settings\s*[›→]/i.test(head)) return 'UI defect';
   if (/\b(tests?|proofs?)\b/i.test(finding)) return 'missing test';
   if (/^(?:tests|browser-tests)\//i.test(head)) return 'flawed proof test';
+  // GY-5229: the 'other' refusals of 2026-12-06/07, by the miss they name.
+  if (/does not (?:read|handle)|instead of with|writes past|\bwhen (?:every|all|\d\+?)\b/i.test(finding)) return 'unhandled case';
+  if (/classifies any|\bany [^.]* containing\b/i.test(finding)) return 'overbroad match';
+  if (/reported as [^.]*, which is false/i.test(finding)) return 'false status text';
+  if (/conflicts with main|merge main into the head/i.test(finding)) return 'merge conflict';
   return 'other';
 }
 

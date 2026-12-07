@@ -59,6 +59,8 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
   const env = { ...process.env, GIT_CONFIG_GLOBAL: trust, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   const inClone = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
   execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone], { env });
+  // The repository's policy is read from its checkout: its graphyard.json says how a head is served for an e2e proof.
+  inClone(clone, 'checkout', served, '--', 'graphyard.json');
   // The batch gate has verified the checkout's HEAD.
   await writeGateRecord(gateRecordPath(clone), bootstrapGate(repository, served));
 

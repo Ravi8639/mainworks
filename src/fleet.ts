@@ -26,7 +26,7 @@ import { setting } from './setting.js';
 
 /** Executor-side agent registry client (GY-91): reads the registry, probes local logins, and asks the control plane to select a session. */
 export type FleetConfig = Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId' | 'run' | 'repository' | 'loginHome'>>;
-export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount, options?: { shell?: boolean }) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]> }
+export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount, options?: { shell?: boolean }) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]>; /** GY-5186: the checkout a Muse account's live check is confined against, as its session will be; unset, the launcher's own; null, no confinement. */ coordinatorRoot?: string | null }
 interface RuntimeInventory { agents: { name?: string | null }[]; available: boolean }
 export interface FleetClient {
   document(): Promise<AgentRegistry>;
@@ -46,19 +46,24 @@ const roleAtCapacity = (reason: string) => /^role \S+ (?:is at its concurrency l
 /** The refusal's reason when `error` is a launch refused for its role's capacity, else null. */
 export const capacityRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { roleAtCapacity?: unknown }).roleAtCapacity : null; return typeof tag === 'string' ? tag : null; };
 
-/**
- * GY-5082: a skip that is only queueing — at its session limit, exhausted until a known reset, or broken on the
- * registry's record (its live check raised it, and checks again within 30 minutes). A logged-out, smoke-failed or
- * unconfigured account is a fault the master can act on now, and still wakes it.
- */
+const atSessionLimit = (reason: string) => /^\S+ is at its (?:\S+ )?session limit \(/.test(reason);
+/** GY-5082, GY-5125: a skip that is only queueing — at its session limit, exhausted until a known reset, or broken on record. */
 export const accountCapacityWait = (reason: string) =>
-  /^\S+ is at its (?:\S+ )?session limit \(/.test(reason)
+  atSessionLimit(reason)
   || /^\S+ quota is exhausted until \d{4}-\d{2}-\d{2}T/.test(reason)
   || /^\S+ quota is exhausted: .+ back \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(reason)
   || /^\S+ is broken: /.test(reason);
 const excludedByDispatch = (reason: string) => /^\S+ already failed to start a session under this dispatch$/.test(reason);
-/** GY-5082, GY-5069: every account the registry passed over is only waiting for capacity or excluded by this dispatch (backed off or cooled down on this host), so the launch waits for a slot instead of failing. */
-export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) || excludedByDispatch(entry.reason));
+/** GY-5194: a signed-out, spent or broken account has its own attention line or owner ask, so it is left out when judging a wait. */
+const attendedElsewhere = (reason: string) => /^\S+ (?:is not logged in|quota is exhausted|is broken: )/.test(reason);
+/** GY-5082, GY-5069, GY-5194: every account is waiting for capacity or excluded by this dispatch, or every usable account (leaving out signed-out, spent or broken ones) is at its session limit (with at least one at its session limit). */
+export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => {
+  if (!skipped.length) return false;
+  if (skipped.every(entry => accountCapacityWait(entry.reason) || excludedByDispatch(entry.reason))) return true;
+  const usable = skipped.filter(entry => !attendedElsewhere(entry.reason));
+  return usable.some(entry => atSessionLimit(entry.reason))
+    && usable.every(entry => atSessionLimit(entry.reason) || excludedByDispatch(entry.reason));
+};
 /** GY-5125: a review waits only on what clears by itself — a session limit or a known reset; a broken account still refuses, so master status names it. */
 const reviewWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) && !/^\S+ is broken: /.test(entry.reason));
 /** GY-5082: the earliest free slot or reset a capacity wait's reason names, for the loop's record and lead status. */
@@ -173,6 +178,8 @@ export const nextLiveCheck = (quota: Pick<QuotaObservation, 'since' | 'resetsAt'
   Math.min(Date.parse(quota.since!) + accountCheckIntervalMs, quota.resetsAt ? Date.parse(quota.resetsAt) : Infinity);
 export const needsSmoke = (account: FleetAccount, runtime: FleetRuntime, now = Date.now()) => account.enabled &&
   (account.quota.source === 'operator' || account.quota.state === 'exhausted' || account.quota.state === 'broken' || !!account.quota.session && !account.quota.since || account.quota.loggedIn === false || smokeTestedKinds.includes(runtime.launch.kind) && (!account.smoke || smokeFailureDue(account, now)));
+/** GY-5186: a runtime whose shell tool keeps a sandbox of its own (Muse) is checked with a shell command under the session confinement, before any session is chosen on it and after its shell failed (GY-5055). */
+const shellChecked = (kind: string) => runtimeAdapter(kind)?.ownShellSandbox === true;
 
 /** Live requests alone set availability: pass, provider limit until reset, or broken (GY-3555). */
 export async function checkAccountLive(account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe = {}, model: string | null = null, usage: QuotaObservation['usage'] = [], ownKey?: string): Promise<QuotaObservation> {
@@ -185,8 +192,9 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
       fleet: { runtime: runtime.name, contract: runtime.launch, model: account.model, modelId: model, session: 'smoke', reason: 'live account check' } };
     let result: SmokeResult;
     // GY-5055: a runtime whose shell failed returns only once a check on this host runs a shell command.
-    const shell = shellBroken(account.quota);
-    try { result = await (probe.smoke ?? ((target, options) => smokeRegistryAccount(target, { timeoutMs: probe.smokeTimeoutMs, ...options })))(target, shell ? { shell } : undefined); }
+    // GY-5186: Muse's check always asks for one, under the session confinement a session runs in.
+    const shell = shellBroken(account.quota) || shellChecked(runtime.launch.kind);
+    try { result = await (probe.smoke ?? ((target, options) => smokeRegistryAccount(target, { timeoutMs: probe.smokeTimeoutMs, coordinatorRoot: probe.coordinatorRoot, ...options })))(target, shell ? { shell } : undefined); }
     catch (error) { result = { ok: false, error: String(error) }; }
     // A request that reported a model other than the account's own is broken, naming both, passing or
     // failing (GY-3596): a failing OpenCode smoke reports the banner as its error (`build · big-pickle`, GY-3592).
@@ -205,14 +213,18 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     const parsed = result.ok ? null : parseProbeFailure(result.error, now, (text, at) => runtimeResetTime(text, runtime.launch.kind, at));
     // GY-3592: OpenCode answering on another model says the plan's model never ran, not that the plan is spent.
     const unused = !!parsed && planModelUnused(parsed.reason, model);
-    const reason = parsed ? unused ? `${account.name}'s plan model ${model} was not used: OpenCode answered on another model` : parsed.reason : null;
+    // GY-5055: a shell-broken runtime stays so through any failure of its shell check, so the next check still asks for a shell command.
+    const heldShell = shellBroken(account.quota);
     // The answer to a one-word prompt is the provider's alone, never an agent's prose, so any runtime's limit notice reads as one.
-    const limited = !shell && !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
-    const reset = limited ? parsed.resetsAt : null;
+    const limited = !heldShell && !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
+    // GY-5186: a check whose shell command did not start under the session confinement holds the runtime with that shell error, whole.
+    const shellFailure = !result.ok && !limited && (heldShell || result.shellFailed === true);
+    const reason = parsed ? result.shellFailed ? (result.error ?? parsed.reason).slice(0, 300) : unused ? `${account.name}'s plan model ${model} was not used: OpenCode answered on another model` : parsed.reason : null;
+    const reset = limited ? parsed!.resetsAt : null;
     const since = new Date(now).toISOString();
     // GY-3788: a failure from the check's own environment leaves the account's quota mark unchanged and records the fault.
     // GY-5055: a shell check tests the runtime's own sandbox, so failures keep the shell-broken mark with a fresh since.
-    const fault = !result.ok && !limited && !unused && !shell ? checkEnvironmentFault(reason) : null;
+    const fault = !result.ok && !limited && !unused && !shellFailure ? checkEnvironmentFault(reason) : null;
     if (fault) {
       const { source: _source, observedAt: _at, observedBy: _by, ...previous } = account.quota;
       const quota: QuotaObservation = { ...previous, usage: usage.length ? usage : previous.usage, fault, ...(ownKey ? { key: ownKey } : {}) };
@@ -221,7 +233,7 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     }
     // A refusal that names no reset is held for one check interval, shown as reset unknown.
     const quota: QuotaObservation = { loggedIn: result.ok || !detectLoggedOut(reason ?? ''), state: result.ok ? 'available' : limited ? 'exhausted' : 'broken', usage, since,
-      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shell && !result.ok ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
+      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shellFailure ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
     if (home) recordHostAccountCheck(home, { key: account.credential.key ?? null, at: since, nextCheck: new Date(nextLiveCheck(quota)).toISOString(), quota });
     return quota;
   })().finally(() => checksInFlight.delete(key));

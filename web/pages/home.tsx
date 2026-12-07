@@ -38,7 +38,7 @@ export default function HomePage(dashboard: Dashboard) {
   const [detail, setDetail] = useState<string | null>(() => checklistShown() && ((dashboard.counts?.delivered ?? 0) > 0 || hasMergedWork(work)) ? 'Guide' : null);
   const [closed, setClosed] = useState<Work[]>([]);
   const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
-  const [flow, setFlow] = useState<FlowReport | null | 'failed'>(null);
+  const [flow, setFlow] = useState<FlowReport | null | 'loading' | 'failed'>('loading');
   const [moreOpen, setMoreOpen] = useState(false);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
@@ -83,11 +83,11 @@ export default function HomePage(dashboard: Dashboard) {
   }, [detail, api, dashboard.counts?.delivered]);
   useEffect(() => {
     let active = true;
-    void api('flow').then(value => { if (active) setFlow(value); }, () => { if (active) setFlow(current => current ?? 'failed'); });
+    void api('flow').then(value => { if (active) setFlow(value ?? null); }, () => { if (active) setFlow(current => current === 'loading' ? 'failed' : current); });
     return () => { active = false; };
   }, [api]);
   // GY-5303: goal velocity is Overview's headline: goal-linked, non-reactive merges in the last day, against the 7-day average.
-  const read = flow === 'failed' ? null : flow, day = read?.['24h'], week = read?.['7d'];
+  const read = flow === 'loading' || flow === 'failed' ? null : flow, day = read?.['24h'], week = read?.['7d'];
   // Judged on the rounded change, so no arrow reads "0.0".
   const change = day && week ? Math.round((day.goalMergesPerDay - week.goalMergesPerDay) * 10) / 10 : 0;
   const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
@@ -95,10 +95,10 @@ export default function HomePage(dashboard: Dashboard) {
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
     <button type="button" className="overview-velocity" data-velocity onClick={() => setView('goals')}>
-      {!day ? <span>{flow === 'failed' ? 'Could not read goal merges. Reload to retry.' : 'Reading goal merges…'}</span> : <>
-        {day.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> goal merges a day</span> : <span className="overview-velocity-headline">No goal merges in the last 24 hours</span>}
+      {flow === 'loading' || flow === 'failed' ? <span>{flow === 'failed' ? 'Could not read goal merges. Reload to retry.' : 'Reading goal merges…'}</span> : <>
+        {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> goal merges a day</span> : <span className="overview-velocity-headline">No goal merges in the last 24 hours; merges for a goal show here.</span>}
         {week?.goalMergesPerDay ? <span data-velocity-trend>{change > 0 ? `↑ ${change} above` : change < 0 ? `↓ ${-change} below` : '→ level with'} the 7-day average of {week.goalMergesPerDay.toFixed(1)}</span> : null}
-        {day.goalChainLeadMinutes !== null && <span data-velocity-lead>Goal chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
+        {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Goal chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
       </>}
     </button>
     <PageHeader title="Overview" fact=""/>

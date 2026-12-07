@@ -142,9 +142,10 @@ async function ignoreStateDirectory(root: string, transport: Transport, changes:
 
 async function migrateImages(transport: Transport, changes: string[]) {
   const docker = (args: string[], input?: string) => transport.exec('docker', args, { allowFailure: true, timeout: 600_000, ...(input === undefined ? {} : { input }) });
-  const listed = await docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}']);
   // No Docker on the host means no old images; a Docker that does not answer is retried on the next start.
-  if (listed.code !== 0) { if (/ENOENT/.test(listed.stderr)) return; throw new Error(`docker image ls exited ${listed.code}: ${listed.stderr.trim().split('\n').at(-1)}`); }
+  if ((await transport.exec('sh', ['-c', 'command -v docker'], { allowFailure: true })).code !== 0) return;
+  const listed = await docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}']);
+  if (listed.code !== 0) throw new Error(`docker image ls exited ${listed.code}: ${listed.stderr.trim().split('\n').at(-1)}`);
   const images = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => line && !line.endsWith(':<none>')));
   for (const image of images) {
     if (!image.startsWith(`${OLD}-`) || image === trialImage.old) continue;

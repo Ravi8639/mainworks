@@ -65,6 +65,8 @@ export interface FlowNumbers {
   /** GY-5032: creation-to-live and merge-to-live spreads over items that went live in the window; items merged in the window and not yet live are excluded and counted in `notYetLive`. */
   filingToLive?: LiveSpread | null;
   mergeToLive?: LiveSpread | null;
+  /** GY-5252: filing-to-live over the reactive items (fault or repair) among them: how long a small fix takes. */
+  smallFixToLive?: LiveSpread | null;
   notYetLive?: number;
   /** GY-3849: the five test files that most often failed a trial or release check then passed on rerun, with the latest occurrence's first failing assertion line. */
   flakyChecks: CheckCount[];
@@ -258,10 +260,11 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     const deployed = ms(item.deployedAt);
     return Number.isFinite(deployed) && inWindow(deployed) ? [{ item, deployed }] : [];
   });
-  const filingToLive = liveSpread(liveInWindow.flatMap(({ item, deployed }) => {
+  const filingSamples = liveInWindow.flatMap(({ item, deployed }) => {
     const created = ms(item.createdAt);
     return Number.isFinite(created) ? [{ item, ms: Math.max(0, deployed - created) }] : [];
-  }));
+  });
+  const filingToLive = liveSpread(filingSamples), smallFixToLive = liveSpread(filingSamples.filter(sample => sample.item.reactive));
   const mergeToLive = liveSpread(liveInWindow.flatMap(({ item, deployed }) => {
     const merged = ms(item.mergedAt);
     return Number.isFinite(merged) ? [{ item, ms: Math.max(0, deployed - merged) }] : [];
@@ -277,7 +280,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     goalMergesPerDay: goalMerged.length / (hours / 24), goalChainLeadMinutes,
     hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
-    filingToLive, mergeToLive, notYetLive,
+    filingToLive, mergeToLive, smallFixToLive, notYetLive,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
   };
 }
@@ -304,7 +307,8 @@ const namedNumbers: Record<string, (flow: FlowNumbers) => number | null | undefi
   'attempts an hour': flow => flow.attemptsPerHour,
   'attempts per merge': flow => flow.merges ? flow.attempts / flow.merges : null,
   'first-pass yield': flow => flow.firstPassYield === null ? null : flow.firstPassYield * 100,
-  'approval to live': flow => flow.mergeToLive ? flow.mergeToLive.median / 60_000 : null,
+  'approval to live': flow => flow.mergeToLive?.median ?? null,
+  'small fix to live': flow => flow.smallFixToLive?.median ?? null,
   'flaky rate': flow => flow.flakyRate === null ? null : flow.flakyRate * 100,
   reverts: flow => flow.reverts,
 };

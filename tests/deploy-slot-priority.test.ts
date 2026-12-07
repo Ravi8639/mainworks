@@ -111,10 +111,11 @@ test('e2e:deploy-takes-next-heavy-job-slot-ahead-of-merge-trials — a batch gat
     holder.release();
     await until(taking, 'the gate takes the reserved slot', 10_000, 1);
     deploy(); // during the take: after its read of queue/ and before it is settled
-    const first = await Promise.race([midTake.then(() => 'the deploy queued during the take'), gate.then(() => 'the gate kept the reserved slot', () => 'the gate stopped')]);
-    if (first === 'the gate kept the reserved slot') await until(deployTicket, 'the deploy queues behind the gate holding the reserved slot');
+    const kept = 'the gate kept the reserved slot'; // a gate that throws fails the test with its own error
+    const first = await Promise.race([midTake.then(() => 'the deploy queued during the take'), gate.then(() => kept)]);
+    if (first === kept) await until(deployTicket, 'the deploy queues behind the gate holding the reserved slot');
     assert.equal(first, 'the deploy queued during the take',
-      `${first} with the deploy's ticket waiting in queue/: the take of slot ${gateSlot} reads queue/ only before it, so a deploy queueing while the gate takes it waits behind the gate's whole run (${order.join(', ')})`);
+      `the gate kept the reserved slot with the deploy's ticket waiting in queue/: the take of slot ${gateSlot} reads queue/ only before it, so a deploy queueing while the gate takes it waits behind the gate's whole run (${order.join(', ')})`);
     await until(() => order.length > 0, 'the deploy takes the reserved slot');
     assert.equal(order[0], `deploy in slot ${gateSlot}`, `the deploy takes the reserved slot first: ${order.join(', ')}`);
     assert.equal(await deploying, 'deployed');

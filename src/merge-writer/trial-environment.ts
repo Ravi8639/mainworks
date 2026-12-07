@@ -361,7 +361,7 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
       if (directory) {
         a.localFallbackSlot = a.input.keepGoing ? await slots.takeIdleSlot(directory, a.input.localSlot ?? 'builder trial check', setting(slots.projectVariable), a.signal, undefined,
           { onWait: line => { if (!a.hostYielded && a.input.yieldHost) { a.hostYielded = true; a.input.yieldHost.release(line); } } }) : await slots.acquireVerificationSlot({
-          directory, label: slots.testMergeLabel(a.input.key ?? a.input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
+          directory, label: a.input.localSlot ?? slots.testMergeLabel(a.input.key ?? a.input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
           onWait: () => a.enterStep(slots.waitStep(directory)),
           signal: a.signal, drainable: true,
         });

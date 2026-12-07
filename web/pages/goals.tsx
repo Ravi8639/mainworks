@@ -8,7 +8,9 @@ import { plainStage, serveView } from '../../src/model/plain-stage';
 import { flowTarget } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
 import { verifiedLive } from '../../src/model/dashboard-snapshot';
-import { releaseView } from '../../src/model/release';
+import { evidenceProves } from '../../src/model/mechanical-proofs';
+import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
+import { noRelease, releaseView, type ReleaseView } from '../../src/model/release';
 import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs, goalReviewOn } from '../../src/model/goal-review';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
@@ -76,21 +78,46 @@ function goalOpen(work: Work[], goal: string, now: number): boolean {
   return !!goalReviewOn(work, goal) || items.some(w => now - Date.parse(w.delivery?.mergedAt ?? w.stageEnteredAt ?? w.updatedAt) < goalReviewLookbackMs);
 }
 
-type Outcome = 'Not measured' | 'Pending' | 'Failing' | 'Met';
+/** GY-5220: the most checks each state of a goal's outcome line names before it counts the rest. */
+const namedChecks = 3;
 
 /**
  * The outcome check: the goal's criteria that state its success criterion. Met once every item carrying
- * one is delivered, failing when a trusted check of one failed on the current head, else pending; not
- * measured while no item carries it. Verified live is the separate delivery fact.
+ * one is delivered, failing when a trusted check of one failed on the current head, else pending; a
+ * goal no item carries it for is read by its items' delivery (`deliveryCheck`). Verified live is the
+ * separate delivery fact.
  */
-export function outcomeCheck(items: Work[], target: string | null): Outcome {
+export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView = noRelease): string {
   const wanted = target?.trim().toLowerCase();
   const carrying = wanted ? items.filter(w => w.criteria.some(ac => ac.text.trim().toLowerCase() === wanted)) : [];
-  if (!carrying.length) return 'Not measured';
+  if (!carrying.length) return deliveryCheck(items, release);
   if (carrying.every(w => w.stage === 'done')) return 'Met';
   const failing = carrying.some(w => w.criteria.filter(ac => ac.text.trim().toLowerCase() === wanted).some(ac => ac.proofs.some(proof =>
     w.evidence?.findLast(e => e.proof === proof && e.trusted && e.sha === w.candidate?.sha)?.result === 'fail')));
   return failing ? 'Failing' : 'Pending';
+}
+
+/**
+ * GY-5220: a goal no item states the target of is read by its items' delivery: Met once every item is
+ * live and each post-deploy check passed, else how many items are live and which checks are failing or
+ * pending. The newest trusted record of a check on its item decides; a declared check with none stands
+ * pending. Not measured only while the goal has no item.
+ */
+export function deliveryCheck(items: Work[], release: ReleaseView): string {
+  if (!items.length) return 'Not measured';
+  const live = items.filter(w => verifiedLive(w, release.environment, release)).length;
+  const owed = new Map<string, 'Failing' | 'Pending'>();
+  for (const w of items) for (const proof of new Set(w.criteria.flatMap(ac => ac.proofs).filter(postDeployProof))) {
+    const newest = w.evidence?.findLast(e => e.proof === proof && e.trusted && !e.revocation && e.policyRevision === w.policyRevision);
+    if (newest && evidenceProves(proof, newest)) continue;
+    if (owed.get(proof) !== 'Failing') owed.set(proof, newest ? 'Failing' : 'Pending');
+  }
+  if (live === items.length && !owed.size) return 'Met';
+  const named = (state: 'Failing' | 'Pending') => {
+    const checks = [...owed].filter(([, how]) => how === state).map(([proof]) => proof.slice(postDeployProofPrefix.length));
+    return checks.length ? `${state}: ${checks.slice(0, namedChecks).join(', ')}${checks.length > namedChecks ? ` + ${checks.length - namedChecks} more` : ''}` : null;
+  };
+  return [`${live} of ${items.length} live`, named('Failing'), named('Pending')].filter(Boolean).join(' · ');
 }
 
 /** GY-5177: a target naming a flow measure lead status reports reads its 6 h and 24 h values; Met while both meet it, pending while a window has none. */
@@ -134,7 +161,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     void api('flow').then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
     return () => { active = false; };
   }, [api]);
-  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target);
+  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release);
   const line = goalReviewLine(work, goal), reviewed = goalReviewOn(work, goal);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';

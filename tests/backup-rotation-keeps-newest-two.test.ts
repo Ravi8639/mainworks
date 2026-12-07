@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import type { ChildRun } from '../src/child-runner.js';
@@ -81,4 +81,5 @@ test('e2e:backup-rotation-keeps-newest-two — a deploy restart backup and then 
   assert.deepEqual(await deployBackups(), [restartFile, upgradeFile].sort(), 'the upgrade left its own backup and the restart\'s');
   assert.equal((await verifyBackupFile(inputs.backupFile)).schemaVersion, schemaVersion, 'the upgrade wrote a real backup');
   assert.deepEqual(await listing(), [...untouched, restartFile, upgradeFile].sort(), 'files not named before-*.json are untouched');
+  assert.deepEqual(await Promise.all(untouched.map(name => readFile(join(backups, name), 'utf8'))), untouched.map(() => 'not a deploy backup'), 'their content too');
 });

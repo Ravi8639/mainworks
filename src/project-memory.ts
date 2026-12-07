@@ -9,7 +9,6 @@ import { gateRecordPath, readGateRecord } from './batch-gate.js';
 import { stateDirectory } from './install/layout.js';
 
 export { recordReviewNits, type MemoryNit, type MemoryNote, type ProjectMemory, type ProductBrief } from './model/project-memory.js';
-;
 
 export const projectMemoryPath = (root: string) => resolve(stateDirectory(root), 'project-memory.json');
 

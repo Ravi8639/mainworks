@@ -112,25 +112,31 @@ test('e2e:repeated-nit-files-check — same nit on three items files one check i
     assert.equal(outcome?.failure, undefined, `recordFindings failed for ${key}: ${outcome?.failure}`);
   };
 
-  // Item 1: nit in src/model + same nit repeated in same review (must count once for GY-101) + same text in different area src/server.
-  await recordVerdict('GY-101', 'a', [
-    'Follow-up finding: src/model/alpha.ts:12 — Avoid importing from src/server inside src/model.',
-    'Follow-up finding: src/model/alpha.ts:44 — avoid importing from src/server inside src/model',
-    'Follow-up finding: src/server/alpha.ts:12 — Avoid importing from src/server inside src/model.',
-  ].join('\n'));
+  // Every verdict is written the way `guide review` asks: the event, one ruling per criterion, then
+  // "Nit: PATH:LINE — FINDING (class: CATEGORY)" lines. Only the Nit lines are counted; a ruling or
+  // the event word recurring on every approval is no nit and never files an item.
+  const verdict = (...nits: string[]) => ['APPROVE', '', 'AC-1 met — The app still serves its smoke case.', '', ...nits].join('\n');
+  const nit = (path: string, text = 'Avoid importing from src/server inside src/model.', suffix = '(substantive: behavior)') => `Nit: ${path} — ${text} ${suffix}`;
+
+  // Item 1: nit in src/model + same nit repeated in same review (counts once for GY-101) + same text in another area, src/server.
+  await recordVerdict('GY-101', 'a', verdict(
+    nit('src/model/alpha.ts:12'),
+    nit('src/model/alpha.ts:44', 'avoid importing from src/server inside src/model', '(mechanical: naming)'),
+    nit('src/server/alpha.ts:12'),
+  ));
   await cycle();
   assert.equal((await allWork()).length, 0, 'one item with the nit files nothing');
 
-  // Item 2: second distinct item with the same nit in src/model (different file, line, punctuation).
-  await recordVerdict('GY-102', 'b', 'Follow-up finding: `src/model/beta.ts:88` - avoid importing from `src/server` inside `src/model`!');
+  // Item 2: second distinct item with the same nit in src/model (different file, line, punctuation, class).
+  await recordVerdict('GY-102', 'b', verdict('- Nit: `src/model/beta.ts:88` - avoid importing from `src/server` inside `src/model`! (substantive: scope)'));
   await cycle();
   assert.equal((await allWork()).length, 0, 'two items with the nit file nothing');
 
   // Item 3: third distinct item with the same nit in src/model -> files exactly one check item in Postgres.
-  await recordVerdict('GY-103', 'c', '- Nit: src/model/gamma.ts:5 — Avoid importing from src/server inside src/model');
+  await recordVerdict('GY-103', 'c', verdict(nit('src/model/gamma.ts:5')));
   await cycle();
   const afterThird = await allWork();
-  assert.equal(afterThird.length, 1, 'third occurrence files exactly one item to encode the nit as a check');
+  assert.deepEqual(afterThird.map(item => item.title), ['Nit to check in src/model: Avoid importing from src/server inside src/model.'], 'third occurrence files exactly one item, for the nit and nothing else in the verdicts');
   const filedItem = afterThird[0]!;
   assert.equal(filedItem.type, 'chore');
   assert.match(filedItem.description, /npm test/i);
@@ -143,11 +149,11 @@ test('e2e:repeated-nit-files-check — same nit on three items files one check i
   assert.equal((await allWork()).length, 1, 'repeated cycle files nothing new');
 
   // Item 4: fourth occurrence while check item is still open -> files nothing new, still recorded in memory.
-  await recordVerdict('GY-104', 'd', 'Follow-up finding: src/model/delta.ts:19 — Avoid importing from src/server inside src/model.');
+  await recordVerdict('GY-104', 'd', verdict(nit('src/model/delta.ts:19')));
   await cycle();
   assert.equal((await allWork()).length, 1, 'fourth occurrence files nothing new');
   const beforeDeliveryNotes = (await readProjectMemory(root)).notes.filter(n => n.kind === 'post-merge-review');
-  assert.ok(beforeDeliveryNotes.some(n => n.key === 'GY-104'), 'while the check item is open, the nit is still recorded');
+  assert.ok(beforeDeliveryNotes.some(n => n.key === 'GY-104' && /importing from src\/server/i.test(n.text)), 'while the check item is open, the nit is still recorded');
 
   // Deliver the filed check item in Postgres, then run a cycle.
   clock.at += 60_000;
@@ -161,22 +167,23 @@ test('e2e:repeated-nit-files-check — same nit on three items files one check i
   await cycle();
 
   // Item 5: fifth occurrence after the check item is done -> the nit is no longer recorded, while an unrelated nit is.
-  await recordVerdict('GY-105', 'e', [
-    'Follow-up finding: src/model/epsilon.ts:7 — Avoid importing from src/server inside src/model.',
-    'Follow-up finding: src/model/epsilon.ts:30 — Prefer const over let when never reassigned.',
-  ].join('\n'));
+  await recordVerdict('GY-105', 'e', verdict(
+    nit('src/model/epsilon.ts:7'),
+    nit('src/model/epsilon.ts:30', 'Prefer const over let when never reassigned.', '(mechanical: formatting)'),
+  ));
   const memoryAfterFifth = await readProjectMemory(root);
   const gy105Note = memoryAfterFifth.notes.find(n => n.kind === 'post-merge-review' && n.key === 'GY-105');
   assert.ok(gy105Note, 'unrelated nit on GY-105 is still recorded');
   assert.ok(!/importing from src\/server/i.test(gy105Note!.text), 'delivered nit is no longer recorded');
   assert.match(gy105Note!.text, /Prefer const over let/i);
 
-  // Item 6: verdict containing ONLY the delivered nit records no post-merge-review note at all.
-  await recordVerdict('GY-106', '9', 'Follow-up finding: src/model/zeta.ts:2 — Avoid importing from src/server inside src/model.');
-  const memoryAfterSixth = await readProjectMemory(root);
-  assert.equal(memoryAfterSixth.notes.find(n => n.kind === 'post-merge-review' && n.key === 'GY-106'), undefined, 'verdict with only enforced nits writes no review note');
+  // Item 6: a verdict whose only nit is the delivered one records that nit nowhere.
+  await recordVerdict('GY-106', '9', verdict(nit('src/model/zeta.ts:2')));
+  const notRecorded = (memory: Awaited<ReturnType<typeof readProjectMemory>>, key: string) =>
+    !memory.notes.some(n => n.key === key && /importing from src\/server/i.test(n.text));
+  assert.ok(notRecorded(await readProjectMemory(root), 'GY-106'), 'a verdict with only the enforced nit does not record it');
 
-  // Stale memory write never un-enforces the nit or files another item.
+  // A stale memory write never un-enforces the nit or files another item.
   await writeProjectMemory(root, staleMemory);
   clock.at += 60_000;
   await cycle();

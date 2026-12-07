@@ -84,13 +84,18 @@ function nitId(area: string, normalized: string): string {
 /** Path area a finding belongs to (e.g. `src/model`, `src/server`, `src`), or '' when it names no file. */
 function nitPathArea(path: string | null): string {
   if (!path) return '';
-  const parts = path.replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase().split('/').filter(Boolean);
-  if (parts.length > 2) return parts.slice(0, 2).join('/');
-  return parts[0] ?? '';
+  // The file's directory, at most two levels deep: a top-level file has no area.
+  return path.replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase().split('/').filter(Boolean).slice(0, -1).slice(0, 2).join('/');
 }
 
+/** A review nit line, as `guide review` asks for it: `Nit: PATH:LINE — FINDING (class: CATEGORY)`, optionally a list item. */
+const nitLine = /^\s*(?:[-*+]|\d+[.)])?\s*\**nit\**\s*[:\-–—]/i;
+/** The class a nit line ends with, which is no part of the finding. */
+const nitClass = /\s*\((?:mechanical|substantive)\s*:[^)]*\)\s*$/i;
+
 /** Normalise one review nit by path area and stripped rule text (GY-5235). */
-export function normalizeNit(finding: string): { id: string; area: string; normalized: string; text: string } | null {
+export function normalizeNit(line: string): { id: string; area: string; normalized: string; text: string } | null {
+  const finding = line.replace(nitClass, '');
   const parsed = parseFinding(finding);
   const area = nitPathArea(parsed.path);
   let body = finding.trim().replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '');
@@ -130,19 +135,23 @@ export function recordReviewNits(
   const recorded: string[] = [];
   const skipped: string[] = [];
   for (const finding of input.findings) {
-    const parsed = normalizeNit(finding);
-    if (!parsed) { recorded.push(finding); continue; }
-    const existing = byId.get(parsed.id);
-    if (existing?.enforcedAt) { skipped.push(finding); continue; }
-    if (existing) {
-      if (!existing.items.includes(input.key)) existing.items = [...existing.items, input.key].slice(-retainedNitItems);
-      existing.at = input.at;
-    } else {
-      const entry: MemoryNit = { id: parsed.id, area: parsed.area, normalized: parsed.normalized, text: parsed.text, items: [input.key], at: input.at };
-      nits.push(entry);
-      byId.set(entry.id, entry);
-    }
-    recorded.push(finding);
+    // Only Nit lines are counted; any other line (the event, a ruling, prose) is kept in the note uncounted.
+    const kept = finding.split('\n').filter(line => {
+      const parsed = nitLine.test(line) ? normalizeNit(line) : null;
+      if (!parsed) return true;
+      const existing = byId.get(parsed.id);
+      if (existing?.enforcedAt) { skipped.push(line.trim()); return false; }
+      if (existing) {
+        if (!existing.items.includes(input.key)) existing.items = [...existing.items, input.key].slice(-retainedNitItems);
+        existing.at = input.at;
+      } else {
+        const entry: MemoryNit = { id: parsed.id, area: parsed.area, normalized: parsed.normalized, text: parsed.text, items: [input.key], at: input.at };
+        nits.push(entry);
+        byId.set(entry.id, entry);
+      }
+      return true;
+    }).join('\n').trim();
+    if (kept) recorded.push(kept);
   }
   memory.nits = boundMemoryNits(nits);
   if (recorded.length) {

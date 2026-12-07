@@ -41,19 +41,11 @@ export const nitCheckItem = (nit: MemoryNit) => {
   };
 };
 
-/** GY-5235: marks each filed nit whose check item the snapshot shows delivered, recording the removal; returns the removals. */
-export function markDeliveredNitChecks(memory: ProjectMemory, work: readonly Work[], now: number): RemovedGate[] {
+/** GY-5235: marks each filed nit whose check item the snapshot shows delivered as enforced; returns those nits. */
+export function markDeliveredNitChecks(memory: ProjectMemory, work: readonly Work[], now: number): MemoryNit[] {
   const delivered = new Set(work.filter(item => item.stage === 'done' && !item.closure && (item.delivery?.mergedAt || item.observation?.merged)).map(item => item.key));
-  const at = new Date(now).toISOString();
-  const enforced: RemovedGate[] = [];
-  for (const nit of memory.nits ?? []) {
-    if (!nit.filedAs || nit.enforcedAt || !delivered.has(nit.filedAs)) continue;
-    nit.enforcedAt = at;
-    enforced.push({ id: `nit:${nit.id}`, text: nit.text, key: nit.filedAs, at });
-  }
-  if (!enforced.length) return [];
-  const recorded = new Set((memory.removedGates ?? []).map(entry => entry.id));
-  memory.removedGates = [...memory.removedGates ?? [], ...enforced.filter(entry => !recorded.has(entry.id))].slice(-retainedRemovedGates);
+  const enforced = (memory.nits ?? []).filter(nit => nit.filedAs && !nit.enforcedAt && delivered.has(nit.filedAs));
+  for (const nit of enforced) nit.enforcedAt = new Date(now).toISOString();
   return enforced;
 }
 

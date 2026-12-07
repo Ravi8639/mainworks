@@ -14,7 +14,7 @@ import type { RelandInput } from '../merge-writer/serve-revert.js';
 export async function lessonsToCode(memory: ProjectMemory, work: readonly Work[], now: number,
   createWork: ((input: RelandInput, key: string) => Promise<{ key?: string } | null>) | undefined, log: (line: string) => void) {
   for (const removed of removeDeliveredLessons(memory, work, now)) log(`[mainworks-master] ${removed.key} delivered: removed the lesson it turned into code: ${removed.text}`);
-  for (const enforced of markDeliveredNitChecks(memory, work, now)) log(`[mainworks-master] ${enforced.key} delivered: nit is now an automatic check and will no longer be recorded: ${enforced.text}`);
+  for (const enforced of markDeliveredNitChecks(memory, work, now)) log(`[mainworks-master] ${enforced.filedAs} delivered: nit is now an automatic check and will no longer be recorded: ${enforced.text}`);
   if (!createWork) return;
   for (const lesson of lessonsToFile(memory)) {
     try {

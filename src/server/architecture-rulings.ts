@@ -11,7 +11,8 @@ import type { InvestigatorNote } from '../investigator.js';
 import { evidenceFingerprint, investigationQuestion, investigable, isOpen, sameKey, verdictOf, type AskView, type Ruling } from '../architecture/rulings.js';
 import { briefable, briefQuestion, evidencePath, maxBriefAsksPerPass, parseBriefNote, type ComponentBrief } from '../architecture/briefs.js';
 import { activeInvestigatorHost } from './investigator-ask-queue.js';
-import { servingCheckout } from './routes/status.js';
+import { gitRunnerFor } from '../merge-writer/local-observation.js';
+import { setting } from '../setting.js';
 
 /** The asks one pass of the loop files: the rest wait for the next pass. */
 export const maxAsksPerPass = 5;
@@ -216,7 +217,12 @@ export async function releaseRunningAsks(services: Services, executor: string) {
 /** Returns any evidence paths that do not exist as files at `revision`. Runs outside any transaction. */
 async function missingEvidencePaths(services: Services, repository: string, revision: string, paths: readonly string[]): Promise<string[]> {
   const unique = [...new Set(paths)];
-  const { read } = servingCheckout(services.engine);
+  const runner = services.engine.gitRunner === undefined
+    ? services.engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd())
+    : services.engine.gitRunner;
+  const read = runner
+    ? async (args: readonly string[]) => { const result = await runner(args); if (result.status !== 0) throw new Error(result.stderr); return result.stdout; }
+    : null;
   if (read) {
     const hasCommit = await read(['cat-file', '-e', `${revision}^{commit}`]).then(() => true, () => false);
     if (hasCommit) {

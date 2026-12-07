@@ -54,7 +54,7 @@ export interface DaemonEffects {
   /** Herdr's agent inventory: an empty list when Herdr cannot be read. */
   agents: () => RuntimeSession[] | Promise<RuntimeSession[]>;
   /** The same inventory with whether it could be read at all. */
-  herdr?: () => { agents: RuntimeSession[]; available: boolean } | Promise<{ agents: RuntimeSession[]; available: boolean }>;
+  herdr?: () => { agents: RuntimeSession[]; available: boolean; error?: string } | Promise<{ agents: RuntimeSession[]; available: boolean; error?: string }>;
   credentials: (profiles: WorkerProfile[]) => Promise<Record<string, { available: boolean; reason: string | null; accounts?: ProfileAccountHealth[] }>>;
   closeSession: (pane: string) => void | Promise<void>;
   /** Records a session's handle on its item: the launch writes it running, the close step finished. */
@@ -206,8 +206,8 @@ export interface DaemonEffects {
   planner?: (input: import('./planner.js').PlannerInput) => Promise<import('./planner.js').PlannerOutcome>;
   /** GY-3345: the messages to this install's Master (`GET master/messages`); each unanswered one from another install wakes the session once. Absent, none is read. */
   masterMessages?: () => Promise<MasterMessage[]>;
-  /** GY-4000: the control plane's flow read (`GET flow`), carrying not-moving open items. Absent, none are read. */
-  flow?: () => Promise<{ notMoving?: NotMovingItem[] } | null>;
+  /** GY-4000: the control plane's flow read (`GET flow`), carrying not-moving open items, and (GY-5123) the Overview's bottleneck `GET status` serves. Absent, none are read. */
+  flow?: () => Promise<{ notMoving?: NotMovingItem[]; bottleneck?: import('../model/overview-bottleneck.js').Bottleneck | null } | null>;
   /** GY-5078: the SRE action log (`GET sre-actions`), the current flow numbers (`GET flow`) and an action's after value (`POST sre-actions/after`). Absent, none is measured. */
   sreActions?: { read: () => Promise<SreActionsView>; flow: () => Promise<Record<'6h', FlowNumbers>>; record: (action: number, after: number) => Promise<unknown> };
   personalMasterSession?: (config: MasterConfig) => MasterSessionEffects;

@@ -12,6 +12,7 @@ import { formatNotMovingLine, isEmptyBoardAlarm, isHeldWithReason, isP0LoopAlarm
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import { stableCliPath } from '../install/cli-release.js';
 import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
+import { bottleneckWake, type Bottleneck } from '../model/overview-bottleneck.js';
 
 /** GY-3770: repeat a sign-off wait wake every 30 minutes while the item remains unchanged. */
 const signoffWakeRepeatMs = 30 * 60_000;
@@ -88,9 +89,12 @@ const subject = (kind: string, id: string) => `${kind}:${createHash('sha1').upda
  * item in a run of repeated equal failures (GY-3104) wakes the master by its run's one cause; its
  * per-failure causes are kept quiet.
  */
-export function masterCauses(work: readonly Work[], actions: DaemonState['actions'] = {}, runs: DaemonState['failureRuns'] = {}, now = Date.now(), notMoving: readonly NotMovingItem[] = [], paused: { heavy?: boolean; builders?: boolean; checks?: readonly string[] } = {}, answered: readonly string[] = []): MasterCause[] {
+export function masterCauses(work: readonly Work[], actions: DaemonState['actions'] = {}, runs: DaemonState['failureRuns'] = {}, now = Date.now(), notMoving: readonly NotMovingItem[] = [], paused: { heavy?: boolean; builders?: boolean; checks?: readonly string[] } = {}, answered: readonly string[] = [], bottleneck: Bottleneck | null = null): MasterCause[] {
   const open = work.filter(item => item.stage !== 'done');
   const causes: MasterCause[] = stalledDelivery(open, answered);
+  // GY-5123: the Overview's bottleneck wakes the Lead once it has stood 30 minutes, and again hourly while it stands.
+  const wake = bottleneckWake(bottleneck, now);
+  if (wake) causes.push({ ...cause('bottleneck', wake), digest: cause('bottleneck', `${bottleneck!.title}:${bottleneck!.item?.key ?? ''}:${bottleneck!.at}`).digest, repeatMs: notMovingWakeRepeatMs });
   const heldKeys = new Set(open.filter(isHeldWithReason).map(item => item.key));
   const activeNotMoving = notMoving.filter(item => {
     if (heldKeys.has(item.key)) return false;

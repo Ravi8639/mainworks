@@ -132,7 +132,7 @@ test('unit:shared-identity-dispatch-replay — dispatch skips only the account w
   assert.equal(selected.account?.name, 'claude', 'the launch lands on a healthy login');
   const skipped = Object.fromEntries(selected.skipped.map(skip => [skip.environment, skip]));
   assert.deepEqual(Object.keys(skipped).sort(), ['claude-a']);
-  assert.match(skipped['claude-a'].reason, /Usage limit reached/);
+  assert.match(skipped['claude-a'].reason, /You've hit your weekly limit/, 'the hold carries the session\'s own notice (GY-5124)');
   assert.equal(registry.sessions.at(-1)!.account, 'claude');
   assert.equal(registry.sessions.at(-1)!.work, 'GY-1571');
 

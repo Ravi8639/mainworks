@@ -14,8 +14,9 @@ import { NoHealthyAccountError, defaultQuotaCeilingPercent, agentEnvironmentRoot
 import { environmentKinds, type AgentEnvironment, type EnvironmentKind, type MasterConfig } from './master/profiles.js';
 import { readCredentialFile } from './private-file.js';
 import { masterConfinementVariable } from './master/confinement.js';
-import { planModelUnused, smokeRegistryAccount } from './runner/roles.js';
-import { checkEnvironmentFault, parseProbeFailure, shellBroken, shellFailurePrefix, wrongModel } from './model/account-quota.js';
+import { planModelUnused, smokeRegistryAccount, accountZaiKey } from './runner/roles.js';
+import { checkEnvironmentFault, exhaustionEvidence, parseProbeFailure, shellBroken, shellFailurePrefix, wrongModel } from './model/account-quota.js';
+import { keyFingerprint } from './master/environment-quota.js';
 import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
 import type { SmokeResult } from './runner/pi.js';
 import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
@@ -57,6 +58,8 @@ export const accountCapacityWait = (reason: string) =>
   || /^\S+ is broken: /.test(reason);
 /** GY-5082: every account the registry passed over is only waiting for capacity, so the launch waits for a slot instead of failing. */
 export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason));
+/** GY-5125: a review waits only on what clears by itself — a session limit or a known reset; a broken account still refuses, so master status names it. */
+const reviewWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) && !/^\S+ is broken: /.test(entry.reason));
 /** GY-5082: the earliest free slot or reset a capacity wait's reason names, for the loop's record and lead status. */
 export function capacityWaitHint(reason: string): string {
   const resets = [...reason.matchAll(/until (\d{4}-\d{2}-\d{2}T[\d:.]+Z)|back (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC/g)]
@@ -186,8 +189,18 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     catch (error) { result = { ok: false, error: String(error) }; }
     // A request that reported a model other than the account's own is broken, naming both, passing or
     // failing (GY-3596): a failing OpenCode smoke reports the banner as its error (`build · big-pickle`, GY-3592).
-    const wrong = wrongModel(reportedModel(runtime.launch.kind, result.output ?? result.error ?? ''), model);
+    const ran = reportedModel(runtime.launch.kind, result.output ?? result.error ?? '');
+    const wrong = wrongModel(ran, model);
     if (wrong) result = { ok: false, error: wrong };
+    // GY-5124: a passing request clears a dated hold before its reset only when it ran on the model the account
+    // works with. OpenCode answers on another model when the one named is not its catalog's and its json run
+    // names none, so its passing check cannot vouch: the hold stands until its reset, and is checked again within the interval.
+    if (result.ok && exhaustionEvidence(account.quota, now) && account.quota.resetsAt && Date.parse(account.quota.resetsAt) > now && !ran && runtimeAdapter(runtime.launch.kind)?.substitutesModel) {
+      const { source: _source, observedAt: _at, observedBy: _by, fault: _fault, ...held } = account.quota;
+      const quota: QuotaObservation = { ...held, usage: usage.length ? usage : held.usage };
+      if (home) recordHostAccountCheck(home, { key: account.credential.key ?? null, at: held.since ?? new Date(now).toISOString(), nextCheck: new Date(Math.min(now + accountCheckIntervalMs, Date.parse(held.resetsAt!))).toISOString(), quota });
+      return quota;
+    }
     const parsed = result.ok ? null : parseProbeFailure(result.error, now, (text, at) => runtimeResetTime(text, runtime.launch.kind, at));
     // GY-3592: OpenCode answering on another model says the plan's model never ran, not that the plan is spent.
     const unused = !!parsed && planModelUnused(parsed.reason, model);
@@ -218,6 +231,12 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
 /** Shared live-probe path for scheduled checks, caretaker probe and master account check. */
 export const probeRegistryAccount = (registry: Pick<AgentRegistry, 'models'>, account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe = {}, usage: QuotaObservation['usage'] = [], ownKey?: string): Promise<QuotaObservation> =>
   checkAccountLive(account, runtime, probe, registry.models.find(model => model.name === account.model)?.id ?? null, usage, ownKey);
+
+/** GY-5124: a digest of the key `account`'s credential resolves to on this host, or null when none reads: accounts alike spend one provider limit. */
+export const accountKeyDigest = async (account: FleetAccount, runtime: FleetRuntime): Promise<string | null> => {
+  const key = await accountZaiKey(account, runtime.launch.kind, localLoginHome(account, runtime));
+  return key ? keyFingerprint(key) : null;
+};
 
 /** A provider usage read is shared by every install on the host and taken at most once in this interval per login home (GY-3500). */
 const usageReadIntervalMs = 5 * 60_000;
@@ -317,9 +336,10 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   if (!chosen.selected || !chosen.account || !chosen.runtime || !chosen.model || !chosen.session)
     // GY-5082: a worker dispatch whose every account is at its session limit, spent until a known reset or already
     // broken waits for a slot like a role at its concurrency limit — the loop retries itself and the master is not
-    // woken. A reviewer or producer role with no eligible account still refuses, so master status names it and
-    // the Lead relaunches it.
-    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && capacityWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
+    // woken. GY-5125: a review waits the same way when every account is at its session limit or spent until a known
+    // reset, its wait naming each account and why. Any other reviewer refusal, and a producer's, still refuses, so
+    // master status names it and the Lead relaunches it.
+    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && capacityWaitOnly(chosen.skipped)) || (role === 'reviewer' && reviewWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
   // GY-4086, GY-5056: every session (local Lead and build-machine alike) borrows and renews through the login home's one refresh lease per account.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;
@@ -382,8 +402,8 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   });
   const running = roleLive.length;
   const full = running >= roleLimit(definition) ? `role ${role} is at its concurrency limit (${running} of ${roleLimit(definition)} live)` : null;
-  // With none of its own accounts healthy, the role still launches when another registry account can serve it (GY-3092).
-  const failover = definition.accounts.length && !accounts.some(account => account.healthy) ? fleetOrder(fleet.registry, definition, null).find(name => {
+  // With none of its own accounts healthy, the role still launches when another registry account can serve it (GY-3092) — except the worker role, a Builder's fence (GY-5124).
+  const failover = role !== 'worker' && definition.accounts.length && !accounts.some(account => account.healthy) ? fleetOrder(fleet.registry, definition, null).find(name => {
     const account = fleet.registry.accounts.find(entry => entry.name === name)!;
     return !ineligible(account) && !roleAccountLimit(account) && !roleUnsupported(fleet.registry, definition, name);
   }) : undefined;

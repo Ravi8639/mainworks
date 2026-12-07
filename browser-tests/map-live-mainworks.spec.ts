@@ -118,7 +118,13 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     const { rows: [stalled] } = await plane.store.pool.query('SELECT document FROM work_items WHERE id = $1', [rows.id]);
     await plane.store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [rows.id, JSON.stringify({ ...stalled.document,
       createdAt: ago(stalled.document.createdAt), stageEnteredAt: ago(stalled.document.stageEnteredAt), updatedAt: ago(stalled.document.updatedAt) })]);
-    await plane.store.pool.query("UPDATE events SET created_at = created_at - interval '2 hours' WHERE work_id = $1", [rows.id]);
+    // Its ledger rows move back with it; the ledger refuses updates, so this test database's triggers rest on this one connection while they do.
+    const client = await plane.store.pool.connect();
+    try {
+      await client.query("SET session_replication_role = 'replica'");
+      await client.query("UPDATE events SET created_at = created_at - interval '2 hours' WHERE work_id = $1", [rows.id]);
+      await client.query("SET session_replication_role = 'origin'");
+    } finally { client.release(); }
     const notMoving = await read<{ notMoving: { key: string; ageMs: number }[] }>('not-moving');
     expect(notMoving.notMoving.map(row => row.key)).toEqual([rows.key]);
     expect(notMoving.notMoving[0]!.ageMs).toBeGreaterThanOrEqual(2 * hour);

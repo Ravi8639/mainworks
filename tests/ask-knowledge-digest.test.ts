@@ -29,9 +29,10 @@ const question = 'Where is the work scheduled?';
 
 // A stand-in investigator runtime: it records the request it was given and answers with one JSON object.
 const standIn = `#!/usr/bin/env node
-const fs = require('node:fs');
-fs.writeFileSync(process.env.FAKE_RECORD, fs.readFileSync(0, 'utf8'));
-console.log('Here is what I found.\\n' + JSON.stringify({ summary: 'The readme names the fixture.', evidence: ['README.md:1'] }));
+import('node:fs').then(fs => {
+  fs.writeFileSync(process.env.FAKE_RECORD, fs.readFileSync(0, 'utf8'));
+  console.log('Here is what I found.\\n' + JSON.stringify({ summary: 'The readme names the fixture.', evidence: ['README.md:1'] }));
+});
 `;
 
 let url = '';

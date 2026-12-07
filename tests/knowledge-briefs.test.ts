@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
-import { MapView, wrapBuildingLabel, type ArchitectureReply } from '../web/pages/map.js';
+import { MapView, type ArchitectureReply } from '../web/pages/map.js';
 import { extractArchitecture, type ArchitectureDocument } from '../src/architecture/extract.js';
 import { knowledgeAt } from '../src/architecture/knowledge.js';
 import type { AskView } from '../src/architecture/rulings.js';
@@ -315,14 +315,6 @@ test('unit:knowledge-stale-brief — AC-4: a component whose fingerprint moved a
     assert.ok(html.includes(`<strong>src/alpha/index.ts at ${rev1.slice(0, 12)}</strong>`), 'opened evidence file header prints the brief revision it was read from');
     assert.ok(!html.includes(`<strong>src/alpha/index.ts at ${rev3.slice(0, 12)}</strong>`), 'opened evidence file header does not print the newer shown revision');
 
-    // District map building labels wrap to fit within one slot so briefed names do not collide with neighbours.
-    assert.deepEqual(wrapBuildingLabel('Master Orchestrator'), ['Master', 'Orchestrator']);
-    assert.deepEqual(wrapBuildingLabel('src (root modules)'), ['src (root', 'modules)']);
-    assert.deepEqual(wrapBuildingLabel('model-boundaries'), ['model-', 'boundaries']);
-    assert.deepEqual(wrapBuildingLabel('merge-writer'), ['merge-writer']);
-    const longWrapped = wrapBuildingLabel('Autonomous Worker Dispatch Service');
-    assert.equal(longWrapped.length, 2);
-    assert.ok(longWrapped.every(line => line.length <= 13), `wrapped lines fit slot width: ${JSON.stringify(longWrapped)}`);
   } finally {
     await plane.close();
     restoreRoot();

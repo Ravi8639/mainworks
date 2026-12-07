@@ -17,6 +17,7 @@ import type { AskView, Ruling } from '../src/architecture/rulings';
 import type { ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { withoutWebGL } from './map-scene';
 
 // e2e:map-hover-card-mainworks — GY-5112 AC-1. On this repository's served revision (the candidate
 // checkout's HEAD, cloned without a working tree): hovering src/merge-writer on Map shows its KB
@@ -37,6 +38,8 @@ test('e2e:map-hover-card-mainworks — hovering src/merge-writer shows its KB pu
   test.setTimeout(480_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   mkdirSync(shots, { recursive: true });
+  // The Map's 2D view carries this case, as it does the older Map cases: its buildings are SVG groups a pointer reaches directly.
+  await withoutWebGL(context);
   const shot = (name: string) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
 
   const checkout = process.cwd();

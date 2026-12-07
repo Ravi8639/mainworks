@@ -1,10 +1,11 @@
 // GY-4790: the whole-page screenshots a product review of a web/ change is given — every dashboard
-// page the diff touches, full page, at 1280x800 and at 390 px wide, before (the base tip's built
-// dashboard) and after (the head's), each rendered on the large fixture of scripts/docs-media-demo.mjs
-// (25 not moving, 5 held, 4,000 delivered items, one failing read). The review launcher runs it
-// (src/review-page-shots.ts) with the two built dist/ directories and hands the reviewer the files:
+// page the diff touches, full page, at 1280x800, 1140 and 390 px wide, before (the base tip's built
+// dashboard) and after (the head's), each served by a real control plane on a fresh copy of the
+// realistic seed (GY-5264, src/e2e/realistic-seed.ts: 5,000 closed items, 40 open, 5 Caretaker
+// faults, 200-character titles). The review launcher runs it (src/review-page-shots.ts) with the two
+// built dist/ directories and hands the reviewer the files:
 //
-//   node scripts/product-review-pages.mjs --before DIST --after DIST --pages home,work --out DIR [--root REPO] [--widths 1280,390] [--height 800]
+//   node scripts/product-review-pages.mjs --before DIST --after DIST --pages home,work --out DIR [--root REPO] [--widths 1280,1140,390] [--height 800]
 //
 // GY-5103: a side may instead be a served control plane (--after-url URL): the head served by its own
 // e2e.serve command on the install's own repository and a snapshot of its database, read as the
@@ -20,7 +21,11 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(process.argv.find(arg => arg === '--root') ? process.argv[process.argv.indexOf('--root') + 1] : fileURLToPath(new URL('..', import.meta.url)));
-const { startDemoServer, launchBrowser, demoPage } = await import(pathToFileURL(join(root, 'scripts/demo-server.mjs')).href);
+const { launchBrowser } = await import(pathToFileURL(join(root, 'scripts/demo-server.mjs')).href);
+// The seed and the control plane are TypeScript: load them through tsx, as the CLI's tests do.
+const { register } = await import(pathToFileURL(join(root, 'node_modules/tsx/dist/esm/api/index.mjs')).href);
+register();
+const { serveSeed } = await import(pathToFileURL(join(root, 'src/e2e/realistic-seed.ts')).href);
 
 const arg = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
 const sides = Object.fromEntries(['before', 'after'].flatMap(side => {
@@ -29,7 +34,7 @@ const sides = Object.fromEntries(['before', 'after'].flatMap(side => {
 }));
 const pages = (arg('--pages') ?? '').split(',').map(page => page.trim()).filter(Boolean);
 const out = resolve(arg('--out'));
-const widths = (arg('--widths') ?? '1280,390').split(',').map(Number).filter(width => width > 0);
+const widths = (arg('--widths') ?? '1280,1140,390').split(',').map(Number).filter(width => width > 0);
 const height = Number(arg('--height') ?? 800);
 if (!Object.keys(sides).length || !pages.length) { console.error('usage: --before DIST --after DIST --pages a,b --out DIR [--after-url URL]'); process.exit(2); }
 await mkdir(out, { recursive: true });
@@ -40,7 +45,7 @@ const settle = async page => {
   await page.waitForTimeout(400);
 };
 
-/** A served control plane's page as a person on that machine first sees it: the local viewer, at the real clock, in the light theme. */
+/** A served control plane's page as a person on that machine first sees it: the local viewer, at the real clock, in the light theme. The seeded plane is read the same way. */
 const servedPage = (browser, viewport) => (async () => {
   const context = await browser.newContext({ viewport, colorScheme: 'light' });
   const page = await context.newPage();
@@ -55,18 +60,12 @@ const shots = [], sideways = [], notLoaded = [];
 const browser = await launchBrowser();
 try {
   for (const [side, { dist, url }] of Object.entries(sides)) {
-    const demo = dist ? startDemoServer(dist) : null;
-    if (demo) demo.setPhase('large');
-    const server = demo?.server;
-    let origin = url;
-    if (server) {
-      await new Promise(done => server.listen(0, '127.0.0.1', done));
-      origin = `http://127.0.0.1:${server.address().port}`;
-    }
+    const seeded = dist ? await serveSeed(dist) : null;
+    const origin = seeded?.url ?? url;
     try {
       for (const width of widths) {
         for (const page of pages) {
-          const tab = demo ? await demoPage(browser, root, { width, height }, { signedIn: true }) : await servedPage(browser, { width, height });
+          const tab = await servedPage(browser, { width, height });
           const snapshot = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok(), { timeout: snapshotWaitMs });
           await tab.goto(`${origin}/#${page}`);
           const response = await snapshot.then(answer => answer, () => null);
@@ -85,7 +84,7 @@ try {
         }
       }
     } finally {
-      server?.close();
+      await seeded?.close();
     }
   }
 } finally {

@@ -10,7 +10,7 @@ import type { ChildRun } from './child-runner.js';
  */
 export const dashboardPages = ['home', 'work', 'needs-you', 'goals', 'releases', 'tests', 'scenarios', 'map', 'lead', 'product', 'settings'] as const;
 /** The widths each page is captured at, full page; the viewport is 800 px high. */
-export const pageShotWidths = [1280, 390] as const;
+export const pageShotWidths = [1280, 1140, 390] as const;
 
 /**
  * The dashboard pages a head's changed paths touch: a change to a page's own file
@@ -54,7 +54,7 @@ async function capture(input: { run: ChildRun; cwd: string; pages: readonly stri
 
 /**
  * Captures `pages` from the base tip's built dashboard (`before`) and the head's (`after`), full
- * page at each width, into `out`, on the large fixture, and answers what the request names. The
+ * page at each width, into `out`, on a fresh copy of the realistic seed (src/e2e/realistic-seed.ts), and answers what the request names. The
  * tool runs in this code's own tree, so its fixture and browser come from there; the two dist
  * directories come from the review's checkouts.
  */

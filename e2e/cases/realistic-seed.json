@@ -1,0 +1,16 @@
+{
+  "id": "realistic-seed",
+  "title": "Reviewer screenshots render against one realistic seed restored in under 2 seconds",
+  "description": "GY-5264: the shared seed is restored on a real temporary Postgres from its prebuilt template in under 2 seconds and holds at least 5,000 closed items, 40 open items, 5 Caretaker faults and titles of 200+ characters; a reviewer screenshot request for a web/ change captures its pages from the real control plane on a fresh copy of it, at 1140 px among its widths.",
+  "tags": ["seed", "screenshots", "dashboard"],
+  "target": "uat",
+  "required": true,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "the seed restores fast with real volumes and the reviewer's screenshots render against it at 1140 px",
+      "run": "node --import tsx --test tests/realistic-seed.test.ts",
+      "timeoutSeconds": 600
+    }
+  ]
+}

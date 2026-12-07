@@ -21,7 +21,7 @@ export function moveOffLoggedOutAccount<L>(config: HoldConfig & Pick<MasterConfi
   const tried = new Set(probe?.exclude ?? []);
   return async (reason: string, cause: 'login' | 'limit' | 'configuration' | 'runtime' = 'login'): Promise<L> => {
     const account = selection.current.account?.name;
-    if (!account) throw new Error(`the agent reported it is not logged in (${reason}), on no registry account to hold`);
+    if (!account) throw new Error(cause === 'runtime' ? `${reason}, on no registry account to hold` : `the agent reported it is not logged in (${reason}), on no registry account to hold`);
     tried.add(account);
     if (cause === 'login') await recordLoggedOut(config, account, reason, probe?.registry);
     // GY-5260: the runtime binary did not start on this host: its accounts here are held, and the run moves on.

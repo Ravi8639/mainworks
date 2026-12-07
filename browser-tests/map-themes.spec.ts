@@ -254,8 +254,9 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     // A browser without WebGL shows a stored 3D choice from above and says why; the choice is kept until the viewer changes it there.
     expect((await save({ theme: 'highlands', view: '3d' })).status).toBe(200);
     const older = await browser.newContext({ baseURL: baseURL!, viewport: { width: 1280, height: 800 } });
-    proxyApi(older, plane.url);
     const olderPage = await older.newPage();
+    // The page exists before its route is registered: a route set on a context with no page yet does not always reach the page's first requests.
+    await proxyApi(older, plane.url);
     await openMap(olderPage, plane.url);
     await expectHudIn(olderPage, 'highlands');
     await expect(olderPage.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
@@ -268,10 +269,10 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
 
     // The viewer at the computer itself, not signed in: the default look, a choice that lasts the visit, and nothing sent to be kept.
     const own = await browser.newContext({ baseURL: baseURL! });
-    proxyApi(own, plane.url);
+    const ownPage = await own.newPage();
+    await proxyApi(own, plane.url);
     const sent: string[] = [];
     own.on('request', request => { if (request.url().endsWith('/api/map-preferences') && request.method() === 'POST') sent.push(request.postData() ?? ''); });
-    const ownPage = await own.newPage();
     await ownPage.goto('/#map');
     await expect(ownPage.locator('[data-map-page]')).toHaveAttribute('data-theme', 'frontier', { timeout: VERIFY_TIMEOUT_MS });
     await expectHudIn(ownPage, 'frontier');

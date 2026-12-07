@@ -3,14 +3,13 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { apiOk } from '../tests/helpers/api';
 import { servingFixture } from '../tests/helpers/architecture-serve';
-import type { ArchitectureDocument } from '../src/architecture/extract';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
 import type { ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
 import { proxyApi } from './architecture-world';
-import { clickBuilding, noSideScroll, sceneState } from './map-scene';
+import { clickBuilding, clickFactory, noSideScroll, sceneState } from './map-scene';
 
 // e2e:map-offline-and-fallback — GY-5117 AC-3. The 3D scene (Three.js, bundled) loads with no request to
 // any host other than the Mainworks server the page came from. A browser without WebGL gets the 2D view
@@ -31,7 +30,7 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   mkdirSync(shots, { recursive: true });
-  const { repo, document } = await knowledgeOf(storeRepository(), 'map-offline-and-fallback');
+  const { repo, document: extracted } = await knowledgeOf(storeRepository(), 'map-offline-and-fallback');
   const restoreRoot = pointRepositoryRoot(repo.root);
   const plane = await openLivePlane(context, `map_offline_${Date.now()}`, { repository, gitRunner: 'default', principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
@@ -39,10 +38,10 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
   ] });
   let withoutWebGL: Browser | undefined;
   try {
-    await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document } as never });
+    await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document: extracted } as never });
     await servingFixture(repo.root)(repo.head);
     const reply = await (await fetch(`${plane.url}/api/architecture`, { headers: { Authorization: `Bearer ${adminToken}` } })).json() as ArchitectureReply;
-    const knowledge: Knowledge = knowledgeAt(document as ArchitectureDocument, [], []);
+    const knowledge: Knowledge = knowledgeAt(extracted, [], []);
     expect(reply.knowledge).toEqual(knowledge);
     const app = knowledge.components.find(component => component.name === 'api/app')!;
     const api = knowledge.components.find(component => component.name === 'api')!;
@@ -58,7 +57,7 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
 
     // The scene draws with WebGL, from its own server alone: the page's origin is the only origin asked, and Three.js came bundled in the dashboard's own chunk.
     expect(await webgl(page)).toBe(true);
-    expect(await page.evaluate(() => { const canvas = document.querySelector('[data-map-canvas] canvas'); return Boolean(canvas && (canvas.getContext('webgl2') ?? canvas.getContext('webgl'))); })).toBe(true);
+    expect(await page.evaluate(() => { const canvas = document.querySelector<HTMLCanvasElement>('[data-map-canvas] canvas'); return Boolean(canvas && (canvas.getContext('webgl2') ?? canvas.getContext('webgl'))); })).toBe(true);
     const origin = new URL(page.url()).origin;
     expect(requests.length).toBeGreaterThan(5);
     expect([...new Set(requests.map(entry => entry.origin))], 'every request went to the server the page came from').toEqual([origin]);
@@ -71,7 +70,10 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     const before = requests.length;
     await clickBuilding(page, app.id);
     await expect(page.locator('[data-map-panel="building"]')).toHaveAttribute('data-building', app.id);
-    expect([...new Set(requests.slice(before).map(entry => entry.origin))]).toEqual([origin]);
+    // …through the next read of who is working and of the knowledge base.
+    await page.waitForResponse(response => new URL(response.url()).pathname === '/api/architecture/overlays', { timeout: 15_000 }).then(response => response.finished());
+    expect(requests.length).toBeGreaterThan(before);
+    expect([...new Set(requests.slice(before).map(entry => entry.origin))], 'a selection and the reads after it ask the page\'s own server alone').toEqual([origin]);
 
     // The panels the 3D view shows: the API directory's side card, then the api service's, then the factory's board.
     const panel = page.locator('[data-map-panel="building"]');
@@ -81,10 +83,12 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     expect(sideCard).toContain('api/app');
     await page.screenshot({ path: join(shots, '3d-1280x800.png'), fullPage: true });
     const scene3d = await sceneState(page);
+    await page.getByRole('button', { name: 'Whole base' }).click();
     await clickBuilding(page, api.id);
     await expect(panel).toHaveAttribute('data-building', api.id);
     const serviceCard = (await panel.innerText()).trim();
-    await page.locator('[data-map-canvas] [data-factory="true"]').click({ force: true });
+    await page.getByRole('button', { name: 'Whole base' }).click();
+    await clickFactory(page);
     const factory = page.locator('[data-map-panel="factory"]');
     await expect(factory).toBeVisible();
     const factoryCard = (await factory.innerText()).trim();
@@ -123,10 +127,12 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     for (let guard = 0; guard < 20 && await flatPanel.getByRole('button', { name: /^Show \d+ more$/ }).count(); guard++) await flatPanel.getByRole('button', { name: /^Show \d+ more$/ }).first().click();
     expect((await flatPanel.innerText()).trim()).toBe(sideCard);
     await flatPage.screenshot({ path: join(shots, '2d-no-webgl-1280x800.png'), fullPage: true });
+    await flatPage.getByRole('button', { name: 'Whole base' }).click();
     await clickBuilding(flatPage, api.id);
     await expect(flatPanel).toHaveAttribute('data-building', api.id);
     expect((await flatPanel.innerText()).trim()).toBe(serviceCard);
-    await flatPage.locator('[data-map-canvas] [data-factory="true"]').click({ force: true });
+    await flatPage.getByRole('button', { name: 'Whole base' }).click();
+    await clickFactory(flatPage);
     await expect(flatPage.locator('[data-map-panel="factory"]')).toBeVisible();
     expect((await flatPage.locator('[data-map-panel="factory"]').innerText()).trim()).toBe(factoryCard);
     await expect(flatPage.locator('[data-map-minimap] [data-minimap-building]')).toHaveCount(knowledge.components.length);

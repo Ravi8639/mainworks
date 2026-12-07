@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
 import { extractArchitecture, type Component, type Edge } from '../src/architecture/extract.js';
 import { spiralCoord } from '../src/architecture/layout.js';
-import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, shapes } from '../web/pages/map-town.js';
+import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, shapes, type TagLabel } from '../web/pages/map-town.js';
 
 // GY-5117 AC-1, AC-2 and AC-4: the town the 3D Map and its 2D twin draw is a pure function of the
 // knowledge base at the shown revision. One building per component, in the district the layout engine
@@ -43,15 +43,18 @@ test('unit:map-town — a building is sized by its lines: more lines is never sm
 test('unit:map-town — a building is shaped by its role as design/map/README.md maps it: storage tanks, loops towers, services offices, jobs plants, and by words and size for the rest', () => {
   const largest = 10000;
   const shape = (name: string, lines: number, extra: Partial<Component> = {}, purpose?: string) => {
-    const made = { ...component(name, name, lines, extra), ...(purpose ? { responsibility: { text: purpose, rule: 'module-comment' } } : {}) };
-    return shapeOf(made, largest);
+    const made = component(name, name, lines, extra);
+    return shapeOf({ ...made, purpose: purpose ?? made.responsibility.text }, largest);
   };
   assert.equal(shape('store', 0, { kind: 'storage', tables: [{ name: 'items', evidence: [] }] }), 'tanks');
   assert.equal(shape('store', 0, { kind: 'module', tables: [{ name: 'items', evidence: [] }] }), 'tanks');
   assert.equal(shape('daemon', 9000, { deploy: { command: 'node daemon', entries: ['daemon/index.ts'], evidence: [], libraries: [], wings: [{ name: 'mainLoop', evidence: [] }] } }), 'tower');
   assert.equal(shape('server', 90000, { kind: 'service' }), 'office');
   assert.equal(shape('nightly', 500, { kind: 'job' }), 'plant');
-  assert.equal(shape('src/merge-writer', 7267, {}, 'Trials an approved head on main, then pushes it.'), 'plant');
+  assert.equal(shape('src/merge-writer', 7267, {}, 'Trials an approved head on main, then pushes it.'), 'plant', 'its name says it merges');
+  assert.equal(shape('src/model', 13146, {}, 'The domain model.'), 'warehouse', 'a large core module');
+  assert.equal(shape('src/store', 3578, {}, 'Postgres persistence, split under src/store/.'), 'tanks');
+  assert.equal(shape('src/guide', 150, {}, 'The procedure a launched session loads on demand.'), 'hut', 'a small module is a hut whatever it says');
   assert.equal(shape('src/install', 5676, {}, 'Installs and upgrades the control plane.'), 'depot');
   assert.equal(shape('src/dispatch', 1478, {}, 'Chooses an account and launches a Builder.'), 'depot');
   assert.equal(shape('src/daemon', 9373, {}, 'The loop: wakes, sweeps and advances the line.'), 'tower');
@@ -64,18 +67,18 @@ test('unit:map-town — a building is shaped by its role as design/map/README.md
   for (const lines of [0, 1, 99, 2500, 9999, 10001]) assert.ok(shapes.includes(shape('x', lines)), `lines ${lines} gives one of the reference's shapes`);
   // A repository of small modules: its own largest sets the scale, so it has a warehouse and huts too.
   const small = [900, 400, 300, 200, 12, 30].map(lines => ({ made: component(`small_${lines}`, `small_${lines}`, lines), lines }));
-  const shapesOf = small.map(entry => shapeOf({ ...entry.made, responsibility: { text: 'A plain module.', rule: 'names' } }, 900));
+  const shapesOf = small.map(entry => shapeOf({ ...entry.made, purpose: 'A plain module.' }, 900));
   assert.ok(shapesOf.includes('warehouse') && shapesOf.includes('hut') && shapesOf.includes('office'), JSON.stringify(shapesOf));
 });
 
 test('unit:map-town — every component is one building in the layout engine\'s district, at a place of its own; a district past its lots keeps its largest and groups the rest into one block', () => {
   const parts = pack('packages', 300, 7);
   const billing = component('billing', 'billing', 800);
-  const town = buildTown(knowledge([...parts, billing]), parts.slice(1).map((part, index) => link(part, parts[index]!)));
+  const town = buildTown(knowledge([...parts, billing], parts.slice(1).map((part, index) => link(part, parts[index]!))));
   assert.equal(town.buildings.length, OWN_BUILDINGS + 1);
   assert.deepEqual(town.blocks.map(block => [block.district, block.count]), [['packages', 300 - OWN_BUILDINGS]]);
   const ids = [...town.buildings.map(entry => entry.id), ...town.blocks.flatMap(block => block.ids)];
-  assert.equal(new Set(ids).size, 302, 'every component appears exactly once');
+  assert.equal(new Set(ids).size, 301, 'every component appears exactly once');
   assert.deepEqual([...ids].sort(), [...parts, billing].map(entry => entry.id).sort());
   // The buildings of a district that stand on their own are its largest; nothing grouped is larger than the smallest of them.
   const lines = new Map([...parts, billing].map(entry => [entry.id, entry.size.lines]));
@@ -95,7 +98,7 @@ test('unit:map-town — every component is one building in the layout engine\'s 
     assert.ok(Math.abs(entry.x - district.x) + entry.size.width / 2 <= district.half, `${entry.name} stands inside its lot`);
     assert.ok(Math.abs(entry.z - district.z) + entry.size.depth / 2 <= district.halfDepth, `${entry.name} stands inside its lot`);
   }
-  assert.deepEqual(town.districts.map(lot => lot.id), ['packages', 'billing'], 'districts in the layout engine\'s order');
+  assert.deepEqual(town.districts.map(lot => lot.id), ['billing', 'packages'], 'districts in the layout engine\'s order');
 });
 
 test('unit:map-town — district lots never overlap, whatever their sizes, and the factory and the yard stand clear of them all inside the base', () => {
@@ -116,8 +119,9 @@ test('unit:map-town — district lots never overlap, whatever their sizes, and t
       assert.ok(clear(town.yard), `the yard stands clear of ${lot.id}`);
     }
     for (const thing of [...town.districts, town.factory, town.yard]) {
-      assert.ok(thing.x - (thing.width ?? thing.half * 2) / 2 >= town.bounds.minX - 1e-9 && thing.x + (thing.width ?? thing.half * 2) / 2 <= town.bounds.maxX + 1e-9, `${'id' in thing ? thing.id : 'building'} lies inside the base`);
-      assert.ok(thing.z - (thing.depth ?? thing.halfDepth * 2) / 2 >= town.bounds.minZ - 1e-9 && thing.z + (thing.depth ?? thing.halfDepth * 2) / 2 <= town.bounds.maxZ + 1e-9);
+      const [width, depth] = 'half' in thing ? [thing.half * 2, thing.halfDepth * 2] : [thing.width, thing.depth];
+      assert.ok(thing.x - width / 2 >= town.bounds.minX - 1e-9 && thing.x + width / 2 <= town.bounds.maxX + 1e-9, `${'id' in thing ? thing.id : 'building'} lies inside the base`);
+      assert.ok(thing.z - depth / 2 >= town.bounds.minZ - 1e-9 && thing.z + depth / 2 <= town.bounds.maxZ + 1e-9);
     }
     assert.ok(town.bounds.maxX > town.bounds.minX && town.bounds.maxZ > town.bounds.minZ);
   }
@@ -130,27 +134,29 @@ test('unit:map-town — links are roads: one road per pair of buildings, carryin
   ]));
   const road = (from: string, to: string) => town.roads.find(entry => entry.from === from && entry.to === to)!;
   assert.deepEqual(town.roads.map(entry => [entry.from, entry.to]).sort(), [[a.id, b.id], [a.id, c.id], [c.id, d.id]].sort());
-  assert.deepEqual([road(a.id, b.id).links, road(a.id, b.id).inferred], [3, true]);
-  assert.deepEqual([road(a.id, c.id).links, road(a.id, c.id).inferred], [1, false]);
-  assert.ok(road(c.id, d.id).confidence === 'observed', 'no road between a building and itself');
+  assert.deepEqual([road(a.id, b.id).links, road(a.id, b.id).confidence], [3, 'inferred'], 'two observed and one inferred link: one road, drawn as inferred');
+  assert.deepEqual([road(a.id, c.id).links, road(a.id, c.id).confidence], [1, 'observed']);
+  assert.equal(road(c.id, d.id).confidence, 'observed');
   // A link to a building grouped in a block ends at the block, and two grouped buildings share the block, so no road runs inside it.
   const parts = pack('packages', 30, 3);
   const smallest = [...parts].sort((x, y) => x.size.lines - y.size.lines)[0]!;
   assert.equal(parts.filter(entry => entry.size.lines === smallest.size.lines).length, 1, 'one package is the smallest');
-  const second = [...parts].sort((x, y) => x.size.lines - y.size.lines)[1]!;
-  const big = buildTown(knowledge([...parts, a], [link(a, smallest), link(smallest, second), link(a, parts[0]!)]));
+  const bySize = [...parts].sort((x, y) => x.size.lines - y.size.lines);
+  const second = bySize[1]!, largestPart = bySize.at(-1)!;
+  const big = buildTown(knowledge([...parts, a], [link(a, smallest), link(smallest, second), link(a, largestPart), link(a, second), link(a, second, 'inferred', 'data')]));
   assert.equal(big.blocks.length, 1);
-  assert.deepEqual(big.blocks[0]!.ids.slice(0, 2), [smallest.id, second.id]);
-  assert.deepEqual(big.roads.map(entry => [entry.from, entry.to, entry.toBlock ?? entry.fromBlock ?? null]).sort(), [[a.id, smallest.id, 'packages'], [a.id, parts[0]!.id, null]].sort());
+  assert.deepEqual([...big.blocks[0]!.ids].sort(), bySize.slice(0, parts.length - OWN_BUILDINGS).map(entry => entry.id).sort(), 'the block holds the smallest of the district');
+  // Every link to a grouped building ends at the block, on one road; two grouped buildings share the block, so no road runs inside it.
+  assert.deepEqual(big.roads.map(entry => [entry.from, entry.to, entry.toBlock ?? entry.fromBlock, entry.links, entry.confidence]).sort(), [[a.id, largestPart.id, null, 1, 'observed'], ['block:packages', a.id, 'packages', 3, 'inferred']].sort());
 });
 
 test('unit:map-town — labels never overlap: every district sign is placed, and a building name that would overlap one is left out', () => {
   let seed = 5;
   const next = (bound: number) => { seed = (Math.imul(seed, 48271) + 11) >>> 1; return seed % bound; };
   for (let round = 0; round < 40; round++) {
-    const labels = Array.from({ length: 1 + next(12) }, (_, index) => ({ id: `d${index}`, kind: 'district' as const, x: next(390), y: next(200), width: 40 + next(80), height: 20, order: index }));
-    labels.push(...Array.from({ length: 30 }, (_, index) => ({ id: `b${index}`, kind: 'building' as const, x: next(390), y: next(200), width: 30 + next(70), height: 16, order: 100 + index })));
-    labels.push({ id: 'sel', kind: 'selected' as const, x: next(390), y: next(200), width: 60, height: 16, order: -1 });
+    const labels: TagLabel[] = Array.from({ length: 1 + next(12) }, (_, index) => ({ id: `d${index}`, kind: 'district', x: next(390), y: next(200), width: 40 + next(80), height: 20, order: index }));
+    labels.push(...Array.from({ length: 30 }, (_, index): TagLabel => ({ id: `b${index}`, kind: 'building', x: next(390), y: next(200), width: 30 + next(70), height: 16, order: 100 + index })));
+    labels.push({ id: 'sel', kind: 'selected', x: next(390), y: next(200), width: 60, height: 16, order: -1 });
     const placed = placeLabels(labels, { width: 390, height: 300 });
     for (const label of labels.filter(entry => entry.kind === 'district' || entry.kind === 'selected')) assert.ok(placed.has(label.id), `${label.kind} ${label.id} is always placed`);
     const boxes = [...placed].map(([id, box]) => ({ id, ...box }));

@@ -19,7 +19,7 @@ import type { ArchitectureReply } from '../web/pages/map';
 import { buildingSize, largestModuleLines, shapeOf } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags } from './map-scene';
+import { building, clickBuilding, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -99,8 +99,9 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     const roads = expectedRoads(knowledge.edges);
 
     await open3D(page, plane.url, served);
-    const internal = knowledge.components.filter(component => component.kind !== 'external').length;
-    await expect(page.locator('[data-map-header]')).toHaveText(`Live revision · ${districts.length} districts · ${internal} buildings`, { timeout: VERIFY_TIMEOUT_MS });
+    const internal = knowledge.components.filter(component => component.kind !== 'external');
+    const internalDistricts = new Set(internal.map(component => component.district)).size;
+    await expect(page.locator('[data-map-header]')).toHaveText(`Live revision · ${internalDistricts} districts · ${internal.length} buildings`, { timeout: VERIFY_TIMEOUT_MS });
 
     // The default view: the whole base. Every component once, in its district, with the size and shape the knowledge base's lines and role give it.
     await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: VERIFY_TIMEOUT_MS }).toBe(knowledge.components.length);
@@ -182,7 +183,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await noSideScroll(page, 'a selected building at 1280');
 
     // Double-click flies to a far building: the camera comes to rest on it.
-    await building(page, biggest.id).dblclick({ force: true });
+    await wholeBase(page);
+    await doubleClickBuilding(page, biggest.id);
     await expect.poll(async () => {
       const state = await sceneState(page);
       const target = state.buildings.find(entry => entry.id === biggest.id)!;
@@ -201,10 +203,13 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await expect.poll(async () => (await sceneState(page)).zoom).toBe('campus');
     await expect.poll(async () => (await sceneState(page)).near).toBe(false);
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect.poll(async () => (await tagsAt('the default view at 390')).filter(tag => tag.kind === 'district').length, { timeout: VERIFY_TIMEOUT_MS }).toBe(districts.length);
-    expect((await visibleTags(page)).filter(tag => tag.kind === 'building' && tag.id !== store.id)).toEqual([]);
-    await tagsAt('the default view at 390 with a selection');
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(400);
     await shot('map-390x844');
+    await expect.poll(async () => (await tagsAt('the default view at 390')).filter(tag => tag.kind === 'district').length, { timeout: VERIFY_TIMEOUT_MS }).toBe(districts.length);
+    // Nothing is near or hovered: only the double-clicked building, still selected, keeps its name.
+    expect((await visibleTags(page)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toEqual([biggest.id]);
+    await tagsAt('the default view at 390 with a selection');
     await noSideScroll(page, 'the 3D map at 390');
     await page.mouse.move(2, 2);
     await hoverBuilding(page, biggest.id);
@@ -220,7 +225,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(flat.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines])).toEqual(home.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines]));
     expect(flat.districts).toEqual(districts);
     expect(flat.roads).toEqual(roads);
-    await expect(panel).toHaveAttribute('data-building', store.id);
+    await expect(panel).toHaveAttribute('data-building', biggest.id);
     await expect(page.locator('[data-map-view="2d"]')).toHaveAttribute('aria-pressed', 'true');
     await shot('2d-1280x800');
     await noSideScroll(page, 'the 2D map at 1280');

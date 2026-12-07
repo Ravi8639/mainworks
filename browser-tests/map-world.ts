@@ -5,7 +5,8 @@ import { extractArchitecture, type ArchitectureDocument } from '../src/architect
 // GY-5117: fixture repositories that are not this one — Python, laid out as services started from their
 // own directories and plain packages — so the Map is read on a repository Mainworks does not know.
 
-const railway = (startCommand: string) => `${JSON.stringify({ $schema: 'https://railway.com/railway.schema.json', deploy: { startCommand, healthcheckPath: '/health' } }, null, 2)}\n`;
+/** A Railway deploy file: a service answers its health check; a worker (a job) serves nothing. */
+const railway = (startCommand: string, worker = false) => `${JSON.stringify({ $schema: 'https://railway.com/railway.schema.json', deploy: { startCommand, ...(worker ? { restartPolicyType: 'ON_FAILURE' } : { healthcheckPath: '/health' }) } }, null, 2)}\n`;
 const pad = (index: number) => String(index).padStart(3, '0');
 
 /** A Python store: an API, a worker and a storefront each started from its own directory, and the packages they share. */
@@ -16,7 +17,7 @@ export function storeRepository(): Record<string, string> {
     'api/app/main.py': '"""The store\'s HTTP API."""\nfrom fastapi import FastAPI\n\nfrom .routes import router\n\napp = FastAPI()\napp.include_router(router)\n',
     'api/app/routes.py': '"""Product and cart routes."""\nfrom fastapi import APIRouter\n\nfrom app.billing import charge\nfrom catalogue.products import find\nfrom shared.money import euros\n\nrouter = APIRouter()\n\n\n@router.get("/cart")\ndef cart():\n    return {"total": euros(charge([find("boots")]))}\n',
     'api/app/billing.py': '"""Charges a cart."""\nfrom billing.invoice import total\n\n\ndef charge(lines):\n    return total(lines)\n',
-    'worker/railway.json': railway('celery -A tasks worker --loglevel=info'),
+    'worker/railway.json': railway('celery -A tasks worker --loglevel=info', true),
     'worker/tasks.py': '"""Sends the order emails in the background."""\n\n\ndef send(order):\n    return order\n',
     'web/railway.json': railway('gunicorn -w 4 -k uvicorn.workers.UvicornWorker web_app.wsgi:app'),
     'web/web_app/__init__.py': '',
@@ -50,7 +51,9 @@ export function warehouseRepository(): Record<string, string> {
   service('admin', 'uv run fastapi run app/main.py --port 8080', 'main.py', 'Runs the admin panel.');
   for (let index = 0; index < 256; index++) {
     files[`packages/core_${pad(index)}/__init__.py`] = `"""Stock package ${index}: what shelf ${index} holds."""\n${index ? `from packages.core_${pad(index - 1)}.models import Row\n` : ''}\n\ndef level(row) -> int:\n    """The stock level of a row."""\n    return row.count\n`;
-    files[`packages/core_${pad(index)}/models.py`] = `"""The rows shelf ${index} keeps."""\n\n\nclass Row:\n    """One shelf row."""\n${Array.from({ length: index % 29 }, (_, field) => `    field_${field} = ${field}\n`).join('')}`;
+    // Shelf index keeps 1..97 rows of its own columns: the stock packages range from a handful of lines to about 900.
+    const rows = 1 + ((index * 37) % 97), columns = (index * 53) % 200;
+    files[`packages/core_${pad(index)}/models.py`] = `"""The rows shelf ${index} keeps."""\n\n\nclass Row:\n    """One shelf row."""\n${Array.from({ length: columns }, (_, column) => `    column_${column} = ${column}\n`).join('')}\n\nROWS = [\n${Array.from({ length: rows }, (_, row) => `    Row(\n        id=${row},\n        shelf=${index},\n        count=${row} * 3,\n    ),\n`).join('')}]\n`;
   }
   for (let index = 0; index < 25; index++) {
     files[`tools/report_${pad(index)}/run.py`] = `"""Report ${index} over the stock."""\nfrom packages.core_${pad(index * 7 % 256)}.models import Row\nfrom shared.money import euros\n\n\ndef report(rows):\n    return [euros(row.count) for row in rows]\n`;

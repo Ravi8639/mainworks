@@ -1,19 +1,23 @@
 import './map.css';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
 import type { AskView } from '../../src/architecture/rulings';
-import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, SLOT_SPACING, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
+import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
-import type { Figure, Overlays } from '../../src/architecture/overlays';
+import type { Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
+import {
+  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, webglAvailable,
+  type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
+} from './map-town';
+import MapScene2D from './map-2d';
 
-/** Pipeline stations the factory building shows, from the same work snapshot Work reads. */
-export const lineStations = ['Ready', 'Build', 'Review', 'Merge', 'Gate', 'Live'] as const;
-export type LineStation = typeof lineStations[number];
+export { lineStations };
+export type { LineStation, MapSelection as Selection, MapZoom as Zoom };
 
-const FACTORY_ID = 'mainworks-line';
+type Scene3DProps = SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void };
 
 /** What GET /api/architecture answers: what serves, and the knowledge base at the shown revision. */
 export type ArchitectureReply = {
@@ -28,15 +32,8 @@ export type ArchitectureReply = {
   emptyReason?: string | null;
 };
 
-type Zoom = { kind: 'campus' } | { kind: 'district'; id: string };
-
-type Selection =
-  | { kind: 'building'; id: string }
-  | { kind: 'factory' }
-  | null;
-
 /** Map destination hash: `#map`, `#map/lobby`, `#map/building/<id>`, `#map/district/<id>`. */
-export function mapFocus(hash = typeof location !== 'undefined' ? location.hash : '#map'): { zoom: Zoom; selection: Selection } {
+export function mapFocus(hash = typeof location !== 'undefined' ? location.hash : '#map'): { zoom: MapZoom; selection: MapSelection } {
   const rest = hash.replace(/^#map\/?/, '');
   if (!rest) return { zoom: { kind: 'campus' }, selection: null };
   if (rest === 'lobby') return { zoom: { kind: 'campus' }, selection: { kind: 'factory' } };
@@ -48,7 +45,7 @@ export function mapFocus(hash = typeof location !== 'undefined' ? location.hash 
   return { zoom: { kind: 'campus' }, selection: null };
 }
 
-export function mapHash(zoom: Zoom, selection: Selection): string {
+export function mapHash(zoom: MapZoom, selection: MapSelection): string {
   if (selection?.kind === 'factory') return '#map/lobby';
   if (selection?.kind === 'building') return `#map/building/${encodeURIComponent(selection.id)}`;
   if (zoom.kind === 'district') return `#map/district/${encodeURIComponent(zoom.id)}`;
@@ -124,8 +121,6 @@ function FirstFive<T>({ items, className, data, children }: { items: T[]; classN
   </>;
 }
 
-const footprint = (size: SizeClass) => SIZE_CLASS_THRESHOLDS.find(entry => entry.size_class === size)!.footprint;
-
 function componentOf(knowledge: Knowledge, id: string): KnowledgeComponent | undefined {
   return knowledge.components.find(entry => entry.id === id);
 }
@@ -143,8 +138,8 @@ export interface MapViewProps {
   error: string;
   /** Who is changing which building, read live; null until it answers. */
   overlays: Overlays | null;
-  zoom: Zoom;
-  selection: Selection;
+  zoom: MapZoom;
+  selection: MapSelection;
   /** The Work snapshot and what is live, for the factory's stations. */
   work: Work[];
   live: { commit?: unknown; waiting?: unknown } | null | undefined;
@@ -156,32 +151,78 @@ export interface MapViewProps {
   openAsk: AskView | null;
   investigating: string | null;
   investigateError: string;
-  onNavigate(zoom: Zoom, selection: Selection): void;
+  onNavigate(zoom: MapZoom, selection: MapSelection): void;
   onSource(path: string): void;
   onInvestigate(edge: RuledEdge): void;
   onAsk(ask: AskView): void;
 }
 
+/** The side card's width on a wide screen, which the 3D camera keeps the base clear of, and how far the base sits from the minimap's corner. */
+const CARD_WIDTH = 356;
+const MINIMAP_CLEARANCE = { x: 110, y: 46 };
+
 /**
- * GY-4978: Map — seventh shell destination. Top-down campus: district zones, buildings by size class,
- * links as roads, one factory for the Mainworks line.
- * GY-5109: everything it draws comes from the knowledge base at the shown revision (`reply.knowledge`):
- * every district, building, name, text and link. Who is working where is the overlays', read live.
+ * GY-4978: Map — seventh shell destination. GY-5109: everything it draws comes from the knowledge
+ * base at the shown revision (`reply.knowledge`): every district, building, name, text and link; who
+ * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
+ * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
  */
 export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
-  const layout: ArchitectureLayout | null = useMemo(() => knowledge ? layoutArchitecture(knowledge, null, { seed: reply!.repository || 'map' }) : null, [knowledge, reply?.repository]);
+  const repository = reply?.repository || 'map';
+  const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
+  const { town, layout } = useMemo<{ town: Town | null; layout: ArchitectureLayout | null }>(() => {
+    if (!knowledge) return { town: null, layout: null };
+    const layout = layoutArchitecture(knowledge, null, { seed: repository });
+    return { town: buildTown(knowledge, layout), layout };
+  }, [fingerprint, repository]);
+  const figures = useMemo(() => overlays?.figures ?? [], [overlays?.figures.map(figure => `${figure.key} ${figure.role} ${figure.at} ${figure.previous ?? ''} ${figure.contested.join(',')}`).join('\n')]);
+  const sizeClasses = useMemo<Record<string, string>>(() => Object.fromEntries(layout?.placements.map(entry => [entry.id, entry.size_class]) ?? []), [layout]);
 
-  // A building opened from a link (Work's Map row) zooms to its district once the layout is known.
-  const linkedDistrict = selection?.kind === 'building' && zoom.kind === 'campus' ? layout?.placements.find(entry => entry.id === selection.id)?.district : undefined;
-  useEffect(() => { if (linkedDistrict) onNavigate({ kind: 'district', id: linkedDistrict }, selection); }, [linkedDistrict]);
+  // A building opened from a link (Work's Map row) arrives with the whole base in view: it flies to its district once the layout is known.
+  // Whole base later keeps the card and stays wide, so this follows the selected building alone, not the zoom.
+  const linkedDistrict = selection?.kind === 'building' ? layout?.placements.find(entry => entry.id === selection.id)?.district : undefined;
+  useEffect(() => { if (linkedDistrict && zoom.kind === 'campus') onNavigate({ kind: 'district', id: linkedDistrict }, selection); }, [linkedDistrict]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
+  useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
+
+  const [webgl] = useState(webglAvailable);
+  const [view, setView] = useState<'3d' | '2d'>(webgl ? '3d' : '2d');
+  const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
+  const [note, setNote] = useState('');
+  const [wide, setWide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
+  const [focus, setFocus] = useState(0);
+  const cameraMark = useMemo<{ current: SVGGElement | null }>(() => ({ current: null }), []);
+
+  // The 3D scene is a chunk of the dashboard's own bundle: it loads from the same server, only when a browser can draw it.
+  useEffect(() => {
+    if (!webgl) { setNote('This browser cannot draw 3D, so the map is shown from above.'); return; }
+    let alive = true;
+    import('./map-3d').then(
+      module => { if (alive) setScene3D(() => module.default); },
+      () => { if (alive) { setView('2d'); setNote('The 3D view could not load, so the map is shown from above. Reload the page to try again.'); } });
+    return () => { alive = false; };
+  }, [webgl]);
+  useEffect(() => {
+    const update = () => setWide(window.innerWidth >= 900);
+    addEventListener('resize', update);
+    return () => removeEventListener('resize', update);
+  }, []);
 
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const line = useMemo(() => lineCounts(work, live, now), [work, live, now]);
   const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, 0);
+  const stations = useMemo(() => Object.fromEntries(lineStations.map(station => [station, line[station].length])) as Record<LineStation, number>, [line]);
+  /** Released items with no files yet wait in the yard, and so does whoever holds one with nothing observed. */
+  const waitingItems = useMemo(() => [
+    ...(overlays?.lobby ?? []).map(entry => ({ key: entry.key, role: entry.role, name: entry.name, reason: entry.reason, lobby: true })),
+    ...work.filter(item => item.stage === 'ready' && !buildingForItem(item, knowledge)).map(item => ({ key: item.key, role: '', name: '', reason: 'No planned files yet', lobby: false })),
+  ], [overlays?.lobby, work, fingerprint]);
 
+  const go = onNavigate;
   const panel: ReactNode = (() => {
-    if (!knowledge || !reply || !layout) return null;
+    if (!knowledge || !reply || !layout || !town) return null;
+    const missing = <aside className="panel map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
     if (selection?.kind === 'factory') {
       return <aside className="panel map-panel" data-map-panel="factory" aria-label="Mainworks line">
         <h2>Mainworks line</h2>
@@ -195,11 +236,33 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
         </ul>
       </aside>;
     }
+    if (selection?.kind === 'yard') {
+      return <aside className="panel map-panel" data-map-panel="yard" aria-label="Waiting yard">
+        <h2>Waiting yard · {waitingItems.length}</h2>
+        <p className="page-fact">Released items with no files yet. A crate leaves when dispatch picks an account for it.</p>
+        <FirstFive items={waitingItems} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}>
+          <strong>{entry.key}</strong>{entry.role ? ` ${entry.role} ${entry.name}` : ''}: {entry.reason}
+        </li>}</FirstFive>
+      </aside>;
+    }
+    if (selection?.kind === 'block') {
+      const block = town.blocks.find(entry => entry.district === selection.id);
+      const lot = town.districts.find(entry => entry.id === selection.id);
+      if (!block || !lot) return missing;
+      const members = block.ids.map(id => componentOf(knowledge, id)!).sort((a, b) => a.name.localeCompare(b.name));
+      return <aside className="panel map-panel" data-map-panel="block" data-block={selection.id} aria-label={`More buildings in ${lot.label}`}>
+        <h2>{block.count} more in {lot.label}</h2>
+        <p className="page-fact">The smaller buildings of {lot.label} share one block. Each is one click from its own card.</p>
+        <FirstFive items={members} className="map-working">{component => <li key={component.id}>
+          <button type="button" className="text-button" data-block-building={component.id} onClick={() => onNavigate({ kind: 'district', id: selection.id }, { kind: 'building', id: component.id })}>{component.name}</button>
+          <br/><small>{component.size.lines.toLocaleString('en-US')} lines · {component.purpose}</small>
+        </li>}</FirstFive>
+      </aside>;
+    }
     if (selection?.kind !== 'building') return null;
-    const placement = layout.placements.find(entry => entry.id === selection.id);
     const panelData = layout.panels.find(entry => entry.id === selection.id);
     const component = componentOf(knowledge, selection.id);
-    if (!placement || !panelData || !component) return <aside className="panel map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
+    if (!panelData || !component) return missing;
     const edges = edgesOf(knowledge, selection.id);
     const ruledOut = knowledge.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
     const rev = reply.shown!;
@@ -208,7 +271,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     const changed = overlays?.changed.filter(entry => entry.buildings.includes(selection.id)) ?? [];
     return <aside className="panel map-panel" data-map-panel="building" data-building={selection.id} aria-label={component.name}>
       <h2 data-building-name>{component.name}</h2>
-      <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
+      <p className="page-fact" data-size-class={panelData.size_class}>{panelData.size_summary}</p>
       <p data-responsibility>{component.purpose}</p>
       <section aria-label="Working here"><h3>Working here</h3>
         {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
@@ -236,7 +299,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
           const key = edgeId(edge);
           return <li key={key} data-edge={`${edge.from}->${edge.to}`} data-confidence={edge.confidence}>
             <div className="map-edge-row">
-              <button type="button" className="text-button" data-trace-edge onClick={() => onNavigate({ kind: 'district', id: layout.placements.find(entry => entry.id === otherId)?.district ?? placement.district }, { kind: 'building', id: otherId })}>
+              <button type="button" className="text-button" data-trace-edge onClick={() => onNavigate({ kind: 'district', id: layout.placements.find(entry => entry.id === otherId)?.district ?? panelData.district }, { kind: 'building', id: otherId })}>
                 {edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}
               </button>
               {edge.confidence === 'inferred' && (edge.ask
@@ -267,29 +330,35 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     </aside>;
   })();
 
+  const scene = town && knowledge && layout && <div className="map-scene" data-map-scene>
+    {view === '3d' && Scene3D
+      ? <Scene3D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} shift={wide ? MINIMAP_CLEARANCE : { x: 0, y: 0 }} onNavigate={go}
+        onUnavailable={() => { setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
+      : <MapScene2D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} insetRight={wide && panel ? CARD_WIDTH : 0} shift={wide ? MINIMAP_CLEARANCE : { x: 0, y: 0 }} onNavigate={go}/>}
+    <Minimap town={town} selection={selection} cameraMark={cameraMark} onPick={go}/>
+  </div>;
+
   return <div className="map-page" data-map-page>
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
-      actions={zoom.kind === 'district' && <button type="button" onClick={() => onNavigate({ kind: 'campus' }, null)}>Campus</button>}/>
+      actions={town && <>
+        <div className="map-views" role="group" aria-label="View">
+          <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => setView('2d')}>2D</button>
+          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!webgl} title={webgl ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => setView('3d')}>3D</button>
+        </div>
+        <button type="button" onClick={() => onNavigate({ kind: 'campus' }, selection)}>Whole base</button>
+      </>}/>
+    {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
     <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
       {reply && !knowledge && <EmptyState title="No map yet" action={(() => {
         const detail = mapReadErrorDetail(reply);
         return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : undefined;
       })()}>{mapEmptyMessage(reply)}</EmptyState>}
-      {layout && knowledge && <CampusCanvas
-        layout={layout}
-        knowledge={knowledge}
-        zoom={zoom}
-        selection={selection}
-        lineTotal={lineTotal}
-        line={line}
-        figures={overlays?.figures ?? []}
-        onDistrict={id => onNavigate({ kind: 'district', id }, null)}
-        onBuilding={(id, district) => onNavigate(zoom.kind === 'campus' ? { kind: 'district', id: district } : zoom, { kind: 'building', id })}
-        onFactory={() => onNavigate({ kind: 'campus' }, { kind: 'factory' })}
-      />}
+      {scene}
       {panel}
     </div>
-    {knowledge && overlays && overlays.lobby.length > 0 && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
+    {knowledge && overlays && overlays.lobby.length > 0 && selection?.kind !== 'yard' && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
       <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
     </section>}
     {reply?.shown && knowledge && <MoreDetails summary="Details" className="map-details">
@@ -303,14 +372,42 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   </div>;
 }
 
+/** The whole base at a glance, bottom left: its lots and buildings, what is selected, and where the camera looks. A click flies to the nearest thing. */
+function Minimap({ town, selection, cameraMark, onPick }: { town: Town; selection: MapSelection; cameraMark: { current: SVGGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
+  const bounds = town.bounds, width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
+  const selected = selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : selection?.kind === 'factory' ? FACTORY_ID : selection?.kind === 'yard' ? 'yard' : null;
+  const lots = new Map(town.districts.map(lot => [lot.id, lot]));
+  const click = (event: ReactMouseEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = bounds.minX + (event.clientX - rect.left) / rect.width * width, z = bounds.minZ + (event.clientY - rect.top) / rect.height * depth;
+    const near = [...town.buildings.map(entry => ({ id: entry.id, x: entry.x, z: entry.z, district: entry.district, kind: 'building' as const })),
+      ...town.blocks.map(entry => ({ id: `block:${entry.district}`, x: entry.x, z: entry.z, district: entry.district, kind: 'block' as const })),
+      { id: FACTORY_ID, x: town.factory.x, z: town.factory.z, district: '', kind: 'factory' as const }, { id: 'yard', x: town.yard.x, z: town.yard.z, district: '', kind: 'yard' as const }]
+      .sort((a, b) => (a.x - x) ** 2 + (a.z - z) ** 2 - ((b.x - x) ** 2 + (b.z - z) ** 2))[0]!;
+    onPick(near.kind === 'building' || near.kind === 'block' ? { kind: 'district', id: near.district } : { kind: 'campus' }, { kind: near.kind, id: near.id.replace(/^block:/, '') } as MapSelection);
+  };
+  return <svg className="map-minimap" data-map-minimap viewBox={`${bounds.minX} ${bounds.minZ} ${width} ${depth}`} role="img" aria-label="Minimap of the base" onClick={click}>
+    <rect x={bounds.minX} y={bounds.minZ} width={width} height={depth} className="map-mini-ground"/>
+    {town.roads.map(road => <line key={`${road.from}->${road.to}`} className="map-mini-road" x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to}/>)}
+    {town.districts.map(lot => <rect key={lot.id} data-minimap-lot={lot.id} className="map-mini-lot" x={lot.x - lot.half} y={lot.z - lot.halfDepth} width={lot.half * 2} height={lot.halfDepth * 2} style={{ '--lot': lot.colour } as CSSProperties}/>)}
+    {town.buildings.map(entry => <rect key={entry.id} data-minimap-building={entry.id} className={entry.id === selected ? 'map-mini-building selected' : 'map-mini-building'}
+      fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}
+    {town.blocks.map(entry => <rect key={entry.district} data-minimap-building={`block:${entry.district}`} className={`map-mini-building${`block:${entry.district}` === selected ? ' selected' : ''}`}
+      fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}
+    <rect data-minimap-factory="true" className={FACTORY_ID === selected ? 'map-mini-building selected' : 'map-mini-building'} fill="#d4874a" x={town.factory.x - town.factory.width / 2} y={town.factory.z - town.factory.depth / 2} width={town.factory.width} height={town.factory.depth}/>
+    <rect data-minimap-yard="true" className={'yard' === selected ? 'map-mini-building selected' : 'map-mini-building'} fill="#d4874a" x={town.yard.x - town.yard.width / 2} y={town.yard.z - town.yard.depth / 2} width={town.yard.width} height={town.yard.depth}/>
+    <g ref={cameraMark} className="map-mini-camera"><circle r={Math.max(2, width / 60)} className="map-mini-dot"/><circle r={Math.max(5, width / 16)} className="map-mini-ring"/></g>
+  </svg>;
+}
+
 /** The Map page: it reads the knowledge base every 5 seconds and draws it through {@link MapView}; nothing else reaches the drawing. */
 export default function MapPage(dashboard: Dashboard) {
   const { api, work, status, observedAt } = dashboard;
   const [reply, setReply] = useState<ArchitectureReply | null>(null);
   const [error, setError] = useState('');
   const initial = mapFocus();
-  const [zoom, setZoom] = useState<Zoom>(initial.zoom);
-  const [selection, setSelection] = useState<Selection>(initial.selection);
+  const [zoom, setZoom] = useState<MapZoom>(initial.zoom);
+  const [selection, setSelection] = useState<MapSelection>(initial.selection);
   const [source, setSource] = useState<{ path: string; text: string } | null>(null);
   // GY-4979: who is changing which building, read on the same poll; it never touches the layout, zoom or selection.
   const [overlays, setOverlays] = useState<Overlays | null>(null);
@@ -344,7 +441,7 @@ export default function MapPage(dashboard: Dashboard) {
     return () => removeEventListener('hashchange', follow);
   }, []);
 
-  const go = (nextZoom: Zoom, nextSelection: Selection) => {
+  const go = (nextZoom: MapZoom, nextSelection: MapSelection) => {
     setZoom(nextZoom);
     setSelection(nextSelection);
     setSource(null);
@@ -393,124 +490,4 @@ export default function MapPage(dashboard: Dashboard) {
     // Ask opens an investigation's summary on its link, and Ask again closes it.
     onAsk={ask => setOpenAsk(open => open?.id === ask.id ? null : ask)}
   />;
-}
-
-const ZONE_WIDTH = 240;
-const ZONE_HEIGHT = 92;
-const ZONE_GAP = 16;
-const CAMPUS_PAD = 16;
-const FACTORY_HEIGHT = 116;
-/** Scales district slot coordinates so building labels sit in open space between footprints instead of under the next row. */
-export const DISTRICT_SCALE = 1.45;
-
-function campusGrid(count: number) {
-  const cols = count <= 4 ? Math.max(2, count) : 3;
-  const rows = Math.max(1, Math.ceil(count / cols));
-  const contentWidth = cols * ZONE_WIDTH + (cols - 1) * ZONE_GAP;
-  const width = contentWidth + CAMPUS_PAD * 2;
-  const factoryY = CAMPUS_PAD + rows * ZONE_HEIGHT + rows * ZONE_GAP;
-  const height = factoryY + FACTORY_HEIGHT + CAMPUS_PAD;
-  return { cols, contentWidth, width, height, factoryY };
-}
-
-function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, figures, onDistrict, onBuilding, onFactory }: {
-  layout: ArchitectureLayout;
-  knowledge: Knowledge;
-  zoom: Zoom;
-  selection: Selection;
-  lineTotal: number;
-  line: Record<LineStation, Work[]>;
-  figures: Figure[];
-  onDistrict(id: string): void;
-  onBuilding(id: string, district: string): void;
-  onFactory(): void;
-}) {
-  const placements = zoom.kind === 'campus'
-    ? []
-    : layout.placements
-      .filter(entry => entry.district === zoom.id && entry.kind !== 'external')
-      .map(entry => ({ ...entry, x: Math.round(entry.x * DISTRICT_SCALE), y: Math.round(entry.y * DISTRICT_SCALE) }));
-  const byId = new Map(placements.map(entry => [entry.id, entry]));
-  const districts = layout.districts.filter(entry => entry.id !== 'external');
-  const grid = campusGrid(districts.length);
-  const districtBox = zoom.kind === 'district' ? districtBounds(placements, districts.find(entry => entry.id === zoom.id)) : null;
-  const viewBox = zoom.kind === 'campus'
-    ? `0 0 ${grid.width} ${grid.height}`
-    : `${districtBox!.x} ${districtBox!.y} ${districtBox!.width} ${districtBox!.height}`;
-  const minWidth = districtBox && districtBox.width > 560 ? `${Math.round(districtBox.width * (12 / 18))}px` : undefined;
-  const roads = zoom.kind === 'district'
-    ? knowledge.edges.filter(edge => byId.has(edge.from) && byId.has(edge.to))
-    : [];
-
-  return <div className="map-canvas-wrap">
-    <svg className="map-canvas" data-map-canvas data-zoom={zoom.kind} viewBox={viewBox} style={minWidth ? { minWidth } : undefined} role="img" aria-label={zoom.kind === 'campus' ? 'Campus map' : `District ${zoom.id}`}>
-      {roads.map(edge => {
-        const from = byId.get(edge.from)!, to = byId.get(edge.to)!;
-        return <line key={edgeId(edge)} className={edge.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'} data-road={`${edge.from}->${edge.to}`} data-confidence={edge.confidence} x1={from.x} y1={from.y} x2={to.x} y2={to.y}/>;
-      })}
-      {zoom.kind === 'campus' && districts.map((district, index) => {
-        const x = CAMPUS_PAD + (index % grid.cols) * (ZONE_WIDTH + ZONE_GAP);
-        const y = CAMPUS_PAD + Math.floor(index / grid.cols) * (ZONE_HEIGHT + ZONE_GAP);
-        return <g key={district.id} data-district={district.id} className="map-district" transform={`translate(${x},${y})`} onClick={() => onDistrict(district.id)} style={{ cursor: 'pointer' }}>
-          <rect width={ZONE_WIDTH} height={ZONE_HEIGHT} rx="12" className="map-zone"/>
-          <text x="16" y="40" className="map-zone-label">{district.label}</text>
-          <text x="16" y="74" className="map-zone-meta">{district.occupied_slots} building{district.occupied_slots === 1 ? '' : 's'}</text>
-        </g>;
-      })}
-      {zoom.kind === 'district' && placements.map(building => <Building key={building.id} building={building} figures={figures} selected={selection?.kind === 'building' && selection.id === building.id} onSelect={() => onBuilding(building.id, building.district)}/>)}
-      {zoom.kind === 'campus' && <Factory x={CAMPUS_PAD} y={grid.factoryY} width={grid.contentWidth} selected={selection?.kind === 'factory'} lineTotal={lineTotal} line={line} onSelect={onFactory}/>}
-    </svg>
-  </div>;
-}
-
-/** A building with the agents standing at it below its name, and a marker for each item that also touches it. */
-function Building({ building, figures, selected, onSelect }: { building: ComponentPlacement; figures: Figure[]; selected: boolean; onSelect(): void }) {
-  const size = footprint(building.size_class);
-  const here = figures.filter(figure => figure.at === building.id);
-  const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
-  // Keep canvas figure labels inside the building's scaled slot bounds so adjacent buildings never overlap.
-  const labelWidth = Math.round(SLOT_SPACING * DISTRICT_SCALE) - 6;
-  const lineCount = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
-  return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
-    <rect width={size.width} height={size.height} rx="6" className={`map-footprint map-${building.size_class}`}/>
-    <text x={size.width / 2} y={size.height + 19} textAnchor="middle" className="map-building-label">{building.name.split('/').pop()}</text>
-    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={size.height + 24} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
-      <div className="map-figures">
-        {here.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
-          <div className="map-figure-line" title={`${figure.role} ${figure.name}`}>{figure.role} {figure.name}</div>
-          {figure.previous && <div className="map-figure-line map-figure-note" title={`previously ${figure.previous}`}>previously {figure.previous}</div>}
-          {figure.contested.length > 0 && <div className="map-figure-line map-figure-note contested" title={`Shared file: ${figure.contested.join(', ')}`}>Shared file: {figure.contested.join(', ')}</div>}
-        </div>)}
-        {markers.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure-line map-marker" data-marker={figure.key} title={`${figure.key} ${figure.title}`}>◆ {figure.key}</div>)}
-      </div>
-    </foreignObject>}
-  </g>;
-}
-
-/** The Mainworks line as one factory building: its stations in two rows of three, each with its count. */
-function Factory({ x, y, width, selected, lineTotal, line, onSelect }: { x: number; y: number; width: number; selected: boolean; lineTotal: number; line: Record<LineStation, Work[]>; onSelect(): void }) {
-  const colWidth = Math.floor((width - 32) / 3);
-  return <g data-building={FACTORY_ID} data-factory="true" className={selected ? 'map-factory selected' : 'map-factory'} transform={`translate(${x},${y})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
-    <rect width={width} height={FACTORY_HEIGHT} rx="12" className="map-footprint map-factory-body"/>
-    <text x="16" y="38" className="map-zone-label">Mainworks line · {lineTotal}</text>
-    {lineStations.map((station, index) => <text key={station} x={16 + (index % 3) * colWidth} y={index < 3 ? 74 : 104} className="map-zone-meta" data-station-count={station}>{station} {line[station].length}</text>)}
-  </g>;
-}
-
-function districtBounds(placements: ComponentPlacement[], district?: { x: number; y: number }) {
-  if (!placements.length) {
-    const x = Math.round((district?.x ?? 0) * DISTRICT_SCALE), y = Math.round((district?.y ?? 0) * DISTRICT_SCALE);
-    return { x: x - 160, y: y - 100, width: 320, height: 200 };
-  }
-  const xs = placements.map(p => p.x), ys = placements.map(p => p.y);
-  const minX = Math.min(...xs) - 72, minY = Math.min(...ys) - 56;
-  const maxX = Math.max(...xs) + 72, maxY = Math.max(...ys) + 78;
-  const width = Math.max(320, maxX - minX);
-  const height = Math.max(220, maxY - minY);
-  return {
-    x: Math.round((minX + maxX - width) / 2),
-    y: Math.round((minY + maxY - height) / 2),
-    width: Math.round(width),
-    height: Math.round(height),
-  };
 }

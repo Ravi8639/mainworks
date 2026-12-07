@@ -3,7 +3,6 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { apiOk } from '../tests/helpers/api';
 import { servingFixture } from '../tests/helpers/architecture-serve';
-import type { ArchitectureDocument } from '../src/architecture/extract';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
 import { layoutArchitecture } from '../src/architecture/layout';
 import type { ArchitectureReply } from '../web/pages/map';
@@ -37,7 +36,7 @@ async function servedPlane(context: Parameters<typeof openLivePlane>[0], label: 
   await servingFixture(repo.root)(repo.head);
   const reply = await (await fetch(`${plane.url}/api/architecture`, { headers: { Authorization: `Bearer ${adminToken}` } })).json() as ArchitectureReply;
   expect([reply.served, reply.shown, reply.pending]).toEqual([repo.head, repo.head, null]);
-  const knowledge: Knowledge = knowledgeAt(document as ArchitectureDocument, [], []);
+  const knowledge: Knowledge = knowledgeAt(document, [], []);
   expect(reply.knowledge).toEqual(knowledge);
   const close = async () => { await plane.close(); restoreRoot(); };
   return { knowledge, served: repo.head, url: plane.url, close };
@@ -175,7 +174,7 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
     await expect(blockPanel).toBeVisible();
     await expect(blockPanel).toContainText(`${overflow('packages')} more in packages`);
     for (let guard = 0; guard < 60 && await blockPanel.getByRole('button', { name: /^Show \d+ more$/ }).count(); guard++) await blockPanel.getByRole('button', { name: /^Show \d+ more$/ }).first().click();
-    const grouped = await blockPanel.locator('[data-block-building]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-block-building')));
+    const grouped = await blockPanel.locator('[data-block-building]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-block-building') ?? ''));
     expect(new Set(grouped).size).toBe(grouped.length);
     const inPackages = byDistrict.get('packages')!.map(component => component.id).sort();
     expect([...new Set([...grouped, ...scene.buildings.filter(entry => entry.district === 'packages').map(entry => entry.id)])].sort()).toEqual(inPackages);

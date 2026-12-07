@@ -12,40 +12,41 @@ export interface SceneBuilding {
 }
 export interface SceneState {
   view: string | null; zoom: string | null; near: boolean; camera: number[];
-  districts: { id: string | null; text: string }[];
+  districts: { id: string; text: string }[];
   buildings: SceneBuilding[];
-  blocks: { district: string | null; count: number; text: string }[];
+  blocks: { district: string; count: number; text: string }[];
   factory: { stations: Record<string, string | null | undefined> } | null;
-  roads: { road: string | null; links: number; confidence: string | null }[];
+  roads: { road: string; links: number; confidence: string }[];
 }
 
-const number = (node: Element, name: string) => Number(node.getAttribute(name));
-
 /** Everything the scene states: its districts' signs, buildings with size and shape, overflow blocks, the factory's board and the roads. */
-export const sceneState = (page: Page): Promise<SceneState> => page.locator('[data-map-canvas]').evaluate(canvas => ({
+export const sceneState = (page: Page): Promise<SceneState> => page.locator('[data-map-canvas]').evaluate(canvas => {
+  const number = (node: Element, name: string) => Number(node.getAttribute(name));
+  return ({
   view: canvas.getAttribute('data-view'), zoom: canvas.getAttribute('data-zoom'), near: canvas.getAttribute('data-near') === 'true',
   camera: (canvas.getAttribute('data-camera') ?? '').split(',').map(Number),
-  districts: [...canvas.querySelectorAll('[data-district]')].map(node => ({ id: node.getAttribute('data-district'), text: (node.textContent ?? '').trim() })),
+  districts: [...canvas.querySelectorAll('[data-tag="district"][data-district]')].map(node => ({ id: node.getAttribute('data-district') ?? '', text: (node.textContent ?? '').trim() })).sort((a, b) => a.id.localeCompare(b.id)),
   buildings: [...canvas.querySelectorAll('[data-building]')].filter(node => node.getAttribute('data-factory') !== 'true').map(node => ({
-    id: node.getAttribute('data-building'), name: node.getAttribute('data-name'), district: node.getAttribute('data-district'), shape: node.getAttribute('data-shape'),
+    id: node.getAttribute('data-building') ?? '', name: node.getAttribute('data-name') ?? '', district: node.getAttribute('data-district') ?? '', shape: node.getAttribute('data-shape') ?? '',
     lines: number(node, 'data-lines'), width: number(node, 'data-width'), depth: number(node, 'data-depth'), height: number(node, 'data-height'),
     x: number(node, 'data-x'), z: number(node, 'data-z'), selected: node.classList.contains('selected'),
-  })),
-  blocks: [...canvas.querySelectorAll('[data-block]')].map(node => ({ district: node.getAttribute('data-block'), count: number(node, 'data-count'), text: (node.textContent ?? '').trim() })),
+  })).sort((a, b) => a.id.localeCompare(b.id)),
+  blocks: [...canvas.querySelectorAll('[data-block]')].map(node => ({ district: node.getAttribute('data-block') ?? '', count: number(node, 'data-count'), text: (node.textContent ?? '').trim() })).sort((a, b) => a.district.localeCompare(b.district)),
   factory: (() => {
     const node = canvas.querySelector('[data-factory="true"]');
-    return node && { stations: Object.fromEntries([...node.querySelectorAll('[data-station-count]')].map(station => [station.getAttribute('data-station-count'), station.textContent])) };
+    return node && { stations: Object.fromEntries([...node.querySelectorAll('[data-station-count]')].map(station => [station.getAttribute('data-station-count') ?? '', station.textContent])) };
   })(),
-  roads: [...canvas.querySelectorAll('[data-road]')].map(node => ({ road: node.getAttribute('data-road'), links: number(node, 'data-links'), confidence: node.getAttribute('data-confidence') })),
-}));
+  roads: [...canvas.querySelectorAll('[data-road]')].map(node => ({ road: node.getAttribute('data-road') ?? '', links: number(node, 'data-links'), confidence: node.getAttribute('data-confidence') ?? '' })).sort((a, b) => a.road.localeCompare(b.road)),
+  });
+});
 
-export interface TagBox { kind: string | null; id: string | null; text: string; x: number; y: number; right: number; bottom: number }
+export interface TagBox { kind: string; id: string; text: string; x: number; y: number; right: number; bottom: number }
 
 /** Every label the scene shows right now: a district sign, a building name, a block, the factory or the yard. */
 export const visibleTags = (page: Page): Promise<TagBox[]> => page.locator('[data-map-canvas] .map-tag').evaluateAll(nodes => nodes.flatMap(node => {
   const rect = node.getBoundingClientRect();
   if (!rect.width || !rect.height || getComputedStyle(node).visibility === 'hidden' || getComputedStyle(node).display === 'none') return [];
-  return [{ kind: node.getAttribute('data-tag'), id: node.getAttribute('data-tag-id'), text: node.textContent ?? '', x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }];
+  return [{ kind: node.getAttribute('data-tag') ?? '', id: node.getAttribute('data-tag-id') ?? '', text: node.textContent ?? '', x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }];
 }));
 
 /** No two shown labels share a pixel of the page. */
@@ -60,11 +61,36 @@ export function expectTagsApart(tags: TagBox[], what: string) {
 /** One building in the scene, in either view. */
 export const building = (page: Page, id: string): Locator => page.locator(`[data-map-canvas] [data-building="${id}"]`);
 
+/** Waits until the building's record has stood still on the page for a moment: a fly has brought the camera to rest. */
+export async function settled(page: Page, locator: Locator) {
+  let last = await locator.boundingBox();
+  for (let guard = 0; guard < 80; guard++) {
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const next = await locator.boundingBox();
+    if (next && last && Math.abs(next.x - last.x) < 0.5 && Math.abs(next.y - last.y) < 0.5 && Math.abs(next.width - last.width) < 0.5 && Math.abs(next.height - last.height) < 0.5) return;
+    last = next;
+  }
+}
+
 /** The pointer rests on the building; in 3D the scene's own pointer handling reads it off the canvas. */
-export const hoverBuilding = async (page: Page, id: string) => { await building(page, id).hover({ force: true }); };
+export const hoverBuilding = async (page: Page, id: string) => { const target = building(page, id); await settled(page, target); await target.hover({ force: true }); };
 
 /** Selects the building; in 3D the click lands on the canvas under the building's record. */
-export const clickBuilding = async (page: Page, id: string) => { await building(page, id).click({ force: true }); };
+export const clickBuilding = async (page: Page, id: string) => { const target = building(page, id); await settled(page, target); await target.click({ force: true }); };
+
+/** Selects the factory: its board in 3D, its building in 2D, once either has come to rest. */
+export const clickFactory = async (page: Page) => {
+  const target = page.locator('[data-map-canvas] [data-factory="true"]');
+  await expect(target).toBeVisible();
+  await settled(page, target);
+  await target.click({ force: true });
+};
+
+/** Flies to the building with a double-click, once its record has come to rest. */
+export const doubleClickBuilding = async (page: Page, id: string) => { const target = building(page, id); await settled(page, target); await target.dblclick({ force: true }); };
+
+/** Back to the whole base, which keeps any card open. */
+export const wholeBase = async (page: Page) => { await page.getByRole('button', { name: 'Whole base' }).click(); await expect.poll(async () => (await sceneState(page)).near, { timeout: 10_000 }).toBe(false); };
 
 export const noSideScroll = async (page: Page, label: string) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);

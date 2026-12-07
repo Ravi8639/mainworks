@@ -4,8 +4,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { servedClone } from '../tests/helpers/served-clone';
 import { apiOk } from '../tests/helpers/api';
-import { git } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { loopConfig, loopEffects, loopState } from '../tests/helpers/loop-fixture';
 import { servingFixture } from '../tests/helpers/architecture-serve';
@@ -51,14 +51,10 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
 
   // This repository at its checkout's HEAD, in a clone that holds no working tree.
   const checkout = process.cwd();
-  const served = git(checkout, 'rev-parse', 'HEAD');
   const scratch = await temporaryDirectory('map-live-mainworks');
-  const clone = join(scratch, 'repository');
-  const trust = join(scratch, 'gitconfig');
-  writeFileSync(trust, '[safe]\n\tdirectory = *\n');
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: trust, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const { clone, served } = await servedClone(checkout, scratch);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: join(scratch, 'gitconfig'), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   const inClone = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
-  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone], { env });
   // The repository's policy is read from its checkout: its graphyard.json says how a head is served for an e2e proof.
   inClone(clone, 'checkout', served, '--', 'graphyard.json');
   // The batch gate has verified the checkout's HEAD.

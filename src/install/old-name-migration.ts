@@ -19,9 +19,9 @@
 // - Env vars: units' Environment lines take MAINWORKS_; the install's env files and the owner's shell
 //   keep GRAPHYARD_ ones, which setting() reads as the MAINWORKS_ ones.
 import { constants } from 'node:fs';
-import { access, chmod, lstat, readdir, readFile, rename, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, readdir, readFile, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { foreignUnitText, userUnitDirectory } from './units.js';
 import { localTransport, type Transport } from './transport.js';
 import { setting } from '../setting.js';
@@ -43,19 +43,26 @@ export interface OldNameMigrationOptions {
 const present = (path: string) => lstat(path).then(() => true, () => false);
 const isDirectory = (path: string) => lstat(path).then(s => s.isDirectory() && !s.isSymbolicLink(), () => false);
 
-/** Renames FROM to TO (merging into a TO that exists) and leaves FROM as a link to TO. */
+/** Renames FROM to TO and leaves FROM as a link to TO. Where TO exists, each entry moves on its own (directories held under both names merge the same way) and is linked at its old path, so every recorded path still resolves. */
 async function moveDirectory(from: string, to: string, changes: string[]) {
   if (!await isDirectory(from)) return;
-  if (!await present(to)) await rename(from, to);
-  else {
-    for (const entry of await readdir(from)) if (!await present(join(to, entry))) await rename(join(from, entry), join(to, entry));
-    const left = await readdir(from);
-    // Entries held under both names stay where they are; the old directory then keeps its name.
-    if (left.length) return;
-    await rmdir(from);
+  if (!await present(to)) {
+    await rename(from, to);
+    await symlink(relative(dirname(from), to), from);
+    changes.push(`moved ${from} to ${to}`);
+    return;
   }
-  await symlink(basename(to), from);
-  changes.push(`moved ${from} to ${to}`);
+  if (!await isDirectory(to)) return;
+  for (const entry of await readdir(from)) {
+    const a = join(from, entry), b = join(to, entry);
+    if (await isDirectory(a) && await isDirectory(b)) await moveDirectory(a, b, changes);
+    else if (!await present(b)) {
+      await rename(a, b);
+      await symlink(relative(from, b), a);
+      changes.push(`moved ${a} to ${b}`);
+    }
+    // A file held under both names: the new one is read under the new name, the old one stays at its path.
+  }
 }
 
 /** Every absolute path in TEXT naming the old layout or command, rewritten to the new one where that exists. */
@@ -117,7 +124,7 @@ async function moveUnits(root: string | null, home: string, unitDirectory: strin
     // Read from the unit files, not from this run, so a run stopped after a move still fixes the record.
     const master = typeof units?.master === 'string' && units.master.startsWith(`${OLD}-`) ? units.master.replace(`${OLD}-`, `${NEW}-`) : null;
     if (master && await present(join(unitDirectory, master))) {
-      await writeFile(record, JSON.stringify({ ...units, master }, null, 2), { mode: 0o600 });
+      await writeFile(record, `${JSON.stringify({ ...units, master }, null, 2)}\n`, { mode: 0o600 });
       changes.push(`rewrote ${record}`);
     } else if (!units) {
       // An install from before units.json ran the alias graphyard-master.service: record its new name.
@@ -128,18 +135,23 @@ async function moveUnits(root: string | null, home: string, unitDirectory: strin
   return moved;
 }
 
-/** Hands each moved unit over: the old one disabled and its file removed, the new one enabled and started, then the old one stopped. */
+/**
+ * Hands each moved unit over: every new unit enabled and started, then every old one disabled and
+ * stopped in one systemctl call, then the old files removed. The process running this is usually one
+ * of the old units, which that stop ends, so nothing it must still do comes after it; a removal it
+ * did not reach is done by the next start, which finds the new unit already written.
+ */
 async function switchUnits(moved: MovedUnit[], unitDirectory: string, transport: Transport) {
   if (!moved.length) return;
   const systemctl = userSystemctl(transport);
-  for (const unit of moved) {
-    if (unit.enabled) await systemctl('disable', unit.old);
-    await unlink(join(unitDirectory, unit.old));
-  }
   await systemctl('daemon-reload');
-  for (const unit of moved) if (unit.enabled) await systemctl('enable', unit.new);
-  // Last: the process running this may be the old unit, which this stop ends.
-  for (const unit of moved) if (unit.active) { await systemctl('start', unit.new); await systemctl('stop', '--no-block', unit.old); }
+  const enabled = moved.filter(unit => unit.enabled), active = moved.filter(unit => unit.active);
+  if (enabled.length) await systemctl('enable', ...enabled.map(unit => unit.new));
+  if (active.length) await systemctl('start', ...active.map(unit => unit.new));
+  if (enabled.length) await systemctl('disable', ...enabled.map(unit => unit.old));
+  if (active.length) await systemctl('stop', '--no-block', ...active.map(unit => unit.old));
+  for (const unit of moved) await unlink(join(unitDirectory, unit.old));
+  await systemctl('daemon-reload');
 }
 
 /** Ignores the moved state directory and the link left at its old name in the checkout's own exclude file, never a tracked file. */
@@ -156,10 +168,10 @@ async function ignoreStateDirectory(root: string, transport: Transport, changes:
 
 async function migrateImages(transport: Transport, changes: string[]) {
   const docker = (args: string[], input?: string) => transport.exec('docker', args, { allowFailure: true, timeout: 600_000, ...(input === undefined ? {} : { input }) });
-  // No Docker on the host means no old images; a Docker that does not answer is retried on the next start.
-  if ((await transport.exec('sh', ['-c', 'command -v docker'], { allowFailure: true })).code !== 0) return;
+  // No Docker on the host means no old images; a Docker that does not answer is asked again, quietly, on the next start.
+  if ((await transport.exec('sh', ['-c', 'command -v docker'], { allowFailure: true })).code !== 0) return true;
   const listed = await docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}']);
-  if (listed.code !== 0) throw new Error(`docker image ls exited ${listed.code}: ${listed.stderr.trim().split('\n').at(-1)}`);
+  if (listed.code !== 0) return false;
   const images = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => line && !line.endsWith(':<none>')));
   for (const image of images) {
     if (!image.startsWith(`${OLD}-`) || image === trialImage.old) continue;
@@ -169,11 +181,11 @@ async function migrateImages(transport: Transport, changes: string[]) {
   }
   // The trial image: the new tag, holding the trial paths under their new names too.
   const base = images.has(trialImage.new) ? trialImage.new : images.has(trialImage.old) ? trialImage.old : null;
-  if (!base) return;
+  if (!base) return true;
   const stale = await docker(['run', '--rm', '--network', 'none', '--entrypoint', '/bin/sh', base, '-c', `test -e /etc/${OLD}-trial && test ! -e /etc/${NEW}-trial`]);
   if (stale.code !== 0) {
     if (base === trialImage.old && (await docker(['tag', base, trialImage.new])).code === 0) changes.push(`tagged ${base} as ${trialImage.new}`);
-    return;
+    return true;
   }
   // The trial image runs as an unprivileged user, so the links are made as root and its user restored after.
   const user = (await docker(['image', 'inspect', '--format', '{{.Config.User}}', base])).stdout.trim();
@@ -181,15 +193,22 @@ async function migrateImages(transport: Transport, changes: string[]) {
   const built = await docker(['build', '--pull=false', '--tag', trialImage.new, '-'], dockerfile);
   if (built.code !== 0) throw new Error(`Could not give the trial image its new paths (docker build exited ${built.code}: ${built.stderr.trim().split('\n').at(-1)}); rerun the command to retry`);
   changes.push(`built ${trialImage.new} from ${base} with /etc/${NEW}-trial and /opt/${NEW}-* paths`);
+  return true;
 }
 
 async function migrateAppArmor(directory: string, transport: Transport, changes: string[]) {
   const from = join(directory, `${OLD}-trial`), to = join(directory, `${NEW}-trial`);
   const text = await readFile(from, 'utf8').catch(() => null);
   if (text === null || await present(to)) return;
-  // The old profile stays loaded: containers started before the rename still run under it.
-  await transport.exec('sudo', ['-n', 'tee', to], { input: text.replace(new RegExp(`\\bprofile ${OLD}-trial\\b`, 'g'), `profile ${NEW}-trial`) });
-  await transport.exec('sudo', ['-n', 'apparmor_parser', '-r', '-W', to]);
+  // The old profile stays loaded: containers started before the rename still run under it, and trials
+  // still name it. Without root (sudo -n refused) there is nothing this install can do; the rename's
+  // own install step (provisionTrialAppArmor) then says the one command to run, as for a new host.
+  // Asked first with nothing on stdin: a sudo that needs a password exits before reading any input.
+  if ((await transport.exec('sudo', ['-n', 'true'], { allowFailure: true })).code !== 0) return;
+  try {
+    await transport.exec('sudo', ['-n', 'tee', to], { input: text.replace(new RegExp(`\\bprofile ${OLD}-trial\\b`, 'g'), `profile ${NEW}-trial`) });
+    await transport.exec('sudo', ['-n', 'apparmor_parser', '-r', '-W', to]);
+  } catch { return; }
   changes.push(`loaded the AppArmor profile ${NEW}-trial from ${from}`);
 }
 
@@ -236,12 +255,12 @@ export async function migrateOldNames(options: OldNameMigrationOptions = {}): Pr
   for (const script of scripts) if ((await lstat(script).catch(() => null))?.isFile()) await rewriteFile(script, rewritePaths, changes);
   for (const install of installs) await recordReusedNames(install, changes);
   try {
-    // The host-wide steps ask Docker and sudo, so they run until they have succeeded once.
+    // The host-wide steps ask Docker and sudo, so they run until Docker has answered once; a refused sudo is an answer.
     const done = join(configHome, 'old-names-migrated');
     if (await present(done)) return changes;
-    await migrateImages(transport, changes);
+    const settled = await migrateImages(transport, changes);
     await migrateAppArmor(options.appArmorDirectory ?? '/etc/apparmor.d', transport, changes);
-    if (await isDirectory(configHome)) await writeFile(done, `${new Date().toISOString()}\n`, { mode: 0o600 });
+    if (settled && await isDirectory(configHome)) await writeFile(done, `${new Date().toISOString()}\n`, { mode: 0o600 });
     return changes;
   } finally {
     // The units switch only once every file they and the CLI read names the new layout.

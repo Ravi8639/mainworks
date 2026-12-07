@@ -78,22 +78,29 @@ if (args[0] === 'build') {
 }
 process.exit(1);`),
     systemctl: script(`
-const [verb, ...rest] = args.slice(1), name = rest.at(-1), unit = state.units[name] ??= { enabled: false, active: false };
-if (verb === 'is-enabled') { console.log(unit.enabled ? 'enabled' : 'disabled'); process.exit(unit.enabled ? 0 : 1); }
-if (verb === 'is-active') { console.log(unit.active ? 'active' : 'inactive'); process.exit(unit.active ? 0 : 3); }
-if (verb === 'enable') unit.enabled = true;
-if (verb === 'disable') unit.enabled = false;
-if (verb === 'start') unit.active = true;
-if (verb === 'stop') {
-  unit.active = false;
-  // What the install reads at the moment the old unit (which may be running this) is stopped.
-  const read = file => { try { return JSON.parse(fs.readFileSync(${JSON.stringify(root)} + '/.mainworks/' + file, 'utf8')); } catch { return null; } };
-  state.atStop[name] = { master: read('units.json')?.master ?? null, cliPath: read('master.json')?.cliPath ?? null, loaded: [...state.loaded] };
+// The migrating process runs in state.self: once that unit's stop is queued it is ended, so a call
+// it makes after that never happens and is only recorded in state.afterEnd.
+if (state.ended) { state.afterEnd.push(args.slice(1).join(' ')); save(); process.exit(0); }
+const [verb, ...rest] = args.slice(1), names = rest.filter(a => !a.startsWith('--'));
+const unit = name => state.units[name] ??= { enabled: false, active: false };
+if (verb === 'is-enabled') { const u = unit(names[0]); console.log(u.enabled ? 'enabled' : 'disabled'); process.exit(u.enabled ? 0 : 1); }
+if (verb === 'is-active') { const u = unit(names[0]); console.log(u.active ? 'active' : 'inactive'); process.exit(u.active ? 0 : 3); }
+for (const name of names) {
+  if (verb === 'enable') unit(name).enabled = true;
+  if (verb === 'disable') unit(name).enabled = false;
+  if (verb === 'start') unit(name).active = true;
+  if (verb === 'stop') {
+    unit(name).active = false;
+    // What the install reads at the moment the old unit (which may be running this) is stopped.
+    const read = file => { try { return JSON.parse(fs.readFileSync(${JSON.stringify(root)} + '/.mainworks/' + file, 'utf8')); } catch { return null; } };
+    state.atStop[name] = { master: read('units.json')?.master ?? null, cliPath: read('master.json')?.cliPath ?? null, loaded: [...state.loaded] };
+  }
 }
-if (verb === 'daemon-reload') delete state.units[name];
+if (verb === 'stop' && names.includes(state.self)) state.ended = true;
 save();`),
     sudo: script(`
 const [command, ...rest] = args.slice(1);
+if (command === 'true') process.exit(0);
 if (command === 'tee') { fs.writeFileSync(rest[0], stdin()); process.exit(0); }
 if (command === 'apparmor_parser') { state.loaded.push(/^profile (\\S+)/m.exec(fs.readFileSync(rest.at(-1), 'utf8'))[1]); save(); process.exit(0); }
 process.exit(1);`),
@@ -137,6 +144,8 @@ test('unit:old-name-install-migrates — an install under the old names moves to
       images: { 'graphyard-trial:local': ['/etc/graphyard-trial', '/opt/graphyard-browsers', '/opt/graphyard-hard-math-oracle'], 'graphyard-local:owner-project': [] },
       users: { 'graphyard-trial:local': 'node' },
       atStop: {},
+      // The upgrade runs as upgrade --watch in the deploy unit, the first of the two in directory order.
+      self: deploy, ended: false, afterEnd: [],
       units: { [loop]: { enabled: true, active: true }, [deploy]: { enabled: true, active: true }, 'graphyard-herdr.service': { enabled: true, active: true } },
       loaded: ['graphyard-trial'],
     }));
@@ -174,6 +183,9 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.deepEqual(stand.units['mainworks-master-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units['mainworks-deploy-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units[loop], { enabled: false, active: false });
+    assert.deepEqual(stand.units[deploy], { enabled: false, active: false });
+    // Stopping the deploy unit this upgrade runs in ends it: every unit was handed over before that.
+    assert.deepEqual(stand.afterEnd.filter((call: string) => !call.startsWith('daemon-reload')), []);
     // The old loop unit is stopped only once every file the install reads names the new layout.
     assert.deepEqual(stand.atStop[loop], { master: 'mainworks-master-owner-project.service', cliPath: join(repository, 'bin', 'mainworks.mjs'), loaded: ['graphyard-trial', 'mainworks-trial'] });
     assert.ok(existsSync(join(units, 'graphyard-herdr.service')), 'a unit whose name the code still derives keeps it');
@@ -222,4 +234,34 @@ test('unit:old-name-install-migrates — a home with nothing under the old names
     assert.deepEqual(await migrateOldNames({ home, root: null, appArmorDirectory: join(home, 'apparmor.d') }), []);
   });
   assert.deepEqual((await exec('find', [home, '-mindepth', '1'])).stdout, '');
+});
+
+test('unit:old-name-install-migrates — a home holding entries under both names moves every other entry and links it at its old path; Docker not answering and sudo refused report nothing', async () => {
+  const home = await temporaryDirectory('old-name-both-homes'), bin = await temporaryDirectory('old-name-both-bin');
+  const old = join(home, '.config', 'graphyard'), current = join(home, '.config', 'mainworks');
+  await mkdir(join(old, 'masters'), { recursive: true });
+  await mkdir(join(current, 'masters'), { recursive: true });
+  await writeFile(join(old, 'masters', 'a.json'), 'old-a');
+  await writeFile(join(current, 'masters', 'a.json'), 'new-a');
+  await writeFile(join(old, 'masters', 'b.json'), 'old-b');
+  await mkdir(join(old, 'owner-project', 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(old, 'owner-project', 'credentials', 'token'), 'secret', { mode: 0o600 });
+  const apparmor = join(home, 'apparmor.d');
+  await mkdir(apparmor);
+  await writeFile(join(apparmor, 'graphyard-trial'), trialAppArmorProfileText);
+  // A Docker CLI whose daemon is down, and a sudo that needs a password.
+  await writeFile(join(bin, 'docker'), '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n', { mode: 0o755 });
+  await writeFile(join(bin, 'sudo'), '#!/bin/sh\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o755 });
+  await withEnv({ PATH: `${bin}:/usr/bin:/bin` }, async () => {
+    const changes = await migrateOldNames({ home, root: null, appArmorDirectory: apparmor });
+    assert.deepEqual(changes.sort(), [`moved ${join(old, 'masters', 'b.json')} to ${join(current, 'masters', 'b.json')}`, `moved ${join(old, 'owner-project')} to ${join(current, 'owner-project')}`]);
+    // Every recorded old path still resolves; the file held under both names keeps both.
+    assert.equal(await readFile(join(old, 'owner-project', 'credentials', 'token'), 'utf8'), 'secret');
+    assert.equal((await stat(join(current, 'owner-project', 'credentials', 'token'))).mode & 0o777, 0o600);
+    assert.equal(await readFile(join(old, 'masters', 'b.json'), 'utf8'), 'old-b');
+    assert.equal(await readFile(join(current, 'masters', 'a.json'), 'utf8'), 'new-a');
+    assert.equal(await readFile(join(old, 'masters', 'a.json'), 'utf8'), 'old-a');
+    assert.ok(!existsSync(join(apparmor, 'mainworks-trial')));
+    assert.deepEqual(await migrateOldNames({ home, root: null, appArmorDirectory: apparmor }), []);
+  });
 });

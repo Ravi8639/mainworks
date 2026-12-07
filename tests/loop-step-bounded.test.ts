@@ -131,6 +131,7 @@ test('unit:loop-step-bounded — a slow Lead session upkeep runs beside the cycl
   assert.ok(secondDone, 'a cycle while the upkeep still runs settles without waiting');
   await second;
   assert.equal(reads, 1, 'an upkeep still running is not started again');
+  assert.ok(lines.some(line => line.includes('the Lead session upkeep is still running since 2030-04-02T12:00:00.000Z')), 'the skipped upkeep is logged with when it began');
 
   finish();
   await settle();

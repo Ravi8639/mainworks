@@ -271,15 +271,16 @@ async function dispatchScope(cycle: Cycle) {
   finally { clearTimeout(timer); await tendMaster(cycle, open); }
 }
 const ticking = new WeakSet<DaemonState>();
-const tending = new WeakMap<DaemonState['actions'], Set<string>>();
+const tending = new WeakMap<DaemonState['actions'], Map<string, number>>();
 
 /** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. */
 async function tendMaster(cycle: Cycle, open: Work[]) {
   const { state, config } = cycle, scope = config.forPerson ?? '';
-  const running = tending.get(state.actions) ?? new Set<string>();
+  const running = tending.get(state.actions) ?? new Map<string, number>();
   tending.set(state.actions, running);
-  if (running.has(scope)) return;
-  running.add(scope);
+  const since = running.get(scope);
+  if (since !== undefined) { cycle.log(`[mainworks-master] cycle ${state.cycle}: the Lead session upkeep is still running since ${iso(since)}; skipping it until it settles`); return; }
+  running.set(scope, cycle.now());
   let timer: NodeJS.Timeout | undefined, late = false;
   const upkeep = masterSession(cycle, open).finally(() => running.delete(scope));
   upkeep.catch(error => { if (late) cycle.log(`[mainworks-master] cycle ${state.cycle}: the Lead session upkeep failed and runs again next cycle: ${message(error)}`); });

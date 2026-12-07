@@ -9,7 +9,7 @@ import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
-import { cleanupSshSession, coolSessionHost, hostBench, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
+import { cleanupSshSession, coolSessionHost, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
 import { borrowedEnvironment, conversationPaths, conversationSkippedLine, injectMemoryHomeIntoBwrap, lendWhole, LoginUnavailableError, tokenFiles, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
@@ -561,8 +561,6 @@ export async function remoteSessionHost(
     if (options?.factory && host.factories?.length && !host.factories.includes(options.factory)) { note(`${host.target} factory (${host.factories.join(',')})`); continue; }
     const cooldown = await sessionCooldown(host.target, file);
     if (cooldown) { note(`${host.target} cooldown until ${cooldown.until}`); continue; }
-    const bench = await hostBench(host.target, file);
-    if (bench) { note(`${host.target} away (benched until ${bench.until})`); continue; }
     const mine = liveTargets.filter(target => target === host.target).length;
     if (host.sessions === 0 || (!options?.leadSaturated && !host.sessions)) { note(`${host.target} slots (0 configured)`); continue; }
     if (typeof host.sessions === 'number' && mine >= host.sessions) { note(`${host.target} slots (${mine}/${host.sessions} used)`); continue; }

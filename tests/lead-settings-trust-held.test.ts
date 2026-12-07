@@ -64,6 +64,8 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
     roles: [{ name: 'master', accounts: ['claude-a'], concurrency: 1 }], reason: 'fixture' });
   // The fixture Herdr: a pane shows the trust dialog while the settings file exists, as Claude Code does.
   const panes: { pane: string; keys: string[][]; closed: boolean }[] = [];
+  /** Set for one launch: the owner removes the settings file while the pane that stopped on it is being closed. */
+  let removedAtClose = false;
   const run: ChildRun = async (_command, given) => {
     const args = herdrSubcommand(given), json = (result: unknown) => JSON.stringify({ result });
     if (args[0] === 'tab' && args[1] === 'create') { panes.push({ pane: `p${panes.length + 1}`, keys: [], closed: false }); return json({ pane_id: panes.at(-1)!.pane, tab_id: `t${panes.length}` }); }
@@ -71,7 +73,7 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
     if (args[0] === 'pane' && args[1] === 'send-keys') { pane!.keys.push(args.slice(3)); return json({}); }
     if (args[0] === 'pane' && args[1] === 'read') return pane && existsSync(settings) ? settingsTrustDialog(root) : 'Claude Code v2.1.332\n∙ Working… (esc to interrupt)\n';
     if (args[0] === 'agent' && args[1] === 'get') return json({ agent: { agent: 'claude', agent_status: 'idle' } });
-    if (args[0] === 'pane' && args[1] === 'close') { pane!.closed = true; return json({}); }
+    if (args[0] === 'pane' && args[1] === 'close') { pane!.closed = true; if (removedAtClose) { removedAtClose = false; await rm(settings); } return json({}); }
     if (args[1] === 'list') return json({ panes: [], tabs: [], agents: [] });
     return json({});
   };
@@ -160,6 +162,24 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
   assert.equal(held()?.file, settings);
   clock += 60 * 60_000; await cycle();
   assert.equal(panes.length, 4, 'held on the file as the launcher rewrote it');
+
+  // A file the owner removed while the pane that stopped on it was closing holds nothing: there is no file left
+  // to watch for a change. The failure still names the file, the next cycle launches again, and — the launcher
+  // writing the Lead's rules file back — that launch is the one held.
+  removedAtClose = true;
+  await writeFile(settings, `${await readFile(settings, 'utf8')}\n`);
+  await cycle();
+  assert.equal(panes.length, 5, 'a changed file launches the Lead again');
+  assert.deepEqual(panes[4]!.keys, []);
+  assert.equal(held(), null, 'a file already gone when the launch fails holds nothing');
+  assert.match(state.actions[masterLaunchKey]!.detail, /settings\.local\.json/, 'and the failure still names the file');
+  assert.ok(!existsSync(settings));
+  await cycle();
+  assert.equal(panes.length, 6, 'with no hold the next cycle launches again');
+  assert.deepEqual(panes[5]!.keys, [], 'and still nothing is typed into the prompt');
+  assert.equal(held()?.file, settings, 'and that launch is the one held');
+  clock += 60 * 60_000; await cycle();
+  assert.equal(panes.length, 6, 'held from then on until the file changes');
 });
 
 test('e2e:create-work-item — the settings.local.json folder-trust prompt is never answered, where the launcher answers the plain one, and the refusal names the file', async () => {

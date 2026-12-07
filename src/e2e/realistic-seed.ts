@@ -9,9 +9,10 @@
 // One delivered item, one closed item and every open item are written by the engine's own commands —
 // create, ready, hold, claim, workspace, submit, blocked, evidence, close and the merge writer's
 // ledger — as the routes call them. The other closed items are copies of those two, each with its
-// own key, title, goal, type and times over the install's span, written in batches: the commands
-// would take minutes for 5,000. No real title, name or text is in the seed: its words are a made-up
-// shop's, laid out to the measured lengths.
+// own key, title, goal, type and times over the install's span, written in batches (the commands
+// would take minutes for 5,000) and without events, which no board reads: a copy's history starts at
+// its first save. The template stays small that way, and its restore under 2 s. No real title, name
+// or text is in the seed: its words are a made-up shop's, laid out to the measured lengths.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, chmod, cp, mkdtemp, rename, rm } from 'node:fs/promises';
@@ -199,7 +200,6 @@ async function seed(url: string) {
     const numbers = (await store.pool.query(`SELECT nextval(pg_get_serial_sequence('work_items', 'number')) AS n FROM generate_series(1, $1::int)`, [total - 2])).rows.map(row => Number(row.n));
     // Delivered and closed items lie interleaved through the ledger, each kind at its own share of it.
     const kinds = (Object.keys(done) as (keyof SeedProfile['done'])[]).flatMap(kind => Array(done[kind]! - (kind === 'delivered' || kind === 'obsolete' ? 1 : 0)).fill(kind).map((_, at, all) => ({ kind, at: (at + 0.5) / all.length }))).sort((a, b) => a.at - b.at).map(entry => entry.kind);
-    const createEvent = (await store.pool.query(`SELECT actor, payload->'details' AS details FROM events WHERE work_id = $1 AND kind = 'create'`, [deliveredTemplate.id])).rows[0] as { actor: string; details: Record<string, unknown> };
     const goalEvery = Math.max(1, Math.round(total / profile.goals.withGoal.done));
     const clones = kinds.map((kind, index) => {
       const number = numbers[index]!;
@@ -209,14 +209,11 @@ async function seed(url: string) {
       return clone(seeded((number % 997) / 997, number, profile.lengths.title, goal), now - ago, number, kind);
     });
     for (let at = 0; at < clones.length; at += 1000) {
-      // Each copy's create event, as a command's save writes it: the document and the input it was filed with.
-      const batch = clones.slice(at, at + 1000).map(({ number, work }) => ({ number, work, details: { ...createEvent.details, ...Object.fromEntries(['title', 'why', 'description', 'type', 'priority'].map(field => [field, work[field as keyof Work]])), ...(work.goal ? { goal: work.goal } : {}) } }));
-      await store.pool.query(`WITH seeded AS (
-          INSERT INTO work_items(id, number, document) SELECT (d->'work'->>'id')::uuid, (d->>'number')::bigint, d->'work' FROM jsonb_array_elements($1::jsonb) d RETURNING id, document)
-        INSERT INTO events(work_id, actor, kind, payload)
-        SELECT s.id, $2, 'create', jsonb_build_object('work', s.document, 'details', d->'details')
-        FROM seeded s JOIN jsonb_array_elements($1::jsonb) d ON (d->'work'->>'id')::uuid = s.id`, [JSON.stringify(batch), createEvent.actor]);
+      await store.pool.query(`INSERT INTO work_items(id, number, document)
+        SELECT (d->'work'->>'id')::uuid, (d->>'number')::bigint, d->'work' FROM jsonb_array_elements($1::jsonb) d`, [JSON.stringify(clones.slice(at, at + 1000))]);
     }
+    // Compact and statisticate what the batches wrote, so the template the seed restores from is as small and as fast as the ledger it holds.
+    await store.pool.query('VACUUM (FULL, ANALYZE)');
 
     // ── Every open item: the faults first, then one per stage of the board; one is held and one is blocked. ──
     const fault = (n: number, caretaker: boolean) => sreFaultItem({
@@ -302,13 +299,17 @@ export async function startSeededPostgres() {
     await appendFile(join(data, 'postgresql.auto.conf'), 'max_connections = 500\n');
     const cluster = await startCluster({ data } as LocalPaths, port, await postgresBinaries());
     const url = (database: string) => `postgres://${warmUser}:${warmPassword}@127.0.0.1:${port}/${database}`;
+    const create = async (name: string) => {
+      const admin = new pg.Client({ connectionString: url('postgres') });
+      await admin.connect();
+      try { await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(name)} TEMPLATE ${seedDatabase} STRATEGY FILE_COPY`); } finally { await admin.end(); }
+      return url(name);
+    };
+    // A cluster's first CREATE DATABASE also pays for its start (the recovery checkpoint's wait); a throwaway copy pays it here, before anyone is timed.
+    await create(`warm_${randomUUID().replaceAll('-', '')}`);
     return {
-      async restore(name: string) {
-        const admin = new pg.Client({ connectionString: url('postgres') });
-        await admin.connect();
-        try { await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(name)} TEMPLATE ${seedDatabase}`); } finally { await admin.end(); }
-        return url(name);
-      },
+      /** A copy of the seed as a new database `name`, and its URL: a file copy, in well under a second. */
+      restore: create,
       stop: async () => { try { await cluster.stop(); } finally { await rm(parent, { recursive: true, force: true }); reservation.release(); } },
     };
   } catch (error) { await rm(parent, { recursive: true, force: true }); reservation.release(); throw error; }
@@ -318,9 +319,10 @@ export async function startSeededPostgres() {
 const seedHosts: LoopHost[] = [{ host: hostname(), local: true, away: false, cores: 12, celsius: 46, steal: 0.3, runs: 2 }, { host: 'build-2', away: false, cores: 16, celsius: 58, steal: 1.1, runs: 3 }, { host: 'build-3', away: true, reason: 'ssh: connect to host build-3 port 22: No route to host', since: iso(Date.now() - 3 * hour), cores: 16, celsius: null, steal: null, runs: null }];
 
 /**
- * The real control plane serving the built dashboard in `dist` over the seeded database `url`, on a
- * loopback port: what a reviewer's screenshots of a dashboard change are taken from. `dist` is a
- * directory named dist; the process moves into its parent, where the server serves it from.
+ * The real control plane serving the built dashboard in `dist` over the seeded database at `url`, on a
+ * loopback port: what a reviewer's screenshots of a dashboard change are taken from. `token` is its
+ * loop identity's. `dist` is a directory named dist; the process moves into its parent, where the
+ * server serves it from.
  */
 export async function serveSeeded(url: string, dist: string) {
   const store = new Store(url);
@@ -336,7 +338,7 @@ export async function serveSeeded(url: string, dist: string) {
   // The loop's own poll reports its build machines, so the Workers page shows the fleet.
   await fetch(`${origin}/api/work-snapshot`, { headers: { Authorization: `Bearer ${token}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '30', [loopHostsHeader]: encodeLoopHosts(seedHosts) } }).then(response => response.arrayBuffer());
   return {
-    url: origin,
+    url: origin, token,
     close: async () => {
       await new Promise(done => { http.close(done); http.closeAllConnections(); });
       await store.close();

@@ -48,12 +48,13 @@ const guard = process.argv.includes('--guard');
 if (!Object.keys(sides).length || !pages.length) { console.error('usage: --before DIST --after DIST --pages a,b --out DIR [--after-url URL] [--widths 1280,1140,390] [--guard]'); process.exit(2); }
 if (!guard) await mkdir(out, { recursive: true });
 
-const loadingLine = text => /(Reading|Loading)[^\n]*…/.exec(text)?.[0] ?? null;
-/** A page is read once two checks 250 ms apart show no loading line, or after 15 s whatever it shows: that line, if one is still there. */
-const settle = async page => {
-  const deadline = Date.now() + 15_000;
-  for (let line = loadingLine((await page.locator('main').textContent()) ?? ''); line && Date.now() < deadline; await page.waitForTimeout(250)) line = loadingLine((await page.locator('main').textContent()) ?? '');
-  return loadingLine((await page.locator('main').textContent()) ?? '');
+// A loading line as a reader sees it: `innerText` leaves out what a page hides at a width (the Overview's folded details).
+const loadingLine = page => page.locator('main').innerText().then(text => /(Reading|Loading)[^\n]*…/.exec(text)?.[0] ?? null);
+/** A page is read once two checks 250 ms apart show no loading line, or once `waitMs` has passed whatever it shows: the line still there, or null. */
+const settle = async (page, waitMs) => {
+  const deadline = Date.now() + waitMs;
+  for (let line = await loadingLine(page); line && Date.now() < deadline; await page.waitForTimeout(250)) line = await loadingLine(page);
+  return loadingLine(page);
 };
 
 /**
@@ -62,7 +63,7 @@ const settle = async page => {
  * moving (a transition, an animation) is not judged: it is on its way somewhere.
  */
 const layoutFaults = () => {
-  const describe = element => `${element.tagName.toLowerCase()}${typeof element.className === 'string' && element.className.trim() ? '.' + element.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
+  const describe = element => `${element.tagName.toLowerCase()}${element.id ? '#' + element.id : ''}${typeof element.className === 'string' && element.className.trim() ? '.' + element.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
   const words = element => `"${(element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)}"`;
   const styles = new Map();
   const style = element => styles.get(element) ?? (styles.set(element, getComputedStyle(element)), styles.get(element));
@@ -84,13 +85,17 @@ const layoutFaults = () => {
     const box = element.getBoundingClientRect();
     if (!painted(element) || moving(element) || (box.width < 2 && box.height < 2 && style(element).position === 'absolute')) continue;
     const range = document.createRange(); range.selectNodeContents(node);
-    const cutsOf = cuts(element);
+    const cutsOf = cuts(element), lines = [...range.getClientRects()].filter(rect => rect.width > 1 && rect.height > 1);
     // What each line of the text paints, once every box that cuts it has: a sliver under 4 px wide is no text to read.
-    const shown = [...range.getClientRects()].filter(rect => rect.width > 1 && rect.height > 1).map(rect => cutsOf.reduce((part, cut) => { const left = Math.max(part.left, cut.left), top = Math.max(part.top, cut.top); return { left, top, right: Math.min(part.right, cut.right), bottom: Math.min(part.bottom, cut.bottom) }; }, rect)).filter(part => part.right - part.left > 3 && part.bottom - part.top > 1);
+    const shown = lines.map(rect => cutsOf.reduce((part, cut) => { const left = Math.max(part.left, cut.left), top = Math.max(part.top, cut.top); return { left, top, right: Math.min(part.right, cut.right), bottom: Math.min(part.bottom, cut.bottom) }; }, rect)).filter(part => part.right - part.left > 3 && part.bottom - part.top > 1);
     if (!shown.length) continue;
-    // A line a box ends before its last word, with no ellipsis to say so: the reader loses text.
-    const cut = [...range.getClientRects()].some(rect => cutsOf.some(clip => style(clip.by).textOverflow !== 'ellipsis' && (rect.right > clip.right + 1 || rect.left < clip.left - 1)));
-    if (cut) clipped.push(`${describe(element)}'s text is cut off by ${describe(cutsOf.find(clip => style(clip.by).textOverflow !== 'ellipsis' && [...range.getClientRects()].some(rect => rect.right > clip.right + 1 || rect.left < clip.left - 1)).by)} (${words(element)})`);
+    // The innermost box that ends a line decides: an ellipsis or a scroller keeps the rest reachable; any other box loses the reader's text.
+    for (const line of lines) {
+      const cut = cutsOf.find(clip => line.right > clip.right + 1 || line.left < clip.left - 1);
+      if (!cut) break;
+      if (style(cut.by).textOverflow !== 'ellipsis' && !/^(auto|scroll)$/.test(style(cut.by).overflowX)) clipped.push(`${describe(element)}'s text is cut off by ${describe(cut.by)} (${words(element)})`);
+      break;
+    }
     const right = Math.max(...shown.map(part => part.right));
     if (right > innerWidth + 1) offscreen.push(`${describe(element)} ends ${Math.round(right - innerWidth)} px past the window's edge (${words(element)})`);
     // The first line's middle: hit-tested there, the text itself or something in its own line of ancestry must answer.
@@ -137,8 +142,10 @@ try {
               if (response) await response.finished();
               else notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
             }
-            const loading = await settle(shot);
-            if (loading) notLoaded.push(`${side}-${page} at ${width} px was still loading after 15 s: ${loading}`);
+            // A capture gives a page 15 s; the guard, which judges it, a minute, so a loaded machine is no finding.
+            const waitMs = guard ? 60_000 : 15_000;
+            const loading = await settle(shot, waitMs);
+            if (loading) notLoaded.push(`${side}-${page} at ${width} px was still loading after ${waitMs / 1000} s: ${loading}`);
             const over = await shot.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
             if (over > 0) sideways.push(`${side}-${page} at ${width} px scrolls ${over} px sideways`);
             for (const [kind, faults] of Object.entries(await shot.evaluate(layoutFaults))) ({ clipped, offscreen, covered })[kind].push(...faults.map(fault => `${side}-${page} at ${width} px: ${fault}`));

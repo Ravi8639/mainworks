@@ -26,6 +26,10 @@ export interface FlowItem {
   deployedAt?: string | null;
   /** GY-3770: true when this open item in acceptance currently waits only on Lead-attestable manual proofs. */
   awaitingSignoff?: boolean;
+  /** GY-5236: the goal the item serves; `reactive` marks a repair (fault, hotfix, base or gate repair, priority 0); `chainStartedAt` is when the first item of its dependency chain was filed. */
+  goal?: string | null;
+  reactive?: boolean;
+  chainStartedAt?: string | null;
   /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt. */
   attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string }[];
   events: FlowEvent[];
@@ -43,6 +47,8 @@ interface StationWait { median: number; p90: number; samples: number; oldest: { 
 export interface LiveSpread { median: number; p90: number; samples: number; slowest: { key: string; title: string; minutes: number } }
 interface MergeCohort { items: number; attempts: number; attemptsPerMerge: number | null }
 export interface FlowNumbers {
+  /** GY-5236: goal velocity, first: merges of goal-linked, non-reactive items a day, and the median minutes from their chain's first filing to their merge. */
+  goalMergesPerDay: number; goalChainLeadMinutes: number | null;
   hours: number; attempts: number; attemptsPerHour: number; merges: number; mergesPerHour: number;
   /** Attempts merged with no rework request ÷ attempts ended; null when none ended. */
   firstPassYield: number | null;
@@ -189,6 +195,8 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const from = now - hours * 3_600_000, inWindow = (at: number) => at > from && at <= now;
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
   const merged = items.filter(item => inWindow(ms(item.mergedAt))), merges = merged.length;
+  const goalMerged = merged.filter(item => item.goal && !item.reactive);
+  const goalChainLeadMinutes = spread(goalMerged.flatMap(item => Number.isFinite(ms(item.chainStartedAt)) ? [Math.max(0, ms(item.mergedAt) - ms(item.chainStartedAt))] : []))?.median ?? null;
   const cohort = (affected: boolean): MergeCohort => {
     const members = merged.filter(item => item.events.some(event => event.unchangedBaseFailure && ms(event.at) <= ms(item.mergedAt)) === affected);
     const attempts = members.reduce((sum, item) => sum + item.attempts.filter(attempt => ms(attempt.claimedAt) <= ms(item.mergedAt)).length, 0);
@@ -266,6 +274,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const reverts = events.filter(event => event.kind === 'merge.serve-revert' && event.reverted).length;
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
+    goalMergesPerDay: goalMerged.length / (hours / 24), goalChainLeadMinutes,
     hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
     filingToLive, mergeToLive, notYetLive,

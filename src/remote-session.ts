@@ -15,7 +15,7 @@ import { trialImage } from './merge-writer/trial-container.js';
 import { borrowedEnvironment, conversationPaths, conversationSkippedLine, injectMemoryHomeIntoBwrap, lendWhole, LoginUnavailableError, tokenFiles, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
-import { noSessionSlotExit } from './host-shim.js';
+import { noSessionSlotExit, yieldedShareLine } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
@@ -272,7 +272,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (error.scope === 'full') (input.errors ?? process.stderr).write(`${input.target} has no free session slot. Starting this attempt on this machine.\n`);
+    if (error.scope === 'full') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
     else {
       // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
       if (input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
@@ -464,13 +464,14 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     // As often as the session syncs its work, and at least every 20 seconds, so the renewal keeps the 60-second lease.
     loginTimer = setInterval(() => { if (following) return; following = true; void follow().catch(() => {}).finally(() => { following = false; }); }, Math.min(20_000, Math.max(100, syncInterval * 1000)));
     loginTimer.unref();
-    let agentStarted = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
+    let agentStarted = false, yielded = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
       stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`, signal: startup.signal,
       onStdout: chunk => { startup.clear(); printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); said = (said + chunk.toString('utf8')).slice(0, 4001); output.write(chunk); },
       onStderrLine: (line, write) => {
         send = write;
+        if (line.includes(yieldedShareLine)) yielded = true;
         if (!line.startsWith(marker)) { startup.clear(); printed = true; preparationError = (preparationError + line + '\n').slice(-500); said = (said + line + '\n').slice(0, 4001); errors.write(`${line}\n`); return; }
         const space = line.indexOf(' '), kind = line.slice(marker.length, space), body = line.slice(space + 1);
         queue = queue.then(async () => {
@@ -502,7 +503,10 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       onClose: (status, signal) => { startup.clear(); exitStatus = status; exitSignal = signal; },
       beforeClose: () => queue,
     }));
-    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError('no free session slot', 'full');
+    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError(`${input.target} has no free session slot`, 'full');
+    // GY-5225: another install took back the borrowed session share this session ran on (the helper says so, then exits 143 or 75);
+    // the attempt goes on here, under the same lease, from the work mirrored here. A session that ended 0 is done.
+    if (yielded && code !== 0) throw new SessionPreparationError(`${input.target} took back the borrowed session share this session ran on`, 'full');
     // GY-5033: an agent whose whole output is its login refusal is signed out on this host, not failing its work: the
     // attempt runs here, where the account's login is, and this account stays off the host until its readiness recheck.
     const signedOut = code !== 0 && code !== droppedExit ? detectLoggedOut(said) : null;

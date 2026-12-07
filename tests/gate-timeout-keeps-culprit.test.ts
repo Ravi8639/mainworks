@@ -281,6 +281,28 @@ test('integration:gate-timeout-keeps-culprit — a loop restart during the kept 
   assert.deepEqual(yard.notes(), [said(newer, 'reverted', `reverted GY-2 for failing ${check}`)], 'the restarted loop said what its run came to');
 });
 
+test('integration:gate-timeout-keeps-culprit — a revert that times out twice keeps its culprit both times: each retry starts with the revert again, and the third lands it', { timeout: 60_000 }, async () => {
+  /** The kept culprit on the record at the start of each revert trial after the first. */
+  const kept: unknown[] = [];
+  const yard = await world('gate-timeout-keeps-culprit-twice', async (revert, _culpritSha, yard) => {
+    if (revert > 1) kept.push(readGateRecord(yard.file)?.culprit);
+    if (revert < 3) throw timedOut();
+    return passingTrial;
+  });
+
+  await yard.gate();
+
+  const first = timedOutRun(yard.calls);
+  assert.deepEqual(first.at(-1), { revert: 'GY-2' }, `the first run bisected ${check} to GY-2 and started its revert: ${JSON.stringify(yard.calls)}`);
+  assert.deepEqual(yard.calls.slice(first.length), [{ revert: 'GY-2' }, { revert: 'GY-2' }], `both retries started with the revert: no check and no bisect step ran: ${JSON.stringify(yard.calls)}`);
+  const verdict = { sha: yard.culpritSha, check };
+  assert.deepEqual(kept, [verdict, verdict], 'each retry found the culprit on the record: the second timeout kept it too');
+  const record = readGateRecord(yard.file)!;
+  assert.deepEqual([record.lastOutcome?.outcome, record.attempt.timeouts, record.culprit, gatePushHold(yard.state)], ['reverted', 2, undefined, null], 'the third run landed the revert, which ends the verdict and lifts the push hold');
+  assert.deepEqual(yard.pushes, [git(yard.origin, 'rev-parse', 'main')], 'the one revert on main is the third run\'s');
+  assert.deepEqual(yard.notes(), [said(yard.tip, 'reverted', `reverted GY-2 for failing ${check}`)], 'the loop keeps one line per tip, saying what its latest run came to');
+});
+
 test('integration:gate-timeout-keeps-culprit — a timeout anywhere else names no culprit: a batch run that times out is retried from its checks, which bisect once', { timeout: 60_000 }, async () => {
   /** The record's kept culprit at each revert trial. */
   const kept: unknown[] = [];

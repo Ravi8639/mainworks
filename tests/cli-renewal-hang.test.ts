@@ -25,8 +25,8 @@ require('node:module').syncBuiltinESMExports();
 `;
 
 // GY-5152: the test asserts the GY-5083 contract, that a renewal left unanswered past its attempt bound is the control plane
-// being unreachable. On the base tip it still counts the retries that fit before the 200 ms lease expires (3), so it fails
-// there with 34 !== 3 and passes with the fix.
+// being unreachable. The base tip's test still expects the 3 requests that fit before the 200 ms lease expires, so this pin
+// fails there with 34 !== 3 and passes with the fix.
 test('unit:cli-renewal-hang-pinned — the renewal-hang supervisor test passes with the worker spawn delayed, and its case runs once', async () => {
   const preload = join(await temporaryDirectory('cli-renewal-hang'), 'preload.cjs');
   await writeFile(preload, slowWorkerSpawn);

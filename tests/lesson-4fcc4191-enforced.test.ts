@@ -23,10 +23,10 @@ import GuidePage from '../web/pages/guide.js';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const listFile = join(root, 'src/model/delivery-stages.ts'), wordsFile = join(root, 'web/stages.ts');
 const lines = readFileSync(wordsFile, 'utf8').split('\n');
-/** The lines a record's object literal spans: from its declaration to the line that closes it. */
+/** The lines (first and last, 1-based) a record's object literal spans: from its declaration to the line that closes it. */
 const spanOf = (name: 'stripStages' | 'guideStages') => {
-  const first = lines.findIndex(line => line.startsWith(`export const ${name}`));
-  return [first, first + lines.slice(first).findIndex(line => line.startsWith('};'))];
+  const first = lines.findIndex(line => line.startsWith(`export const ${name}`)) + 1;
+  return [first, first + lines.slice(first - 1).findIndex(line => line.startsWith('};'))];
 };
 const stripSpan = spanOf('stripStages'), guideSpan = spanOf('guideStages');
 /** Which record each refusal is in: the strip's, the Guide's, or neither. */

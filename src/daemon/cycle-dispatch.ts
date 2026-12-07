@@ -41,6 +41,8 @@ import type { Cycle } from './cycle.js';
 export const tickWaitMs = 10_000;
 /** GY-4992: how long the dispatch step waits its control-plane writes out; slower ones finish beside the cycle. */
 export const writeWaitMs = 10_000;
+/** GY-5191: how long the dispatch step waits the Lead session's upkeep out; a slower one runs on beside the cycle. */
+export const masterWaitMs = 10_000;
 
 /** The cursor key of the standing checkout-trust attention line (GY-3225). */
 export const checkoutTrustKey = 'checkout-trust';
@@ -266,9 +268,24 @@ async function dispatchScope(cycle: Cycle) {
   const tick = ticking.has(state) ? undefined : effects.dispatchTick?.(snapshot, cpuWaitingLine)?.finally(() => ticking.delete(state));
   if (tick) ticking.add(state);
   try { if (tick) await Promise.race([tick, new Promise(resolve => { timer = setTimeout(resolve, tickWaitMs); })]); }
-  finally { clearTimeout(timer); await masterSession(cycle, open); }
+  finally { clearTimeout(timer); await tendMaster(cycle, open); }
 }
 const ticking = new WeakSet<DaemonState>();
+const tending = new WeakMap<DaemonState['actions'], Set<string>>();
+
+/** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. */
+async function tendMaster(cycle: Cycle, open: Work[]) {
+  const { state, config } = cycle, scope = config.forPerson ?? '';
+  const running = tending.get(state.actions) ?? new Set<string>();
+  tending.set(state.actions, running);
+  if (running.has(scope)) return;
+  running.add(scope);
+  let timer: NodeJS.Timeout | undefined, late = false;
+  const upkeep = masterSession(cycle, open).finally(() => running.delete(scope));
+  upkeep.catch(error => { if (late) cycle.log(`[mainworks-master] cycle ${state.cycle}: the Lead session upkeep failed and runs again next cycle: ${message(error)}`); });
+  try { await Promise.race([upkeep, new Promise(resolve => { timer = setTimeout(() => { late = true; resolve(undefined); }, masterWaitMs); })]); }
+  finally { clearTimeout(timer); }
+}
 const dispatchWriting = new WeakMap<DaemonState['actions'], Set<string>>();
 
 /** The dispatch step's control-plane writes: release cleared holds (GY-4917), fill the pipeline from backlog (GY-2991), apply reworks. */

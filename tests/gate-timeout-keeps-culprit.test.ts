@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readGateRecord } from '../src/batch-gate.js';
-import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
+import { batchGateStep, noteBatchGateStopping } from '../src/daemon/cycle-batch-gate.js';
 import { afterGateRevert, gatePushHold } from '../src/daemon/gate-revert-hold.js';
 import type { MergeRecordEvent, MergeTrialRun } from '../src/merge-writer/executor.js';
 import { revertMergeCommit, tipRevertsMerge } from '../src/merge-writer/serve-revert.js';
@@ -15,7 +15,8 @@ import { workFixture } from './helpers/work-fixture.js';
 // GY-5284: on 2026-12-07 the gate bisected e2e:smoke to GY-5117, then its revert trial ran past the
 // 56-minute bound and timed out. The retry on newest main dropped the verdict, lifted the push hold and
 // bisected for 2 h again while main stayed red. A revert that times out now keeps its culprit: the next
-// run on a tip that still holds the culprit's merge starts with that revert, under the same push hold.
+// run on a tip that still holds the culprit's merge starts with that revert, under the same push hold,
+// until an outcome acts on the verdict; and nothing else keeps one.
 
 const check = 'build';
 const item = (key: string, proofs: readonly string[] = ['unit:works']): Work => workFixture({ key, title: `${key} change`, description: `${key} change`, criteria: [{ id: 'AC-1', text: 'works', proofs: [...proofs] }], mergeLedger: null });
@@ -44,7 +45,7 @@ interface Scene {
  * the coordinator checkout, its checks answering from git and each of GY-2's revert trials answered by `trial`.
  */
 async function world(label: string, trial: (revert: number, culpritSha: string, yard: World, state: object) => Promise<MergeTrialRun>, scene: Scene = {}) {
-  const brokenCheck = scene.check ?? check, breaking = scene.breaking ?? failing;
+  const breaking = scene.breaking ?? failing;
   const yard = await gateWorld(label, { files: scene.files, change: async land => {
     await land.merge('gy-1', 'one.ts', 'one\n', 'GY-1: change', 'Merge GY-1: change');
     await land.merge('gy-2', 'two.ts', 'two\n', 'GY-2: change', 'Merge GY-2: change');
@@ -61,11 +62,11 @@ async function world(label: string, trial: (revert: number, culpritSha: string, 
       onStep?.('install');
       if (trialled.key === gateTrialKey) {
         calls.push({ check: sha });
-        const run = calls.length, answer = await scene.answer?.(run, sha);
+        const run = calls.filter(call => 'check' in call).length, answer = await scene.answer?.(run, sha);
         return answer ?? (await broken(sha) ? breaking : passingTrial);
       }
       calls.push({ revert: trialled.key });
-      return trial(calls.filter(call => 'revert' in call).length, culpritSha, yard, state);
+      return trial(calls.filter(call => 'revert' in call).length, culpritSha, yard, cycle.state);
     },
     push: async (sha, baseTip) => {
       try { git(coordinator, 'push', '-q', `--force-with-lease=main:${baseTip}`, 'origin', `${sha}:refs/heads/main`); pushes.push(sha); return 'pushed' as const; }
@@ -74,14 +75,16 @@ async function world(label: string, trial: (revert: number, culpritSha: string, 
     createWork: async (input, key) => { relands.push({ key: key ?? '', title: input.title }); return { key: 'GY-9' }; },
     record: async (target, event) => { ledger.push({ item: target.key, event }); },
   });
-  const cycle = yard.cycle(reads);
-  cycle.snapshot.work = [item('GY-1'), item('GY-2', scene.bound), item('GY-3'), item('GY-5')];
-  const state = cycle.state;
+  const work = [item('GY-1'), item('GY-2', scene.bound), item('GY-3'), item('GY-5')];
+  let cycle = yard.cycle(reads);
+  cycle.snapshot.work = work;
   /** One loop cycle; a timed-out run's retry happens inside it, as in the loop. */
   const gate = async () => { const flight = (await batchGateStep(cycle))!; await flight.gate; await flight.diagnostics; };
   /** What the loop's standing lines say of the gate. */
   const notes = () => Object.values(cycle.state.actions).map(action => action.detail);
-  return { ...yard, state, culpritSha, brokenCheck, calls, pushes, relands, ledger, gate, notes };
+  /** The loop restarting over the same checkout: a fresh cycle, which adopts whatever the gate left in flight. */
+  const restart = () => { cycle = yard.cycle(reads); cycle.snapshot.work = work; };
+  return { ...yard, get state() { return cycle.state; }, culpritSha, calls, pushes, relands, ledger, gate, notes, restart };
 }
 
 /** The calls of the run that timed out, up to and including its revert trial. */
@@ -246,6 +249,36 @@ test('integration:gate-timeout-keeps-culprit — a kept revert whose trial the h
   assert.deepEqual([record.lastOutcome?.outcome, record.culprit, record.verified], ['reverted', undefined, yard.verified], 'the revert landed and ended the verdict; the last verified commit is still the one served');
   assert.deepEqual(yard.pushes, [git(yard.origin, 'rev-parse', 'main')], 'the one revert on main is the retry\'s');
   assert.match(git(yard.origin, 'log', '-1', '--format=%s', 'main'), /^Revert "Merge GY-2: change"$/);
+});
+
+test('integration:gate-timeout-keeps-culprit — a loop restart during the kept revert\'s trial adopts the run, which starts with that revert: the stop wrote no outcome, and nothing is bisected again', { timeout: 60_000 }, async () => {
+  let newer = '';
+  const yard = await world('gate-timeout-keeps-culprit-restart', async (revert, _culpritSha, yard, state) => {
+    if (revert === 1) {
+      newer = await yard.merge('gy-5', 'five.ts', 'five\n', 'GY-5: change', 'Merge GY-5: change');
+      throw timedOut();
+    }
+    // The loop stops while the retry's revert trials: its children are killed, and that is no outcome.
+    if (revert === 2) { noteBatchGateStopping(state); throw new Error('killed by the loop stopping'); }
+    return passingTrial;
+  });
+
+  await yard.gate();
+  const first = timedOutRun(yard.calls);
+  assert.deepEqual(first.at(-1), { revert: 'GY-2' }, `the first run bisected ${check} to GY-2 and started its revert: ${JSON.stringify(yard.calls)}`);
+  const stopped = readGateRecord(yard.file)!;
+  assert.deepEqual([stopped.lastOutcome?.outcome, stopped.lastOutcome?.tip, stopped.culprit, stopped.inFlight?.tip, stopped.inFlight?.step],
+    ['timeout', yard.tip, { sha: yard.culpritSha, check }, newer, `reverting GY-2 for ${check}`], 'the stop wrote no outcome: the record still holds the timeout\'s verdict over the run it interrupted');
+  assert.deepEqual(yard.notes(), [said(yard.tip, 'timeout', 'past 45 minutes; retrying now on the newest main')], 'and the loop said nothing of the stopped run');
+  assert.deepEqual([yard.pushes, gatePushHold(yard.state)], [[], null], 'nothing was pushed and no push is held');
+
+  yard.restart();
+  await yard.gate();
+  const record = readGateRecord(yard.file)!;
+  assert.deepEqual(yard.calls.slice(first.length), [{ revert: 'GY-2' }, { revert: 'GY-2' }], `the restarted loop's run started with the revert: no check and no bisect step ran: ${JSON.stringify(yard.calls)}`);
+  assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.tip, record.culprit, record.inFlight], ['reverted', newer, undefined, null], 'the adopted run landed the revert, which ends the verdict');
+  assert.deepEqual(yard.pushes, [git(yard.origin, 'rev-parse', 'main')], 'the one revert on main is the restarted run\'s');
+  assert.deepEqual(yard.notes(), [said(newer, 'reverted', `reverted GY-2 for failing ${check}`)], 'the restarted loop said what its run came to');
 });
 
 test('integration:gate-timeout-keeps-culprit — a timeout anywhere else names no culprit: a batch run that times out is retried from its checks, which bisect once', { timeout: 60_000 }, async () => {

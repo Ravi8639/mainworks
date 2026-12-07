@@ -227,7 +227,7 @@ export interface RemoteSession {
 const droppedExit = 255;
 
 /** GY-5185: the ref a session holds a source an item names under: the source without its refs/heads/ or refs/remotes/ prefix. */
-export const sourceSessionRef = (source: string) => `refs/graphyard/source/${source.replace(/^refs\/(?:heads|remotes)\//, '')}`;
+const sourceSessionRef = (source: string) => `refs/graphyard/source/${source.replace(/^refs\/(?:heads|remotes)\//, '')}`;
 /** GY-5185: the commit a source an item names in the repository at `directory`; one the repository lacks refuses in one line. */
 export async function sourceCommit(run: ChildRun, directory: string, source: string): Promise<string> {
   const oid = (await Promise.resolve().then(() => run('git', ['-C', directory, 'rev-parse', '--verify', '--end-of-options', `${source}^{commit}`])).catch(() => '')).trim();

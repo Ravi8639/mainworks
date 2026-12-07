@@ -50,7 +50,7 @@ test(`${proof} — an item's source refs ride its \`host session\` words as --so
     const flags = argv.slice(session + 2, argv.indexOf('--', session));
     assert.deepEqual(flags.slice(flags.indexOf('--source'), flags.indexOf('--source') + 2 * sources.length), sources.flatMap(source => ['--source', source]), 'each source ref, in the item\'s order and spelling, before --cli');
     const prompt = workerPrompt({ cliPath: 'node bin/graphyard.mjs' }, work, fx.profile, 1);
-    assert.ok(prompt.includes('refs/graphyard/source/feat/android-bubble-feedback, refs/graphyard/source/' + fx.tip + ', refs/graphyard/source/feat/android-bubble-feedback are in your checkout'), prompt);
+    assert.ok(prompt.includes(`Its source refs ${sources.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/graphyard/source/ plus its name without the refs/heads/ or refs/remotes/ prefix.`), prompt);
 
     // An item naming no source keeps its words and prompt as they were.
     const plain = dispatchWorkItem('GY-5186', { title: 'No source refs' });

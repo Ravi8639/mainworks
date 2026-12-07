@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
+import { closeSync, constants, existsSync, mkdirSync, openSync, readSync, readlinkSync, symlinkSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -246,10 +246,14 @@ test('unit:preview-capped-and-cleaned-up — at most two previews run at once; e
       const cases = await Promise.all((['cancelled', 'timed-out'] as const).map(async label => {
         const buildDirectory = await scratch(`preview-build-group-${label}`);
         const orphan = join(buildDirectory, `${label}-orphan`), started = join(buildDirectory, `${label}-started`), release = join(buildDirectory, `${label}-release`);
+        // GY-5204: the background child holds the write end of a FIFO the test reads; a read answering end-of-file proves no
+        // descendant is left alive, and the child runs on only once the test releases it — never on a wall-clock sleep the
+        // build's kill had to beat, which a late timer or a stalled event loop lost.
+        const alive = join(buildDirectory, `${label}-alive`);
+        execFileSync('mkfifo', [alive]);
+        const aliveReader = openSync(alive, constants.O_RDONLY | constants.O_NONBLOCK);
         const controller = new AbortController();
-        // GY-5204: the background child runs on only once the test releases it, after the build has answered — never on a
-        // wall-clock sleep the build's kill had to beat, which a late timer or a stalled event loop lost.
-        const command = `(touch ${started}; until [ -e ${release} ]; do sleep 0.02; done; touch ${orphan}) & sleep 30`;
+        const command = `(exec 3>${alive}; touch ${started}; until [ -e ${release} ]; do sleep 0.02; done; touch ${orphan}) & sleep 30`;
         const buildPromise = buildStaticSite(command, buildDirectory, label === 'cancelled' ? 30_000 : 200, undefined, controller.signal, { PATH: process.env.PATH! });
         if (label === 'cancelled') {
           await until(() => existsSync(started), 'the cancelled build spawned its background child', 5_000, 10);
@@ -257,9 +261,13 @@ test('unit:preview-capped-and-cleaned-up — at most two previews run at once; e
         }
         const buildFailed = await buildPromise;
         assert.ok(buildFailed, `the ${label} build fails`);
+        assert.ok(existsSync(started), `the ${label} build's background child started before the kill`);
         let left = '';
         try { left = execFileSync('pgrep', ['-f', `touch ${orphan}`], { encoding: 'utf8' }).trim(); } catch { /* pgrep exits 1 when nothing matches */ }
         assert.equal(left, '', `no descendant of the ${label} build outlives it`);
+        let held = '';
+        try { assert.equal(readSync(aliveReader, Buffer.alloc(1)), 0); } catch (error) { held = String(error); } finally { closeSync(aliveReader); }
+        assert.equal(held, '', `the ${label} build's background child never ran on`);
         await writeFile(release, '');
         assert.equal(existsSync(orphan), false, `the ${label} build's background child never ran on`);
         return { label, orphan, buildDirectory };

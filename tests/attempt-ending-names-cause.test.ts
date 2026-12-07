@@ -4,7 +4,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
-import { defaultLoginHomeDirs, ensureLoginHomeTokenFile, startLoginHomeServer } from '../src/login-home.js';
+import { defaultLoginHomeDirs, ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import type { Work } from '../src/model.js';
 
 // GY-5232: 173 of 455 Builder attempts in the 24 h to 12:00Z on 2026-12-07 ended "the agent process exited (code 1)

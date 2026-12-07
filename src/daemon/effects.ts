@@ -23,7 +23,7 @@ import type { MergeWriterReads } from './cycle-merge-writer.js';
 import type { AdoptedRun } from './run-adoption.js';
 import type { ComposeServer } from './compose-recovery.js';
 import type { FaultItem } from './control-plane.js';
-import type { MemoryNote, ProductBrief } from '../model/project-memory.js';
+import type { MemoryNit, MemoryNote, ProductBrief } from '../model/project-memory.js';
 import type { EnvironmentReadings } from './environment-blockers.js';
 export { retriedSnapshot } from './snapshot-retry.js';
 
@@ -241,7 +241,7 @@ export interface DaemonEffects {
   /** GY-4152: queued Lead host repairs executed by the loop outside the Lead's sandbox. */
   leadRepairs?: import('./lead-repair.js').LeadRepairEffects;
   /** GY-3274: the master lessons and product brief recorded in `.graphyard/project-memory.json`; absent, none are adopted. */
-  recordedMasterMemory?: () => Promise<{ lessons: MemoryNote[]; brief: ProductBrief | null } | null>;
+  recordedMasterMemory?: () => Promise<{ lessons: MemoryNote[]; brief: ProductBrief | null; nits?: MemoryNit[]; reviewNotes?: MemoryNote[] } | null>;
   /** The release this process loaded, read once at startup. */
   loadedRelease?: LoopRelease | null;
   persist: (state: DaemonState) => Promise<void>;

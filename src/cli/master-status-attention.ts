@@ -1,6 +1,6 @@
 // Concern: the attention lines `mainworks master status` shows — each a pure predicate over one input, split from report assembly (GY-5226).
 import { signedOutLines } from '../model/incidents.js';
-import { shellBroken, shellFailurePrefix } from '../model/account-quota.js';
+import { runtimeLaunchBroken, runtimeLaunchFailurePrefix, shellBroken, shellFailurePrefix } from '../model/account-quota.js';
 import { herdrEnvironmentCause } from '../master/herdr.js';
 import type { Work } from '../model/work.js';
 import type { DaemonState } from '../daemon/state.js';
@@ -102,10 +102,13 @@ export const allowanceAttention = (fleet: Pick<FleetView, 'accounts'> | null, no
 /** GY-3596: each enabled account caught running a model other than its own, naming both. */
 export const wrongModelAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.quota === 'broken' && account.reason?.startsWith('ran on ')).map(account =>
   ({ subject: `account ${account.name}`, text: `${account.name} ${account.reason}; it takes no new session`, next: `Make ${account.name} run ${account.model}, or register the model it runs; its next live check, within 30 minutes, clears the hold` }));
-/** GY-5055: each runtime whose shell failed on a machine, with the failure line; it takes no session there until a live shell check passes. */
-export const brokenShellAttention = (fleet: Pick<FleetView, 'accounts'> | null) => [...new Map((fleet?.accounts ?? []).filter(account => account.enabled && shellBroken(account))
-  .map(account => [`${account.runtime}@${account.host}`, { subject: `runtime ${account.runtime}`, text: `The ${account.runtime} runtime cannot start its shell on ${account.host}: ${account.reason!.slice(shellFailurePrefix.length)}`,
-    next: `Repair the sandbox on ${account.host}; a live check that runs a shell command, within 30 minutes, returns ${account.runtime}` }])).values()];
+/** GY-5055, GY-5260: each runtime that cannot start on a machine — its shell (GY-5055), or its binary under the session confinement (GY-5260) — with the failure line; it takes no session there until a live check passes. */
+export const brokenShellAttention = (fleet: Pick<FleetView, 'accounts'> | null) => [...new Map((fleet?.accounts ?? []).filter(account => account.enabled && (shellBroken(account) || runtimeLaunchBroken(account)))
+  .map(account => [`${account.runtime}@${account.host}`, runtimeLaunchBroken(account)
+    ? { subject: `runtime ${account.runtime}`, text: `The ${account.runtime} runtime cannot start on ${account.host}: ${account.reason!.slice(runtimeLaunchFailurePrefix.length)}`,
+      next: `Repair the ${account.runtime} install on ${account.host}; its next live check, within 30 minutes, lets it launch there again` }
+    : { subject: `runtime ${account.runtime}`, text: `The ${account.runtime} runtime cannot start its shell on ${account.host}: ${account.reason!.slice(shellFailurePrefix.length)}`,
+      next: `Repair the sandbox on ${account.host}; a live check that runs a shell command, within 30 minutes, returns ${account.runtime}` }])).values()];
 /** GY-3788: each enabled account whose live check hit its own environment fault, recorded once as attention while leaving the account usable. */
 export const checkFaultAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.fault).map(account =>
   ({ subject: `account ${account.name}`, text: `${account.name}: ${account.fault}`, next: `Fix the live check environment for ${account.name}; the account stays usable and its next passing check clears this` }));

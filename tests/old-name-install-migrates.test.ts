@@ -25,8 +25,8 @@ import { migrateOldNames } from '../src/install/old-name-migration.js';
 // GY-5239: an install laid out under the old name upgrades to the Mainworks names with no owner
 // action. The fixture is written by the install's own writers where they still exist (master setup,
 // the units record, the Compose bundle) and as older installs wrote it elsewhere (the loop unit with
-// GRAPHYARD_ variables, ~/.local/bin/graphyard, a loaded graphyard-trial AppArmor profile and a
-// graphyard-trial:local image holding /etc/graphyard-trial). Docker, systemd, sudo and apparmor_parser
+// GRAPHYARD_ variables, ~/.local/bin/graphyard, a loaded old trial AppArmor profile and an old
+// trial image holding /etc/graphyard-trial). Docker, systemd, sudo and apparmor_parser
 // are stand-ins that keep their state in files; the control plane, the CLI and the migration are real.
 const exec = promisify(execFile);
 const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
@@ -51,7 +51,7 @@ const stdin = () => { try { return fs.readFileSync(0, 'utf8'); } catch { return 
 ${body}`;
   const files: Record<string, string> = {
     docker: script(`
-const images = state.images, image = args.find(a => a in images);
+const old = 'graphyard', images = state.images, image = args.find(a => a in images);
 if (args[0] === 'image' && args[1] === 'ls') { console.log(Object.keys(images).join('\\n')); process.exit(0); }
 if (args[0] === 'image' && args[1] === 'inspect') process.exit(image ? 0 : 1);
 if (args[0] === 'tag') { if (!(args[1] in images)) process.exit(1); images[args[2]] = images[args[1]]; save(); process.exit(0); }
@@ -63,7 +63,7 @@ if (args[0] === 'run') {
 if (args[0] === 'build') {
   const from = /^FROM (\\S+)$/m.exec(stdin())[1], paths = images[from];
   if (!paths) process.exit(1);
-  images[args[args.indexOf('--tag') + 1]] = [...paths, ...paths.filter(p => /\\/graphyard-/.test(p)).map(p => p.replace('/graphyard-', '/mainworks-'))];
+  images[args[args.indexOf('--tag') + 1]] = [...paths, ...paths.filter(p => p.includes('/' + old + '-')).map(p => p.replace('/' + old + '-', '/mainworks-'))];
   save(); process.exit(0);
 }
 process.exit(1);`),

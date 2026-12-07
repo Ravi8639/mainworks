@@ -1,5 +1,5 @@
-// GY-5239: the one migration module that moves an install laid out under the old name (graphyard)
-// to the new one (mainworks). It runs before every command that starts or upgrades an install
+// GY-5239: the one migration module that moves an install laid out under the old name to the new
+// one (mainworks). It runs before every command that starts or upgrades an install
 // (cli/index.ts), so an upgrade needs no owner action. Each resource is found by its old name and
 // moved or reused once; where nothing old exists it does nothing, so a second run changes nothing.
 //
@@ -60,8 +60,8 @@ async function moveDirectory(from: string, to: string, changes: string[]) {
 /** Every absolute path in TEXT naming the old layout or command, rewritten to the new one where that exists. */
 async function rewritePaths(text: string) {
   let result = text;
-  for (const path of new Set(text.match(/\/[^\s"'=:;,]*graphyard[^\s"'=:;,]*/g) ?? [])) {
-    // Segment by segment, each old name takes its new one only where that exists: a checkout itself named graphyard keeps its name.
+  for (const path of new Set(text.match(new RegExp(`/[^\\s"'=:;,]*${OLD}[^\\s"'=:;,]*`, 'g')) ?? [])) {
+    // Segment by segment, each old name takes its new one only where that exists: a checkout itself under the old name keeps it.
     let renamed = '';
     for (const part of path.split('/').slice(1)) {
       const next = part === `.${OLD}` ? `.${NEW}` : part === OLD ? NEW : part === `${OLD}.mjs` ? `${NEW}.mjs` : part;
@@ -182,7 +182,7 @@ async function recordReusedNames(installDir: string, changes: string[]) {
   const record = join(installDir, 'reused-names.json');
   if (await present(record)) return;
   const compose = await readFile(join(installDir, 'compose', 'compose.yaml'), 'utf8').catch(() => '');
-  const project = /^name: (graphyard-\S+)$/m.exec(compose)?.[1] ?? null;
+  const project = new RegExp(`^name: (${OLD}-\\S+)$`, 'm').exec(compose)?.[1] ?? null;
   const database = /^POSTGRES_DB=(\S+)$/m.exec(await readFile(join(installDir, 'compose', 'db.env'), 'utf8').catch(() => ''))?.[1]
     ?? (await isDirectory(join(installDir, 'postgres')) ? OLD : null);
   if (!project && !database) return;
@@ -234,11 +234,13 @@ export const migratingCommands = new Set(['install', 'up', 'upgrade', 'lead', 'm
  */
 export async function migrateBeforeCommand(command: string | undefined, cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env) {
   if (!command || !migratingCommands.has(command)) return;
-  const home = env.HOME?.trim() || homedir();
-  if (underTestRunner() && !temporaryDirectories().some(directory => `${canonical(home)}/`.startsWith(`${directory}/`))) return;
+  const home = env.HOME?.trim() || homedir(), appArmorDirectory = setting('APPARMOR_DIRECTORY', env);
+  // Under the test runner it runs only for a test standing in for the whole host: home, units and AppArmor all temporary.
+  const temporary = (path: string) => temporaryDirectories().some(directory => `${canonical(path)}/`.startsWith(`${directory}/`));
+  if (underTestRunner() && !(temporary(home) && temporary(userUnitDirectory(env)) && appArmorDirectory && temporary(appArmorDirectory))) return;
   const top = await localTransport().exec('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { allowFailure: true });
   try {
-    for (const line of await migrateOldNames({ home, env, root: top.code === 0 ? top.stdout.trim() : null, appArmorDirectory: setting('APPARMOR_DIRECTORY', env) })) console.error(`[mainworks] ${line}`);
+    for (const line of await migrateOldNames({ home, env, root: top.code === 0 ? top.stdout.trim() : null, appArmorDirectory })) console.error(`[mainworks] ${line}`);
   } catch (error) {
     console.error(`[mainworks] Moving this install to the Mainworks names stopped (${error instanceof Error ? error.message : String(error)}); it resumes on the next start.`);
   }

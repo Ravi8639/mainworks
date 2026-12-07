@@ -558,7 +558,15 @@ export default function MapPage(dashboard: Dashboard) {
   const [paused, setPaused] = useState(false);
   // GY-5118: each save waits for the one before it, so two quick choices are kept in the order made and the last one is what survives.
   const saving = useRef<Promise<unknown>>(Promise.resolve());
-  const reduced = useMemo(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+  const [reduced, setReduced] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  // The device's setting is followed live: turned on while the Map is open, the base stops at once, as the stylesheet's own animations do.
+  useEffect(() => {
+    if (typeof matchMedia === 'undefined') return;
+    const query = matchMedia('(prefers-reduced-motion: reduce)');
+    const follow = (event: MediaQueryListEvent) => setReduced(event.matches);
+    query.addEventListener('change', follow);
+    return () => query.removeEventListener('change', follow);
+  }, []);
 
   // The choice is read once per sign-in, never on the poll, so a slow answer can never undo a choice just made.
   useEffect(() => {

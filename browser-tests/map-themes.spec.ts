@@ -404,7 +404,24 @@ test.describe('motion', () => {
       const resumed = await clock();
       await expect.poll(clock, { timeout: 15_000 }).not.toBe(resumed!);
 
-      // Under prefers-reduced-motion nothing moves, and Pause already holds.
+      // The device's setting is followed live: turned on while the Map is open, the base stops at once, with no reload.
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await expect(scene).toHaveAttribute('data-motion', 'off');
+      await expect(pause).toBeDisabled();
+      await expect(pause).toHaveText('Motion off');
+      // A flight that was under way lands at its end; from here on the clock stands still.
+      await frames(page, 6);
+      const liveHeld = await clock();
+      await frames(page, 30);
+      expect(await clock(), 'the clock stops the moment the device asks').toBe(liveHeld);
+      // Turned off again, the base moves again.
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await expect(scene).toHaveAttribute('data-motion', 'on');
+      await expect(pause).toHaveText('Pause motion');
+      const released = await clock();
+      await expect.poll(clock, { timeout: 15_000 }).not.toBe(released!);
+
+      // Under prefers-reduced-motion nothing moves, and Pause already holds — on a fresh open under it too.
       await page.emulateMedia({ reducedMotion: 'reduce' });
       // The Map knows the line's merges once its closed items arrive; only a merge after that plays the train.
       const mergesKnown = page.waitForResponse(response => response.url().includes('work-snapshot?view=closed'));

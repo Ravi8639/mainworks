@@ -119,7 +119,7 @@ function WorkerRunLog({ item, handle, token }: { item: Work; handle: SessionHand
   </details>;
 }
 /** One screenshot of the product review: a link to an image hosted elsewhere, or the uploaded image the control plane keeps, read with the session's token. Keyed by the review's head and time, so a fresh verdict reusing a name mounts afresh and reads its own image. */
-function ProductScreenshot({ item, name, token }: { item: Work; name: string; token: string }) {
+export function ProductScreenshot({ item, name, token, label = 'Product review screenshot' }: { item: Work; name: string; token: string; label?: string }) {
   const linked = /^https?:\/\//i.test(name);
   const [src, setSrc] = useState<string | null>(null), [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -132,7 +132,7 @@ function ProductScreenshot({ item, name, token }: { item: Work; name: string; to
   }, [item.id, name, token, linked]);
   return <figure className="product-screenshot">
     {linked ? <><a href={name} target="_blank" rel="noopener noreferrer">Open screenshot ↗</a><figcaption className="mono">{name}</figcaption></>
-      : src ? <><img className="artifact-preview" src={src} alt={`Product review screenshot ${name}`}/><figcaption className="mono">{name}</figcaption></>
+      : src ? <><img className="artifact-preview" src={src} alt={`${label} ${name}`}/><figcaption className="mono">{name}</figcaption></>
       : <small className="muted">{failed ? `Screenshot ${name} is unavailable` : `Loading screenshot ${name}…`}</small>}
   </figure>;
 }

@@ -422,3 +422,73 @@ test('e2e:ui-overview — diagnostic change, Lead and recovery links open for bo
     }
   } finally { await plane.close(); }
 });
+
+import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
+import { restartWouldKill } from '../src/cli/upgrade';
+import { deployOnce, deployRecordPath } from '../src/deploy-watch';
+import { takeIdleSlot } from '../src/master/verification-slots';
+import { loopStateContext } from '../src/loop-state';
+import { storedLoopState } from '../src/server/loop-state';
+import { deployPorts } from '../tests/helpers/deploy-ports';
+import { gitRepo } from '../tests/helpers/git-repo';
+import { gitRunnerFor } from '../src/merge-writer/local-observation';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
+
+// GY-5148: on 12-06 the Overview's next action read 'Fix the release check on main' while the check was green and the
+// verified commit waited in the deploy watch. The wait the deploy watch records is what the release line names.
+test('e2e:ui-overview — a verified deploy waiting in the deploy watch is what the release line names for operator and viewer, never a fix for the release check', async ({ page, context }, testInfo) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
+  const scratch = await temporaryDirectory('overview-deploy-wait'), a = 'a'.repeat(40), b = 'b'.repeat(40), repository = 'fixture/shop';
+  const { root } = await gitRepo({ root: await temporaryDirectory('checkout', scratch) });
+  const slots = await temporaryDirectory('slots', scratch);
+  // The release check verified b 31 minutes ago and has the next batch in flight, so a release stands delayed.
+  const since = new Date(Date.now() - 31 * 60_000).toISOString();
+  await writeGateRecord(gateRecordPath(root), { ...bootstrapGate(repository, a), verified: b, verifiedAt: since, inFlight: { tip: 'c'.repeat(40), startedAt: since } });
+  const restore = pointRepositoryRoot(root);
+  const plane = await openLivePlane(context, 'overview-deploy-wait', { repository, gitRunner: gitRunnerFor(root), principals: [
+    { ...operator, token: 'test-human-operator' }, { id: 'viewer', role: 'reader', token: 'test-viewer' },
+  ] });
+  // A Builder trial check's local part runs on this machine, so the deploy watch holds the verified tip for it: its real pass writes the wait.
+  const check = await takeIdleSlot(slots, 'builder trial check GY-5104', repository, undefined, 10);
+  const ledger = (scope: string) => storedLoopState(plane.store, { id: 'overview-coordinator', role: 'coordinator' }, scope);
+  const pass = () => loopStateContext.run(ledger, () =>
+    deployOnce(deployRecordPath(root), deployPorts(b, a, { settling: () => restartWouldKill(root, repository, slots) }), () => {}, repository));
+  /** Opens the Overview's recovery for `token`: the release banner, and its next action. */
+  const openRecovery = async (token: string) => {
+    if (await page.getByLabel('Account menu').isVisible()) {
+      await page.getByLabel('Account menu').click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    }
+    await signIn(page, '#overview', token);
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    const alert = page.locator('[data-overview-alert]');
+    await expect(alert).toContainText('Release delayed');
+    await alert.click();
+    const next = page.locator('[data-bottleneck-next]');
+    await expect(next).toBeVisible();
+    return next;
+  };
+  const widthsFit = async (name: string) => {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`overview-deploy-wait-${name}-${width}.png`), fullPage: true });
+    }
+  };
+  const details = page.getByRole('region', { name: 'Details', exact: true });
+  try {
+    expect(await pass()).toBe('unchanged');
+    // While the verified tip waits, the release line names the wait and its holder, and never a fix for the release check.
+    for (const token of ['test-human-operator', 'test-viewer']) {
+      await expect(await openRecovery(token)).toHaveText(`Deploy of ${b.slice(0, 12)} waits for builder trial check GY-5104, up to 30 min`);
+      await expect(details).not.toContainText('Fix the release check');
+      await widthsFit(token);
+    }
+    // The check ends and the tip deploys: the release check is still trying, so the line asks for it again.
+    check.release();
+    expect(await pass()).toBe('deployed');
+    await expect(await openRecovery('test-human-operator')).toHaveText('Fix the release check on main so finished work can go live');
+    await widthsFit('deployed');
+  } finally { check.release(); await plane.close(); restore(); }
+});

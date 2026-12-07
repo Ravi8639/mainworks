@@ -301,11 +301,11 @@ export const namedFlowNumber = (metric: string) => namedNumbers[metric.toLowerCa
  * GY-5177: the flow measure a goal's target names and its bound, such as "Attempts per merge under 1.5"
  * or "First-pass yield 70% or more"; null when the target names no measure with a number after it.
  */
-export function flowTarget(target: string): { read: (flow: FlowNumbers) => number | null | undefined; below: boolean; value: number; words: string } | null {
+export function flowTarget(target: string): { read: (flow: FlowNumbers) => number | null | undefined; below: boolean; value: number } | null {
   const text = target.toLowerCase();
   const name = Object.keys(namedNumbers).find(measure => text.includes(measure));
   const bound = name && /(under|below|less than|at most|over|above|more than|at least)?\s*(\d+(?:\.\d+)?)\s*(%)?(\s+or (?:more|less|fewer))?/.exec(text.slice(text.indexOf(name) + name.length));
   if (!name || !bound) return null;
   const below = /under|below|less|most|fewer/.test(`${bound[1] ?? ''}${bound[4] ?? ''}`);
-  return { read: namedNumbers[name], below, value: Number(bound[2]), words: bound[0].trim() };
+  return { read: namedNumbers[name], below, value: Number(bound[2]) };
 }

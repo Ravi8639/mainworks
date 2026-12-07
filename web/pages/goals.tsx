@@ -91,14 +91,15 @@ export function outcomeCheck(items: Work[], target: string | null): Outcome {
   return failing ? 'Failing' : 'Pending';
 }
 
-/** GY-5177: a target naming a flow measure lead status reports reads its 6 h and 24 h values; Met while both meet it. */
+/** GY-5177: a target naming a flow measure lead status reports reads its 6 h and 24 h values; Met while both meet it, pending while a window has none. */
 export function flowOutcome(target: string | null, flow: FlowReport | null): string | null {
   const bound = target ? flowTarget(target) : null;
   if (!bound || !flow) return null;
   const values = [flow['6h'], flow['24h']].map(window => bound.read(window) ?? null);
   const meets = (value: number | null) => value !== null && (bound.below ? value < bound.value : value >= bound.value);
   const shown = (value: number | null) => value === null ? '—' : String(Math.round(value * 10) / 10);
-  return `${values.every(meets) ? 'Met' : 'Failing'} · ${shown(values[0])} over 6 h · ${shown(values[1])} over 24 h · target ${bound.words}`;
+  const state = values.includes(null) ? 'Pending' : values.every(meets) ? 'Met' : 'Failing';
+  return `${state} · ${shown(values[0])} over 6 h · ${shown(values[1])} over 24 h`;
 }
 
 function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number }; onBack(): void }) {

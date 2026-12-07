@@ -43,6 +43,7 @@ interface Scene {
  * Main past its verified base holds GY-1, GY-2 and GY-3 as merges, and the scene's check fails on every
  * commit holding GY-2's merge unless that commit reverts it. The gate runs as the loop's own step over
  * the coordinator checkout, its checks answering from git and each of GY-2's revert trials answered by `trial`.
+ * `restart` is the loop restarting over the same checkout and record.
  */
 async function world(label: string, trial: (revert: number, culpritSha: string, yard: World, state: object) => Promise<MergeTrialRun>, scene: Scene = {}) {
   const breaking = scene.breaking ?? failing;

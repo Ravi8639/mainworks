@@ -61,13 +61,15 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
  */
 export async function qaWalkOnInstall(root: string, config: MasterConfig, input: QaWalkInput, deps: {
   run: ChildRun; headless?: HeadlessExec; coordinatorRoot?: string; select?: typeof selectAccount;
-  createWork: QaWalkPorts['createWork']; note: QaWalkPorts['note'];
+  createWork: QaWalkPorts['createWork']; sight: QaWalkPorts['sight'];
 }) {
   const out = join(root, '.mainworks-goal-review', `qa-${input.sha.slice(0, 12)}-${Date.now()}`);
   await mkdir(out, { recursive: true });
   try {
     return await runQaWalk(input, {
-      url: config.url, now: Date.now, createWork: deps.createWork, note: deps.note,
+      url: config.url, now: Date.now, createWork: deps.createWork,
+      // The sighting carries the screenshot itself, read before the capture's directory goes.
+      sight: async (target, defect, key) => deps.sight(target, { ...defect, screenshot: join(out, defect.screenshot) }, key),
       capture: async pages => {
         const stdout = String(await deps.run(process.execPath, [goalShotsTool, '--url', config.url, '--token-file', config.credentialFile, '--explore', '--pages', pages.join(','),
           '--viewports', qaViewports.map(({ width, height }) => `${width}x${height}`).join(','), '--out', out], { cwd: root, timeoutMs: 15 * 60_000 }));

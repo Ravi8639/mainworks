@@ -1,14 +1,35 @@
 // Concern: GY-5267 — the QA walk. After deploys that changed web/, the goal review's browser walk
 // (scripts/goal-review-pages.mjs --explore) opens the changed pages of the live dashboard read-only, at
 // most once an hour, and every defect it sees is filed under one structured key (route, symptom): a
-// defect whose key matches an open item adds its sha to that item instead of filing again.
+// defect whose key matches an open item adds its sha and screenshot to that item instead of filing again.
 import type { Work } from './work.js';
-import { isClosed } from './closure.js';
+import { isDelivered } from './closure.js';
 
 /** The symptom classes the walk files under. */
 export const qaSymptoms = ['stuck_loading', 'auth_splash', 'error_text', 'overlap', 'sideways_scroll', 'feature_broken'] as const;
 export type QaSymptom = typeof qaSymptoms[number];
 export interface QaDefect { route: string; symptom: QaSymptom; detail: string; screenshot: string }
+
+/**
+ * One sighting of a defect on the live dashboard: the deploys of the walks that saw it, newest last,
+ * and the screenshots the control plane keeps on the item (`GET /api/work/:id/product-review/screenshots/:name`).
+ */
+export interface QaSighting { route: string; symptom: QaSymptom; shas: string[]; lastSeenAt: string; screenshots: string[] }
+declare module './work.js' {
+  interface Work {
+    /** GY-5267: the QA walk's sightings of this defect, on the item the walk filed under its key. */
+    qaWalk?: QaSighting | null;
+  }
+}
+/** How many of a defect's deploys the item keeps. */
+const sightingShas = 10;
+/** The name a defect's screenshot is kept under on its item, from the walk's own `goal-review-<page>-<width>.png`. */
+export const qaShotName = (defect: Pick<QaDefect, 'screenshot'>) => defect.screenshot.replace(/^goal-review-/, 'qa-');
+/** The sighting after one walk: `sha` is added to the deploys that saw the defect, `shot` is kept, and what stood stays. */
+export function qaSighting(defect: Pick<QaDefect, 'route' | 'symptom'>, sha: string, at: string, shot: string, prior?: QaSighting | null): QaSighting {
+  return { route: defect.route, symptom: defect.symptom, shas: [...new Set([...(prior?.shas ?? []), sha])].slice(-sightingShas), lastSeenAt: at,
+    screenshots: [...new Set([...(prior?.screenshots ?? []), shot])] };
+}
 
 /** The widths every walked page opens at, 1140 px among them (the width the owner's laptop shows). */
 export const qaViewports = [{ width: 390, height: 844 }, { width: 1140, height: 800 }, { width: 1280, height: 800 }] as const;
@@ -51,7 +72,7 @@ export function qaDefectItem(defect: QaDefect, sha: string, url: string) {
     faultKey: qaFaultKey(defect),
     title: `The ${defect.route} page ${symptomText[defect.symptom]} on the live dashboard`,
     type: 'bug' as const, priority: 1, dependencies: [],
-    description: `The QA walk after the deploy of ${sha} saw this on ${url}/#${defect.route}:\n\n${defect.detail}\n\nScreenshot: ${defect.screenshot}. Key: route ${defect.route}, symptom ${defect.symptom}.`,
+    description: `The QA walk after the deploy of ${sha} saw this on ${url}/#${defect.route}:\n\n${defect.detail}\n\nKey: route ${defect.route}, symptom ${defect.symptom}. What each walk saw is kept on this page under Live check, with its screenshot.`,
     why: 'A defect only real data shows reaches the owner unless a walk of the live dashboard catches it.',
     simplest: `Fix only what the walk saw on the ${defect.route} page, and extend the shared page guard so its kind is caught before merge.`,
     criteria: [
@@ -61,9 +82,6 @@ export function qaDefectItem(defect: QaDefect, sha: string, url: string) {
     reason: `The QA walk after the deploy of ${sha.slice(0, 12)} saw this defect on the live dashboard`,
   };
 }
-/** The note a repeat adds to the open item of its key: the sha and the screenshot. */
-export const qaRepeatNote = (defect: QaDefect, sha: string) => `The QA walk after the deploy of ${sha} saw this again on #${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`.slice(0, 1000);
-
 /** The walk's defects, one per key: the first seen stands for the key. */
 export const distinctDefects = (defects: readonly QaDefect[]) => defects.filter((defect, index) => defects.findIndex(other => qaFaultKey(other) === qaFaultKey(defect)) === index);
 
@@ -90,12 +108,19 @@ export function parseQaJudgeAnswer(output: string, shots: readonly string[]): Qa
 
 const weekMs = 7 * 24 * 3_600_000;
 /**
- * The two numbers lead status shows: bugs the owner found in the last week (an escape: a bug no walk
- * or loop filed), and the walker's precision, the share of its settled filings that merged as real fixes.
+ * A bug no check of Mainworks filed this week: not a loop filing (every one carries a fault key), the
+ * planner's, a goal review's or a post-merge review's. What is left, a person found — an escape: it
+ * reached the owner though every check passed it.
+ */
+const ownerFound = (item: Pick<Work, 'type' | 'faultKey' | 'origin' | 'title'>) =>
+  item.type === 'bug' && !item.faultKey && item.origin !== 'planner' && !(item.origin && typeof item.origin === 'object' && 'reviewFollowUps' in item.origin) && !item.title.startsWith('Goal review:');
+/**
+ * The two numbers lead status shows: owner-found bugs in the last week, and the walker's precision, the
+ * share of its settled filings that merged as real fixes.
  */
 export function qaFigures(work: readonly Pick<Work, 'type' | 'faultKey' | 'origin' | 'title' | 'createdAt' | 'stage' | 'closure'>[], now: number) {
-  const ownerEscapesPerWeek = work.filter(item => item.type === 'bug' && !item.faultKey && item.origin !== 'planner' && !item.title.startsWith('Goal review:') && now - Date.parse(item.createdAt) < weekMs).length;
-  const walker = work.filter(item => item.faultKey?.startsWith('qa:')), settled = walker.filter(item => item.stage === 'done'), merged = settled.filter(item => !isClosed(item)).length;
+  const ownerEscapesPerWeek = work.filter(item => now - Date.parse(item.createdAt) < weekMs && ownerFound(item)).length;
+  const walker = work.filter(item => item.faultKey?.startsWith('qa:')), settled = walker.filter(item => item.stage === 'done'), merged = settled.filter(isDelivered).length;
   return {
     ownerEscapesPerWeek,
     walkerFilings: walker.length,

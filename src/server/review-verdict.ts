@@ -80,12 +80,13 @@ const productReviewVerdictEvent = 'product-review.verdict';
 const productScreenshots = (body: string) => body.split('\n').map(line => line.trim()).filter(line => /^Screenshot:/i.test(line)).map(line => line.replace(/^Screenshot:\s*/i, '').trim()).filter(Boolean);
 const linked = (name: string) => /^https?:\/\//i.test(name);
 /**
- * Keep a product verdict's uploaded screenshots in place of the item's earlier ones, and answer the
+ * Keep a product verdict's uploaded screenshots in place of the item's earlier ones (the goal review's
+ * and the QA walk's `qa-` ones stay), and answer the
  * names the review records: each upload, and each `Screenshot:` line or listed link that is an
  * http(s) URL. A line naming a local file not uploaded is dropped — nobody could open it.
  */
 async function keepProductScreenshots(db: pg.PoolClient, workId: string, uploads: ScreenshotUpload[], named: string[]): Promise<string[]> {
-  await db.query("DELETE FROM product_review_screenshots WHERE work_id=$1 AND name NOT LIKE 'human-check-%' AND name NOT LIKE 'goal-review-%'", [workId]);
+  await db.query("DELETE FROM product_review_screenshots WHERE work_id=$1 AND name NOT LIKE 'human-check-%' AND name NOT LIKE 'goal-review-%' AND name NOT LIKE 'qa-%'", [workId]);
   for (const upload of uploads) {
     const bytes = Buffer.from(upload.bytes, 'base64');
     demand(bytes.length > 0 && bytes.length <= productScreenshotBytesMax && bytes.toString('base64') === upload.bytes, `Screenshot ${upload.name} must be canonical base64 of at most ${productScreenshotBytesMax} bytes`, 400);

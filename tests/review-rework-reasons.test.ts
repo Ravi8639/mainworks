@@ -70,7 +70,7 @@ test('integration:review-rework-reasons — the 24 h of review refusals labeled 
     [refusal('GY-5074', 70, 'the product review requested changes on 8aa2b131f816: Head 8aa2b131f816 conflicts with main 33e2925e1ec7 in src/cli/master-status.ts; merge main into the head and resolve them.'), 'merge conflict'],
     [refusal('GY-5170', 80, 'the product review requested changes on 253800672b3b: GY-5170 at head 253800672b3b4997a17c0de4aaecf348ba7f0b3f: REQUEST_CHANGES.\n\nBLOCKING findings\n1. Lead › Conversation, the SRE actions panel with five or more actions, at 1280x800, 1366x768 and 390x844. The collapsed panel needs about 242 px (heading, five 30 px rows, \'Show N more\').'), 'UI defect'],
   ];
-  for (const [event, label] of cases) assert.equal(flowNumbers([item('GY-1', [event])], 6, now).reviewReasons[0]?.label, label, event.reason);
+  for (const [event, label] of cases) assert.equal(flowNumbers([item('GY-1', [event])], 6, now).reviewReasons[0]?.label, label, event.reason ?? undefined);
   assert.deepEqual(flowNumbers([item('GY-1', cases.map(([event]) => event))], 6, now).reviewReasons[0], { label: 'unhandled case', count: 4 });
 });
 

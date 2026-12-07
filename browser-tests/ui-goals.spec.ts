@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { checkBuilderList } from './builder-ui-preflight';
@@ -28,6 +28,37 @@ const goalsNav = (page: Page) => page.getByRole('navigation', { name: 'Main' }).
 
 async function noSideScroll(page: Page, label: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+const overlaps = (a: Box | null, b: Box | null) => !!a && !!b && a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+/**
+ * GY-5168: no part of the main navigation bar or the version label overlaps any Goals card when the
+ * card is in view. On a phone the bar is fixed to the bottom of every page, so each card is scrolled
+ * to the bottom edge the browser picks for it (as a tap, a link or keyboard focus does), and the page
+ * is scrolled to its end: in both, the card must sit clear of the bar and the label.
+ */
+async function clearOfNavigation(page: Page, cards: Locator, label: string) {
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const tag = page.locator('.version-label');
+  await expect(nav, `${label}: main navigation shows`).toBeVisible();
+  await expect(tag, `${label}: version label shows`).toBeVisible();
+  const allCards = await cards.all();
+  expect(allCards.length, `${label}: at least one Goals card shows`).toBeGreaterThan(0);
+  const span = (rect: Box | null) => rect ? `y ${Math.round(rect.y)}–${Math.round(rect.y + rect.height)}` : 'none';
+  const clear = async (card: Locator, where: string) => {
+    const [box, bar, version] = await Promise.all([card.boundingBox(), nav.boundingBox(), tag.boundingBox()]);
+    expect(box && bar && version, `${label} (${where}): card, navigation and version label have boxes`).toBeTruthy();
+    expect(overlaps(box, bar) || overlaps(box, version), `${label} (${where}): card sits under the navigation (card ${span(box)}, nav ${span(bar)}, version label ${span(version)})`).toBe(false);
+  };
+  for (let i = 0; i < allCards.length; i++) {
+    await allCards[i].evaluate(el => el.scrollIntoView({ block: 'end' }));
+    await clear(allCards[i], `card #${i + 1} scrolled into view`);
+  }
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await clear(allCards[allCards.length - 1], 'end of page');
+  await page.evaluate(() => window.scrollTo(0, 0));
 }
 
 const outcome = 'Owners find the bottleneck fast';
@@ -250,7 +281,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       if (path === 'work/GY-500') return route.fulfill({ json: delivered.find(w => w.key === 'GY-500') });
       if (path === 'status' && route.request().method() === 'GET') {
         const real = await (await route.fetch({ url: `${url}/api/status` })).json();
-        return route.fulfill({ json: { ...real, now: at(0), production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
+        // The served commit, as on a live install, so the version label shows.
+        return route.fulfill({ json: { ...real, build: { ...real.build, commit: sha('c') }, now: at(0), production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
       }
       return route.fallback();
     });
@@ -273,6 +305,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(rows).toHaveCount(5, { timeout: 15_000 });
       for (const text of await rows.allTextContents()) expect(text, 'a goal row is a name and a count').toMatch(/^[^.]+\d+\/\d+ verified live ›$/);
       await check('Goals');
+      await clearOfNavigation(page, main.locator('.goal-row'), 'Goals');
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
@@ -303,6 +336,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       for (const text of await items.allTextContents()) expect(text, 'an item row is a title, a short status and an age').toMatch(/(Not started|Waiting|Building|Testing|In review|Merging|Merged, not live yet|Live|Live and verified|Done) · \d+ ?[a-z]+/);
       await expect(page.locator('.more-details')).not.toHaveAttribute('open', '');
       await check('Factory clarity');
+      await clearOfNavigation(page, items, 'Factory clarity');
       const box = (await facts.boundingBox())!;
       expect(box.y, 'the goal facts start above the fold').toBeLessThan(viewport.height);
       await page.screenshot({ path: `${shots}/goal-delivered-${viewport.width}.png`, fullPage: true });
@@ -320,6 +354,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(review.locator('img[alt="Goal review screenshot goal-review-map-1280.png"]')).toBeVisible();
       await expect(review.locator('img')).toHaveCount(2);
       await check('Readable map');
+      // GY-5168: the review panel above the items puts the first item card near the bottom of the screen, where the tab bar and version label sit.
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Readable map');
       await page.screenshot({ path: `${shots}/goal-review-${viewport.width}.png`, fullPage: true });
       await review.locator('[data-item="GY-502"]').click();
       await expect(main).toContainText('Goal review: The Map is an unreadable 270 px column at 1280 px.');
@@ -333,6 +369,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 14 changes');
       await check('Faster trials');
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Faster trials');
       await page.screenshot({ path: `${shots}/goal-failing-${viewport.width}.png`, fullPage: true });
 
       // GY-5177: a goal whose target is attempts per merge reads its 6 h and 24 h values from the flow numbers against the target.

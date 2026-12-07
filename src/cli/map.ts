@@ -10,18 +10,17 @@ import type { KnowledgeCard } from '../architecture/knowledge.js';
 export const mapCommands = defineCommands([{
   name: 'map',
   help: [
-    '  map [PATH|NAME] [--json] [--repository OWNER/REPO]',
+    '  map [PATH|NAME] [--json]',
     '                                Print what a file\'s component is for and what uses it; with no argument, one line per component',
   ],
   async run(context) {
     const { values, positionals } = parseArgs({
       args: context.rest,
-      options: { json: { type: 'boolean', default: false }, repository: { type: 'string' } },
+      options: { json: { type: 'boolean', default: false } },
       allowPositionals: true,
     });
     const query = positionals.join(' ').trim();
     const params = new URLSearchParams();
-    if (values.repository) params.set('repository', values.repository);
     if (query) params.set('query', query);
     // A refusal reaches the terminal as its one line, not the JSON body it travelled in.
     const reply = await context.api(`architecture/card${params.size ? `?${params}` : ''}`).catch((error: Error) => {

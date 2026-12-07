@@ -7,6 +7,7 @@ import { serveXterm } from './xterm';
 import { deployRecordPath } from '../src/deploy-watch';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { boardFromStatus } from '../src/model/board';
+import type { Work } from '../src/model';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { gitRepo } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
@@ -135,7 +136,8 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     const facts = page.getByRole('region', { name: 'Goal', exact: true });
     await expect(facts).toContainText(criterion);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 1 changes');
-    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not measured');
+    // GY-5220: no item states the target yet, so the check reads the items' delivery: none live.
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('0 of 1 live');
     const itemRow = page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${item!.key}"]`);
     await expect(itemRow).toContainText(/Not started · \d/);
 
@@ -347,7 +349,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.locator('.goal-row[data-goal="Factory clarity"]').click();
       const facts = page.getByRole('region', { name: 'Goal', exact: true });
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('1000 of 4014 changes');
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not measured');
+      // GY-5220: no item states the target, so the check counts the items live instead of reading not measured.
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1000 of 4014 live');
       const goalItems = page.getByRole('region', { name: 'Goal items' });
       const items = goalItems.locator('.goal-row');
       await expect(items).toHaveCount(5);
@@ -475,6 +478,124 @@ test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor 
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
     await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
     await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Live · \d/);
+  } finally {
+    await page.close();
+    await close();
+    restore();
+  }
+});
+
+// ── GY-5220: a goal whose target names no flow number is read by its items' delivery ──
+const upstream = 'Faults reach upstream', clean = 'Backlog stays clean';
+const upstreamTarget = 'Host faults of a managed project reach upstream Mainworks';
+const cleanTarget = "A managed project's backlog holds no Mainworks fault";
+
+test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads Met once every item is live and its post-deploy checks passed, else how many are live and which checks are failing or pending', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const repo = await gitRepo({ label: 'ui-goals-delivery', files: { 'README.md': 'base\n' } });
+  const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+  const first = commit('Merge GY-1: the fault is filed upstream');
+  const serving = commit('Merge the release serving GY-1 and GY-2');
+  const later = commit('Merge GY-3: not deployed yet');
+  const { url, store, close } = await openLivePlane(context, `ui_goals_delivery_${Date.now()}`, {
+    repository: 'fixture/shop', gitRunner: gitRunnerFor(repo.root),
+    principals: [...principals, { id: 'checker', displayName: 'Remy', role: 'producer', sessionKind: 'ai', token: 'test-checker', proofs: ['manual:post-deploy/*'] }] as never,
+  });
+  await serveXterm(context);
+  const call = (token: string, path: string, body?: unknown) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `ui-goals-delivery-${path}-${Math.random()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const read = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id = $1', [id])).rows[0].document as Work;
+  // Each item files through the work route as the operator; a post-deploy check is a criterion declared with its manual:post-deploy/ proof.
+  // An item that states the goal's target as a criterion (the Lead's own wording, GY-4956) carries it as AC-1.
+  const file = async (title: string, goal: string, why: string, checks: string[] = [], states?: string) => {
+    const response = await call('test-human-operator', 'work', { title, goal, why, simplest: 'Show it on the goal page', dependencies: [], policy: { review: true, checks: ['test'] },
+      criteria: [{ id: 'AC-1', text: states ?? 'A browser test covers it', proofs: ['e2e:ui-goals'] }, ...checks.map((check, n) => ({ id: `AC-${n + 2}`, text: `After deploy, the live install shows ${check}`, proofs: [`manual:post-deploy/${check}`] }))] });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as { id: string; key: string };
+  };
+  // The producer granted post-deploy proofs records a check; a pass is trusted beside the run that failed with the behaviour removed.
+  const record = async (item: { id: string }, check: string, result: 'pass' | 'fail') => {
+    const response = await call('test-checker', `work/${item.id}/evidence`, { proof: `manual:post-deploy/${check}`, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: (await read(item.id)).policyRevision, result, executed: 1, skipped: 0,
+      ...(result === 'pass' ? { exercise: { result: 'fail' as const, executed: 1, behaviour: 'the fault filed upstream' } } : {}) });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await read(item.id)).evidence.at(-1)).toMatchObject({ proof: `manual:post-deploy/${check}`, result, trusted: true });
+  };
+  // The operator withdraws a check's record, as they can a pass taken on the wrong release.
+  const revoke = async (item: { id: string }, check: string) => {
+    const document = await read(item.id), last = document.evidence.findLast(entry => entry.proof === `manual:post-deploy/${check}`)!;
+    const response = await call('test-human-operator', `work/${item.id}/revoke`, { proof: last.proof, sha: last.sha, baseSha: last.baseSha, policyRevision: document.policyRevision, reason: 'The check ran against the wrong release' });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await read(item.id)).evidence.findLast(entry => entry.proof === last.proof)?.revocation).toBeTruthy();
+  };
+  const deliver = async (item: { id: string }, mergeSha: string, mergedAt: string) => {
+    const merged = { ...await read(item.id), stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
+    await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [item.id, JSON.stringify(merged)]);
+  };
+  const writeDeploy = (tip: string) => {
+    const target = deployRecordPath(repo.root);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
+  };
+  const hour = 3_600_000, ago = new Date(Date.now() - hour).toISOString(), earlier = new Date(Date.now() - 2 * hour).toISOString();
+  // Fully delivered once served: its first item states the target as a criterion and declares a post-deploy check that passed.
+  const fault = await file(upstream, upstream, upstreamTarget, ['upstream-holds-fault'], upstreamTarget);
+  const peer = await file('Show the upstream peer on Lead', upstream, upstreamTarget);
+  // Partly delivered: one item's check was withdrawn (so it is pending) and the other, which states the target, fails its check and is not live.
+  const backlog = await file(clean, clean, cleanTarget, ['backlog-clean']);
+  const row = await file('Clear the fault row', clean, cleanTarget, ['fault-row-clears'], cleanTarget);
+  await record(fault, 'upstream-holds-fault', 'pass');
+  await record(backlog, 'backlog-clean', 'pass');
+  await revoke(backlog, 'backlog-clean');
+  await record(row, 'fault-row-clears', 'fail');
+  await deliver(fault, first, earlier);
+  await deliver(peer, serving, ago);
+  await deliver(backlog, serving, ago);
+  await deliver(row, later, ago);
+
+  writeDeploy(serving);
+  const restore = pointRepositoryRoot(repo.root);
+  try {
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    const open = async (goal: string) => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
+    const reload = async () => { await page.reload(); await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS }); await goalsNav(page).click(); };
+    // Fully delivered: every item live and its post-deploy check passed.
+    await open(upstream);
+    await expect(facts).toContainText(upstreamTarget);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
+    // Partly delivered: the count live, the failing check and the pending one, by name.
+    await page.getByRole('button', { name: '← All goals' }).click();
+    await open(clean);
+    await expect(facts).toContainText(cleanTarget);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes');
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    // The long line wraps on a phone; nothing scrolls sideways.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    await noSideScroll(page, 'partly delivered goal at 390px');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // The release before the second merge leaves that item not live, and the serving release back makes the goal Met again.
+    writeDeploy(first);
+    await reload();
+    await open(upstream);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live');
+    writeDeploy(serving);
+    await reload();
+    await open(upstream);
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met', { timeout: 15_000 });
+    // The later release makes the failing item live; its failed check keeps the goal from Met.
+    writeDeploy(later);
+    await reload();
+    await open(clean);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('2 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
   } finally {
     await page.close();
     await close();

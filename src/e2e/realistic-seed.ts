@@ -304,7 +304,9 @@ export async function seedCluster(port: number): Promise<string> {
 export async function startSeededPostgres() {
   const reservation = await reserveTestPorts();
   const port = reservation.base;
-  const parent = await mkdtemp(join(tmpdir(), 'graphyard-seed-'));
+  // Named as the suite's own temporary directories are (tests/helpers/temp-dirs.ts), so its sweep knows it.
+  const label = 'seed';
+  const parent = await mkdtemp(join(tmpdir(), `graphyard-${label}-`));
   await writeTempOwner(parent);
   const data = join(parent, 'data');
   const remove = async () => { await rm(parent, { recursive: true, force: true }); await rm(tempOwnerMarker(parent), { force: true }); reservation.release(); };

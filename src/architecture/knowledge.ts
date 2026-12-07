@@ -211,5 +211,7 @@ export function plannedComponentsDigest(
     if (id) planned.add(id);
   }
   const lines = internal.filter(component => planned.has(component.id)).map(component => `${component.name}: ${oneLine(component.purpose)}`);
-  return lines.length ? `Planned components: ${lines.join('; ')}. ` : '';
+  if (!lines.length) return '';
+  const list = lines.join('; ');
+  return `Planned components: ${list}${/[.!?]$/.test(list) ? '' : '.'} `;
 }

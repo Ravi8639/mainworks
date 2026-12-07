@@ -91,6 +91,12 @@ test('e2e:item-stage-strip — Built, Reviewed, Merged, then Verified by the bat
     await page.reload();
     await states(culprit.key, ['done', 'done', 'done', 'failed', 'pending']);
     await noTestMerge();
+    // The strip fits a phone and a laptop with no side scroll.
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByRole('region', { name: 'Pipeline' })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
 
     // The Guide describes the same flow: no per-item test merge.
     await page.evaluate(() => { location.hash = '#guide'; });

@@ -257,11 +257,27 @@ export function detectLoggedOut(output: string): string | null {
  * command (Muse: `bubblewrap setup failed before command execution: bwrap: Failed to make / slave`), or null.
  */
 export function detectShellFailure(output: string): string | null {
-  const lines = output.split('\n').map(text => text.trim()).filter(Boolean).slice(-20);
+  const rows = output.split('\n').map(text => text.trim()).filter(Boolean);
+  // GY-5189: a JSON stream is read for what the runtime itself reported as an error (an error event or a
+  // tool call that failed), never the agent's own text or the output of a command its shell did run.
+  const json = rows.some(text => /^\{.*\}$/.test(text) && !!parsedRow(text));
+  const lines = (json ? rows.flatMap(text => runtimeErrors(parsedRow(text))) : rows).slice(-20);
   // The sandbox's own error names the cause; the agent's summary of it is the fallback.
   const line = lines.find(text => /\b(?:bwrap|bubblewrap)\b.{0,120}\b(?:fail(?:ed)?|not permitted)\b/i.test(text))
     ?? lines.find(text => /\bsandbox (?:shell )?(?:is down|setup failed|failed to start)\b|\bshell (?:failed|could not start) before\b/i.test(text));
   return line ? line.replace(/^[-*•\s]+/u, '').slice(0, 300) : null;
+}
+const parsedRow = (text: string): any => { try { return JSON.parse(text); } catch { return null; } };
+/** The lines a JSON stream row holds as the runtime's own error: OpenCode's failed tool, Claude's error tool result, any error event. */
+function runtimeErrors(row: any): string[] {
+  const texts = [
+    /error/i.test(String(row?.type)) ? row.error?.message ?? row.error ?? row.message : null,
+    row?.item?.type === 'error' ? row.item.message : null,
+    row?.part?.state?.status === 'error' ? row.part.state.error : null,
+    ...(Array.isArray(row?.message?.content) ? row.message.content : []).filter((part: any) => part?.type === 'tool_result' && part.is_error)
+      .flatMap((part: any) => Array.isArray(part.content) ? part.content.map((entry: any) => entry?.text) : [part.content]),
+  ];
+  return texts.flatMap(text => typeof text === 'string' ? text.split('\n').map(line => line.trim()).filter(Boolean) : typeof text === 'object' && text ? [JSON.stringify(text)] : []);
 }
 
 /** Parse only a reset stated by this provider; a missing reset remains unknown. */

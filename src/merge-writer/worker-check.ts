@@ -25,8 +25,8 @@ async function headChanges(root: string, baseBranch: string, head: string) {
 export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial }): Promise<WorkerCheckResult> {
   const { baseTip, changedFiles } = await headChanges(input.root, input.baseBranch, input.head);
   const label = `worker verification ${input.key}: check ${input.check}`, directory = heavyJobsDirectory(), local = readMachines(directory)?.[0];
-  // GY-5147: while this machine's one-minute load is at or over its cores, the check takes a ready, cool test machine's free trial slot, as a merge trial does, and runs whole there.
-  const machine = local?.cores && local.busy !== null && local.busy >= local.cores ? await tryTakeHostTrialSlot(directory, label, setting(projectVariable)) : null;
+  // GY-5147: while this machine's one-minute load is at or over its cores, the check takes a ready, cool test machine's free trial slot, as a merge trial does, and runs whole there; without one it runs here.
+  const machine = local?.cores && local.busy !== null && local.busy >= local.cores ? await tryTakeHostTrialSlot(directory, label, setting(projectVariable)).catch(() => null) : null;
   // GY-3447: a worker's own check takes no host heavy-job slot; the trial load cap bounds it. GY-3446: under a host strict cap it does,
   // and GY-3526: only while its tests run on this machine — its shards on other hosts hold none, so a merge trial or the gate can start.
   try {

@@ -13,7 +13,7 @@ import { runTrial } from '../src/merge-writer/trial.js';
 import { readRemoteShardRuns, remoteShardSummary, warmImageTag, warmLockHash } from '../src/merge-writer/remote-shards.js';
 import { runWorkerCheck } from '../src/merge-writer/worker-check.js';
 import { workerVerificationPump } from '../src/daemon/worker-verification.js';
-import { heldSlots, slotHolders, slotsDirectoryVariable, writeMachines } from '../src/master/verification-slots.js';
+import { heldSlots, machinesFile, slotHolders, slotsDirectoryVariable, writeMachines } from '../src/master/verification-slots.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
@@ -86,6 +86,15 @@ test('e2e:verification-uses-remote-hosts — a worker verification takes a ready
   assert.equal((await verification()).seen.trialHost, undefined, 'a test machine with no free core is not taken');
   machines(slots, 64, null);
   assert.equal((await verification()).seen.trialHost, undefined, 'an away test machine is not taken');
+  // With no machine readings at all, or a slot it cannot take (the host accounting lock will not open): here too.
+  await rm(machinesFile(slots), { force: true });
+  assert.equal((await verification()).seen.trialHost, undefined, 'with no machine readings the verification runs here');
+  machines(slots, 64, 1);
+  mkdirSync(join(slots, 'slot-2001', 'owner.json'), { recursive: true }); mkdirSync(join(slots, 'host-accounting.lock'));
+  try {
+    const refused = await verification();
+    assert.deepEqual([refused.seen.trialHost, refused.error, refused.result], [undefined, undefined, { check: 'test', head, passed: true, output: 'ran on this machine' }], 'a slot it cannot take leaves the verification running here');
+  } finally { await rm(join(slots, 'host-accounting.lock'), { recursive: true, force: true }); await rm(join(slots, 'slot-2001'), { recursive: true, force: true }); }
 
   // However the run ends, the slot is given back and the worker's answer is what the trial said.
   machines(slots, 64, 1);

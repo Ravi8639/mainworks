@@ -149,12 +149,13 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     return () => { active = false; };
   }, [goal, api, observedAt]);
   const [target, setTarget] = useState<string | null>(null);
+  const [seam, setSeam] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!first) return;
     let active = true;
     void api(`work/${encodeURIComponent(first.key)}`).then((item: Work) => {
-      if (active) setTarget(item.why?.trim() || null);
+      if (active) { setTarget(item.why?.trim() || null); setSeam(item.seam?.trim() || null); }
     }, () => {});
     return () => { active = false; };
   }, [first?.key, api]);
@@ -181,6 +182,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
         <dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd>
       </dl>
     </section>
+    {seam && <GoalSeam seam={seam}/>}
     {reference && <ReferencePanel goal={goal} reference={reference} admin={status?.actor?.role === 'admin'} now={now} api={api} onDecided={setReference}/>}
     {(reviewed ?? first) && (reviewed?.goalReview || line) && <GoalReviewPanel dashboard={dashboard} carrier={(reviewed ?? first)!} line={line}/>}
     <section className="panel goal-rows" aria-label="Goal items"><ul>{listed.map(w => {
@@ -194,6 +196,14 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     </section>
     <MoreDetails summary="Details"><p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p></MoreDetails>
   </>;
+}
+
+/** GY-5234: the goal's seam spec — where its code goes, what to reuse, what is out of scope — one line per row, as its reviewers check it. */
+export function GoalSeam({ seam }: { seam: string }) {
+  return <section className="panel goal-seam" aria-label="Seam spec">
+    <h2>Seam spec</h2>
+    <ul>{seam.split('\n').map(line => line.trim()).filter(Boolean).map((line, index) => <li key={index}>{line}</li>)}</ul>
+  </section>;
 }
 
 /**

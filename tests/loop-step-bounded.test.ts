@@ -553,3 +553,40 @@ test('unit:loop-step-bounded — an unanswering control plane costs the close st
     globalThis.fetch = originalFetch;
   }
 });
+
+// GY-5203: the attempt-bound stop keeps the attempt's uncommitted work (git status, add and commit in
+// its worktree) and writes the capacity record; under a loaded host two such stops took the close
+// step past its 60 s timeout. The stop now runs beside the cycle.
+test('unit:loop-step-bounded — a slow attempt-bound stop runs beside the cycle: the close step settles, the stop is not started twice, and its outcome is recorded when it ends', async () => {
+  const now = Date.parse('2030-04-02T12:00:00Z'), claimedAt = new Date(now - 9 * 3_600_000).toISOString();
+  const session = { id: 'w:1', kind: 'implementation', principal: 'w', epoch: 1, runtime: 'claude', host: 'machine-a', workspace: null, tab: null, pane: 'p1', agentName: 'agent-w', role: null, head: null, attach: null, transcript: null, subject: 'GY-1: Stalls', startedAt: claimedAt, updatedAt: claimedAt, endedAt: null, state: 'running', outcome: null, workTree: { head: 'a'.repeat(40), dirty: null, at: claimedAt } };
+  const work = [workFixture({ id: 'GY-1', key: 'GY-1', stage: 'build', epoch: 1, lease: { owner: 'w', epoch: 1, expiresAt: new Date(now + 3_600_000).toISOString() },
+    lastAssignment: { owner: 'w', epoch: 1, claimedAt }, sessions: [session], updatedAt: claimedAt,
+    workspaces: [{ host: 'machine-a', epoch: 1, path: '/repo/.graphyard/worktrees/GY-1-1', owner: 'w', branch: 'graphyard/gy-1-1' }] } as never)];
+  let finish!: () => void;
+  const stops: string[] = [], recorded: string[] = [];
+  const effects = loopEffects({
+    snapshot: async () => ({ work, now: new Date(now).toISOString() }),
+    dispatchTick: async () => {},
+    worktreeState: () => ({ head: 'a'.repeat(40), dirty: null }),
+    recordSession: async (_item, handle) => { recorded.push(handle.state); },
+    endAttemptBound: (item, _session, why) => { stops.push(`${item.key}: ${why}`); return new Promise(resolve => { finish = () => resolve({ state: 'committed', commit: 'b'.repeat(40), detail: 'kept' }); }); },
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const cycle = () => Promise.race([runCycle(config, state, effects, () => now, launcher, line => lines.push(line)),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the cycle waited on the attempt-bound stop')), 2_000).unref())]);
+  await cycle();
+  assert.equal(stops.length, 1, 'the stop started');
+  assert.match(stops[0]!, /8h ceiling/);
+  assert.ok(!lines.some(line => line.includes('the close step failed')), lines.join('\n'));
+  await cycle();
+  assert.equal(stops.length, 1, 'a stop still running is not started again');
+  finish();
+  await launcher.idle();
+  assert.equal(state.actions['close:GY-1:w:1']?.state, 'done');
+  assert.match(state.actions['close:GY-1:w:1']!.detail, /its uncommitted work is kept as bbbbbbbbbbbb/);
+  assert.deepEqual(recorded, ['finished'], 'the stopped session is recorded finished');
+  const next = await cycle();
+  assert.ok(next.actions.some(action => action.kind === 'close' && action.detail.startsWith('Ended w:1')), 'the settled stop is reported with the next cycle');
+  assert.equal(stops.length, 1, 'a stopped attempt is not stopped again');
+});

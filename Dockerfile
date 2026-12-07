@@ -37,13 +37,7 @@ RUN --mount=from=deps,source=/app/node_modules,target=/opt/browser-dependencies/
 RUN npm install --global @openai/codex@0.166.0
 RUN find /usr/local/lib/node_modules/@openai -type f -name codex -exec ln -s '{}' /usr/local/bin/codex-linux-sandbox ';'
 # GY-4004: every runtime a builder on an added host runs (src/remote-session.ts remoteRuntimes); its login is handed over per session, never baked in.
-RUN npm install --global @anthropic-ai/claude-code@2.1.332
-# GY-5149: OpenCode 2.x, as the login home runs, so a resumed session opens the opencode.db it wrote; 2.x ships only as a release binary.
-RUN curl -fsSL "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-x64-baseline.tar.gz" -o /tmp/opencode.tar.gz \
-    && echo "51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff  /tmp/opencode.tar.gz" | sha256sum -c - \
-    && tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin opencode \
-    && chmod 0755 /usr/local/bin/opencode \
-    && rm -f /tmp/opencode.tar.gz
+RUN npm install --global @anthropic-ai/claude-code@2.1.332 opencode-ai@1.19.6
 # GY-4131: the browser tool a product review on an added host walks its served head with (src/browser-tool.ts browserToolVersion).
 RUN npm install --global agent-browser@0.43.0
 RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') && mkdir -p /opt/cursor-agent \

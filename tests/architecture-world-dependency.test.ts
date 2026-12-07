@@ -45,13 +45,13 @@ test('e2e:architecture-dependency-vs-unrelated-merge — on the fixture, the dep
   assert.deepEqual(merge, { repository, revision: w.sha('dependency change and docs-only commit'), sameAs: w.sha('dependency change') }, 'the merge bringing both changes no link');
 
   await w.serve('growth');
-  assert.deepEqual(edge((await w.read()).graph.edges), [], 'served growth shows no new edge');
+  assert.deepEqual(edge((await w.read()).knowledge.edges), [], 'served growth shows no new edge');
   await w.serve('dependency change');
   const changed = await w.read();
-  assert.deepEqual([changed.shown, changed.sameAs, changed.graph.revision], [w.sha('dependency change'), null, w.sha('dependency change')]);
-  assert.equal(edge(changed.graph.edges).length, 1, 'the map shows the new edge at its revision');
+  assert.deepEqual([changed.shown, changed.sameAs, changed.knowledge.revision], [w.sha('dependency change'), null, w.sha('dependency change')]);
+  assert.equal(edge(changed.knowledge.edges).length, 1, 'the map shows the new edge at its revision');
   await w.serve('docs-only commit');
   const same = await w.read();
-  assert.deepEqual([same.shown, same.pending, same.sameAs, same.graph.revision], [w.sha('docs-only commit'), null, w.sha('dependency change'), w.sha('dependency change')], 'the docs-only commit answers same_as the dependency change');
-  assert.deepEqual(same.graph.edges, changed.graph.edges);
+  assert.deepEqual([same.shown, same.pending, same.sameAs, same.knowledge.revision], [w.sha('docs-only commit'), null, w.sha('dependency change'), w.sha('dependency change')], 'the docs-only commit answers same_as the dependency change');
+  assert.deepEqual(same.knowledge.edges, changed.knowledge.edges);
 });

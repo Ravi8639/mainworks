@@ -95,7 +95,7 @@ test('integration:architecture-loop-step — the cycle that sees a new base tip 
   await cycle(effects, state);
   assert.deepEqual(posts[1], { repository: 'owner/project', revision: unrelated, sameAs: repo.head }, 'a tests/docs merge maps to the previous document');
   const reused = await apiOk(url, loopToken, 'architecture?repository=owner/project');
-  assert.deepEqual([reused.shown, reused.sameAs, reused.graph.revision], [unrelated, repo.head, repo.head], 'the control plane answers the previous document for the unrelated merge');
+  assert.deepEqual([reused.shown, reused.sameAs, reused.knowledge.revision], [unrelated, repo.head, repo.head], 'the control plane answers the previous knowledge base for the unrelated merge');
   assert.equal(catFiles.length, 0, 'the same_as merge reads no blob');
 
   const linked = commit({ 'src/merge-writer/push.ts': "import { rows } from '../store/rows.js';\nexport const push = rows;\n" }, 'merge writer imports store');
@@ -111,7 +111,7 @@ test('integration:architecture-loop-step — the cycle that sees a new base tip 
   assert.deepEqual(answers.map(answer => answer.stored), [true, true, true], 'the control plane stored each graph');
   const map = await apiOk(url, loopToken, 'architecture?repository=owner/project');
   assert.equal(map.shown, linked, 'the map shows the newest revision');
-  assert.deepEqual(map.graph.edges, next.document.edges);
+  assert.deepEqual(map.knowledge.edges, next.document.edges);
 });
 
 test('integration:architecture-loop-step — a first extraction past the pass bound posts partial=true with counts and completes over the following passes', async () => {

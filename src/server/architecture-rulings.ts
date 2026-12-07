@@ -7,7 +7,7 @@ import { demand, type Principal } from '../model.js';
 import type { Services } from './routes.js';
 import type { ArchitectureDocument, Edge, Evidence } from '../architecture/extract.js';
 import type { InvestigatorNote } from '../investigator.js';
-import { applyRulings, evidenceFingerprint, investigationQuestion, investigable, isOpen, verdictOf, type AskView, type Ruling } from '../architecture/rulings.js';
+import { evidenceFingerprint, investigationQuestion, investigable, isOpen, sameKey, verdictOf, type AskView, type Ruling } from '../architecture/rulings.js';
 import { activeInvestigatorHost } from './investigator-ask-queue.js';
 
 /** The asks one pass of the loop files: the rest wait for the next pass. */
@@ -44,8 +44,6 @@ const askView = (row: AskRow): AskView => ({
 });
 const askColumns = 'id, repository, revision, from_id, to_id, from_name, to_name, kind, table_name, fingerprint, evidence, question, host, state, by_principal, note, ruling, created_at, finished_at';
 const key = (edge: Edge) => ({ from: edge.from, to: edge.to, kind: edge.kind, fingerprint: evidenceFingerprint(edge.evidence) });
-const sameKey = (left: { from: string; to: string; kind: string; fingerprint: string }, right: { from: string; to: string; kind: string; fingerprint: string }) =>
-  left.from === right.from && left.to === right.to && left.kind === right.kind && left.fingerprint === right.fingerprint;
 
 async function storedDocument(services: Services, repository: string, revision?: string): Promise<ArchitectureDocument | null> {
   const pool = services.engine.store.pool;
@@ -90,7 +88,7 @@ export async function listAsks(services: Services, actor: Principal, repository:
  * POST /api/architecture/investigate {repository?, document?, revision?, edge?: {from, to, kind, table}, host?}:
  * with `edge`, one ask for that inferred link (the Investigate control); without, the loop's pass over
  * the document, at most five asks for inferred edges with neither a standing ruling nor an open ask.
- * Answers the asks filed and the document with its rulings applied, as the panel shows it.
+ * Answers the asks filed; the knowledge base (GET /api/architecture) shows each on its link.
  */
 export async function investigate(services: Services, actor: Principal, body: unknown) {
   demand(!['reader', 'reporter'].includes(actor.role), 'A viewer reads rulings; an operator or the loop investigates', 403);
@@ -121,8 +119,7 @@ export async function investigate(services: Services, actor: Principal, body: un
     )).rows[0] as AskRow;
     asks.push(askView(row));
   }
-  const after = await readRulings(services, repository);
-  return { asks, view: applyRulings(document!, after.rulings, after.asks) };
+  return { asks };
 }
 
 /** The asks waiting for `host`, oldest first, marked running under `executor`: what the host pump takes beside its in-memory jobs. */

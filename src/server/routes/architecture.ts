@@ -8,11 +8,13 @@ import { servingReport } from '../../deploy-watch.js';
 import { stateDirectory } from '../../install/layout.js';
 import { servingCheckout } from './status.js';
 import type { ArchitectureDocument } from '../../architecture/extract.js';
-import { applyRulings } from '../../architecture/rulings.js';
+import { knowledgeAt } from '../../architecture/knowledge.js';
 import { investigate, listRulings, readRulings } from '../architecture-rulings.js';
 
 // GY-4975: architecture graphs keyed by (repository, revision), joined to what serves. The map shows the
 // served revision's graph, else its nearest ancestor's with the served revision named as pending.
+// GY-5109: what it answers is that graph as the knowledge base — its components in their districts and
+// its links with the rulings applied — the one read the Map and the agents share.
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const postSchema = z.object({
@@ -48,7 +50,7 @@ function previousServed(root: string, served: string): string | null {
   return null;
 }
 
-/** What serves and the graph the map shows for it: the served revision's, else its nearest stored ancestor's. GY-4979's overlays draw on the same graph. */
+/** What serves and the graph stored for it: the served revision's, else its nearest stored ancestor's. GY-4979's overlays draw on the same graph. */
 export async function shownArchitecture(services: Services, repository: string) {
   const { engine } = services;
   const own = sameRepository(repository, services.repository);
@@ -129,10 +131,10 @@ export const architectureRoutes = defineRoutes('architecture', [
     return {
       repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
       pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
-      sameAs: row?.same_as ?? null, graph, readError,
+      sameAs: row?.same_as ?? null,
+      knowledge: graph ? knowledgeAt(graph, rulings, asks) : null,
+      readError,
       emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason),
-      rulings, asks,
-      view: graph ? applyRulings(graph, rulings, asks) : null,
     };
   } },
   // GY-4980: rulings on inferred links, and the Investigate control / loop pass that files read-only asks.

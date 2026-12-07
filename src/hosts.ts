@@ -2,7 +2,6 @@
 import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { readFile, rm, writeFile, mkdir } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { homedir, hostname, userInfo } from 'node:os';
@@ -376,9 +375,11 @@ export const sshSessionEnv = (env: Record<string, string>, { cli, gitName, gitEm
   ...(gitName ? { GIT_AUTHOR_NAME: gitName, GIT_COMMITTER_NAME: gitName } : {}), ...(gitEmail ? { GIT_AUTHOR_EMAIL: gitEmail, GIT_COMMITTER_EMAIL: gitEmail } : {}),
   ...env, HOME: '/tmp/mainworks-home', GRAPHYARD_CLI: cli, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*',
 });
+/** GY-5249: cap any single SSH stderr line so an oversized remote frame or output never hits V8's string limit (RangeError: Invalid string length). */
+export const defaultMaxStderrLineBytes = 64 * 1024 * 1024;
 export function spawnSshSession(
   words: readonly string[], command: string,
-  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; signal?: AbortSignal; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onError?: (error: Error) => void; onClose?: (status: number | null, signal: NodeJS.Signals | null) => void; beforeClose?: () => Promise<void> } = {},
+  handlers: { stdin?: string; stdio?: ['inherit' | 'pipe', 'pipe', 'inherit' | 'pipe']; signal?: AbortSignal; maxStderrLineBytes?: number; onStdout?: (chunk: Buffer) => void; onStderrLine?: (line: string, write: (text: string) => void) => void; onStderrOverflow?: (bytes: number) => void; onError?: (error: Error) => void; onClose?: (status: number | null, signal: NodeJS.Signals | null) => void; beforeClose?: () => Promise<void> } = {},
 ): Promise<number> {
   return new Promise<number>(resolve => {
     const child = spawn('ssh', [...words, command], { stdio: handlers.stdio ?? ['pipe', 'pipe', 'pipe'] });
@@ -388,7 +389,36 @@ export function spawnSshSession(
     if (handlers.signal?.aborted) onAbort(); else handlers.signal?.addEventListener('abort', onAbort, { once: true });
     if (handlers.stdin) write(handlers.stdin);
     if (handlers.onStdout && child.stdout) child.stdout.on('data', handlers.onStdout);
-    if (handlers.onStderrLine && child.stderr) createInterface({ input: child.stderr }).on('line', line => handlers.onStderrLine!(line, write));
+    if (handlers.onStderrLine && child.stderr) {
+      const limit = handlers.maxStderrLineBytes ?? defaultMaxStderrLineBytes;
+      let parts: Buffer[] = [], buffered = 0, skipping = false, skipped = 0;
+      const emit = (buf: Buffer) => {
+        const text = buf.toString('utf8');
+        handlers.onStderrLine!(text.endsWith('\r') ? text.slice(0, -1) : text, write);
+      };
+      child.stderr.on('data', (chunk: Buffer) => {
+        let offset = 0;
+        while (offset < chunk.length) {
+          const nl = chunk.indexOf(0x0a, offset);
+          if (nl === -1) {
+            const slice = chunk.subarray(offset);
+            if (skipping) skipped += slice.length;
+            else if (buffered + slice.length > limit) { skipping = true; skipped = buffered + slice.length; parts = []; buffered = 0; }
+            else { parts.push(slice); buffered += slice.length; }
+            return;
+          }
+          const slice = chunk.subarray(offset, nl);
+          if (skipping) { handlers.onStderrOverflow?.(skipped + slice.length); skipping = false; skipped = 0; }
+          else if (buffered + slice.length > limit) { handlers.onStderrOverflow?.(buffered + slice.length); parts = []; buffered = 0; }
+          else { emit(parts.length ? Buffer.concat([...parts, slice], buffered + slice.length) : slice); parts = []; buffered = 0; }
+          offset = nl + 1;
+        }
+      });
+      child.stderr.on('end', () => {
+        if (skipping) { handlers.onStderrOverflow?.(skipped); skipping = false; skipped = 0; }
+        else if (buffered > 0) { emit(parts.length === 1 ? parts[0]! : Buffer.concat(parts, buffered)); parts = []; buffered = 0; }
+      });
+    }
     child.on('error', error => { cleanup(); handlers.onError?.(error); resolve(255); });
     child.on('close', (status, signal) => { cleanup(); handlers.onClose?.(status, signal); void (handlers.beforeClose?.() ?? Promise.resolve()).then(() => resolve(status ?? 255)); });
   });

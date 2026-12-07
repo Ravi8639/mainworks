@@ -870,10 +870,10 @@ export function withVerificationPath(harness: Record<string, string>, launch: Re
   return merged;
 }
 
-/** The wrapper's plan for one command: real executable, unwrapped PATH, and whether it is a heavy job or test:affected. */
+/** The wrapper's plan for one command: real executable, unwrapped PATH, whether it is a heavy job or test:affected, and whether a session's slot directory is set. */
 export function wrappedCommand(command: string, args: string[], environment: NodeJS.ProcessEnv = process.env) {
   const path = pathWithout(environment.PATH, verificationBin), directory = setting(slotsDirectoryVariable, environment);
-  return { real: onPathOf(command, path), path, heavy: heavyCommand(command, args, process.cwd(), !!directory && !!readStrictCap(directory)), affected: isAffectedTestCommand(command, args) };
+  return { real: onPathOf(command, path), path, session: !!directory, heavy: heavyCommand(command, args, process.cwd(), !!directory && !!readStrictCap(directory)), affected: isAffectedTestCommand(command, args) };
 }
 
 /** The label a worker verification's heavy job holds its slot under. */

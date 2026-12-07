@@ -80,7 +80,9 @@ export async function runWorkerVerification(root: string, work: Work, input: Wor
   return withHeavyJob(label, () => verifyOnHost(root, work, input, baseBranch, parent, progress, options.run), { onWait: progress, strictOnly: true, step: 'worker verification' });
 }
 
+// A base tree that cannot be extracted ends the step, instead of running the proof against an empty tree and reading as a base failure.
 const remoteBaseScript = `
+set -e
 base="$1"; shift
 count="$1"; shift
 tmp=$(mktemp -d "$PWD/.verify-base.XXXXXX")

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaultChildRun } from '../child-runner.js';
-import { countByRunner, countProofCases } from '../proof-runner.js';
+import { countByRunner, countProofCases, wrapReport } from '../proof-runner.js';
 import { mechanicalProof } from '../model/dispatch.js';
 import type { CliCommand } from './registry.js';
 import { abnormalTestExit, isolatedTestEnvironment, reserveTestPorts, testPortEnvironment, type ReserveOptions } from './test-isolation.js';
@@ -103,7 +103,16 @@ export async function runProof(root: string, proof: string, files: string[], por
   const spawn = (command: string, args: string[]) => remote
     ? remote.runner.run([command, ...args], { base: remote.base, changedTests: remote.changedTests })
     : Promise.resolve(spawnSync(command, args, { cwd: root, encoding: 'utf8', env: isolatedTestEnvironment(process.env, testPortEnvironment(reservation!.base)), maxBuffer: 64 * 1024 * 1024 }));
-  const scratch = await mkdtemp(join(tmpdir(), 'graphyard-proof-'));
+  // GY-5187: a test machine shares no directory with this one, so its runner writes its report in the container's /tmp and prints it between marker lines; this machine reads it back from the step's output.
+  const reports = new Map<string, string>();
+  const runner = async (command: string, args: string[]) => {
+    if (!remote) return spawn(command, args);
+    const wrapped = wrapReport(command, args), ran = await remote.runner.run(wrapped.argv, { base: remote.base, changedTests: remote.changedTests });
+    const xml = wrapped.read(ran.stdout);
+    if (wrapped.report && xml !== null) reports.set(wrapped.report, xml);
+    return ran;
+  };
+  const scratch = remote ? '/tmp' : await mkdtemp(join(tmpdir(), 'graphyard-proof-'));
   try {
     const needsTsx = files.some(file => /\.(ts|mts)$/.test(file));
     const cssHook = join(root, 'tests', 'helpers', 'ignore-css.mjs');
@@ -114,7 +123,7 @@ export async function runProof(root: string, proof: string, files: string[], por
     const tap = String(run?.stdout ?? ''), { executed, failed, skipped } = countProofCases(tap, proof);
     // GY-3170: what TAP counted nothing for, the repository's own runner counts, as the merge trial does.
     if (!executed && !skipped) {
-      const counted = (await countByRunner({ root, proofs: [proof], scratch, runner: async (command, args) => spawn(command, args), git: defaultChildRun }))[proof];
+      const counted = (await countByRunner({ root, proofs: [proof], scratch, runner, ...(remote ? { readReport: async (report: string) => reports.get(report) ?? null } : {}), git: defaultChildRun }))[proof];
       if (counted) return { result: counted.executed > 0 && counted.failed === 0 && counted.skipped === 0 ? 'pass' : 'fail', executed: counted.executed, failed: counted.failed, skipped: counted.skipped, files: counted.files, ...(counted.reason ? { abnormal: counted.reason } : {}) };
     }
     if (!run) return { result: 'fail', executed: 0, failed: 0, skipped: 0, files };
@@ -122,7 +131,7 @@ export async function runProof(root: string, proof: string, files: string[], por
     // result. A run that did not end normally — a hook, the file or the process failing — passes none.
     const abnormal = run.error ? `the test process could not run: ${run.error.message}` : abnormalTestExit(tap, run.status, run.signal);
     return { result: !abnormal && executed > 0 && failed === 0 && skipped === 0 ? 'pass' : 'fail', executed, failed, skipped, files, ...(abnormal ? { abnormal } : {}) };
-  } finally { reservation?.release(); await rm(scratch, { recursive: true, force: true }); }
+  } finally { reservation?.release(); if (!remote) await rm(scratch, { recursive: true, force: true }); }
 }
 
 /**

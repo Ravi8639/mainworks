@@ -3,7 +3,6 @@ import type { Work } from '../../src/model';
 import type { TrialTimings } from '../../src/model/task-evidence';
 import { plainDuration } from '../../src/pipeline-speed';
 import { formatAge } from '../../src/model/duration';
-import { trialFailedGround } from '../../src/model/rework-ground';
 import { activityLabel } from '../item-page';
 
 /**
@@ -24,40 +23,40 @@ export function useEvidence<T>(api: Api, path: string | null, key: unknown): T |
 /** "20 s", "14 min", "1 h 5 min". */
 const shortDuration = (ms: number) => ms < 60_000 ? `${Math.round(ms / 1000)} s` : plainDuration(ms / 60_000);
 
-export interface Stage { id: 'built' | 'reviewed' | 'queued' | 'trial' | 'ship'; label: string; state: 'done' | 'current' | 'failed' | 'pending'; ms: number | null }
-const stageLabels: [Stage['id'], string][] = [['built', 'Built'], ['reviewed', 'Reviewed'], ['queued', 'Queued'], ['trial', 'Test merge'], ['ship', 'Ship']];
+export interface Stage { id: 'built' | 'reviewed' | 'merged' | 'verified' | 'shipped'; label: string; state: 'done' | 'current' | 'failed' | 'pending'; ms: number | null }
+const stageLabels: [Stage['id'], string][] = [['built', 'Built'], ['reviewed', 'Reviewed'], ['merged', 'Merged'], ['verified', 'Verified'], ['shipped', 'Shipped']];
+/** What the batch gate decided on this item (GY-5163): it verified a commit containing its merge, or reverted it. */
+export interface GateVerdict { verified: boolean; reverted: boolean }
 /**
- * The five stages a task passes, each with the time this task spent in it, from instants the item
- * and its ledger already record: released, handed in, approved, trial started, trial ended, merged.
- * A stage is done once any later instant exists, and its time is known when both of its own do.
+ * The five stages a task passes as delivery runs now (GY-5163): built, reviewed, merged by the merge writer,
+ * verified in a batch by the batch gate, served. Each has this task's time in it when both its instants are
+ * recorded. A stage is done once any later one is reached; a batch-gate revert fails Verified.
  */
-function taskStages(item: Work, timings: TaskTimings | null, now: number): { stages: Stage[]; totalMs: number | null; merged: boolean } {
+function taskStages(item: Work, timings: TaskTimings | null, gate: GateVerdict, servedAt: string | null, now: number): { stages: Stage[]; totalMs: number | null; merged: boolean } {
   const time = (value: string | null | undefined) => { const at = Date.parse(value ?? ''); return Number.isFinite(at) ? at : null; };
-  const head = item.candidate?.sha, ledger = head && item.mergeLedger?.head === head ? item.mergeLedger : null, trial = head && timings?.trial?.head === head ? timings.trial : null;
+  const head = item.candidate?.sha;
   const submitted = item.submission ? time(item.pipeline?.resubmittedAt ?? item.pipeline?.submittedAt) : null;
   const approved = !item.policy.review ? submitted : time(item.observation?.reviews?.findLast(review => review.sha === head && review.state === 'APPROVED')?.submittedAt);
-  const failed = !!trialFailedGround(item) || !!trial?.steps.some(step => step.result === 'failed');
-  const marks = [time(timings?.releasedAt) ?? time(item.pipeline?.attempts[0]?.claimedAt), submitted, approved, time(trial?.startedAt ?? ledger?.intentAt),
-    failed ? null : time(trial?.finishedAt ?? ledger?.pushedAt), time(item.delivery?.mergedAt ?? item.observation?.mergedAt)];
-  const current = marks.findLastIndex(mark => mark !== null);
+  const served = time(servedAt);
+  const marks = [time(timings?.releasedAt) ?? time(item.pipeline?.attempts[0]?.claimedAt), submitted, approved, time(item.delivery?.mergedAt ?? item.observation?.mergedAt), null, served];
+  const reached = marks.map((mark, index) => mark !== null || (index === 4 && (gate.verified || served !== null)));
+  const current = gate.reverted ? 3 : reached.findLastIndex(Boolean);
   const stages = stageLabels.map(([id, label], index): Stage => {
     const from = marks[index], to = marks[index + 1], open = index === current;
-    const ms = id === 'trial' && trial && (failed || to !== null) ? trial.durationMs : from === null ? null : to !== null ? to - from : open ? now - from : null;
-    return { id, label, state: index < current ? 'done' : !open ? 'pending' : id === 'trial' && failed ? 'failed' : 'current', ms: ms === null ? null : Math.max(0, ms) };
+    const ms = gate.reverted || from === null ? null : to !== null ? to - from : open && !reached[index + 1] ? now - from : null;
+    return { id, label, state: index < current ? 'done' : !open ? 'pending' : gate.reverted ? 'failed' : 'current', ms: ms === null ? null : Math.max(0, ms) };
   });
-  const merged = marks[5] !== null;
-  return { stages, totalMs: marks[0] === null ? null : Math.max(0, (marks[5] ?? now) - marks[0]), merged };
+  const merged = marks[3] !== null;
+  return { stages, totalMs: marks[0] === null ? null : Math.max(0, (marks[3] ?? now) - marks[0]), merged };
 }
 
-/** The pipeline row: each stage with this task's time in it, the total beside the median, and the trial's counts and slowest file — so far while it runs. */
-export function PipelineRow({ item, timings, median, now }: { item: Work; timings: TaskTimings | null; median: number | null; now: number }) {
-  const { stages, totalMs, merged } = taskStages(item, timings, now), head = item.candidate?.sha, trial = head && timings?.trial?.head === head ? timings.trial : null;
-  const counts = [...(trial?.groups ?? []).map(group => `${group.name} ${group.passed}/${group.total}`), ...(trial?.slowest ? [`slowest: ${trial.slowest.file} ${shortDuration(trial.slowest.durationMs)}`] : [])];
+/** The pipeline row: each stage with this task's time in it, and the total beside the median. */
+export function PipelineRow({ item, timings, gate, servedAt, median, now }: { item: Work; timings: TaskTimings | null; gate: GateVerdict; servedAt: string | null; median: number | null; now: number }) {
+  const { stages, totalMs, merged } = taskStages(item, timings, gate, servedAt, now);
   return <section className="task-pipeline" aria-label="Pipeline">
     {totalMs !== null && <p className="muted" data-pipeline-total>This task {plainDuration(totalMs / 60_000)}{merged ? '' : ' so far'}{median === null ? '' : ` · median ${plainDuration(median)}`}</p>}
     <ol>{stages.map(stage => <li key={stage.id} className={`stage-${stage.state}`} data-stage={stage.id} data-state={stage.state}>
       <strong>{stage.label}</strong>{stage.ms !== null && <span className="stage-time">{plainDuration(stage.ms / 60_000)}</span>}
-      {stage.id === 'trial' && trial && counts.length > 0 && <span className="stage-note">{trial.soFar ? 'So far: ' : ''}{counts.join(' · ')}</span>}
     </li>)}</ol>
   </section>;
 }
@@ -68,7 +67,7 @@ export function Checks({ trial, output }: { trial: TrialTimings | null; output: 
   return <section className="task-checks" aria-label="Checks">
     {trial?.steps.length ? <ul>{trial.steps.map((step, index) => <li key={index} className={`check-${step.result}`} data-check={step.step}>
       <span aria-hidden="true">{marks[step.result]}</span><span className="check-name">{step.step.replace(/^e2e:/, 'E2E case ')}</span><span className="check-result">{step.result}</span><span className="check-time">{shortDuration(step.durationMs)}</span></li>)}</ul>
-      : <p className="muted">No test merge has run on this change yet.</p>}
+      : <p className="muted">No checks have run on this change yet.</p>}
     {output && <pre className="run-log" aria-label="Test output">{output}</pre>}
     {!output && trial?.steps.at(-1)?.result === 'running' && <p className="muted">No test output yet: it shows as each group of tests ends.</p>}
   </section>;

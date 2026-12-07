@@ -29,8 +29,9 @@ const cap = 60;
 export function affectedTests(root = repositoryRoot, extra = []) {
   const tests = listTestFiles(root), changed = changedFiles(root), mergeBase = mergeBaseOf(root, 'main'), map = dependencyMap(root, tests, changed);
   const selection = selectAffected(changed, map, tests, changed && mergeBase ? changedDeclarations(changed, mergeBase, root) : undefined);
-  if (!changed || selection.files.length <= cap) return { ...selection, files: [...new Set([...selection.files, ...extra])] };
-  const direct = new Set(changed.flatMap(file => [file, ...[...(map.importers?.get(file)?.values() ?? [])].flat(), ...(map.readers?.get(file) ?? [])]));
+  if (selection.files.length <= cap) return { ...selection, files: [...new Set([...selection.files, ...extra])] };
+  // Unknown changes (no merge-base with origin/main) have no direct importers: only the named files run.
+  const direct = new Set((changed ?? []).flatMap(file => [file, ...[...(map.importers?.get(file)?.values() ?? [])].flat(), ...(map.readers?.get(file) ?? [])]));
   const files = selection.files.filter(test => direct.has(test));
   return { mode: 'narrowed', reason: `${selection.files.length} test files exceed ${cap}: running the ${files.length} importing a changed file directly and left ${selection.files.length - files.length} to the batch gate`, files: [...new Set([...files, ...extra])] };
 }

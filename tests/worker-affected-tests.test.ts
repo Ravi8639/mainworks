@@ -73,6 +73,14 @@ test('unit:worker-affected-tests — a change selecting more than 60 test files 
   assert.deepEqual(narrowed.files, ['tests/core.test.ts', 'tests/proof.test.ts']);
   assert.match(narrowed.reason, /62 test files exceed 60: running the 1 importing a changed file directly and left 61 to the batch gate/);
 
+  // Without a merge-base with origin/main the changes are unknown: the 63-file full suite narrows to the named files.
+  git('update-ref', '-d', 'refs/remotes/origin/main');
+  const unknown = affectedTests(root, ['tests/proof.test.ts']);
+  assert.equal(unknown.mode, 'narrowed');
+  assert.deepEqual(unknown.files, ['tests/proof.test.ts']);
+  assert.match(unknown.reason, /63 test files exceed 60: running the 0 importing a changed file directly and left 63 to the batch gate/);
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+
   // A selection of 60 or fewer runs unchanged.
   git('checkout', '--', 'src/core.ts');
   await write(root, { 'tests/via-mid-0.test.ts': "import { mid } from '../src/mid.js';\nvoid mid + 1;\n" });

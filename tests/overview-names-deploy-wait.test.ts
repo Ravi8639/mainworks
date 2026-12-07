@@ -108,8 +108,11 @@ test('integration:overview-names-deploy-wait — while a verified deploy waits, 
     // The deploy watch stopped passing 11 minutes ago: its wait may be long over, so the Overview no longer names it.
     await writeControlPlaneRecord(controlFile, { ...readControlPlaneRecord(controlFile)!, lastPassAt: new Date(Date.now() - 11 * minute).toISOString() });
     assert.equal(await next(), fixTheCheck);
+    // A record that cannot state its wait names nothing either.
+    await writeControlPlaneRecord(controlFile, { ...readControlPlaneRecord(controlFile)!, lastPassAt: new Date().toISOString(), waiting: { tip: b, since: new Date().toISOString(), reason: 7 } as unknown as ControlPlaneRecord['waiting'] });
+    assert.equal(await next(), fixTheCheck);
 
-    // The watch passes again and the wait still stands, then the launch settles: the tip deploys and the wait is gone.
+    // The next pass writes the wait again and it still stands, then the launch settles: the tip deploys and the wait is gone.
     assert.equal(await pass(), 'unchanged');
     assert.equal(await next(), waitsForReview);
     await updateReviewLedger(root, ledger => { delete ledger.reviews[0]!.launching; });

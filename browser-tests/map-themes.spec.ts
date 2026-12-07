@@ -1,0 +1,319 @@
+import { test, expect, type Page } from '@playwright/test';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { apiOk } from '../tests/helpers/api';
+import { servingFixture } from '../tests/helpers/architecture-serve';
+import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
+import { MAP_THEMES } from '../src/model/map-preferences';
+import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { openLivePlane, signInWithLink } from './signed-in';
+import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
+import { clickBuilding, noSideScroll, sceneState, wholeBase } from './map-scene';
+
+// e2e:map-themes — GY-5118 AC-1 and AC-2. Over a real control plane serving a Python repository's
+// knowledge base, the Map's top bar switches Frontier, Highlands and Colony and between 2D and 3D.
+// Each theme is the one design/map/reference.html states: its sky, ground, walls, pad, roads,
+// district roofs and HUD accent and edge are that theme's own, and the scene's colour composition
+// lies nearer its design/map PNG than either other theme's. A viewer's choice survives a reload and
+// a new sign-in for the same viewer, and another viewer starts from the default. With motion allowed
+// the base moves; Pause stops all of it at any time; under prefers-reduced-motion nothing moves.
+
+const repository = 'fixture/python';
+const coordinatorToken = `map-themes-coordinator-${'x'.repeat(32)}`;
+const operatorToken = 'test-human-operator';
+const mateToken = 'test-second-operator';
+const shots = 'test-results/screenshots/map-themes';
+
+/** One theme as design/map/reference.html states it; the theme PNGs are renders of these tokens. */
+const reference = readFileSync('design/map/reference.html', 'utf8');
+function designOf(key: string) {
+  const line = reference.split('\n').find(entry => entry.includes(`${key}:{name:`))!;
+  const colour = (name: string) => line.match(new RegExp(`\\b${name}:'(#[0-9a-f]{6})'`))![1]!;
+  return { sky: colour('sky'), ground: colour('g0'), pad: colour('pad'), road: colour('road'), accent: colour('accent'), edge: colour('edge'),
+    districts: line.match(/\bdc:\[([^\]]+)\]/)![1]!.match(/#[0-9a-f]{6}/g)!, png: readFileSync(`design/map/${key}.png`) };
+}
+const designs = Object.fromEntries(MAP_THEMES.map(key => [key, designOf(key)])) as Record<string, ReturnType<typeof designOf>>;
+
+/** '#rrggbb' as the page computes it. */
+const rgb = (hex: string) => { const n = Number.parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
+const channels = (hex: string): [number, number, number] => { const n = Number.parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+type Region = { x: number; y: number; width: number; height: number };
+/** The average colour of a region of a PNG (fractions of its size), decoded and read in the page's own canvas. */
+async function average(page: Page, png: Buffer, region: Region): Promise<[number, number, number]> {
+  return page.evaluate(async ([source, area]) => {
+    const image = new Image(); image.src = source; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    context.drawImage(image, 0, 0);
+    const box = [area.x * image.width, area.y * image.height, area.width * image.width, area.height * image.height].map(Math.round);
+    const { data } = context.getImageData(box[0]!, box[1]!, box[2]!, box[3]!);
+    const sum = [0, 0, 0];
+    for (let index = 0; index < data.length; index += 4) { sum[0] += data[index]!; sum[1] += data[index + 1]!; sum[2] += data[index + 2]!; }
+    return sum.map(value => Math.round(value / (data.length / 4))) as [number, number, number];
+  }, [`data:image/png;base64,${png.toString('base64')}`, region] as const);
+}
+/** A colour's shares of red and green, which lighting and tone mapping leave alone: a sand ground and a meadow differ in hue, not in how bright the sun is. */
+const chromaticity = ([r, g, b]: [number, number, number]): [number, number] => { const total = r + g + b || 1; return [r / total, g / total]; };
+const distance = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+/** The design PNG's scene alone: not its mockup frame, top bar, minimap or side card. */
+const designScene: Region = { x: 250 / 1440, y: 110 / 1000, width: 820 / 1440, height: 530 / 1000 };
+/** The far strip of the scene, where the 3D ground fades into its sky. */
+const far: Region = { x: 0, y: 0, width: 1, height: 0.03 };
+const whole: Region = { x: 0, y: 0, width: 1, height: 1 };
+
+/** The scene itself — in 3D its WebGL canvas, in 2D its SVG — without the labels, minimap or cards over it. */
+const sceneShot = (page: Page) => page.locator('[data-map-canvas] canvas, [data-map-canvas] svg').screenshot();
+const frames = (page: Page, count: number) => page.evaluate(async n => { for (let index = 0; index < n; index++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); }, count);
+
+async function openMap(page: Page, url: string, token = operatorToken) {
+  await signInWithLink(page, url, 'map', token);
+  await expect(page.locator('[data-map-page]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+  await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: VERIFY_TIMEOUT_MS });
+  await frames(page, 6);
+}
+async function signOut(page: Page) {
+  await page.locator('details.account-menu summary').click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Open control plane' })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+}
+const themeButton = (page: Page, key: string) => page.locator(`[data-map-page] button[data-map-theme="${key}"]`);
+const viewButton = (page: Page, view: string) => page.locator(`[data-map-page] button[data-map-view="${view}"]`);
+const computed = (locator: ReturnType<Page['locator']>, property: string) => locator.evaluate((node, name) => getComputedStyle(node)[name], property);
+
+/** The theme's switches and HUD as the page reads: the pressed switch is the design's accent, the factory's board and the minimap are edged in its edge colour, and the stage behind the scene is its sky. */
+async function expectHudIn(page: Page, key: string) {
+  const design = designs[key]!;
+  await expect(page.locator('[data-map-page]')).toHaveAttribute('data-theme', key);
+  for (const other of MAP_THEMES) await expect(themeButton(page, other)).toHaveAttribute('aria-pressed', other === key ? 'true' : 'false');
+  expect(await computed(themeButton(page, key), 'backgroundColor'), `${key}: the pressed switch wears the design's accent`).toBe(rgb(design.accent));
+  for (const hud of ['[data-map-canvas] [data-factory="true"]', '[data-map-minimap]']) expect(await computed(page.locator(hud), 'borderTopColor'), `${key}: ${hud} is edged in the design's edge colour`).toBe(rgb(design.edge));
+  expect(await computed(page.locator('[data-map-stage]'), 'backgroundColor'), `${key}: the stage behind the scene is the design's sky`).toBe(rgb(design.sky));
+}
+
+/** The scene's colour composition lies near its own design PNG's, and nearer it than either other theme's. */
+function expectComposition(key: string, scene: [number, number], compositions: Record<string, [number, number]>, what: string) {
+  for (const other of MAP_THEMES) {
+    const own = distance(scene, compositions[key]!), theirs = distance(scene, compositions[other]!);
+    if (other === key) expect(own, `${what}: ${key}'s colour composition is its design PNG's (${own.toFixed(3)})`).toBeLessThan(0.05);
+    else expect(theirs, `${what}: ${key} is nearer its own design than ${other}'s (${own.toFixed(3)} < ${theirs.toFixed(3)})`).toBeGreaterThan(own + 0.04);
+  }
+}
+
+test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and 2D and 3D, each in its design palette, and remembers each viewer\'s choice', async ({ page, context }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  mkdirSync(shots, { recursive: true });
+  const { repo, document } = await knowledgeOf(storeRepository(), 'map-themes');
+  const restoreRoot = pointRepositoryRoot(repo.root);
+  // Two people who may sign in — the operator and a second owner — so a choice is shown to be each viewer's own.
+  const plane = await openLivePlane(context, `map_themes_${Date.now()}`, { repository, gitRunner: 'default', principals: [
+    { id: 'operator', role: 'admin', sessionKind: 'human', token: operatorToken },
+    { id: 'mate', role: 'admin', sessionKind: 'human', token: mateToken },
+    { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
+  ] });
+  const read = async (token: string) => (await fetch(`${plane.url}/api/map-preferences`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  const save = (body: unknown) => fetch(`${plane.url}/api/map-preferences`, { method: 'POST', headers: { Authorization: `Bearer ${operatorToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document } as never });
+    await servingFixture(repo.root)(repo.head);
+    const knowledge: Knowledge = knowledgeAt(document, [], []);
+    expect(knowledge.components.length).toBeGreaterThan(5);
+    // What the three designs look like, so a scene can be shown to be nearest its own.
+    const compositions = Object.fromEntries(await Promise.all(MAP_THEMES.map(async key => [key, chromaticity(await average(page, designs[key]!.png, designScene))]))) as Record<string, [number, number]>;
+    for (let index = 0; index < MAP_THEMES.length; index++) for (const other of MAP_THEMES.slice(index + 1)) expect(distance(compositions[other]!, compositions[MAP_THEMES[index]!]!), `the design PNGs of ${other} and ${MAP_THEMES[index]} read as different palettes`).toBeGreaterThan(0.06);
+
+    // A viewer who has never chosen gets the default: Frontier in 3D.
+    await openMap(page, plane.url);
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '3d');
+    await expect(viewButton(page, '3d')).toHaveAttribute('aria-pressed', 'true');
+    await expect(viewButton(page, '2d')).toHaveAttribute('aria-pressed', 'false');
+    await expectHudIn(page, 'frontier');
+    expect(await read(operatorToken)).toEqual({ theme: 'frontier', view: '3d' });
+
+    // Each theme in 3D.
+    for (const key of MAP_THEMES) {
+      await themeButton(page, key).click();
+      await expectHudIn(page, key);
+      await frames(page, 8);
+      const scene = await sceneShot(page);
+      expectComposition(key, chromaticity(await average(page, scene, whole)), compositions, 'the 3D scene');
+      expect(distance(chromaticity(await average(page, scene, far)), chromaticity(channels(designs[key]!.sky))), `${key}: the far of the 3D scene is the design's sky`).toBeLessThan(0.06);
+      await page.screenshot({ path: join(shots, `${key}-3d-1280x800.png`), fullPage: true });
+      await noSideScroll(page, `${key} in 3D at 1280`);
+    }
+
+    // Each theme in 2D: the same town from above, drawn in the theme's own ground, lot, walls, roads and district roofs.
+    await viewButton(page, '2d').click();
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
+    await expect(viewButton(page, '2d')).toHaveAttribute('aria-pressed', 'true');
+    for (const key of MAP_THEMES) {
+      const design = designs[key]!;
+      await themeButton(page, key).click();
+      await expectHudIn(page, key);
+      const svg = page.locator('[data-map-canvas] svg');
+      expect(await computed(svg.locator('.map-ground'), 'fill'), `${key}: the ground`).toBe(rgb(design.ground));
+      expect(await computed(svg.locator('.map-zone').first(), 'fill'), `${key}: a district's lot`).toBe(rgb(design.pad));
+      expect(await computed(svg.locator('.map-road:not(.map-road-inferred)').first(), 'stroke'), `${key}: a road`).toBe(rgb(design.road));
+      expect(await computed(svg.locator('.map-factory .map-roof'), 'fill'), `${key}: the Mainworks line`).toBe(rgb(design.districts[6]!));
+      const kerbs = await svg.locator('.map-kerb').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).stroke));
+      expect(kerbs.length).toBeGreaterThan(0);
+      kerbs.forEach((kerb, index) => expect(kerb, `${key}: district ${index}'s roofs`).toBe(rgb(design.districts[index % design.districts.length]!)));
+      expectComposition(key, chromaticity(await average(page, await sceneShot(page), whole)), compositions, 'the 2D scene');
+      await page.screenshot({ path: join(shots, `${key}-2d-1280x800.png`), fullPage: true });
+      await noSideScroll(page, `${key} in 2D at 1280`);
+    }
+
+    // The same switches on a phone, with no sideways scroll.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await themeButton(page, 'highlands').click();
+    await expectHudIn(page, 'highlands');
+    await expect(themeButton(page, 'colony')).toBeInViewport();
+    await expect(viewButton(page, '3d')).toBeInViewport();
+    await page.screenshot({ path: join(shots, 'highlands-2d-390x844.png'), fullPage: true });
+    await noSideScroll(page, 'Highlands in 2D at 390');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // The choice survives a reload…
+    await page.reload();
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d', { timeout: VERIFY_TIMEOUT_MS });
+    await expectHudIn(page, 'highlands');
+    expect(await read(operatorToken)).toEqual({ theme: 'highlands', view: '2d' });
+
+    // …and a new sign-in for the same viewer…
+    await signOut(page);
+    await openMap(page, plane.url);
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
+    await expectHudIn(page, 'highlands');
+
+    // …while another viewer starts from the default and keeps a choice of their own.
+    await signOut(page);
+    await openMap(page, plane.url, mateToken);
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '3d');
+    await expectHudIn(page, 'frontier');
+    await themeButton(page, 'colony').click();
+    await viewButton(page, '2d').click();
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
+    await expectHudIn(page, 'colony');
+    expect(await read(mateToken)).toEqual({ theme: 'colony', view: '2d' });
+    expect(await read(operatorToken), 'the first viewer keeps their own choice').toEqual({ theme: 'highlands', view: '2d' });
+    await signOut(page);
+    await openMap(page, plane.url);
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
+    await expectHudIn(page, 'highlands');
+
+    // A choice is one of the three themes and two views; anything else is refused, naming the field, and changes nothing.
+    for (const [body, field] of [[{ theme: 'desert', view: '3d' }, 'theme'], [{ theme: 'frontier', view: '4d' }, 'view'], [{ theme: 'frontier' }, 'view']] as const) {
+      const refused = await save(body);
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      expect(((await refused.json()) as { issues: { path: string[] }[] }).issues[0]!.path[0], JSON.stringify(body)).toBe(field);
+    }
+    expect(await read(operatorToken)).toEqual({ theme: 'highlands', view: '2d' });
+  } finally {
+    await plane.close();
+    restoreRoot();
+  }
+});
+
+test.describe('motion', () => {
+  // This part proves motion, so it asks for it over the suite's reduced-motion default.
+  test.use({ reducedMotion: 'no-preference' });
+
+  test('e2e:map-themes — nothing moves under prefers-reduced-motion, and Pause stops all motion at any time', async ({ page, context }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { repo, document } = await knowledgeOf(storeRepository(), 'map-themes-motion');
+    const restoreRoot = pointRepositoryRoot(repo.root);
+    const plane = await openLivePlane(context, `map_themes_motion_${Date.now()}`, { repository, gitRunner: 'default', principals: [
+      { id: 'operator', role: 'admin', sessionKind: 'human', token: operatorToken },
+      { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
+    ] });
+    try {
+      await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document } as never });
+      await servingFixture(repo.root)(repo.head);
+      const api = knowledgeAt(document, [], []).components.find(component => component.name === 'api/app')!;
+
+      const scene = page.locator('[data-map-canvas]');
+      const pause = page.locator('[data-map-page] [data-map-pause]');
+      const clock = () => scene.getAttribute('data-motion-clock');
+      /** The distinct values an attribute takes, frame by frame, until it reaches `end` (or, with none, until it has changed and then held for a while). */
+      const path = (attribute: string, end: string | null) => page.evaluate(([name, stop]) => new Promise<string[]>(resolve => {
+        const node = document.querySelector('[data-map-canvas]')!; const seen = new Set<string>(); const started = performance.now(); let held = 0, last = '';
+        const step = () => {
+          const value = node.getAttribute(name) ?? ''; seen.add(value); held = value === last ? held + 1 : 0; last = value;
+          if (value === stop || (stop === null && seen.size > 1 && held >= 20) || performance.now() - started > 15_000) return resolve([...seen]);
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }), [attribute, end] as const);
+
+      await openMap(page, plane.url);
+      await expect(scene).toHaveAttribute('data-view', '3d');
+      // With motion allowed the base is alive: its clock advances, and what it paints changes.
+      await expect(scene).toHaveAttribute('data-motion', 'on');
+      const first = await clock(), alive = await sceneShot(page);
+      await expect.poll(clock, { timeout: 15_000 }).not.toBe(first!);
+      expect((await sceneShot(page)).equals(alive), 'the scene moves: smoke, the belt and the pulses change what is painted').toBe(false);
+
+      // Pause stops all of it at once, wherever it was.
+      await pause.click();
+      await expect(pause).toHaveAttribute('aria-pressed', 'true');
+      await expect(pause).toHaveText('Resume motion');
+      await expect(scene).toHaveAttribute('data-motion', 'off');
+      const held = await clock(), still = await sceneShot(page);
+      await frames(page, 30);
+      expect(await clock(), 'the clock stands still').toBe(held);
+      expect((await sceneShot(page)).equals(still), 'nothing more is painted').toBe(true);
+      // A selection while paused jumps to its place: nothing between the whole base and the building.
+      const target = (await sceneState(page)).buildings.find(entry => entry.id === api.id)!;
+      const jumped = path('data-camera', `${target.x.toFixed(1)},${target.z.toFixed(1)}`);
+      await clickBuilding(page, api.id);
+      expect(await jumped, 'the camera jumps while paused').toHaveLength(2);
+      await wholeBase(page);
+      // The 2D view is still too: nothing fades, and a click moves it once.
+      await viewButton(page, '2d').click();
+      await expect(scene).toHaveAttribute('data-view', '2d');
+      await expect(scene).toHaveAttribute('data-motion', 'off');
+      expect(await computed(page.locator('[data-map-canvas] .map-roof').first(), 'transitionDuration'), 'no roof fades while paused').toBe('0s');
+      const flat = await sceneShot(page);
+      await frames(page, 30);
+      expect((await sceneShot(page)).equals(flat), 'the 2D view stands still').toBe(true);
+      const flatJump = path('viewBox', null);
+      await page.locator('[data-map-canvas] [data-lot]').first().click();
+      const flatPath = await flatJump;
+      expect(flatPath.length, 'the 2D view moves once while paused').toBe(2);
+
+      // Resume: the base is alive again.
+      await viewButton(page, '3d').click();
+      await expect(scene).toHaveAttribute('data-view', '3d');
+      await pause.click();
+      await expect(pause).toHaveAttribute('aria-pressed', 'false');
+      await expect(scene).toHaveAttribute('data-motion', 'on');
+      const resumed = await clock();
+      await expect.poll(clock, { timeout: 15_000 }).not.toBe(resumed!);
+
+      // Under prefers-reduced-motion nothing moves, and Pause already holds.
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.reload();
+      await expect(scene).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: VERIFY_TIMEOUT_MS });
+      await expect(scene).toHaveAttribute('data-view', '3d');
+      await expect(scene).toHaveAttribute('data-motion', 'off');
+      await expect(pause).toHaveAttribute('aria-pressed', 'true');
+      await expect(pause).toBeDisabled();
+      await expect(pause).toHaveAttribute('title', /reduced motion/i);
+      const quiet = await clock(), rest = await sceneShot(page);
+      await frames(page, 30);
+      expect(await clock(), 'the clock never starts').toBe(quiet);
+      expect((await sceneShot(page)).equals(rest), 'nothing is painted').toBe(true);
+      const reducedJump = path('data-camera', `${target.x.toFixed(1)},${target.z.toFixed(1)}`);
+      await clickBuilding(page, api.id);
+      expect(await reducedJump, 'the camera jumps under reduced motion').toHaveLength(2);
+      await wholeBase(page);
+      await viewButton(page, '2d').click();
+      await expect(scene).toHaveAttribute('data-motion', 'off');
+      expect(await computed(page.locator('[data-map-canvas] .map-roof').first(), 'transitionDuration'), 'no roof fades under reduced motion').toBe('0s');
+    } finally {
+      await plane.close();
+      restoreRoot();
+    }
+  });
+});

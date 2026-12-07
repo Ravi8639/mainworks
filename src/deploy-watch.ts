@@ -200,6 +200,18 @@ export async function settleWait(tip: string, ports: Pick<DeployWatchPorts, 'set
   return settling ? { tip, since, reason: `update to ${short(tip)} waits up to 30 minutes: ${settling}` } : null;
 }
 
+/**
+ * GY-5148: the work a deploy watch still passing holds a verified tip for, as the Overview's release line states it:
+ * `Deploy of <sha> waits for <holder>, up to 30 min`. Null when no settling wait stands (another wait follows another
+ * rule), or the watch stopped passing 10 minutes ago: its wait may be long over.
+ */
+export function deployWaitLine(record: ControlPlaneRecord | null, now: number): string | null {
+  const passed = parseTime(record?.lastPassAt ?? null);
+  const wait = record?.waiting?.reason ? /^update to ([0-9a-f]{12}) waits up to 30 minutes: (.+)$/.exec(record.waiting.reason) : null;
+  if (!wait || passed === null || now - passed >= deployWatchStaleAfterMs) return null;
+  return `Deploy of ${wait[1]} waits for ${wait[2]!.replace(/ is running$/, '').replace(/ is being launched$/, ' being launched')}, up to 30 min`;
+}
+
 export interface DeployWatchPorts {
   fetch(): Promise<string>;
   verifiedUpstream?(): Promise<string | null>;

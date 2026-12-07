@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { openSignedIn, type ApiFixtureOptions } from './signed-in';
+import { firstDashboardLoad, openSignedIn, type ApiFixtureOptions } from './signed-in';
 
 // e2e:shipped-tests-agree — GY-3559: Shipped pages its long list 50 rows at a time, Tests shows one
 // failing count that matches its matrix and one row of chips, and Test cases reads each step by name
@@ -65,7 +65,13 @@ const lateFirstLoad = (width: number): NonNullable<ApiFixtureOptions['onRoute']>
 async function open(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   const now = Date.now(), work = shipped(now);
-  await openSignedIn(page, { work, now, status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' } }, routes: { tests: testsRead, scenarios, 'scenarios/library': library }, onRoute: lateFirstLoad(width) });
+  // The page renders the Work heading once sign-in's first snapshot (1,200 items) and board are answered; on a loaded host that alone outlasts the 5 s wait (GY-5251).
+  const loaded = firstDashboardLoad(page);
+  await openSignedIn(page, {
+    work, now, status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' } }, routes: { tests: testsRead, scenarios, 'scenarios/library': library },
+    onRoute: lateFirstLoad(width),
+  });
+  await loaded;
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
 }
 const goTo = async (page: Page, hash: string) => { await page.evaluate(next => { location.hash = next; }, hash); };

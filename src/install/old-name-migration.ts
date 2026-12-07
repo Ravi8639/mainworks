@@ -1,0 +1,233 @@
+// GY-5239: the one migration module that moves an install laid out under the old name (graphyard)
+// to the new one (mainworks). It runs before every command that starts or upgrades an install
+// (cli/index.ts), so an upgrade needs no owner action. Each resource is found by its old name and
+// moved or reused once; where nothing old exists it does nothing, so a second run changes nothing.
+//
+// - Config and credentials directory ~/.config/graphyard and each checkout's .graphyard state
+//   directory: renamed (modes kept, so credentials stay 0600), with the old name left as a symlink
+//   so an absolute path recorded before the move still resolves.
+// - Systemd user units the install wrote (graphyard-master*, graphyard-deploy*, graphyard-local-*):
+//   renamed, enabled and started under the new name, the old one stopped; every unit's text is
+//   rewritten to the new paths, the mainworks command and MAINWORKS_ variables. units.json follows.
+// - Shims and scripts that invoke the old command (~/.local/bin/graphyard, cli-path, the cliPath of
+//   connection.json and master.json): rewritten to the mainworks command.
+// - Images: each graphyard-* image is tagged mainworks-*; the trial image also gets the new trial
+//   paths (/etc/mainworks-trial, /opt/mainworks-*) as links to the old ones it holds.
+// - The loaded AppArmor trial profile: written and loaded under the new name beside the old one.
+// - Compose project, data volume and database: kept as they are (renaming a Postgres volume loses
+//   nothing only if nothing moves), recorded in the install's reused-names.json for the rename.
+import { constants } from 'node:fs';
+import { access, chmod, lstat, readdir, readFile, rename, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import { foreignUnitText, userUnitDirectory } from './units.js';
+import { localTransport, type Transport } from './transport.js';
+import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
+
+const OLD = 'graphyard', NEW = 'mainworks';
+const trialImage = { old: `${OLD}-trial:local`, new: `${NEW}-trial:local` };
+
+export interface OldNameMigrationOptions {
+  home?: string;
+  /** The install's coordinator checkout, whose .graphyard state directory and loop units move. */
+  root?: string | null;
+  env?: NodeJS.ProcessEnv;
+  transport?: Transport;
+  /** Where the host keeps AppArmor profiles it loads at boot. */
+  appArmorDirectory?: string;
+}
+
+const present = (path: string) => lstat(path).then(() => true, () => false);
+const isDirectory = (path: string) => lstat(path).then(s => s.isDirectory() && !s.isSymbolicLink(), () => false);
+
+/** Renames FROM to TO (merging into a TO that exists) and leaves FROM as a link to TO. */
+async function moveDirectory(from: string, to: string, changes: string[]) {
+  if (!await isDirectory(from)) return;
+  if (!await present(to)) await rename(from, to);
+  else {
+    for (const entry of await readdir(from)) if (!await present(join(to, entry))) await rename(join(from, entry), join(to, entry));
+    const left = await readdir(from);
+    if (left.length) { changes.push(`kept ${from}: ${left.join(', ')} exist under ${to} too`); return; }
+    await rmdir(from);
+  }
+  await symlink(basename(to), from);
+  changes.push(`moved ${from} to ${to}`);
+}
+
+/** Every absolute path in TEXT naming the old layout or command, rewritten to the new one where that exists. */
+async function rewritePaths(text: string) {
+  let result = text;
+  for (const path of new Set(text.match(/\/[^\s"'=:;,]*graphyard[^\s"'=:;,]*/g) ?? [])) {
+    const renamed = path.split('/').map(part => part === `.${OLD}` ? `.${NEW}` : part === OLD ? NEW : part === `${OLD}.mjs` ? `${NEW}.mjs` : part).join('/');
+    if (renamed !== path && await present(renamed)) result = result.split(path).join(renamed);
+  }
+  return result;
+}
+
+/** A unit's text under the new names: its paths and command, and GRAPHYARD_ variables on Environment lines. */
+async function rewriteUnit(text: string) {
+  return (await rewritePaths(text)).replace(/^Environment=.*$/gm, line => line.replace(/\bGRAPHYARD_(?=[A-Z0-9_]*=)/g, 'MAINWORKS_'));
+}
+
+async function rewriteFile(path: string, rewrite: (text: string) => Promise<string>, changes: string[]) {
+  const text = await readFile(path, 'utf8').catch(() => null);
+  if (text === null) return;
+  const next = await rewrite(text);
+  if (next === text) return;
+  await writeFile(path, next);
+  changes.push(`rewrote ${path}`);
+}
+
+async function migrateUnits(root: string | null, home: string, unitDirectory: string, transport: Transport, changes: string[]) {
+  const names = await readdir(unitDirectory).catch(() => [] as string[]);
+  const systemctl = (...args: string[]) => transport.exec('systemctl', ['--user', ...args], { allowFailure: true });
+  const moved: { old: string; new: string; enabled: boolean; active: boolean }[] = [];
+  for (const name of names.filter(n => n.startsWith(`${OLD}-`) && /\.(service|timer|socket|path)$/.test(n))) {
+    const path = join(unitDirectory, name);
+    if (!(await lstat(path)).isFile()) continue;
+    const text = await readFile(path, 'utf8');
+    const renamed = name.replace(`${OLD}-`, `${NEW}-`);
+    // Only the units whose new name the code derives: this checkout's loop and deploy units, and the
+    // local control plane (named from the config home, which moves host-wide). Others keep their names.
+    const ours = /^graphyard-local-/.test(name) || (/^graphyard-(master|deploy)/.test(name) && root !== null && foreignUnitText(text, root, home) === null);
+    if (!ours || await present(join(unitDirectory, renamed))) { await rewriteFile(path, rewriteUnit, changes); continue; }
+    const enabled = (await systemctl('is-enabled', name)).stdout.trim() === 'enabled';
+    const active = (await systemctl('is-active', name)).stdout.trim() === 'active';
+    if (enabled) await systemctl('disable', name);
+    await writeFile(join(unitDirectory, renamed), await rewriteUnit(text), { mode: (await stat(path)).mode & 0o777 });
+    await unlink(path);
+    moved.push({ old: name, new: renamed, enabled, active });
+    changes.push(`moved unit ${name} to ${renamed}`);
+  }
+  if (!moved.length) return;
+  await systemctl('daemon-reload');
+  for (const unit of moved) {
+    if (unit.enabled) await systemctl('enable', unit.new);
+    // The new unit starts before the old one stops: the process running this may be the old one.
+    if (unit.active) { await systemctl('start', unit.new); await systemctl('stop', '--no-block', unit.old); }
+  }
+  if (!root) return;
+  const record = join(root, `.${NEW}`, 'units.json');
+  const units = JSON.parse(await readFile(record, 'utf8').catch(() => 'null'));
+  if (units?.master?.startsWith(`${OLD}-`)) {
+    await writeFile(record, JSON.stringify({ ...units, master: units.master.replace(`${OLD}-`, `${NEW}-`) }, null, 2), { mode: 0o600 });
+    changes.push(`rewrote ${record}`);
+  } else if (!units) {
+    // An install from before units.json ran the alias graphyard-master.service: record its new name.
+    const legacy = moved.find(unit => unit.old === `${OLD}-master.service`);
+    if (legacy) { await writeFile(record, JSON.stringify({ version: 1, slug: null, master: legacy.new, alias: true }, null, 2), { mode: 0o600 }); changes.push(`wrote ${record}`); }
+  }
+}
+
+/** Ignores the moved state directory and the link left at its old name in the checkout's own exclude file, never a tracked file. */
+async function ignoreStateDirectory(root: string, transport: Transport, changes: string[]) {
+  const result = await transport.exec('git', ['-C', root, 'rev-parse', '--git-path', 'info/exclude'], { allowFailure: true });
+  if (result.code !== 0) return;
+  const file = resolve(root, result.stdout.trim());
+  const text = await readFile(file, 'utf8').catch(() => '');
+  const missing = [`/.${NEW}/`, `/.${OLD}`].filter(line => !text.split('\n').includes(line));
+  if (!missing.length) return;
+  await writeFile(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`);
+  changes.push(`ignored ${missing.join(' and ')} in ${file}`);
+}
+
+async function migrateImages(transport: Transport, changes: string[]) {
+  const docker = (args: string[], input?: string) => transport.exec('docker', args, { allowFailure: true, timeout: 600_000, ...(input === undefined ? {} : { input }) });
+  const listed = await docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}']);
+  if (listed.code !== 0) return;
+  const images = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => line && !line.endsWith(':<none>')));
+  for (const image of images) {
+    if (!image.startsWith(`${OLD}-`) || image === trialImage.old) continue;
+    const renamed = image.replace(`${OLD}-`, `${NEW}-`);
+    if (images.has(renamed)) continue;
+    if ((await docker(['tag', image, renamed])).code === 0) changes.push(`tagged ${image} as ${renamed}`);
+  }
+  // The trial image: the new tag, holding the trial paths under their new names too.
+  const base = images.has(trialImage.new) ? trialImage.new : images.has(trialImage.old) ? trialImage.old : null;
+  if (!base) return;
+  const stale = await docker(['run', '--rm', '--network', 'none', '--entrypoint', '/bin/sh', base, '-c', `test -e /etc/${OLD}-trial && test ! -e /etc/${NEW}-trial`]);
+  if (stale.code !== 0) {
+    if (base === trialImage.old && (await docker(['tag', base, trialImage.new])).code === 0) changes.push(`tagged ${base} as ${trialImage.new}`);
+    return;
+  }
+  const dockerfile = `FROM ${base}\nRUN for old in /etc/${OLD}-* /opt/${OLD}-*; do [ -e "$old" ] && ln -s "$old" "$(dirname "$old")/${NEW}-\${old##*/${OLD}-}"; done; true\n`;
+  const built = await docker(['build', '--pull=false', '--tag', trialImage.new, '-'], dockerfile);
+  if (built.code !== 0) throw new Error(`Could not give the trial image its new paths (docker build exited ${built.code}: ${built.stderr.trim().split('\n').at(-1)}); rerun the command to retry`);
+  changes.push(`built ${trialImage.new} from ${base} with /etc/${NEW}-trial and /opt/${NEW}-* paths`);
+}
+
+async function migrateAppArmor(directory: string, transport: Transport, changes: string[]) {
+  const from = join(directory, `${OLD}-trial`), to = join(directory, `${NEW}-trial`);
+  const text = await readFile(from, 'utf8').catch(() => null);
+  if (text === null || await present(to)) return;
+  // The old profile stays loaded: containers started before the rename still run under it.
+  await transport.exec('sudo', ['-n', 'tee', to], { input: text.replace(new RegExp(`\\bprofile ${OLD}-trial\\b`, 'g'), `profile ${NEW}-trial`) });
+  await transport.exec('sudo', ['-n', 'apparmor_parser', '-r', '-W', to]);
+  changes.push(`loaded the AppArmor profile ${NEW}-trial from ${from}`);
+}
+
+/** The install's compose project, data volume and database keep their old names; recorded once for the rename. */
+async function recordReusedNames(installDir: string, changes: string[]) {
+  const record = join(installDir, 'reused-names.json');
+  if (await present(record)) return;
+  const compose = await readFile(join(installDir, 'compose', 'compose.yaml'), 'utf8').catch(() => '');
+  const project = /^name: (graphyard-\S+)$/m.exec(compose)?.[1] ?? null;
+  const database = /^POSTGRES_DB=(\S+)$/m.exec(await readFile(join(installDir, 'compose', 'db.env'), 'utf8').catch(() => ''))?.[1]
+    ?? (await isDirectory(join(installDir, 'postgres')) ? OLD : null);
+  if (!project && !database) return;
+  const reused = { composeProject: project, dataVolume: project && /^\s+graphyard-data:/m.test(compose) ? `${project}_${OLD}-data` : null, database };
+  await writeFile(record, `${JSON.stringify(reused, null, 2)}\n`, { mode: 0o600 });
+  changes.push(`kept ${[project && `compose project ${project}`, database && `database ${database}`].filter(Boolean).join(' and ')} (${record})`);
+}
+
+/** Moves an install laid out under the old name to the new names; returns one line per change, none when nothing old exists. */
+export async function migrateOldNames(options: OldNameMigrationOptions = {}): Promise<string[]> {
+  const env = options.env ?? process.env, home = options.home ?? (env.HOME?.trim() || homedir());
+  const transport = options.transport ?? localTransport(), root = options.root ? resolve(options.root) : null;
+  const changes: string[] = [];
+  const configHome = join(home, '.config', NEW);
+  await moveDirectory(join(home, '.config', OLD), configHome, changes);
+  const installs = (await readdir(configHome, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory()).map(entry => join(configHome, entry.name));
+  const checkouts = [...(root ? [root] : []), ...installs.map(install => join(install, 'deploy', 'build'))];
+  for (const checkout of checkouts) {
+    const before = changes.length;
+    await moveDirectory(join(checkout, `.${OLD}`), join(checkout, `.${NEW}`), changes);
+    if (changes.length > before && checkout === root) await ignoreStateDirectory(checkout, transport, changes);
+  }
+  const shim = join(home, '.local', 'bin', OLD), launcher = join(home, '.local', 'bin', NEW);
+  if ((await lstat(shim).catch(() => null))?.isFile()) {
+    if (await present(launcher)) { await unlink(shim); changes.push(`removed ${shim}: ${launcher} runs the same CLI`); }
+    else { await rename(shim, launcher); await access(launcher, constants.X_OK).catch(() => chmod(launcher, 0o755)); changes.push(`moved ${shim} to ${launcher}`); }
+  }
+  await migrateUnits(root, home, userUnitDirectory({ ...env, HOME: home }), transport, changes);
+  const scripts = [launcher, ...installs.map(install => join(install, 'cli-path')), ...checkouts.flatMap(checkout => ['connection.json', 'master.json'].map(file => join(checkout, `.${NEW}`, file)))];
+  for (const script of scripts) if ((await lstat(script).catch(() => null))?.isFile()) await rewriteFile(script, rewritePaths, changes);
+  for (const install of installs) await recordReusedNames(install, changes);
+  // The host-wide steps ask Docker and sudo, so they run until they have succeeded once.
+  const done = join(configHome, 'old-names-migrated');
+  if (await present(done)) return changes;
+  await migrateAppArmor(options.appArmorDirectory ?? '/etc/apparmor.d', transport, changes);
+  await migrateImages(transport, changes);
+  if (await isDirectory(configHome)) await writeFile(done, `${new Date().toISOString()}\n`, { mode: 0o600 });
+  return changes;
+}
+
+/** The commands that start or upgrade an install, before which the migration runs. */
+export const migratingCommands = new Set(['install', 'up', 'upgrade', 'lead', 'master']);
+
+/**
+ * Runs the migration before a command that starts or upgrades an install, from the checkout in the
+ * working directory. A failure is reported in one line and the command goes on: every step is
+ * retried on the next start. Under the test runner only a home in a temporary directory is touched.
+ */
+export async function migrateBeforeCommand(command: string | undefined, cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env) {
+  if (!command || !migratingCommands.has(command)) return;
+  const home = env.HOME?.trim() || homedir();
+  if (underTestRunner() && !temporaryDirectories().some(directory => `${canonical(home)}/`.startsWith(`${directory}/`))) return;
+  const top = await localTransport().exec('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { allowFailure: true });
+  try {
+    for (const line of await migrateOldNames({ home, env, root: top.code === 0 ? top.stdout.trim() : null })) console.error(`[mainworks] ${line}`);
+  } catch (error) {
+    console.error(`[mainworks] Moving this install to the Mainworks names stopped (${error instanceof Error ? error.message : String(error)}); it resumes on the next start.`);
+  }
+}

@@ -75,7 +75,6 @@ useTestStore('confined-runtime-through-symlink', { credentials: [{ ...coordinato
 /** A runtime that answers a live check, records the path it was started by and its mount namespace, then `tail`. */
 const stub = (tail: string) => `#!/bin/sh
 for a in "$@"; do
-  case "$a" in *MAINWORKS_SHELL_CHECK*) printf '%s\\n' "$MAINWORKS_SHELL_CHECK"; exit 0 ;; esac
   if [ "$a" = "Reply with the single word OK." ]; then printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"OK"}]}}'; exit 0; fi
 done
 { printf '%s\\n' "$0"; readlink /proc/self/ns/mnt; } > "$RUNTIME_HOME/started.tmp"

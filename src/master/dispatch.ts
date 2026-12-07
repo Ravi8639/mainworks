@@ -27,7 +27,7 @@ import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, 
 import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
-import { hostLoadLine, loadWaitText, overCores, remoteSessionHost } from '../remote-session.js';
+import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { runtimeSessionId } from '../model/token-costs.js';
 import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
@@ -147,10 +147,12 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     throw new Error(`${work.key}'s last worker launches each ended on ${repeatedLimitAccount(work, holdAt)?.account ?? 'one account'}'s limit notice, and the hold that keeps the next launch off it could not be placed: ${failureText(error).slice(0, 300)}; nothing was claimed`, { cause: error });
   });
   const loginUnavailableAccounts: string[] = [];
+  const localOnlyAccounts: string[] = [];
   /** GY-5114: each account this dispatch passed over because it could not be borrowed, and why. */
   const passedOver: { account: string; reason: string }[] = [];
   let lastLoginUnavailable: string | null = null;
   let lastLoginError: LoginUnavailableError | null = null;
+  let lastLoadError: unknown = null;
   let startError: unknown = null, lastContainedStep: ContainedStepInput | null = null;
   const failWorker = async <T>(error: T): Promise<T> => {
     const step = containedStepOf(error) ?? lastContainedStep;
@@ -163,9 +165,10 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   const exhaustFallback = (detail: string, cause: unknown = startError) =>
     failWorker(new Error(`${describeStartFailures(startFailures, null)}; ${detail}`, { cause }));
   for (;;) {
-    const excludedAccounts = [...startFailures.map(failure => failure.account), ...loginUnavailableAccounts];
+    const excludedAccounts = [...startFailures.map(failure => failure.account), ...loginUnavailableAccounts, ...localOnlyAccounts];
     const accounts = profile.accounts?.length ? profile.accounts.filter(name => !excludedAccounts.includes(name)) : undefined;
     if (accounts && !accounts.length) {
+      if (lastLoadError && !startFailures.length) throw lastLoadError;
       if (lastLoginUnavailable && !startFailures.length) throw lastLoginError ?? new LoginUnavailableError(lastLoginUnavailable);
       throw await exhaustFallback(`no further account of profile ${profile.name} to fall back to`);
     }
@@ -174,6 +177,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts], ...(continuing ? { only: continuing.account } : {}) });
     } catch (error) {
       if (continuing && error instanceof NoHealthyAccountError) { fresh = `${continuing.account} is not available: ${failureText(error).slice(0, 300)}`; continuing = null; continue; }
+      if (lastLoadError && !startFailures.length && error instanceof NoHealthyAccountError) throw lastLoadError;
       if (lastLoginUnavailable && !startFailures.length && error instanceof NoHealthyAccountError) throw lastLoginError ?? new LoginUnavailableError(lastLoginUnavailable, { cause: error });
       if (!startFailures.length || !(error instanceof NoHealthyAccountError)) throw error;
       throw await exhaustFallback(`no further account of profile ${profile.name} could be launched: ${failureText(error).slice(0, 300)}`, error);
@@ -209,6 +213,12 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       const step = containedStepOf(error);
       if (step) lastContainedStep = step;
       await chosen.release?.(`worker launch for ${work.key} failed: ${failureText(error).slice(0, 300)}`);
+      if (loadRefusal(error) && chosen.account && !remoteRuntimes.includes(launch.kind ?? '') && !localOnlyAccounts.includes(chosen.account.name)) {
+        lastLoadError = error;
+        localOnlyAccounts.push(chosen.account.name);
+        if (continuing) { fresh = `${continuing.account} runs on the Lead only while it has no load headroom`; continuing = null; }
+        continue;
+      }
       if (isLoginUnavailableError(error)) {
         lastLoginUnavailable = failureText(error).slice(0, 500);
         const refusedHome = isLoginHomeRefusalError(error) ? error.home : extractRefusedLoginHome(lastLoginUnavailable);
@@ -306,17 +316,29 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   const mergeWriter = 'control-plane' as const;
   let keepAlive = null as ReturnType<typeof launchLeaseKeepAlive> | null;
   const keep = (epoch: number) => { keepAlive ??= launchLeaseKeepAlive(renew ? () => renew(root, work.key, epoch, profile.name) : null, renewIntervalMs); return () => keepAlive!.stop(); };
-  // GY-5074: the host is chosen before the claim, so a launch that waits for load headroom costs the item no attempt.
+  // GY-5074, GY-5188: the host is chosen before the claim, so a launch that waits for load headroom costs the item no attempt.
+  const lead = leadLoad?.();
+  const leadSaturated = Boolean(lead && overCores(lead.load, lead.cores));
   const loginHomes = launch.loginHome ? undefined : runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind);
-  const loaded: string[] = [];
-  const rawHost = await (remoteHost ? remoteHost(launch.kind!, launch.account ?? null) : remoteSessionHost(launch.kind!, () => liveSessionHosts(root), defaultChildRun, undefined, { account: launch.account ?? undefined, homes: loginHomes, hasLoginHome: Boolean(launch.loginHome), loaded })).catch(() => null);
+  const considered: string[] = [];
+  const rawHost = await (remoteHost
+    ? remoteHost(launch.kind!, launch.account ?? null)
+    : remoteSessionHost(launch.kind!, () => liveSessionHosts(root), defaultChildRun, undefined, {
+        account: launch.account ?? undefined,
+        homes: loginHomes,
+        hasLoginHome: Boolean(launch.loginHome),
+        factory: config.repository,
+        leadSaturated,
+        failedHosts,
+        considered,
+      })
+  ).catch(() => null);
   const host = rawHost && !failedHosts?.has(rawHost) ? rawHost : null;
   // GY-5114: a login the login home will not lend to another host is refused here, before the claim costs an attempt.
   if (host && launch.loginHome) await verifyLoginHomeAllowed(launch.loginHome, config, mockedHeadless, true);
   // With no build machine taking it, the Builder starts on the Lead, so the Lead's own load must be under its core count too.
-  const lead = host ? undefined : leadLoad?.();
-  if (lead && overCores(lead.load, lead.cores)) {
-    const machines = [...loaded, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ');
+  if (!host && lead && overCores(lead.load, lead.cores)) {
+    const machines = [...considered, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ');
     throw Object.assign(new Error(`${loadWaitText}: ${machines}`), { loadWait: machines });
   }
   let prepared: PreparedWorker;

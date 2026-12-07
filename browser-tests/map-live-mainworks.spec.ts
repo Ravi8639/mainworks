@@ -159,6 +159,10 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     await plane.engine.observe(shipped.id, shipped.revision, itemObservation(shipped, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: ['src/merge-writer/executor.ts'] }));
     const mergeSha = inClone(clone, 'commit-tree', `${served}^{tree}`, '-p', served, '-m', `Merge ${shipped.key}: Show the line on the Map`);
     inClone(clone, 'update-ref', 'HEAD', mergeSha);
+    // Its proof passes on its head, as a producer records it, so the merge writer may land it.
+    const proof = 'e2e:map-live-mainworks', observed = (await plane.store.workItem(shipped.id))!;
+    await plane.engine.execute({ id: 'map-live-producer', role: 'producer', proofs: [proof] }, 'evidence', shipped.id, { proof, sha: observed.candidate!.sha, baseSha: observed.candidate!.baseSha,
+      policyRevision: observed.policyRevision, result: 'pass', executed: 1, skipped: 0, exercise: { behaviour: 'the Map shows the line', result: 'fail', executed: 1 } }, randomUUID());
     const merged = await deliverThroughLedger(plane.engine, shipped.id, mergeSha);
     expect(merged.stage).toBe('done');
     await expect(page.locator(`[data-map-banner="${shipped.key}"]`)).toHaveText(`${shipped.key} merged · Show the line on the Map`, { timeout: 20_000 });

@@ -83,13 +83,20 @@ function shortRev(sha: string) {
   return sha.slice(0, 12);
 }
 
-/** Header line for what the map shows vs what serves; empty while no map is shown. */
-export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'>): string {
+/** Plain-word header line for what the map shows and whether an update is pending; revision ids live under Details. */
+export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'> & { served?: string | null; knowledge?: Knowledge | null }): string {
   if (!reply.shown) return '';
-  const shown = shortRev(reply.shown);
-  if (reply.pending) return `map of ${shown} · update pending for ${shortRev(reply.pending)}`;
-  if (reply.rolledBackFrom) return `map of ${shown} · rolled back from ${shortRev(reply.rolledBackFrom)}`;
-  return `map of ${shown}`;
+  const state = reply.pending
+    ? 'Update pending · showing previous revision'
+    : reply.rolledBackFrom
+      ? 'Rolled back · showing earlier revision'
+      : reply.served
+        ? 'Live revision'
+        : 'Main branch';
+  if (!reply.knowledge) return state;
+  const internals = reply.knowledge.components.filter(component => component.kind !== 'external');
+  const districts = new Set(internals.map(component => component.district)).size;
+  return `${state} · ${districts} district${districts === 1 ? '' : 's'} · ${internals.length} building${internals.length === 1 ? '' : 's'}`;
 }
 
 const MAX_READ_ERROR_DETAIL = 240;
@@ -263,7 +270,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   return <div className="map-page" data-map-page>
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
       actions={zoom.kind === 'district' && <button type="button" onClick={() => onNavigate({ kind: 'campus' }, null)}>Campus</button>}/>
-    <div className="map-stage" data-map-stage>
+    <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
       {reply && !knowledge && <EmptyState title="No map yet" action={(() => {
         const detail = mapReadErrorDetail(reply);
         return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : undefined;
@@ -285,6 +292,14 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     {knowledge && overlays && overlays.lobby.length > 0 && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
       <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
     </section>}
+    {reply?.shown && knowledge && <MoreDetails summary="Details" className="map-details">
+      <dl className="facts" data-map-revision-details>
+        <div><dt>Shown</dt><dd><code className="mono" data-map-rev-shown>{shortRev(reply.shown)}</code></dd></div>
+        {reply.pending && <div><dt>Update pending</dt><dd><code className="mono" data-map-rev-pending>{shortRev(reply.pending)}</code></dd></div>}
+        {reply.rolledBackFrom && <div><dt>Rolled back from</dt><dd><code className="mono" data-map-rev-rolled-back>{shortRev(reply.rolledBackFrom)}</code></dd></div>}
+        {reply.served && reply.served !== reply.shown && <div><dt>Served</dt><dd><code className="mono" data-map-rev-served>{shortRev(reply.served)}</code></dd></div>}
+      </dl>
+    </MoreDetails>}
   </div>;
 }
 
@@ -380,6 +395,24 @@ export default function MapPage(dashboard: Dashboard) {
   />;
 }
 
+const ZONE_WIDTH = 240;
+const ZONE_HEIGHT = 92;
+const ZONE_GAP = 16;
+const CAMPUS_PAD = 16;
+const FACTORY_HEIGHT = 116;
+/** Scales district slot coordinates so building labels sit in open space between footprints instead of under the next row. */
+export const DISTRICT_SCALE = 1.45;
+
+function campusGrid(count: number) {
+  const cols = count <= 4 ? Math.max(2, count) : 3;
+  const rows = Math.max(1, Math.ceil(count / cols));
+  const contentWidth = cols * ZONE_WIDTH + (cols - 1) * ZONE_GAP;
+  const width = contentWidth + CAMPUS_PAD * 2;
+  const factoryY = CAMPUS_PAD + rows * ZONE_HEIGHT + rows * ZONE_GAP;
+  const height = factoryY + FACTORY_HEIGHT + CAMPUS_PAD;
+  return { cols, contentWidth, width, height, factoryY };
+}
+
 function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, figures, onDistrict, onBuilding, onFactory }: {
   layout: ArchitectureLayout;
   knowledge: Knowledge;
@@ -394,31 +427,40 @@ function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, fig
 }) {
   const placements = zoom.kind === 'campus'
     ? []
-    : layout.placements.filter(entry => entry.district === zoom.id && entry.kind !== 'external');
+    : layout.placements
+      .filter(entry => entry.district === zoom.id && entry.kind !== 'external')
+      .map(entry => ({ ...entry, x: Math.round(entry.x * DISTRICT_SCALE), y: Math.round(entry.y * DISTRICT_SCALE) }));
   const byId = new Map(placements.map(entry => [entry.id, entry]));
   const districts = layout.districts.filter(entry => entry.id !== 'external');
+  const grid = campusGrid(districts.length);
+  const districtBox = zoom.kind === 'district' ? districtBounds(placements, districts.find(entry => entry.id === zoom.id)) : null;
   const viewBox = zoom.kind === 'campus'
-    ? campusViewBox(districts.map(d => ({ x: d.x, y: d.y })))
-    : districtViewBox(placements, districts.find(entry => entry.id === zoom.id));
+    ? `0 0 ${grid.width} ${grid.height}`
+    : `${districtBox!.x} ${districtBox!.y} ${districtBox!.width} ${districtBox!.height}`;
+  const minWidth = districtBox && districtBox.width > 560 ? `${Math.round(districtBox.width * (12 / 18))}px` : undefined;
   const roads = zoom.kind === 'district'
     ? knowledge.edges.filter(edge => byId.has(edge.from) && byId.has(edge.to))
     : [];
 
-  return <svg className="map-canvas" data-map-canvas data-zoom={zoom.kind} viewBox={viewBox} role="img" aria-label={zoom.kind === 'campus' ? 'Campus map' : `District ${zoom.id}`}>
-    {roads.map(edge => {
-      const from = byId.get(edge.from)!, to = byId.get(edge.to)!;
-      return <line key={edgeId(edge)} className={edge.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'} data-road={`${edge.from}->${edge.to}`} data-confidence={edge.confidence} x1={from.x} y1={from.y} x2={to.x} y2={to.y}/>;
-    })}
-    {zoom.kind === 'campus' && districts.map(district => (
-      <g key={district.id} data-district={district.id} className="map-district" transform={`translate(${district.x - 320},${district.y - 220})`} onClick={() => onDistrict(district.id)} style={{ cursor: 'pointer' }}>
-        <rect width="640" height="440" rx="24" className="map-zone"/>
-        <text x="32" y="80" className="map-zone-label">{district.label}</text>
-        <text x="32" y="140" className="map-zone-meta">{district.occupied_slots} building{district.occupied_slots === 1 ? '' : 's'}</text>
-      </g>
-    ))}
-    {zoom.kind === 'district' && placements.map(building => <Building key={building.id} building={building} figures={figures} selected={selection?.kind === 'building' && selection.id === building.id} onSelect={() => onBuilding(building.id, building.district)}/>)}
-    {zoom.kind === 'campus' && <Factory x={(districts[0]?.x ?? 0) - 320} y={(districts[0]?.y ?? 0) + 260} selected={selection?.kind === 'factory'} lineTotal={lineTotal} line={line} onSelect={onFactory}/>}
-  </svg>;
+  return <div className="map-canvas-wrap">
+    <svg className="map-canvas" data-map-canvas data-zoom={zoom.kind} viewBox={viewBox} style={minWidth ? { minWidth } : undefined} role="img" aria-label={zoom.kind === 'campus' ? 'Campus map' : `District ${zoom.id}`}>
+      {roads.map(edge => {
+        const from = byId.get(edge.from)!, to = byId.get(edge.to)!;
+        return <line key={edgeId(edge)} className={edge.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'} data-road={`${edge.from}->${edge.to}`} data-confidence={edge.confidence} x1={from.x} y1={from.y} x2={to.x} y2={to.y}/>;
+      })}
+      {zoom.kind === 'campus' && districts.map((district, index) => {
+        const x = CAMPUS_PAD + (index % grid.cols) * (ZONE_WIDTH + ZONE_GAP);
+        const y = CAMPUS_PAD + Math.floor(index / grid.cols) * (ZONE_HEIGHT + ZONE_GAP);
+        return <g key={district.id} data-district={district.id} className="map-district" transform={`translate(${x},${y})`} onClick={() => onDistrict(district.id)} style={{ cursor: 'pointer' }}>
+          <rect width={ZONE_WIDTH} height={ZONE_HEIGHT} rx="12" className="map-zone"/>
+          <text x="16" y="40" className="map-zone-label">{district.label}</text>
+          <text x="16" y="74" className="map-zone-meta">{district.occupied_slots} building{district.occupied_slots === 1 ? '' : 's'}</text>
+        </g>;
+      })}
+      {zoom.kind === 'district' && placements.map(building => <Building key={building.id} building={building} figures={figures} selected={selection?.kind === 'building' && selection.id === building.id} onSelect={() => onBuilding(building.id, building.district)}/>)}
+      {zoom.kind === 'campus' && <Factory x={CAMPUS_PAD} y={grid.factoryY} width={grid.contentWidth} selected={selection?.kind === 'factory'} lineTotal={lineTotal} line={line} onSelect={onFactory}/>}
+    </svg>
+  </div>;
 }
 
 /** A building with the agents standing at it below its name, and a marker for each item that also touches it. */
@@ -426,13 +468,13 @@ function Building({ building, figures, selected, onSelect }: { building: Compone
   const size = footprint(building.size_class);
   const here = figures.filter(figure => figure.at === building.id);
   const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
-  // Keep canvas figure labels inside the building's slot bounds (SLOT_SPACING - 6) so adjacent buildings never overlap.
-  const labelWidth = SLOT_SPACING - 6;
+  // Keep canvas figure labels inside the building's scaled slot bounds so adjacent buildings never overlap.
+  const labelWidth = Math.round(SLOT_SPACING * DISTRICT_SCALE) - 6;
   const lineCount = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
   return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
     <rect width={size.width} height={size.height} rx="6" className={`map-footprint map-${building.size_class}`}/>
-    <text x={size.width / 2} y={size.height + 16} textAnchor="middle" className="map-building-label">{building.name.split('/').pop()}</text>
-    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={size.height + 19} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
+    <text x={size.width / 2} y={size.height + 19} textAnchor="middle" className="map-building-label">{building.name.split('/').pop()}</text>
+    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={size.height + 24} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
       <div className="map-figures">
         {here.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
           <div className="map-figure-line" title={`${figure.role} ${figure.name}`}>{figure.role} {figure.name}</div>
@@ -446,29 +488,29 @@ function Building({ building, figures, selected, onSelect }: { building: Compone
 }
 
 /** The Mainworks line as one factory building: its stations in two rows of three, each with its count. */
-function Factory({ x, y, selected, lineTotal, line, onSelect }: { x: number; y: number; selected: boolean; lineTotal: number; line: Record<LineStation, Work[]>; onSelect(): void }) {
+function Factory({ x, y, width, selected, lineTotal, line, onSelect }: { x: number; y: number; width: number; selected: boolean; lineTotal: number; line: Record<LineStation, Work[]>; onSelect(): void }) {
+  const colWidth = Math.floor((width - 32) / 3);
   return <g data-building={FACTORY_ID} data-factory="true" className={selected ? 'map-factory selected' : 'map-factory'} transform={`translate(${x},${y})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
-    <rect width="640" height="300" rx="24" className="map-footprint map-factory-body"/>
-    <text x="32" y="64" className="map-zone-label">Mainworks line · {lineTotal}</text>
-    {lineStations.map((station, index) => <text key={station} x={32 + (index % 3) * 200} y={index < 3 ? 160 : 240} className="map-zone-meta" data-station-count={station}>{station} {line[station].length}</text>)}
+    <rect width={width} height={FACTORY_HEIGHT} rx="12" className="map-footprint map-factory-body"/>
+    <text x="16" y="38" className="map-zone-label">Mainworks line · {lineTotal}</text>
+    {lineStations.map((station, index) => <text key={station} x={16 + (index % 3) * colWidth} y={index < 3 ? 74 : 104} className="map-zone-meta" data-station-count={station}>{station} {line[station].length}</text>)}
   </g>;
 }
 
-function campusViewBox(points: { x: number; y: number }[]) {
-  if (!points.length) return '-400 -300 800 600';
-  const xs = points.map(p => p.x), ys = points.map(p => p.y);
-  const minX = Math.min(...xs) - 400, minY = Math.min(...ys) - 300;
-  const maxX = Math.max(...xs) + 400, maxY = Math.max(...ys) + 600;
-  return `${minX} ${minY} ${maxX - minX} ${maxY - minY}`;
-}
-
-function districtViewBox(placements: ComponentPlacement[], district?: { x: number; y: number }) {
+function districtBounds(placements: ComponentPlacement[], district?: { x: number; y: number }) {
   if (!placements.length) {
-    const x = district?.x ?? 0, y = district?.y ?? 0;
-    return `${x - 400} ${y - 300} 800 600`;
+    const x = Math.round((district?.x ?? 0) * DISTRICT_SCALE), y = Math.round((district?.y ?? 0) * DISTRICT_SCALE);
+    return { x: x - 160, y: y - 100, width: 320, height: 200 };
   }
   const xs = placements.map(p => p.x), ys = placements.map(p => p.y);
-  const minX = Math.min(...xs) - 120, minY = Math.min(...ys) - 120;
-  const maxX = Math.max(...xs) + 120, maxY = Math.max(...ys) + 160;
-  return `${minX} ${minY} ${Math.max(400, maxX - minX)} ${Math.max(300, maxY - minY)}`;
+  const minX = Math.min(...xs) - 72, minY = Math.min(...ys) - 56;
+  const maxX = Math.max(...xs) + 72, maxY = Math.max(...ys) + 78;
+  const width = Math.max(320, maxX - minX);
+  const height = Math.max(220, maxY - minY);
+  return {
+    x: Math.round((minX + maxX - width) / 2),
+    y: Math.round((minY + maxY - height) / 2),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
 }

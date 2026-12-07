@@ -45,7 +45,8 @@ test('e2e:map-knowledge-investigate — Investigate files the ask and the Map sh
     const pump = investigatorAskPump(repo.root, () => HOST, (path, body) => client.ok(path, body, tokens.coordinator));
 
     await signInWithLink(page, plane.url, 'map', tokens.operator);
-    await expect(page.locator('[data-map-header]')).toHaveText(`map of ${repo.head.slice(0, 12)}`, { timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.locator('[data-map-header]')).toContainText('Live revision', { timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.locator('[data-map-rev-shown]')).toHaveText(repo.head.slice(0, 12), { timeout: VERIFY_TIMEOUT_MS });
     await page.evaluate(link => { location.hash = link; }, `map/building/${encodeURIComponent(api.id)}`);
     const panel = page.locator('[data-map-panel="building"]');
     await expect(panel).toHaveAttribute('data-building', api.id);

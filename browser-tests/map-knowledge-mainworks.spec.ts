@@ -15,7 +15,7 @@ import type { ArchitectureDocument } from '../src/architecture/extract';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
 import { layoutArchitecture, SIZE_CLASS_THRESHOLDS } from '../src/architecture/layout';
 import type { AskView, Ruling } from '../src/architecture/rulings';
-import type { ArchitectureReply } from '../web/pages/map';
+import { DISTRICT_SCALE, type ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { checkBuilderList } from './builder-ui-preflight';
@@ -35,10 +35,18 @@ const short = (sha: string) => sha.slice(0, 12);
 /** Everything the canvas draws. */
 const canvasState = (page: Page) => page.locator('[data-map-canvas]').evaluate(canvas => ({
   zoom: canvas.getAttribute('data-zoom'),
-  zones: [...canvas.querySelectorAll('[data-district]')].map(zone => ({ id: zone.getAttribute('data-district'), transform: zone.getAttribute('transform'), label: zone.querySelector('.map-zone-label')?.textContent, meta: zone.querySelector('.map-zone-meta')?.textContent })),
+  zones: [...canvas.querySelectorAll('[data-district]')].map(zone => ({ id: zone.getAttribute('data-district'), label: zone.querySelector('.map-zone-label')?.textContent, meta: zone.querySelector('.map-zone-meta')?.textContent })),
   buildings: [...canvas.querySelectorAll('g[data-building]')].map(tile => ({ id: tile.getAttribute('data-building'), name: tile.getAttribute('data-name'), size: tile.getAttribute('data-size-class'), transform: tile.getAttribute('transform'), label: tile.querySelector('.map-building-label')?.textContent })),
   roads: [...canvas.querySelectorAll('[data-road]')].map(road => ({ road: road.getAttribute('data-road'), confidence: road.getAttribute('data-confidence'), kind: road.getAttribute('class') })),
 }));
+
+/** Minimum rendered font size in CSS pixels for every text element matching `selector` inside the SVG canvas. */
+const minRenderedFontPx = (page: Page, selector: string) => page.locator('[data-map-canvas]').evaluate((svg, sel) => {
+  const ctm = (svg as SVGSVGElement).getScreenCTM();
+  const scale = ctm ? Math.min(Math.abs(ctm.a), Math.abs(ctm.d)) : 1;
+  const sizes = [...svg.querySelectorAll(sel)].map(node => parseFloat(getComputedStyle(node).fontSize) * scale);
+  return sizes.length ? Math.min(...sizes) : 0;
+}, selector);
 
 /** Everything the open building's panel states. */
 const panelState = (page: Page) => page.locator('[data-map-panel="building"]').evaluate(panel => ({
@@ -121,24 +129,28 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
 
     await signInWithLink(page, plane.url, 'map');
     await expect(page.locator('[data-map-page]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
-    await expect(page.locator('[data-map-header]')).toHaveText(`map of ${short(served)}`, { timeout: VERIFY_TIMEOUT_MS });
+    const internalCount = knowledge.components.filter(component => component.kind !== 'external').length;
+    await expect(page.locator('[data-map-header]')).toHaveText(`Live revision · ${districts.length} districts · ${internalCount} buildings`, { timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(served));
 
-    // Campus: one zone per district of the knowledge base, each counting its buildings and standing where the layout puts it.
+    // Campus: one zone per district of the knowledge base, each counting its buildings, with no single-file root zones.
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');
     const campus = await canvasState(page);
     expect(campus.zones).toEqual(districts.map(id => {
       const count = knowledge.components.filter(component => component.district === id).length;
-      const placed = layout.districts.find(entry => entry.id === id)!;
-      return { id, transform: `translate(${placed.x - 320},${placed.y - 220})`, label: id === 'root' ? 'Root' : id, meta: `${count} building${count === 1 ? '' : 's'}` };
+      return { id, label: id === 'root' ? 'Root' : id, meta: `${count} building${count === 1 ? '' : 's'}` };
     }));
+    expect(districts.some(id => ['Dockerfile', 'compose.yaml', 'package.json'].includes(id))).toBe(false);
     expect(campus.buildings.map(building => building.id)).toEqual(['mainworks-line']);
     expect(campus.roads).toEqual([]);
+    expect(await minRenderedFontPx(page, '.map-zone-label'), 'campus zone labels at 1280').toBeGreaterThanOrEqual(11);
+    expect(await minRenderedFontPx(page, '.map-zone-meta'), 'campus zone counts at 1280').toBeGreaterThanOrEqual(11);
     await shot('campus-1280');
     await noSideScroll(page, 'campus at 1280');
 
     // Each district: exactly the knowledge base's internal buildings, named and sized as it states them, at the layout's places; the links between them are its roads.
     for (const district of districts) {
-      const expected = knowledge.components.filter(component => component.district === district && component.kind !== 'external');
+      const expected = knowledge.components.filter(component => component.district === district && component.kind !== 'external').sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
       await go(page, `map/district/${encodeURIComponent(district)}`);
       await expect.poll(async () => {
         const state = await canvasState(page);
@@ -147,7 +159,7 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
       const drawn = await canvasState(page);
       expect(drawn.buildings).toEqual(expected.map(component => {
         const placed = layout.placements.find(entry => entry.id === component.id)!;
-        return { id: component.id, name: component.name, size: placed.size_class, transform: `translate(${placed.x - footprint(placed.size_class).width / 2},${placed.y - footprint(placed.size_class).height / 2})`, label: component.name.split('/').pop() };
+        return { id: component.id, name: component.name, size: placed.size_class, transform: `translate(${Math.round(placed.x * DISTRICT_SCALE) - footprint(placed.size_class).width / 2},${Math.round(placed.y * DISTRICT_SCALE) - footprint(placed.size_class).height / 2})`, label: component.name.split('/').pop() };
       }));
       const ids = new Set(expected.map(component => component.id));
       expect(drawn.roads).toEqual(knowledge.edges.filter(link => ids.has(link.from) && ids.has(link.to)).map(link => ({ road: `${link.from}->${link.to}`, confidence: link.confidence, kind: link.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road' })));
@@ -187,6 +199,7 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     await checkBuilderList(panel.locator('section[aria-label="Links"]'), '[data-edge]', knowledge.edges.filter(link => link.from === mergeWriter.id || link.to === mergeWriter.id).length);
     await go(page, `map/district/${encodeURIComponent(mergeWriter.district)}`);
     await expect(page.locator(`[data-map-canvas] g[data-building="${mergeWriter.id}"]`)).toBeVisible();
+    expect(await minRenderedFontPx(page, '.map-building-label'), 'src building labels at 1280').toBeGreaterThanOrEqual(11);
     await shot('district-src-1280');
     await go(page, `map/building/${encodeURIComponent(mergeWriter.id)}`);
     await expect(panel).toHaveAttribute('data-building', mergeWriter.id);
@@ -194,12 +207,15 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     await shot('src-merge-writer-1280');
     await noSideScroll(page, 'a building panel at 1280');
 
-    // The same page at 390 px: nothing scrolls sideways.
+    // The same page at 390 px: legible labels and nothing scrolls sideways.
     await page.setViewportSize({ width: 390, height: 844 });
     await noSideScroll(page, 'a building panel at 390');
+    expect(await minRenderedFontPx(page, '.map-building-label'), 'src building labels at 390').toBeGreaterThanOrEqual(11);
     await shot('src-merge-writer-390');
     await go(page, 'map');
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');
+    expect(await minRenderedFontPx(page, '.map-zone-label'), 'campus zone labels at 390').toBeGreaterThanOrEqual(11);
+    expect(await minRenderedFontPx(page, '.map-zone-meta'), 'campus zone counts at 390').toBeGreaterThanOrEqual(11);
     await noSideScroll(page, 'campus at 390');
     await shot('campus-390');
   } finally {

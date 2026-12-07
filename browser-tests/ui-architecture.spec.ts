@@ -113,7 +113,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // Workshop: the first revision, a single bench.
       await serve(workshop);
-      await expect(header(page)).toHaveText(`map of ${short(workshop)}`, { timeout: VERIFY_TIMEOUT_MS });
+      await expect(header(page)).toContainText('Live revision', { timeout: VERIFY_TIMEOUT_MS });
+      await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(workshop), { timeout: VERIFY_TIMEOUT_MS });
 
       // Seven destinations, Map current; the existing ones still open.
       const links = nav(page).getByRole('link');
@@ -129,7 +130,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // Districts: zones at campus zoom with their names.
       await serve(districts);
-      await expect(header(page)).toHaveText(`map of ${short(districts)}`, { timeout: 20_000 });
+      await expect(header(page)).toContainText('Live revision', { timeout: 20_000 });
+      await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(districts), { timeout: 20_000 });
       const layout = layoutArchitecture(documents[districts]!, null, { seed: repository });
       const zones = layout.districts.filter(entry => entry.id !== 'external');
       expect(zones.length, 'the districts revision has several districts').toBeGreaterThan(1);
@@ -177,7 +179,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // Back on packing; the shrink releases: quality is gone, packing stays, zoom and selection kept.
       await page.locator(`[data-map-canvas] [data-building="${packing.id}"]`).click();
       await serve(shrink);
-      await expect(header(page)).toHaveText(`map of ${short(shrink)}`, { timeout: 20_000 });
+      await expect(header(page)).toContainText('Live revision', { timeout: 20_000 });
+      await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(shrink), { timeout: 20_000 });
       await expect(page.locator(`[data-map-canvas] [data-building="${quality.id}"]`)).toHaveCount(0);
       await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
       await shot('shrink');
@@ -185,13 +188,17 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // A release without a graph: the header names it pending; the map, zoom and selection stay.
       await serve(pending);
-      await expect(header(page)).toHaveText(`map of ${short(shrink)} · update pending for ${short(pending)}`, { timeout: 20_000 });
+      await expect(header(page)).toContainText('Update pending · showing previous revision', { timeout: 20_000 });
+      await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(shrink), { timeout: 20_000 });
+      await expect(page.locator('[data-map-rev-pending]')).toHaveText(short(pending), { timeout: 20_000 });
       await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
       await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
 
       // Rolled back to districts: the older graph returns (quality is back), zoom and selection kept.
       await serve(districts);
-      await expect(header(page)).toHaveText(`map of ${short(districts)} · rolled back from ${short(pending)}`, { timeout: 20_000 });
+      await expect(header(page)).toContainText('Rolled back · showing earlier revision', { timeout: 20_000 });
+      await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(districts), { timeout: 20_000 });
+      await expect(page.locator('[data-map-rev-rolled-back]')).toHaveText(short(pending), { timeout: 20_000 });
       await expect(page.locator(`[data-map-canvas] [data-building="${quality.id}"]`)).toHaveCount(1);
       await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
       await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
@@ -221,7 +228,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // A viewer reaches Map as they reach Delivery.
       await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
       await signIn(page, '#map', 'test-viewer');
-      await expect(header(page)).toHaveText(`map of ${short(districts)} · rolled back from ${short(pending)}`, { timeout: VERIFY_TIMEOUT_MS });
+      await expect(header(page)).toContainText('Rolled back · showing earlier revision', { timeout: VERIFY_TIMEOUT_MS });
+      await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(districts), { timeout: VERIFY_TIMEOUT_MS });
+      await expect(page.locator('[data-map-rev-rolled-back]')).toHaveText(short(pending), { timeout: VERIFY_TIMEOUT_MS });
       await expect(destination(page, 'Delivery')).toBeVisible();
       await expect(destination(page, 'Map')).toHaveAttribute('aria-current', 'page');
     } finally {

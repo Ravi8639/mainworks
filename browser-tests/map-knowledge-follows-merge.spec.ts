@@ -67,7 +67,8 @@ test('e2e:map-knowledge-follows-merge — after a merge adds a module to src/mer
     proxyApi(context, world.url);
     await page.goto('/#map');
     const header = page.locator('[data-map-header]');
-    await expect(header).toHaveText(`map of ${short(before.reply.served!)}`, { timeout: 15_000 });
+    await expect(header).toContainText('Live revision', { timeout: 15_000 });
+    await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(before.reply.served!), { timeout: 15_000 });
     await page.locator('[data-map-canvas]').waitFor({ timeout: 15_000 });
     await page.evaluate(link => { location.hash = link; }, `map/building/${encodeURIComponent(mergeWriter.id)}`);
     const panel = page.locator('[data-map-panel="building"]');
@@ -96,7 +97,8 @@ test('e2e:map-knowledge-follows-merge — after a merge adds a module to src/mer
     const after = await served();
     expect([after.reply.served, after.reply.shown, after.reply.pending]).toEqual([merge, merge, null]);
     expect(after.knowledge.components.find(component => component.id === mergeWriter.id)!.modules).toContain(module);
-    await expect(header).toHaveText(`map of ${short(merge)}`, { timeout: 15_000 });
+    await expect(header).toContainText('Live revision', { timeout: 15_000 });
+    await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(merge), { timeout: 15_000 });
     await expect(panel).toHaveAttribute('data-building', mergeWriter.id);
     await expect(sources).toHaveText(['src/merge-writer/push.ts', 'src/merge-writer/retrier.ts', 'src/merge-writer/trial.ts'], { timeout: 15_000 });
     await expect(tile).toHaveAttribute('data-size-class', 'house');

@@ -154,7 +154,7 @@ test('unit:map-renders-from-knowledge — AC-1: every district zone and every bu
     for (const district of districtsOf(knowledge)) {
       const zoomed = render({ reply: replyOf(knowledge), zoom: { kind: 'district', id: district }, selection: null });
       const drawn = withData(zoomed, 'data-building').filter(tag => tag.name === 'g');
-      const expected = knowledge.components.filter(component => component.district === district && component.kind !== 'external');
+      const expected = knowledge.components.filter(component => component.district === district && component.kind !== 'external').sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
       assert.deepEqual(drawn.map(tag => tag.attrs['data-building']), expected.map(component => component.id), `the buildings of district ${district}`);
       assert.deepEqual(drawn.map(tag => tag.attrs['data-name']), expected.map(component => component.name), `the names of district ${district}`);
       assert.deepEqual(drawn.map(tag => tag.attrs['data-size-class']), expected.map(component => sizeClass(component.size.modules)));

@@ -181,6 +181,7 @@ let state: DaemonState, masterLaunches = 0, ticking: Promise<DispatchTick> | und
 let cursor: Awaited<ReturnType<typeof readDispatchCursor>> | undefined;
 const effects: DaemonEffects = {
   inventory: async () => headlessInventory(),
+  agents: () => [],
   snapshot: async () => ({ work: await Promise.all(items.map(entry => stored(entry.id))), now: iso() }),
   credentials: async () => ({}),
   closeSession: () => {},
@@ -237,6 +238,7 @@ test('e2e:review-lease-expiry-relaunches — a review whose lease runs out with 
   assert.ok(await liveReview(key), 'a reviewer session is live');
   const attempt1 = attemptOf(await reviewsOf(key), 1);
   assert.equal(attempt1.profile, profiles[0]);
+  const requestId = attempt1.requestId!;
   const launch1 = (await stored(item.id)).reviewLaunch!;
   assert.equal(launch1.reviewer, 'review-claude-1', 'the control plane registered the launch');
 
@@ -250,7 +252,7 @@ test('e2e:review-lease-expiry-relaunches — a review whose lease runs out with 
   assert.equal(liveRun(attempt1.agentName), null, 'its session is stopped');
   assert.deepEqual(second.launched.map(entry => [entry.work, entry.profile]), [[key, profiles[1]]], 'relaunched at once on another profile: ' + JSON.stringify(second.waiting));
   const attempt2 = attemptOf(await reviewsOf(key), 2);
-  assert.deepEqual([attempt2.state, attempt2.requestId], ['pending', attempt1.requestId], 'the relaunch is the request’s second attempt');
+  assert.deepEqual([attempt2.state, attempt2.requestId], ['pending', requestId], 'the relaunch is the request’s second attempt');
   assert.ok(Date.parse(attempt2.tokenExpiresAt) > clock, 'and holds a lease of its own');
   const launch2 = (await stored(item.id)).reviewLaunch!;
   assert.deepEqual([launch2.id !== launch1.id, launch2.reviewer], [true, 'review-codex-1'], 'the control plane registered the new launch over the run-out one');
@@ -262,17 +264,31 @@ test('e2e:review-lease-expiry-relaunches — a review whose lease runs out with 
   assert.deepEqual(third.launched, [], JSON.stringify(third));
   await covered(third, key, 'cycle 3');
 
-  // Both reviewer accounts lose their sign-in — the hold the loop itself places when a reviewer says so.
+  // Cycles 4 to 7: every later lease that runs out is settled and relaunched in that same cycle on the other
+  // profile, cycle after cycle — past the four run-out sessions that used to leave the request to the Lead.
+  for (const attempt of [3, 4, 5, 6]) {
+    clock = Date.parse(attemptOf(await reviewsOf(key), attempt - 1).tokenExpiresAt) + 1;
+    const tick = await cycle();
+    assert.equal(attemptOf(await reviewsOf(key), attempt - 1).state, 'expired', `attempt ${attempt - 1} ran out`);
+    assert.deepEqual(tick.launched.map(entry => [entry.work, entry.profile]), [[key, profiles[(attempt - 1) % profiles.length]]], `attempt ${attempt} relaunched at once on the other profile: ${JSON.stringify(tick.waiting)}`);
+    assert.deepEqual(tick.refused, []);
+    await covered(tick, key, `attempt ${attempt}`);
+  }
+  assert.equal((await reviewsOf(key)).filter(record => record.state === 'expired').length, 5, 'five leases ran out');
+  assert.equal((await readDispatchCursor(root, config)).abandoned[requestId], undefined, 'and the request was never abandoned to the Lead');
+  assert.deepEqual(await itemAttention(key), [], 'a relaunched review raises no line');
+
+  // Every reviewer account now loses its sign-in: the hold the loop itself places when a reviewer says so.
   await Promise.all(profiles.map(async name => { await mode(name, 'refuse'); await recordLoggedOut(config, name, signedOut); }));
-  clock = Date.parse(attempt2.tokenExpiresAt) + 1;
-  // Cycle 4: the second lease runs out, and every reviewer profile refuses the relaunch.
+  clock = Date.parse(attemptOf(await reviewsOf(key), 6).tokenExpiresAt) + 1;
+  // Cycle 8: a lease runs out, and every reviewer profile refuses the relaunch.
   const refused = await cycle();
-  assert.equal(attemptOf(await reviewsOf(key), 2).state, 'expired');
+  assert.equal(attemptOf(await reviewsOf(key), 6).state, 'expired');
   assert.deepEqual(refused.launched, []);
   assert.deepEqual(refused.refused.map(entry => [entry.work, entry.attempts]), [[key, 1]]);
   for (const profile of profiles) assert.match(refused.refused[0]!.reason, new RegExp(`${profile}[^;]*${escaped(signedOut)}`), `${profile}'s refusal is named`);
   assert.equal(await liveReview(key), false, 'no reviewer session is live');
-  await covered(refused, key, 'cycle 4');
+  await covered(refused, key, 'cycle 8');
   // Lead status names the cause in one line for the item; the Lead that would read it still cannot launch.
   const attention = await itemAttention(key);
   assert.equal(attention.length, 1, JSON.stringify(attention));
@@ -281,28 +297,28 @@ test('e2e:review-lease-expiry-relaunches — a review whose lease runs out with 
   assert.equal(state.actions[masterLaunchKey]!.state, 'failed');
   assert.match((await status()).attention.find(line => line.subject === 'the master session')?.text ?? '', /trust consent dialog/, "the Lead's own failure is the line beside it");
 
-  // Cycle 5: the retry is queued; nothing launches before it, and the line stands.
+  // Cycle 9: the retry is queued; nothing launches before it, and the line stands.
   const waiting = await cycle();
   assert.deepEqual(waiting.launched, []);
   assert.match(waiting.waiting.find(entry => entry.work === key)!.reason, /^launch refused 1 time\(s\): .*; next attempt at /);
-  await covered(waiting, key, 'cycle 5');
+  await covered(waiting, key, 'cycle 9');
   assert.equal((await itemAttention(key)).length, 1, 'still one line');
 
   // The reviewers are signed in again, and a live check confirms it as `mainworks master registry account check NAME` does.
   await Promise.all(profiles.map(name => mode(name, 'approve')));
   await Promise.all(profiles.map(checkAccount));
-  // Cycle 6: the queued retry launches a reviewer, which posts its verdict through the real control plane.
+  // Cycle 10: the queued retry launches a reviewer, which posts its verdict through the real control plane.
   const recovered = await cycle();
   assert.deepEqual(recovered.launched.map(entry => entry.work), [key], JSON.stringify(recovered));
   await until(async () => (await stored(item.id)).reviewLaunch?.verdict?.state === 'APPROVED', 'the verdict to be recorded', 10_000, 25);
-  // Cycle 7: the verdict completes the review and answers the request; the line is gone.
+  // Cycle 11: the verdict completes the review and answers the request; the line is gone.
   await cycle();
   const settled = (await reviewsOf(key)).at(-1)!;
   assert.deepEqual([settled.state, settled.verdict?.state], ['completed', 'APPROVED']);
   const after = await stored(item.id);
   assert.equal(settled.verdict?.reviewId, after.reviewLaunch!.verdict!.reviewId, 'the control plane recorded the same verdict');
   const answered = after.autoDispatch!.history.at(-1)!;
-  assert.deepEqual([after.autoDispatch!.review, answered.id, answered.state], [null, attempt1.requestId, 'satisfied'], 'the request is answered');
+  assert.deepEqual([after.autoDispatch!.review, answered.id, answered.state], [null, requestId, 'satisfied'], 'the request is answered');
   assert.equal(after.stage, 'test', 'the item left review for its trial');
   assert.deepEqual(await itemAttention(key), []);
   assert.equal(state.actions[masterLaunchKey]!.state, 'failed', 'the Lead never launched through all of it');

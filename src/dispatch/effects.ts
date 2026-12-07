@@ -101,7 +101,7 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
   // The coordinator mutation every handle, closure and wake is recorded through: the loop's own (effects-production.ts).
   const mutate = deps.mutate;
   // The clock the session recorders read (deps.now, else the wall clock), so a launched review's lease runs out on the same clock its expiry is judged by.
-  const clock = deps.now ? { now: () => new Date(deps.now()) } : {};
+  const clock = deps.now ? { now: () => new Date(deps.now!()) } : {};
   // An answered request's observation is woken at most once a minute per item (GY-1429): a prioritized
   // resync that waits on no tick, the same wake the loop sends for a refused step (GY-710).
   const observationWakes = new Map<string, number>();

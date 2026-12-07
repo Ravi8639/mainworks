@@ -191,8 +191,9 @@ export function detectConsentPrompt(screen: string | null | undefined, answers: 
   // GY-5246: trusting a folder whose own settings the runtime would then load ("Trusting this folder
   // loads .claude/settings.local.json") grants those settings, so not even the install's own
   // checkout answers it; the launch fails naming the file for its owner. Only the dialog's own
-  // lines say what it would load: the same words in the session's output above it do not.
-  const loads = kind === 'folder' ? /\bloads\s+(\S*settings(?:\.local)?\.json)/i.exec(bottom)?.[1] : undefined;
+  // lines say what it would load: the same words in the session's output above it do not. The
+  // file may be named after "loads" on the same line, or listed under it ("loads:" then one a line).
+  const loads = kind === 'folder' ? /\bloads\b[\s\S]*?(\S*settings(?:\.local)?\.json)/i.exec(bottom)?.[1] : undefined;
   if (loads) return { kind, text, rule: null, keys: null, loads };
   // A rule matches the question; a launch that carries the install's own checkout's folder-trust
   // rule (GY-3336) also matches its options' labels, so the wrapped dialog GY-1561 classifies from

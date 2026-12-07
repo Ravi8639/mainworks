@@ -199,6 +199,10 @@ test('e2e:create-work-item — the settings.local.json folder-trust prompt is ne
   const absolute = numberedTrustDialog(settingsAbsolute);
   assert.equal(detectConsentPrompt(absolute, [ownCheckoutTrustAnswer])?.keys, null, 'never answered, wherever the file is named by its absolute path');
   assert.equal(detectConsentPrompt(absolute)?.loads, settingsAbsolute);
+  // Two files listed under "loads:", one a line: the first names the hold, and the numbered dialog is still never answered.
+  const listed = [' Do you trust the files in this folder?', '', ' Trusting this folder loads:', '   .claude/settings.json', '   .claude/settings.local.json', '', ' ❯ 1. Yes, I trust this folder', '   2. No, exit'].join('\n');
+  assert.equal(detectConsentPrompt(listed, [ownCheckoutTrustAnswer])?.keys, null, 'a listed settings file is never trusted either');
+  assert.equal(detectConsentPrompt(listed)?.loads, '.claude/settings.json');
 
   // The same dialog without the settings line is still answered for the install's own checkout (GY-3336 is unchanged).
   const plain = new StubPane(numberedTrustDialog(null), ['1']);

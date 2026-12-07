@@ -599,6 +599,35 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     await expect(count).toBeInViewport({ ratio: 1 });
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: `${shots}/status-pill-1024.png` });
+
+    // Back on the phone, three Builders stand blocked for the Lead to clear: the count reads 8, still on one line, and its list starts with five rows.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const blocked: { key: string; id: string; epoch: number }[] = [];
+    for (const n of [16, 17, 18]) {
+      const claimed = await lifecycle(engine, operator, input(`Blocked change ${n}`), { claim: builder(n) });
+      await engine.execute(builder(n), 'blocked', claimed.id, { epoch: claimed.epoch, reason: 'Merge trial host refused the launch' }, randomUUID());
+      blocked.push(claimed);
+    }
+    await expect(pill).toHaveAttribute('data-caretaker-faults', '8', settled);
+    await expect(count).toHaveAccessibleName('Caretaker: 8 faults · 0 min ago');
+    await oneLine('at 390 px with eight faults');
+    await count.click();
+    const panelBox = page.locator('.caretaker-faults-panel');
+    await checkBuilderList(panelBox, 'li', 8);
+    await expect(panelBox).not.toContainText('Merge trial host refused the launch');
+    await panelBox.getByRole('button', { name: 'Show 3 more', exact: true }).click();
+    await expect(panelBox.locator('li')).toHaveCount(8);
+    await expect(panelBox.locator('li').filter({ hasText: 'Merge trial host refused the launch · Lead' })).toHaveCount(3);
+    for (const { key } of blocked) await expect(panelBox).toContainText(`${key}: Merge trial host refused the launch`);
+    const open = (await panelBox.boundingBox())!;
+    expect(open.x).toBeGreaterThanOrEqual(0);
+    expect(open.x + open.width).toBeLessThanOrEqual(390);
+    expect(open.y + open.height, 'the open list ends above the bottom navigation').toBeLessThanOrEqual((await page.locator('.shell-body>.main-nav').boundingBox())!.y);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `${shots}/status-pill-faults-eight-390.png` });
+    await panelBox.getByRole('link', { name: new RegExp(`${blocked[0].key}:`) }).click();
+    await expect(page.getByRole('list', { name: 'Caretaker faults' })).toBeHidden();
+    await expect(page).toHaveURL(/#lead$/);
   } finally {
     setRepositoryPolicy(policy);
     await page.close();

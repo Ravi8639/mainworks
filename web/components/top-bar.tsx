@@ -1,6 +1,6 @@
 import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
-import { useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
 import { firstViewOfSection, sections, viewFor, visibleViews, type Section, type View } from '../pages';
@@ -255,6 +255,20 @@ export function PauseTeamButton({ status, api, refresh, sessionEpoch, setError }
   </button>;
 }
 
+/**
+ * GY-5223: the faults the Caretaker count opens — five rows, the rest behind Show N more (GY-5030) —
+ * each a link to the page that shows it; choosing one folds the list away.
+ */
+function CaretakerFaultList({ faults, open }: { faults: CaretakerFault[]; open: (target: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  return <>
+    <ul aria-label="Caretaker faults">
+      {faults.slice(0, expanded ? faults.length : 5).map((fault, index) => <li key={index}><a href={`#${fault.view}`} onClick={event => { event.preventDefault(); event.currentTarget.closest('details')!.open = false; open(fault.view); }}>{fault.summary} <span className="fault-place">· {viewFor(fault.view).label}</span></a></li>)}
+    </ul>
+    {faults.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${faults.length - 5} more`}</button>}
+  </>;
+}
+
 /** Switch between Night Yard and Daylight (the account menu and Settings › More). */
 export function ThemeButton() {
   const theme = useTheme();
@@ -274,9 +288,14 @@ function MainworksMark() {
 
 /** Open a destination: its first page this session may see, with the destination's own address. */
 function goTo(dashboard: Dashboard, section: Section) {
+  openView(dashboard, firstViewOfSection(dashboard, section).id);
+}
+
+/** Open one page by its view id, an open work item closed, with the page's own address. */
+function openView(dashboard: Pick<Dashboard, 'setSelected' | 'setView'>, view: string) {
   dashboard.setSelected(null);
-  dashboard.setView(firstViewOfSection(dashboard, section).id);
-  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${section}`);
+  dashboard.setView(view);
+  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${view}`);
 }
 
 /**
@@ -303,27 +322,13 @@ export function MainNav(dashboard: Dashboard) {
  * pill, the Caretaker pill, Pause team, the command palette, Delegate goal and the account menu.
  */
 export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, setSelected, selected, status, work, observedAt, onPalette, signOut } = dashboard;
+  const { view, selected, status, work, observedAt, onPalette, signOut } = dashboard;
   const actor = status?.actor;
   const live = liveCommit(status);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
 
   const go = (section: Section) => goTo(dashboard, section);
-
-  /**
-   * GY-5223: a fault in the list opens the page that shows it, and the list folds away: it is the
-   * details element the link sits in.
-   */
-  const openFault = (event: MouseEvent<HTMLAnchorElement>, target: string) => {
-    event.preventDefault();
-    event.currentTarget.closest('details')!.open = false;
-    setSelected(null);
-    setView(target);
-    if (typeof history !== 'undefined' && typeof location !== 'undefined') {
-      history.replaceState(null, '', `${location.pathname}${location.search}#${target}`);
-    }
-  };
 
   const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
   // GY-5223: the words a phone leaves out (style.css) stay in the count's name for readers.
@@ -349,11 +354,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {faults.length > 0
         ? <details className="caretaker-faults">
           <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>
-          <div className="caretaker-faults-panel">
-            <ul aria-label="Caretaker faults">
-              {faults.map((fault, index) => <li key={index}><a href={`#${fault.view}`} onClick={event => openFault(event, fault.view)}>{fault.summary} <span className="fault-place">· {viewFor(fault.view).label}</span></a></li>)}
-            </ul>
-          </div>
+          <div className="caretaker-faults-panel"><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></div>
         </details>
         : <a className="caretaker-count" href="#lead" onClick={event => { event.preventDefault(); go('lead'); }}>{caretakerText}</a>}
     </div>

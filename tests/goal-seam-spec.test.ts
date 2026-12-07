@@ -89,9 +89,12 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   assert.equal(productReview(plainItem), productReview(goalless as Work));
   assert.doesNotMatch(builderPrompt(plainItem) + codeReview(plainItem), /seam spec/);
 
-  // The goal page reads the seam from the goal's first item and lists each line.
+  // One item's read carries its goal's seam too: the goal page reads it from the goal's first item, and
+  // `review self` judges a builder's own diff by it; the other goal's item reads none.
   const read = await apiOk(url, tokenOf(admin), `work/${first.key}`) as Work;
-  const page = renderToStaticMarkup(createElement(GoalSeam, { seam: read.seam! }));
+  assert.equal(((await apiOk(url, tokenOf(admin), `work/${second.key}`)) as Work).goalSeam, seam);
+  assert.equal(((await apiOk(url, tokenOf(admin), `work/${plain.key}`)) as Work).goalSeam, undefined);
+  const page = renderToStaticMarkup(createElement(GoalSeam, { seam: read.goalSeam! }));
   assert.match(page, /<section class="panel goal-seam" aria-label="Seam spec"><h2>Seam spec<\/h2><ul>/);
   for (const line of lines) assert.ok(page.includes(`<li>${line}</li>`), `the goal page lists: ${line}`);
 

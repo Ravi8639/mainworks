@@ -327,7 +327,8 @@ export const statusRoutes = defineRoutes('status', [
     async handle({ services, operatorVisible }, [id]) {
       const work = await workDocument(services.engine.store.pool, decodeURIComponent(id));
       demand(work && operatorVisible([work]).length, 'Work item not found', 404);
-      return work!;
+      // GY-5234: with its goal's seam spec, so `review self` judges the diff by it as the reviewer will.
+      return work!.goal ? withGoalSeams([work!], (await services.engine.store.pool.query(goalSeamsSql)).rows)[0]! : work!;
     },
   },
   {

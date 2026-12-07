@@ -155,7 +155,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     if (!first) return;
     let active = true;
     void api(`work/${encodeURIComponent(first.key)}`).then((item: Work) => {
-      if (active) { setTarget(item.why?.trim() || null); setSeam(item.seam?.trim() || null); }
+      if (active) { setTarget(item.why?.trim() || null); setSeam(item.goalSeam?.trim() || null); }
     }, () => {});
     return () => { active = false; };
   }, [first?.key, api]);

@@ -14,7 +14,6 @@ import { gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
 import { loadMasterConfig, setupMaster } from '../src/master/config.js';
 import { composeBundle, type AdapterContext } from '../src/install/adapters.js';
-import { Vault } from '../src/install/secrets.js';
 import { perInstallUnits, readInstallUnits, recordInstallUnits } from '../src/install/units.js';
 import { installDirectory } from '../src/install/secrets.js';
 import { stateDirectory } from '../src/install/layout.js';
@@ -184,7 +183,7 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.equal(trialContainerImage, 'mainworks-trial:local');
     assert.doesNotMatch((await readFile(log, 'utf8')).slice(before), /build|pull/);
     // Serves its dashboard: the moved connection names the control plane, which answers with the dashboard.
-    const dashboard = await fetch(`${url}/`);
+    const dashboard = await fetch(`${config.url}/`);
     assert.equal(dashboard.status, 200);
     assert.match(dashboard.headers.get('content-type') ?? '', /text\/html/);
 

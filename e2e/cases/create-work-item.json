@@ -6,6 +6,7 @@
   "target": "uat",
   "required": true,
   "steps": [
+    {"kind": "command", "name": "an install laid out under the old names moves to the Mainworks names on its next start, then starts its loop, runs a trial and serves its dashboard (GY-5239)", "run": "test ! -e tests/old-name-install-migrates.test.ts || node --import tsx tests/helpers/run-tests.ts tests/old-name-install-migrates.test.ts", "timeoutSeconds": 180},
     {"kind": "command", "name": "a runtime mise installs as a folder holding its binary resolves to that binary, never the folder (GY-5245)", "run": "test ! -e tests/mise-install-folder-binary.test.ts || node --import tsx tests/helpers/run-tests.ts tests/mise-install-folder-binary.test.ts", "timeoutSeconds": 120},
     {"kind": "command", "name": "SRE role files one anonymised fault upstream via mainworks sre report-fault, non-SRE roles are refused, and guide sre documents it (GY-5230)", "run": "test ! -e tests/sre-report-fault.test.ts || node --import tsx tests/helpers/run-tests.ts tests/sre-report-fault.test.ts", "timeoutSeconds": 180},
     {"kind": "command", "name": "the Overview says a benched test machine is benched until its return time with its reason, and an unreachable one has not answered (GY-5237)", "run": "test ! -e tests/benched-host-overview.test.ts || node --import tsx tests/helpers/run-tests.ts tests/benched-host-overview.test.ts", "timeoutSeconds": 180},

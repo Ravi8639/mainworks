@@ -115,8 +115,9 @@ async function migrateUnits(root: string | null, home: string, unitDirectory: st
   if (!root) return;
   const record = join(root, `.${NEW}`, 'units.json');
   const units = JSON.parse(await readFile(record, 'utf8').catch(() => 'null'));
-  if (units?.master?.startsWith(`${OLD}-`)) {
-    await writeFile(record, JSON.stringify({ ...units, master: units.master.replace(`${OLD}-`, `${NEW}-`) }, null, 2), { mode: 0o600 });
+  const master = moved.find(unit => unit.old === units?.master);
+  if (master) {
+    await writeFile(record, JSON.stringify({ ...units, master: master.new }, null, 2), { mode: 0o600 });
     changes.push(`rewrote ${record}`);
   } else if (!units) {
     // An install from before units.json ran the alias graphyard-master.service: record its new name.

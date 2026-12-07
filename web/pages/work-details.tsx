@@ -312,7 +312,8 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const inState = closed ? null : trialFailed ? statusDuration(trial?.finishedAt ?? item.stageEnteredAt, now)
     : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
-  const stepText = trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve);
+  // No per-head test stage exists to fail (193de141b6e6): what failed is the merge writer's attempt to land this head, in the strip's merge stage.
+  const stepText = trialFailed ? 'Could not merge' : stageLabel(item, now, release, serve);
   const showStep = !badgeGroup || (stepText !== state.label
     && !(state.label === 'Waiting for review' && stepText === 'In review')
     && !(state.label === 'Queued for testing' && stepText === 'Testing'));

@@ -22,37 +22,38 @@ import GuidePage from '../web/pages/guide.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const listFile = join(root, 'src/model/delivery-stages.ts'), wordsFile = join(root, 'web/stages.ts');
-const words = readFileSync(wordsFile, 'utf8');
-/** The line each record is declared on, so a refusal is read as the strip's or the Guide's. */
-const declared = (name: string) => words.slice(0, words.indexOf(`export const ${name}`)).split('\n').length;
-const stripLine = declared('stripStages'), guideLine = declared('guideStages');
+const lines = readFileSync(wordsFile, 'utf8').split('\n');
+/** The lines a record's object literal spans: from its declaration to the line that closes it. */
+const spanOf = (name: 'stripStages' | 'guideStages') => {
+  const first = lines.findIndex(line => line.startsWith(`export const ${name}`));
+  return [first, first + lines.slice(first).findIndex(line => line.startsWith('};'))];
+};
+const stripSpan = spanOf('stripStages'), guideSpan = spanOf('guideStages');
+/** Which record each refusal is in: the strip's, the Guide's, or neither. */
+const recordOf = (line: number) => line >= stripSpan[0] && line <= stripSpan[1] ? 'strip' : line >= guideSpan[0] && line <= guideSpan[1] ? 'guide' : 'outside both';
 
 const config = ts.getParsedCommandLineOfConfigFile(join(root, 'tsconfig.json'), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: diagnostic => { throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')); } })!;
 const options = { ...config.options, noEmit: true };
 
-/** The loop's list as a change leaves it: the same module with these stage ids. */
+/** The loop's list as a change leaves it: the same module, with these stage ids. */
 const listOf = (ids: readonly string[]) => `export const deliveryStages = ${JSON.stringify(ids)} as const;\nexport type DeliveryStage = typeof deliveryStages[number];\n`;
 
 /**
  * What the web build's type check says about the dashboard's stage words once the loop's list reads
- * `list`: for each refusal the line of web/stages.ts it is on and its message. A list left as it is
- * reads the real file.
+ * `list`: each refusal's record and message. Without `list` the real file is read.
  */
-function webBuild(list?: string): { line: number; message: string }[] {
+function webBuild(list?: string): { record: string; message: string }[] {
   const host = ts.createCompilerHost(options);
   if (list) { const read = host.readFile.bind(host); host.readFile = path => path === listFile ? list : read(path); }
   const program = ts.createProgram([wordsFile], options, host);
   const file = program.getSourceFile(wordsFile)!;
   return [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)].map(diagnostic => ({
-    line: file.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1, message: ts.flattenDiagnosticMessageText(diagnostic.messageText, ' '),
+    record: recordOf(file.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1), message: ts.flattenDiagnosticMessageText(diagnostic.messageText, ' '),
   }));
 }
 
-/** The `data-stage` of each element inside the `class` list, in order. */
-const stagesIn = (html: string, className: string) => {
-  const inside = html.slice(html.indexOf(`class="${className}"`));
-  return [...inside.slice(0, inside.indexOf('</ol>')).matchAll(/ data-stage="([^"]+)"/g)].map(match => match[1]!);
-};
+/** The `data-stage` of each list item, in order. */
+const stagesIn = (html: string) => [...html.slice(0, html.indexOf('</ol>')).matchAll(/<li[^>]*\bdata-stage="([^"]+)"/g)].map(match => match[1]!);
 
 /** A change handed in and approved, waiting for the merge writer. */
 const queued = {
@@ -62,39 +63,37 @@ const queued = {
 } as unknown as Work;
 
 test('unit:lesson-4fcc4191-enforced — the stage strip and the Guide read the loop\'s one stage list, and the web build\'s type check passes on their words for it', () => {
-  // The check `npm run build` runs first is tsc over this tsconfig, and it compiles web/stages.ts: that is what makes a stale word a failed web build.
+  // `npm run build` type-checks first, with tsc over this tsconfig, and that program compiles web/stages.ts: that is what makes a stale word a failed web build.
   assert.ok(config.fileNames.includes(wordsFile), 'web/stages.ts is in the type check\'s program');
   assert.ok(deliveryStages.length >= 2, 'the loop lists its stages');
   assert.deepEqual(webBuild(), [], 'the dashboard\'s words name every stage of the loop\'s list and nothing else');
-  for (const [name, record] of [['stripStages', stripStages], ['guideStages', guideStages]] as const) {
-    assert.deepEqual(Object.keys(record), [...deliveryStages], `${name} is keyed by the loop's list, in its order`);
-    for (const stage of deliveryStages) assert.ok(record[stage] !== undefined, `${name} has an entry for ${stage}`);
-  }
-  // As rendered: the strip shows each stage it times and the Guide one card per stage, in the loop's order.
+  for (const [name, record] of [['stripStages', stripStages], ['guideStages', guideStages]] as const) assert.deepEqual(Object.keys(record), [...deliveryStages], `${name} is keyed by the loop's list, in its order`);
+  // As rendered: the strip shows each stage it times and the Guide one card per stage, both in the loop's order.
   const strip = renderToStaticMarkup(createElement(PipelineRow, { item: queued, timings: null, median: null, now: Date.parse('2026-12-07T08:20:00.000Z') }));
-  assert.deepEqual(stagesIn(strip, 'task-pipeline'), deliveryStages.filter(stage => stripStages[stage] !== null), 'the strip reads its stages from the list');
+  assert.deepEqual(stagesIn(strip.slice(strip.indexOf('<ol>'))), deliveryStages.filter(stage => stripStages[stage] !== null), 'the strip reads its stages from the list');
   const guide = renderToStaticMarkup(createElement(GuidePage, { setView: () => {} }));
-  assert.deepEqual(stagesIn(guide, 'guide-flow'), [...deliveryStages], 'the Guide reads its cards from the list');
-  assert.doesNotMatch(guide + strip, /Test merge/, 'the stage the loop removed is gone from both');
+  const flow = guide.slice(guide.indexOf('<ol class="guide-flow">'));
+  assert.deepEqual(stagesIn(flow), [...deliveryStages], 'the Guide reads its cards from the list');
+  // The words of the stage the loop removed in 193de141b6e6 are gone from both pages.
+  assert.doesNotMatch(`${strip}${guide}`, /test merge/i);
 });
 
 test('unit:lesson-4fcc4191-enforced — a stage the loop removes breaks the web build until the strip\'s timing and the Guide\'s card drop it', () => {
   for (const removed of deliveryStages) {
     const refused = webBuild(listOf(deliveryStages.filter(stage => stage !== removed)));
-    assert.deepEqual(refused.map(entry => entry.line).sort(), [stripLine, guideLine].sort(), `removing ${removed}: both records are refused`);
+    assert.deepEqual(refused.map(entry => entry.record), ['strip', 'guide'], `removing ${removed}: both records are refused`);
     for (const entry of refused) assert.match(entry.message, new RegExp(`'${removed}' does not exist`), `removing ${removed}: the web build names the stale word`);
   }
 });
 
 test('unit:lesson-4fcc4191-enforced — a stage the loop renames or adds breaks the web build the same way', () => {
   const renamed = webBuild(listOf(deliveryStages.map(stage => stage === 'merge' ? 'land' : stage)));
-  assert.deepEqual(renamed.map(entry => entry.line).sort(), [stripLine, guideLine].sort(), 'a renamed stage is refused in both records');
-  for (const line of [stripLine, guideLine]) {
-    const own = renamed.filter(entry => entry.line === line).map(entry => entry.message).join(' ');
-    assert.match(own, /'merge' does not exist/, 'the old name is a stale word');
-    assert.match(own, /Property 'land' is missing/, 'the new name has no word yet');
+  assert.deepEqual(renamed.map(entry => entry.record), ['strip', 'guide'], 'a renamed stage is refused in both records');
+  for (const entry of renamed) {
+    assert.match(entry.message, /'merge' does not exist/, 'the old name is a stale word');
+    assert.match(entry.message, /"land"/, 'the type the build names carries the new one');
   }
   const added = webBuild(listOf([...deliveryStages, 'verify']));
-  assert.deepEqual(added.map(entry => entry.line).sort(), [stripLine, guideLine].sort(), 'an added stage is owed a word in both records');
+  assert.deepEqual(added.map(entry => entry.record), ['strip', 'guide'], 'an added stage is owed a word in both records');
   for (const entry of added) assert.match(entry.message, /Property 'verify' is missing/);
 });

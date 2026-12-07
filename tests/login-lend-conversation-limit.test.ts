@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { conversationLendLimitBytes, createLoginHomeClient, ensureLoginHomeTokenFile, isLoginUnavailableError, withBorrowedLogin } from '../src/login-home.js';
 import { startLoginHomeServer } from '../src/login-home-service.js';
 import { sessionBoot } from '../src/remote-session-scripts.js';
-import { classifyRemoteLaunchFault } from '../src/master/dispatch.js';
+import { classifyRemoteLaunchFault } from '../src/master/launch-faults.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 

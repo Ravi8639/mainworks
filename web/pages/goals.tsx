@@ -10,7 +10,7 @@ import type { FlowReport } from '../../src/server/flow';
 import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
-import { noRelease, releaseView, type ReleaseView } from '../../src/model/release';
+import { releaseView, type ReleaseView } from '../../src/model/release';
 import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs, goalReviewOn } from '../../src/model/goal-review';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
@@ -88,7 +88,7 @@ const namedChecks = 3;
  * so Met means the same for each: every item is live and each post-deploy check passed. Verified live is
  * the separate delivery fact.
  */
-export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView = noRelease): string {
+export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView): string {
   const wanted = target?.trim().toLowerCase();
   const carrying = wanted ? items.filter(w => w.criteria.some(ac => ac.text.trim().toLowerCase() === wanted)) : [];
   if (carrying.some(w => w.stage !== 'done')) {

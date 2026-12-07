@@ -1,4 +1,5 @@
 // One main gate and scheduled diagnostics beside the cycle, using the merge writer's trial runner and git.
+import { schedulesPaused } from '../master/profiles.js';
 import { configFile, readConfig, readConfigWithName } from '../model/repository-policy.js';
 import { featureMapCaseId } from '../app-feature-check.js';
 import type { Work } from '../model.js';
@@ -670,7 +671,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
   if (!live.diagnostics && !reads.drain?.()) {
     live.diagnostics = settleFlight(async () => {
       const fresh = readGateRecord(file) ?? record;
-      const failed = await runDiagnostics(ports, fresh);
+      const failed = await runDiagnostics(ports, fresh, !!cycle.config && schedulesPaused(cycle.config.run, cycle.now()));
       if (failed) {
         // Keep the gate's concurrent changes and merge both writers' filings and flakes (GY-3147, GY-5101).
         await updateRecord(fresh, latest => {

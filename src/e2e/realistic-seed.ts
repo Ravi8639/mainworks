@@ -18,6 +18,7 @@ import { Engine } from '../engine.js';
 import { server } from '../server/index.js';
 import { Store } from '../store.js';
 import { sreFaultItem } from '../daemon/control-plane.js';
+import { repositoryPolicy, setRepositoryPolicy } from '../model-boundary/repository-policy.js';
 import { reserveTestPorts } from '../cli/test-isolation.js';
 import { postgresBinaries, startCluster, type LocalPaths } from '../install/local-runtime.js';
 import { templateCluster, templateDatabase, warmPassword, warmUser } from './warm-postgres.js';
@@ -35,6 +36,10 @@ async function seed(url: string) {
   await store.init();
   const engine = new Engine(store, 120, 'owner/project');
   engine.gitRunner = null;
+  // Every item carries an e2e proof, which the create route accepts only from a repository that declares how to serve a head:
+  // the seed is the same whichever checkout builds it.
+  const policy = repositoryPolicy();
+  setRepositoryPolicy({ ...policy, e2e: { ...policy.e2e, serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   const token = randomUUID();
   const http = server(engine, [{ id: 'seed-operator', role: 'admin', sessionKind: 'human', token }]);
   await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
@@ -59,6 +64,7 @@ async function seed(url: string) {
     const closed = await post('/api/work', item(longTitle(0), 0));
     await post(`/api/work/${closed.id}/close`, { kind: 'obsolete', reason: 'Seeded as closed' });
   } finally {
+    setRepositoryPolicy(policy);
     await new Promise(done => http.close(done));
     http.closeAllConnections();
   }

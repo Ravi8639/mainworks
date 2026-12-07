@@ -554,9 +554,8 @@ export function workerPrompt(
   const memoryDigest = projectMemoryDigest(memory, 'worker', { baseSha: baseSha ?? undefined });
   const standards = reviewStandards(work), criteria = criteriaListing(work.criteria, work.scenarioRequirements);
   return `Implement ${work.key}: ${work.title}. ${workerLeadSection(work)}Done when every criterion below holds on a commit on your assigned branch, submitted with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; on lease loss, stop (guide complete). `
-    + `Run node ${config.cliPath} status ${work.key} before editing, node ${config.cliPath} ask ${work.key} QUESTION to investigate, and never weaken criteria. `
-    // GY-5113: the knowledge base the Map shows, as `map` prints it, before a file is touched.
-    + `With node ${config.cliPath} map PATH read what a file's component is for and what uses it before you change it. `
+    // GY-5113: `map` reads the knowledge base the Map shows — what a file's component is for and what uses it — before a file is touched.
+    + `Run node ${config.cliPath} status ${work.key} and node ${config.cliPath} map PATH before editing, node ${config.cliPath} ask ${work.key} QUESTION; never weaken criteria. `
     + `Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
     + attemptBoundSection(config.run, work, epoch)
     + installed

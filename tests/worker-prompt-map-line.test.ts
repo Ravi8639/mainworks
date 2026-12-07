@@ -47,8 +47,9 @@ test(`${proof} — workerPrompt carries the map instruction, and the purpose lin
 
   const plain = workerPrompt({ cliPath }, { key: 'GY-5113', title: 'Map line' }, builder, 1);
   assert.equal(plain.split(`node ${cliPath} map PATH`).length - 1, 1, 'the brief names map PATH once');
-  assert.ok(plain.includes(`With node ${cliPath} map PATH read what a file's component is for and what uses it before you change it. `), 'the map instruction says what to read and when');
-  assert.ok(plain.includes(`node ${cliPath} status GY-5113 before editing, node ${cliPath} ask GY-5113 QUESTION to investigate, and never weaken criteria. `), 'the status and ask instruction stands as it was');
+  assert.ok(plain.includes(`Run node ${cliPath} status GY-5113 and node ${cliPath} map PATH before editing, node ${cliPath} ask GY-5113 QUESTION; never weaken criteria. `), 'map is read with status before editing, and status and ask are still named once each');
+  assert.equal(plain.split(`node ${cliPath} status GY-5113`).length - 1, 1, 'status is named once');
+  assert.equal(plain.split(`node ${cliPath} ask GY-5113 QUESTION`).length - 1, 1, 'ask is named once');
 
   // Nothing planned, no knowledge, or planned files outside every component: the brief is byte-identical.
   assert.equal(brief(undefined, knowledge.components), plain, 'no planned files adds nothing');

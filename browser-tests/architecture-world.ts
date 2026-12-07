@@ -6,6 +6,7 @@ import { adminToken, git, pipelineWorld, type World } from '../tests/helpers/pip
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import type { Principal, Work } from '../src/model';
 import { extractArchitecture } from '../src/architecture/extract';
+import { withoutWebGL } from './map-scene';
 
 // GY-4979: the Map's browser world, with agents at work. A real plane over a real checkout (pipeline-world):
 // every item is a real commit submitted and observed from the checkout, claimed by named accounts,
@@ -24,6 +25,8 @@ const files = {
 
 /** The dashboard loads from the preview server; every /api request it makes is answered by the control plane at `url`. */
 export async function proxyApi(context: BrowserContext, url: string) {
+  // GY-5117: these cases read the Map's 2D view, so the browser has no WebGL.
+  await withoutWebGL(context);
   await context.route('**/*', async route => {
     const { pathname, search } = new URL(route.request().url());
     await route.fetch(pathname.startsWith('/api/') ? { url: url + pathname + search } : {})

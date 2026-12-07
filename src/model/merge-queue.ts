@@ -24,7 +24,7 @@ export const readOnlyTrialBlocker = 'Read-only file system';
 export const trialOverloadPrefix = 'Trial-host overload:';
 
 /** One queued control-plane candidate, highest priority first, oldest on ties. */
-interface QueuedMerge { key: string; id: string; head: string; submittedAt: string; waitingMs: number; priority: number }
+interface QueuedMerge { key: string; id: string; head: string; submittedAt: string; waitingMs: number; priority: number; waiting?: string }
 export interface MergeQueue {
   /** The candidate the writer merges next, or null: nothing is due, or an open intent blocks the queue. */
   next: Work | null;
@@ -88,6 +88,21 @@ export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLed
 }
 
 /**
+ * GY-5282: the key of a dependency of `item` that is not on main: open, or delivered by a merge a
+ * revert took back out whose re-land has not merged. The re-land itself does not wait on it.
+ */
+export function revertedDependency(item: Pick<Work, 'key' | 'dependencies'>, work: readonly Work[]): string | null {
+  for (const id of item.dependencies ?? []) {
+    const dep = work.find(entry => entry.id === id);
+    if (!dep) continue;
+    if (dep.stage !== 'done') return dep.key;
+    const revert = dep.mergeLedger?.serveReverts?.find(entry => entry.outcome === 'reverted' && entry.mergeSha === dep.delivery?.mergeSha.toLowerCase());
+    if (revert && revert.reland !== item.key && work.find(entry => entry.key === revert.reland)?.stage !== 'done') return dep.key;
+  }
+  return null;
+}
+
+/**
  * The control-plane candidates owed a merge, base-failure, gate and yard repairs first, then by effective priority (0 first, GY-3098; aged per hour waited down to 0, GY-3695 / GY-4985), then longest-waiting submission (`submittedAt`) first, breaking equal waits by item creation time (`createdAt`) then key (GY-4186).
  * An item whose ledger holds an open intent or an unreconciled push blocks the whole queue:
  * `reconcileIntents` settles it before any new flight starts.
@@ -99,8 +114,10 @@ export function mergeQueue(work: readonly Work[], ledger: Readonly<Record<string
   const level = (item: Work) => effectivePriority(item.priority, now - submittedAtOf(item));
   const owed = work.filter(item => awaitsMerge(item, ledger))
     .sort((a, b) => Number(mergesFirst(b)) - Number(mergesFirst(a)) || level(a) - level(b) || submittedAtOf(a) - submittedAtOf(b) || createdAtOf(a) - createdAtOf(b) || a.key.localeCompare(b.key));
-  const queue = owed.map(item => { const at = submittedAtOf(item); return { key: item.key, id: item.id, head: item.candidate!.sha.toLowerCase(), submittedAt: new Date(at).toISOString(), waitingMs: Math.max(0, now - at), priority: level(item) }; });
-  return { next: blocking ? null : owed[0] ?? null, due: blocking ? [] : owed, queue, blockedBy: blocking?.key ?? null };
+  const waitsOn = new Map(owed.flatMap(item => { const dep = revertedDependency(item, work); return dep ? [[item.id, dep] as const] : []; }));
+  const queue = owed.map(item => { const at = submittedAtOf(item), dep = waitsOn.get(item.id); return { key: item.key, id: item.id, head: item.candidate!.sha.toLowerCase(), submittedAt: new Date(at).toISOString(), waitingMs: Math.max(0, now - at), priority: level(item), ...(dep ? { waiting: `${dep} to land on main` } : {}) }; });
+  const due = blocking ? [] : owed.filter(item => !waitsOn.has(item.id));
+  return { next: due[0] ?? null, due, queue, blockedBy: blocking?.key ?? null };
 }
 /** The oldest-submitted candidate due a merge (base-failure, gate and yard repairs first), or null while nothing is due or an open intent blocks the queue (AC-1). */
 export const nextToMerge = (work: readonly Work[], ledger: Readonly<Record<string, MergeLedgerState>>, now: number) => mergeQueue(work, ledger, now).next;

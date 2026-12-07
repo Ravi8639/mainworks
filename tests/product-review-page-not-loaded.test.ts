@@ -31,23 +31,24 @@ const goal = 'Work page';
 const snapshot = `fetch('/api/work-snapshot').then(response => response.json())`;
 /** The head's Work page at 1280 px: its work snapshot never answers; every other page reads it as the base tip's does. */
 const held = `() => location.hash === '#work' && innerWidth === 1280 ? new Promise(() => {}) : ${snapshot}`;
-/** A one-page dashboard: the page is the hash, and it reads "Reading…" until its work snapshot answers. `read` is how the page reads it. */
-const dashboard = (read: string) => `<!doctype html>
+/** A one-page dashboard: the page is the hash, and it reads "Reading…" until its work snapshot answers. `read` is how the page reads it. Its script is a file, as the control plane's content policy allows. */
+const dashboard = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mainworks</title></head>
 <body><main></main>
-<script>
-const page = location.hash.slice(1);
+<script src="/page.js"></script></body></html>
+`;
+const script = (read: string) => `const page = location.hash.slice(1);
 document.querySelector('main').textContent = 'Reading ' + page + '…';
 const read = ${read};
 read().then(() => { document.querySelector('main').textContent = 'Loaded ' + page + ' at ' + innerWidth + ' px'; });
-</script></body></html>
 `;
-/** The fixture repository's build: the dashboard page, written into the checkout's own dist/. */
+/** The fixture repository's build: the dashboard page and its script, written into the checkout's own dist/. */
 const build = (read: string) => `import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const dist = fileURLToPath(new URL('dist', import.meta.url));
 mkdirSync(dist, { recursive: true });
-writeFileSync(dist + '/index.html', ${JSON.stringify(dashboard(read))});
+writeFileSync(dist + '/index.html', ${JSON.stringify(dashboard)});
+writeFileSync(dist + '/page.js', ${JSON.stringify(script(read))});
 `;
 
 const fx = useProductReviewFixture('product-review-page-not-loaded', {

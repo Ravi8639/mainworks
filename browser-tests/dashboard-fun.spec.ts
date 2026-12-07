@@ -90,7 +90,8 @@ test('e2e:dashboard-fun — a goal whose last task ships gets a larger burst', a
   const state = await serve(page, [earlier, last]);
   state.work = [earlier, merged(last)];
   await expect(page.locator('[data-toast="GY-2"]')).toContainText(`${name} shipped “Change priority from the dashboard” in 38 min`, live);
-  await expect(page.locator('[data-toast="GY-2"]')).toContainText('That finishes “Six merges an hour”.');
+  // GY-5104: a goal is delivered only once its goal review finds nothing short, so the toast names the review as what comes next.
+  await expect(page.locator('[data-toast="GY-2"]')).toContainText('That was the last change of “Six merges an hour”. Its goal review is next.');
   await expect(page.locator('.confetti.big')).toHaveCount(1);
 });
 

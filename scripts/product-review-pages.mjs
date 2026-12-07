@@ -138,16 +138,14 @@ try {
             const snapshot = fresh ? shot.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok(), { timeout: snapshotWaitMs }) : null;
             if (fresh) await shot.goto(`${origin}/#${page}`);
             else await shot.evaluate(hash => { location.hash = hash; }, `#${page}`);
-            if (snapshot) {
-              const response = await snapshot.then(answer => answer, () => null);
-              // GY-5244: a page whose snapshot does not answer in time is captured as it stands and listed, and the rest go on.
-              if (response) await response.finished();
-              else notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
-            }
+            // GY-5244: a page whose snapshot does not answer in time is captured as it stands and listed, and the rest go on.
+            const response = snapshot ? await snapshot.then(answer => answer, () => null) : undefined;
+            if (response) await response.finished();
             // A capture gives a page 15 s; the guard, which judges it, a minute, so a loaded machine is no finding.
             const waitMs = guard ? 60_000 : 15_000;
             const loading = await settle(shot, waitMs);
-            if (loading) notLoaded.push(`${side}-${page} at ${width} px was still loading after ${waitMs / 1000} s: ${loading}`);
+            if (response === null) notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
+            else if (loading) notLoaded.push(`${side}-${page} at ${width} px was still loading after ${waitMs / 1000} s: ${loading}`);
             const over = await shot.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
             if (over > 0) sideways.push(`${side}-${page} at ${width} px scrolls ${over} px sideways`);
             for (const [kind, faults] of Object.entries(await shot.evaluate(layoutFaults))) ({ clipped, offscreen, covered })[kind].push(...faults.map(fault => `${side}-${page} at ${width} px: ${fault}`));

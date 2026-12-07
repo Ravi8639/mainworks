@@ -12,7 +12,8 @@
 //
 //   node scripts/product-review-pages.mjs --after-url http://127.0.0.1:4391 --pages home,work --out DIR
 //
-// Prints one JSON object: {"shots": ["before-home-1280.png", …], "sideways": ["after-work at 390 px scrolls 12 px"]}.
+// Prints one JSON object: {"shots": ["before-home-1280.png", …], "sideways": ["after-work at 390 px scrolls 12 px"],
+// "notLoaded": ["after-work at 1280 px did not load its work snapshot within 30 s"]}.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -47,7 +48,10 @@ const servedPage = (browser, viewport) => (async () => {
   return page;
 })();
 
-const shots = [], sideways = [];
+/** How long a page's work snapshot is waited for (Playwright's own default): past it, the page is a finding, not a failed capture. */
+const snapshotWaitMs = 30_000;
+
+const shots = [], sideways = [], notLoaded = [];
 const browser = await launchBrowser();
 try {
   for (const [side, { dist, url }] of Object.entries(sides)) {
@@ -63,9 +67,12 @@ try {
       for (const width of widths) {
         for (const page of pages) {
           const tab = demo ? await demoPage(browser, root, { width, height }, { signedIn: true }) : await servedPage(browser, { width, height });
-          const snapshot = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok());
+          const snapshot = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok(), { timeout: snapshotWaitMs });
           await tab.goto(`${origin}/#${page}`);
-          await (await snapshot).finished();
+          const response = await snapshot.then(answer => answer, () => null);
+          // GY-5244: a page whose snapshot does not answer in time is captured as it stands and listed, and the rest go on.
+          if (response) await response.finished();
+          else notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
           await settle(tab);
           const over = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           if (over > 0) sideways.push(`${side}-${page} at ${width} px scrolls ${over} px sideways`);
@@ -84,4 +91,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log(JSON.stringify({ shots, sideways }));
+console.log(JSON.stringify({ shots, sideways, notLoaded }));

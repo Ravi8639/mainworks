@@ -26,6 +26,7 @@ import type { DispatchRequest } from './model/dispatch.js';
 import { evidenceProves } from './model/mechanical-proofs.js';
 import { removeSessionCheckout, removeUnownedCheckouts, sessionCheckout, worktreeRoot, type FilesystemProbe, type SessionCheckout } from './install/worktree-root.js';
 import { anchorSessionCheckout, sessionCoordinatorRoot, sessionWritable, verifySessionSandbox, type SessionSandboxProbe, retainSessionRecords, readReviewLedger, releaseClosedRequests, unrecordedPaneStopped, type SessionLedgerSpec } from './reviewer.js';
+import { sessionAttemptCeiling } from './reviewer-ledger.js';
 import { closedQuestionFor } from './model/closed-question.js';
 import { paneAlreadyGone, withPaneGone } from './request-settlement.js';
 import { narrowRoleRuntime, piRuntimeSchema, type EvidencePayload } from './runner/payloads.js';
@@ -136,7 +137,7 @@ export const saveProducerLedger = async (root: string, ledger: ProducerLedger) =
 /** A finished session that submitted nothing for a proof is given this long to finish submitting before it is recorded as failed. */
 export const producerIdleGraceMs = producerLedgerSpec.idleGraceMs;
 
-/** Retry policy: up to `sessionRetryLimit` started failures with exponential backoff; unstarted, lost, and review runtime-start faults do not spend that budget but all sessions stay bounded by `requestAttemptLimit`. A review whose lease ran out spends nothing at all (GY-5262). */
+/** Retry policy: up to `sessionRetryLimit` started failures with exponential backoff; unstarted, lost, and review runtime-start faults do not spend that budget but all sessions stay bounded by `requestAttemptLimit`. A review whose lease ran out spends nothing and is bounded only by the ledger's own `sessionAttemptCeiling` (GY-5262). */
 export const requestAttemptLimit = 12;
 export const sessionRetryLimit = 4;
 export const sessionRetryBaseMs = 60_000;
@@ -169,8 +170,8 @@ export function sessionRetry(records: { requestId?: string; state: string; reque
   const report = { requestId, attempts: launched.length, started, neverStarted: unstarted.length, lost: lost.length, limit: sessionRetryLimit, unstartedLimit: unstartedRetryLimit, last: last ? { state: last.state, resolution: last.resolution ?? null } : null };
   if (!last) return { ...report, launch: true, settled: false, nextAt: null, exhausted: false };
   if (!retriedStates.includes(last.state)) return { ...report, launch: false, settled: true, nextAt: null, exhausted: false };
-  // The lease itself bounds a run-out review: one session an hour at most, however long the head waits.
-  if (started >= sessionRetryLimit || unstarted.length >= unstartedRetryLimit || launched.length - runOut.length >= requestAttemptLimit) return { ...report, launch: false, settled: false, nextAt: null, exhausted: true };
+  // The lease itself bounds a run-out review, one session an hour, until the ledger can number no more: the request is then spent like any other and left to the Lead, never launched past what its record can hold.
+  if (started >= sessionRetryLimit || unstarted.length >= unstartedRetryLimit || launched.length - runOut.length >= requestAttemptLimit || launched.length >= sessionAttemptCeiling) return { ...report, launch: false, settled: false, nextAt: null, exhausted: true };
   const nextAt = Date.parse(last.closedAt ?? last.requestedAt) + (lostRun(last) || leaseRunOut(last) ? 0 : neverStarted(last) || runtimeFault(last) ? sessionRetryBaseMs : sessionRetryDelay(started));
   return { ...report, launch: now >= nextAt, settled: false, nextAt: new Date(nextAt).toISOString(), exhausted: false };
 }

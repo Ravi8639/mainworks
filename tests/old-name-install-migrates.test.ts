@@ -40,7 +40,7 @@ const durable = async () => { const dir = join(process.cwd(), '.graphyard'); awa
 useTestStore('old-name-install-migrates', { storeOptions: { migrated: true }, credentials: [{ ...coordinator, token }] }, ctx => { url = ctx.url; });
 
 /** The stand-in commands: each a Node script reading and writing STATE (JSON) and appending its argv to LOG. */
-async function standIns(bin: string, state: string, log: string) {
+async function standIns(bin: string, state: string, log: string, root: string) {
   const script = (body: string) => `#!${process.execPath}
 import fs from 'node:fs';
 import { basename } from 'node:path';
@@ -53,17 +53,27 @@ ${body}`;
     docker: script(`
 const old = 'graphyard', images = state.images, image = args.find(a => a in images);
 if (args[0] === 'image' && args[1] === 'ls') { console.log(Object.keys(images).join('\\n')); process.exit(0); }
-if (args[0] === 'image' && args[1] === 'inspect') process.exit(image ? 0 : 1);
-if (args[0] === 'tag') { if (!(args[1] in images)) process.exit(1); images[args[2]] = images[args[1]]; save(); process.exit(0); }
+if (args[0] === 'image' && args[1] === 'inspect') { if (image && args.includes('--format')) console.log(state.users[image] ?? ''); process.exit(image ? 0 : 1); }
+if (args[0] === 'tag') { if (!(args[1] in images)) process.exit(1); images[args[2]] = images[args[1]]; state.users[args[2]] = state.users[args[1]]; save(); process.exit(0); }
 if (args[0] === 'run') {
   if (!image) process.exit(125);
   const probe = /test -e (\\S+) && test ! -e (\\S+)/.exec(args.at(-1));
   process.exit(probe ? (images[image].includes(probe[1]) && !images[image].includes(probe[2]) ? 0 : 1) : 0);
 }
 if (args[0] === 'build') {
-  const from = /^FROM (\\S+)$/m.exec(stdin())[1], paths = images[from];
+  // Each RUN runs as the current USER: one that is not root cannot write under /etc or /opt.
+  const lines = stdin().trim().split('\\n'), from = /^FROM (\\S+)$/.exec(lines[0])[1], paths = images[from];
   if (!paths) process.exit(1);
-  images[args[args.indexOf('--tag') + 1]] = [...paths, ...paths.filter(p => p.includes('/' + old + '-')).map(p => p.replace('/' + old + '-', '/mainworks-'))];
+  let user = state.users[from] ?? '', made = [];
+  for (const line of lines.slice(1)) {
+    if (line.startsWith('USER ')) user = line.slice(5);
+    else if (line.startsWith('RUN ')) {
+      if (user && user !== 'root') { if (!/; true$/.test(line)) process.exit(1); continue; }
+      made = paths.filter(p => p.includes('/' + old + '-')).map(p => p.replace('/' + old + '-', '/mainworks-'));
+    }
+  }
+  const tag = args[args.indexOf('--tag') + 1];
+  images[tag] = [...paths, ...made]; state.users[tag] = user;
   save(); process.exit(0);
 }
 process.exit(1);`),
@@ -74,7 +84,12 @@ if (verb === 'is-active') { console.log(unit.active ? 'active' : 'inactive'); pr
 if (verb === 'enable') unit.enabled = true;
 if (verb === 'disable') unit.enabled = false;
 if (verb === 'start') unit.active = true;
-if (verb === 'stop') unit.active = false;
+if (verb === 'stop') {
+  unit.active = false;
+  // What the install reads at the moment the old unit (which may be running this) is stopped.
+  const read = file => { try { return JSON.parse(fs.readFileSync(${JSON.stringify(root)} + '/.mainworks/' + file, 'utf8')); } catch { return null; } };
+  state.atStop[name] = { master: read('units.json')?.master ?? null, cliPath: read('master.json')?.cliPath ?? null, loaded: [...state.loaded] };
+}
 if (verb === 'daemon-reload') delete state.units[name];
 save();`),
     sudo: script(`
@@ -91,7 +106,7 @@ test('unit:old-name-install-migrates — an install under the old names moves to
   const bin = await temporaryDirectory('old-name-bin', await durable()), state = join(home, 'stand-in-state.json'), log = join(home, 'stand-in.log');
   const apparmor = join(home, 'apparmor.d'), units = join(home, '.config', 'systemd', 'user');
   await Promise.all([bin, apparmor, units, join(home, '.local', 'bin')].map(dir => mkdir(dir, { recursive: true })));
-  await standIns(bin, state, log);
+  await standIns(bin, state, log, root);
   const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD|MAINWORKS)_/.test(name)));
   const env = { HOME: home, XDG_CONFIG_HOME: undefined, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_APPARMOR_DIRECTORY: apparmor, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CONFIG_HOME: undefined, GRAPHYARD_TRIAL_IMAGE: undefined };
   await withEnv(env, async () => {
@@ -120,6 +135,8 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     await writeFile(join(apparmor, 'graphyard-trial'), trialAppArmorProfileText);
     await writeFile(state, JSON.stringify({
       images: { 'graphyard-trial:local': ['/etc/graphyard-trial', '/opt/graphyard-browsers', '/opt/graphyard-hard-math-oracle'], 'graphyard-local:owner-project': [] },
+      users: { 'graphyard-trial:local': 'node' },
+      atStop: {},
       units: { [loop]: { enabled: true, active: true }, [deploy]: { enabled: true, active: true }, 'graphyard-herdr.service': { enabled: true, active: true } },
       loaded: ['graphyard-trial'],
     }));
@@ -157,6 +174,8 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.deepEqual(stand.units['mainworks-master-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units['mainworks-deploy-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units[loop], { enabled: false, active: false });
+    // The old loop unit is stopped only once every file the install reads names the new layout.
+    assert.deepEqual(stand.atStop[loop], { master: 'mainworks-master-owner-project.service', cliPath: join(repository, 'bin', 'mainworks.mjs'), loaded: ['graphyard-trial', 'mainworks-trial'] });
     assert.ok(existsSync(join(units, 'graphyard-herdr.service')), 'a unit whose name the code still derives keeps it');
     // Shim: the old command's shim became the mainworks launcher, the old name a link to it.
     assert.equal(readlinkSync(join(home, '.local', 'bin', 'graphyard')), 'mainworks');
@@ -167,6 +186,7 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     // Images: tagged under the new names; the trial image holds the new trial paths.
     assert.deepEqual(stand.images['mainworks-local:owner-project'], []);
     assert.deepEqual(stand.images['mainworks-trial:local'], ['/etc/graphyard-trial', '/opt/graphyard-browsers', '/opt/graphyard-hard-math-oracle', '/etc/mainworks-trial', '/opt/mainworks-browsers', '/opt/mainworks-hard-math-oracle']);
+    assert.equal(stand.users['mainworks-trial:local'], 'node', 'the trial image still runs as its unprivileged user');
     // Compose project, volume and database: kept, and recorded for the rename.
     assert.deepEqual(JSON.parse(await readFile(join(newConfig, 'owner-project', 'reused-names.json'), 'utf8')),
       { composeProject: 'graphyard-owner-project', dataVolume: 'graphyard-owner-project_graphyard-data', database: 'graphyard' });

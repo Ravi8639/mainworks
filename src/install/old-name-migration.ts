@@ -7,7 +7,7 @@
 //   directory: renamed (modes kept, so credentials stay 0600), with the old name left as a symlink
 //   so an absolute path recorded before the move still resolves.
 // - Systemd user units the install wrote (graphyard-master*, graphyard-deploy*, graphyard-local-*):
-//   renamed, enabled and started under the new name, the old one stopped; every unit's text is
+//   renamed and, after every other file is rewritten, enabled and started under the new name, the old one stopped; every unit's text is
 //   rewritten to the new paths, the mainworks command and MAINWORKS_ variables. units.json follows.
 // - Shims and scripts that invoke the old command (~/.local/bin/graphyard, cli-path, the cliPath of
 //   connection.json and master.json): rewritten to the mainworks command; the old shim becomes a link to it.
@@ -87,10 +87,14 @@ async function rewriteFile(path: string, rewrite: (text: string) => Promise<stri
   changes.push(`rewrote ${path}`);
 }
 
-async function migrateUnits(root: string | null, home: string, unitDirectory: string, transport: Transport, changes: string[]) {
+type MovedUnit = { old: string; new: string; enabled: boolean; active: boolean };
+const userSystemctl = (transport: Transport) => (...args: string[]) => transport.exec('systemctl', ['--user', ...args], { allowFailure: true });
+
+/** Moves the install's units to their new names and records the new loop unit; starting them is left to switchUnits, after every other rewrite. */
+async function moveUnits(root: string | null, home: string, unitDirectory: string, transport: Transport, changes: string[]) {
   const names = await readdir(unitDirectory).catch(() => [] as string[]);
-  const systemctl = (...args: string[]) => transport.exec('systemctl', ['--user', ...args], { allowFailure: true });
-  const moved: { old: string; new: string; enabled: boolean; active: boolean }[] = [];
+  const systemctl = userSystemctl(transport);
+  const moved: MovedUnit[] = [];
   for (const name of names.filter(n => n.startsWith(`${OLD}-`) && /\.(service|timer|socket|path)$/.test(n))) {
     const path = join(unitDirectory, name);
     if (!(await lstat(path)).isFile()) continue;
@@ -99,34 +103,43 @@ async function migrateUnits(root: string | null, home: string, unitDirectory: st
     // Only the units whose new name the code derives: this checkout's loop and deploy units, and the
     // local control plane (named from the config home, which moves host-wide). Others keep their names.
     const ours = /^graphyard-local-/.test(name) || (/^graphyard-(master|deploy)/.test(name) && root !== null && foreignUnitText(text, root, home) === null);
-    if (!ours || await present(join(unitDirectory, renamed))) { await rewriteFile(path, rewriteUnit, changes); continue; }
+    if (!ours) { await rewriteFile(path, rewriteUnit, changes); continue; }
     const enabled = (await systemctl('is-enabled', name)).stdout.trim() === 'enabled';
     const active = (await systemctl('is-active', name)).stdout.trim() === 'active';
-    if (enabled) await systemctl('disable', name);
-    await writeFile(join(unitDirectory, renamed), await rewriteUnit(text), { mode: (await stat(path)).mode & 0o777 });
-    await unlink(path);
+    // A new unit already beside the old one is a move a stopped run began: it is switched as written.
+    if (!await present(join(unitDirectory, renamed))) await writeFile(join(unitDirectory, renamed), await rewriteUnit(text), { mode: (await stat(path)).mode & 0o777 });
     moved.push({ old: name, new: renamed, enabled, active });
     changes.push(`moved unit ${name} to ${renamed}`);
   }
+  if (root) {
+    const record = join(root, `.${NEW}`, 'units.json');
+    const units = JSON.parse(await readFile(record, 'utf8').catch(() => 'null'));
+    // Read from the unit files, not from this run, so a run stopped after a move still fixes the record.
+    const master = typeof units?.master === 'string' && units.master.startsWith(`${OLD}-`) ? units.master.replace(`${OLD}-`, `${NEW}-`) : null;
+    if (master && await present(join(unitDirectory, master))) {
+      await writeFile(record, JSON.stringify({ ...units, master }, null, 2), { mode: 0o600 });
+      changes.push(`rewrote ${record}`);
+    } else if (!units) {
+      // An install from before units.json ran the alias graphyard-master.service: record its new name.
+      const legacy = moved.find(unit => unit.old === `${OLD}-master.service`);
+      if (legacy) { await writeFile(record, JSON.stringify({ version: 1, slug: null, master: legacy.new, alias: true }, null, 2), { mode: 0o600 }); changes.push(`wrote ${record}`); }
+    }
+  }
+  return moved;
+}
+
+/** Hands each moved unit over: the old one disabled and its file removed, the new one enabled and started, then the old one stopped. */
+async function switchUnits(moved: MovedUnit[], unitDirectory: string, transport: Transport) {
   if (!moved.length) return;
-  await systemctl('daemon-reload');
+  const systemctl = userSystemctl(transport);
   for (const unit of moved) {
-    if (unit.enabled) await systemctl('enable', unit.new);
-    // The new unit starts before the old one stops: the process running this may be the old one.
-    if (unit.active) { await systemctl('start', unit.new); await systemctl('stop', '--no-block', unit.old); }
+    if (unit.enabled) await systemctl('disable', unit.old);
+    await unlink(join(unitDirectory, unit.old));
   }
-  if (!root) return;
-  const record = join(root, `.${NEW}`, 'units.json');
-  const units = JSON.parse(await readFile(record, 'utf8').catch(() => 'null'));
-  const master = moved.find(unit => unit.old === units?.master);
-  if (master) {
-    await writeFile(record, JSON.stringify({ ...units, master: master.new }, null, 2), { mode: 0o600 });
-    changes.push(`rewrote ${record}`);
-  } else if (!units) {
-    // An install from before units.json ran the alias graphyard-master.service: record its new name.
-    const legacy = moved.find(unit => unit.old === `${OLD}-master.service`);
-    if (legacy) { await writeFile(record, JSON.stringify({ version: 1, slug: null, master: legacy.new, alias: true }, null, 2), { mode: 0o600 }); changes.push(`wrote ${record}`); }
-  }
+  await systemctl('daemon-reload');
+  for (const unit of moved) if (unit.enabled) await systemctl('enable', unit.new);
+  // Last: the process running this may be the old unit, which this stop ends.
+  for (const unit of moved) if (unit.active) { await systemctl('start', unit.new); await systemctl('stop', '--no-block', unit.old); }
 }
 
 /** Ignores the moved state directory and the link left at its old name in the checkout's own exclude file, never a tracked file. */
@@ -162,7 +175,9 @@ async function migrateImages(transport: Transport, changes: string[]) {
     if (base === trialImage.old && (await docker(['tag', base, trialImage.new])).code === 0) changes.push(`tagged ${base} as ${trialImage.new}`);
     return;
   }
-  const dockerfile = `FROM ${base}\nRUN for old in /etc/${OLD}-* /opt/${OLD}-*; do [ -e "$old" ] && ln -s "$old" "$(dirname "$old")/${NEW}-\${old##*/${OLD}-}"; done; true\n`;
+  // The trial image runs as an unprivileged user, so the links are made as root and its user restored after.
+  const user = (await docker(['image', 'inspect', '--format', '{{.Config.User}}', base])).stdout.trim();
+  const dockerfile = `FROM ${base}\nUSER root\nRUN set -e; for old in /etc/${OLD}-* /opt/${OLD}-*; do if [ -e "$old" ]; then ln -s "$old" "$(dirname "$old")/${NEW}-\${old##*/${OLD}-}"; fi; done\n${user ? `USER ${user}\n` : ''}`;
   const built = await docker(['build', '--pull=false', '--tag', trialImage.new, '-'], dockerfile);
   if (built.code !== 0) throw new Error(`Could not give the trial image its new paths (docker build exited ${built.code}: ${built.stderr.trim().split('\n').at(-1)}); rerun the command to retry`);
   changes.push(`built ${trialImage.new} from ${base} with /etc/${NEW}-trial and /opt/${NEW}-* paths`);
@@ -215,17 +230,23 @@ export async function migrateOldNames(options: OldNameMigrationOptions = {}): Pr
     await symlink(NEW, shim);
     changes.push(`moved ${shim} to ${launcher}`);
   }
-  await migrateUnits(root, home, userUnitDirectory({ ...env, HOME: home }), transport, changes);
+  const unitDirectory = userUnitDirectory({ ...env, HOME: home });
+  const moved = await moveUnits(root, home, unitDirectory, transport, changes);
   const scripts = [launcher, ...installs.map(install => join(install, 'cli-path')), ...checkouts.flatMap(checkout => ['connection.json', 'master.json'].map(file => join(checkout, `.${NEW}`, file)))];
   for (const script of scripts) if ((await lstat(script).catch(() => null))?.isFile()) await rewriteFile(script, rewritePaths, changes);
   for (const install of installs) await recordReusedNames(install, changes);
-  // The host-wide steps ask Docker and sudo, so they run until they have succeeded once.
-  const done = join(configHome, 'old-names-migrated');
-  if (await present(done)) return changes;
-  await migrateImages(transport, changes);
-  await migrateAppArmor(options.appArmorDirectory ?? '/etc/apparmor.d', transport, changes);
-  if (await isDirectory(configHome)) await writeFile(done, `${new Date().toISOString()}\n`, { mode: 0o600 });
-  return changes;
+  try {
+    // The host-wide steps ask Docker and sudo, so they run until they have succeeded once.
+    const done = join(configHome, 'old-names-migrated');
+    if (await present(done)) return changes;
+    await migrateImages(transport, changes);
+    await migrateAppArmor(options.appArmorDirectory ?? '/etc/apparmor.d', transport, changes);
+    if (await isDirectory(configHome)) await writeFile(done, `${new Date().toISOString()}\n`, { mode: 0o600 });
+    return changes;
+  } finally {
+    // The units switch only once every file they and the CLI read names the new layout.
+    await switchUnits(moved, unitDirectory, transport);
+  }
 }
 
 /** The commands that start or upgrade an install, before which the migration runs. */

@@ -302,6 +302,15 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       const onParentAbort = () => silenceAbort.abort(input.signal?.reason);
       if (input.signal?.aborted) onParentAbort(); else input.signal?.addEventListener('abort', onParentAbort, { once: true });
       let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '', stepUntil = 0;
+      // GY-5192: the runner's bound starts when its container does: a start queued on the machine-wide cap spends none of the cases' time.
+      let budgetTimer: NodeJS.Timeout | undefined, waitSince: number | null = null, waitedMs = 0, outOfBudget = false;
+      const boundMs = left();
+      const armBudget = () => {
+        if (budgetTimer) clearTimeout(budgetTimer);
+        if (waitSince !== null || silenceAbort.signal.aborted) return;
+        budgetTimer = setTimeout(() => { outOfBudget = true; silenceAbort.abort(); }, Math.max(1, deadline + waitedMs - Date.now()));
+        budgetTimer.unref?.();
+      };
       const stepProgress = /^\[e2e\] .+? step \d+\/\d+ \((\d+)s\):/, caseDone = /^\[e2e\] .+ done$/;
       const armSilence = () => {
         if (silenceTimer) clearTimeout(silenceTimer);
@@ -327,6 +336,11 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
             const relayed = laneRequest.exec(entry), host = relayed && stepHosts.find(candidate => candidate.name === relayed[1]);
             if (host) { answerLaneRequest(lanes, relayed![2]!, host.step).catch(() => {}); continue; }
             lastLine = entry;
+            const waiting = trialContainerWaiting(entry);
+            if (waiting !== (waitSince !== null)) {
+              if (waiting) waitSince = Date.now(); else { waitedMs += Date.now() - waitSince!; waitSince = null; }
+              armBudget();
+            }
             const match = stepProgress.exec(entry);
             // GY-4951: steps run side by side, so the quiet allowed lasts until the latest-ending step started so far could end.
             if (match) stepUntil = Math.max(stepUntil, Date.now() + Number(match[1]) * 1000 + Math.min(silenceMs, 30_000));
@@ -336,19 +350,23 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
         };
       };
       armSilence();
+      armBudget();
       let output: string;
       try {
         output = String(await input.run('node', ['--import', `${trialHarness}/node_modules/tsx/dist/loader.mjs`, script], {
-          cwd: input.worktree, env: input.env, timeoutMs: left(), wrapper, input: `${nonce}\n`,
+          // The bound is armBudget's, which leaves the container's slot wait out; this is only the child runner's ceiling.
+          cwd: input.worktree, env: input.env, timeoutMs: 2 ** 31 - 1, wrapper, input: `${nonce}\n`,
           signal: silenceAbort.signal, group: true, onStdout: noteStream(), onStderr: noteStream(),
         }));
       } catch (error) {
+        if (outOfBudget) throw new Error(`the E2E runner did not finish within ${boundMs}ms of its container starting and was killed`);
         if (silentCause) return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: silentCause! }));
         if ((error as { timedOut?: boolean }).timedOut) throw error;
         return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true,
           failingStep: `the E2E runner could not start: ${error instanceof Error ? error.message : String(error)}` }));
       } finally {
         if (silenceTimer) clearTimeout(silenceTimer);
+        if (budgetTimer) clearTimeout(budgetTimer);
         input.signal?.removeEventListener('abort', onParentAbort);
         const log = serveOutputName(target.id, input.mergeSha);
         if (input.runDirectory) await copyFile(join(directory, log), join(input.runDirectory, log)).catch(() => {});

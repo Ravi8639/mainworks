@@ -11,6 +11,12 @@
       "name": "Install a project beside Mainworks, peer both Leads, and file a host fault upstream",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/install-records-upstream-peer.test.ts",
       "timeoutSeconds": 900
+    },
+    {
+      "kind": "command",
+      "name": "SRE role files one anonymised fault upstream via mainworks sre report-fault and non-SRE roles are refused (GY-5230)",
+      "run": "test ! -e tests/sre-report-fault.test.ts || node --import tsx tests/helpers/run-tests.ts tests/sre-report-fault.test.ts",
+      "timeoutSeconds": 180
     }
   ]
 }

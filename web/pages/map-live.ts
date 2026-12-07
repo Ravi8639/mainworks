@@ -94,7 +94,7 @@ export function traceSteps(item: Work, records: TraceRecords, knowledge: Pick<Kn
   for (const file of files) { const id = buildingOf(internals, file); if (id) counts.set(id, (counts.get(id) ?? 0) + 1); }
   const builtAt = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
   const head = item.candidate?.sha;
-  const approved = item.observation?.reviews?.findLast(review => review.state === 'APPROVED' && (!head || review.sha === head))?.submittedAt ?? null;
+  const approval = item.observation?.reviews?.findLast(review => review.state === 'APPROVED' && (!head || review.sha === head));
   const mergeSha = item.delivery?.mergeSha;
   const gate = records.gateMerges.find(merge => merge.sha === mergeSha && merge.item === item.key);
   const waiting = typeof records.live?.commit === 'string' && Array.isArray(records.live.waiting) ? records.live.waiting as string[] : null;
@@ -102,7 +102,7 @@ export function traceSteps(item: Work, records: TraceRecords, knowledge: Pick<Kn
     released: { reached: true, at: records.releasedAt },
     dispatched: { reached: !!item.pipeline?.attempts[0], at: item.pipeline?.attempts[0]?.claimedAt ?? null },
     built: { reached: !!item.pipeline?.submittedAt, at: item.pipeline?.resubmittedAt ?? item.pipeline?.submittedAt ?? null },
-    reviewed: { reached: !!approved || !item.policy.review, at: approved },
+    reviewed: { reached: !!approval || !item.policy.review, at: approval?.submittedAt ?? null },
     merged: { reached: !!mergedOf(item), at: mergedOf(item) },
     verified: { reached: !!gate && !gate.reverted, at: null },
     live: { reached: !!waiting && !waiting.includes(item.key), at: null },

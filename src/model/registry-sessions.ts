@@ -119,8 +119,8 @@ export function supersededByRequest(registry: Pick<AgentRegistry, 'sessions'>, r
  * outage during the one prompt would otherwise keep a sound account out until an operator changed it.
  */
 export const smokeRetestMs = 30 * 60_000;
-/** The runtimes whose accounts are smoke-tested before a session is chosen on them: Pi's headless runs, and agy, whose interactive session waits silently at a missing login (GY-3108). */
-export const smokeTestedKinds: readonly string[] = ['pi', 'agy'];
+/** The runtimes whose accounts are smoke-tested before a session is chosen on them: Pi's headless runs, agy, whose interactive session waits silently at a missing login (GY-3108), and Muse, whose shell must start under the session confinement (GY-5186). */
+export const smokeTestedKinds: readonly string[] = ['pi', 'agy', 'muse'];
 /**
  * Whether an account's failed smoke test is due for the retest its executor runs (GY-515): the age
  * rule `needsSmoke` applies. A due failure no longer bars a launch — the launch is what tests the

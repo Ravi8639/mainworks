@@ -18,7 +18,7 @@ const host: [string, string, string][] = [
   ['Deploy watch', 'graphyard-deploy-OWNER-NAME.service', 'Deploys and rolls back.'],
   ['Server and dashboard', 'graphyard-OWNER-NAME-server-1', 'Docker, on 127.0.0.1:4310.'],
   ['Database', 'graphyard-OWNER-NAME-db-1', 'Postgres 17 in Docker.'],
-  ['Batch gate trials', 'Docker containers', 'One each.'],
+  ['Batch checks', 'Docker containers', 'One per run.'],
   ['Agent sessions', 'Workers, reviewers, the Lead', 'Confined, one worktree, fair CPU.'],
   ['Hosts', `${COMMAND_NAME} host add YOU@HOST`, 'Shards and sessions; RAM-only logins.'],
 ];
@@ -36,7 +36,7 @@ const link = (id: string, text: string) => <a href={`#${id}`}>{text}</a>;
 /** The FAQ: one folded answer per question a new engineer asks, each with its own address. */
 const faq: [string, string, ReactNode][] = [
   ['faq-what', `What is ${PRODUCT_NAME}?`, <>A coding factory for one repository. The owner states goals; agents implement, review, prove, merge and deploy them with no person in the loop. Every item, attempt, review and proof is kept on the item’s page.</>],
-  ['faq-where', 'What runs locally, and what at a provider?', <>Everything {PRODUCT_NAME} runs is on your Linux host: the loop, the deploy watch, the server and its database, batch gate trials in Docker and every agent session. Off the host are GitHub (your code), the agent providers (Claude, Codex and others answer model calls on your own accounts) and your browser. {PRODUCT_NAME} hosts nothing for you. See {link('docs-where', 'Where things run')}.</>],
+  ['faq-where', 'What runs locally, and what at a provider?', <>Everything {PRODUCT_NAME} runs is on your Linux host: the loop, the deploy watch, the server and its database, batch checks in Docker and every agent session. Off the host are GitHub (your code), the agent providers (Claude, Codex and others answer model calls on your own accounts) and your browser. {PRODUCT_NAME} hosts nothing for you. See {link('docs-where', 'Where things run')}.</>],
   ['faq-credentials', 'Which credentials does setup need?', <>A GitHub CLI login with admin access to the repository (<code>gh auth login --scopes repo</code>). <code>up</code> registers a deploy key with it, and only the merge writer pushes; where deploy keys are not allowed, <code>--push-auth gh</code> pushes with your gh login instead. Agent accounts are your own Claude, Codex or other logins on the host, connected from the Setup page. No GitHub App and no publish token are needed.</>],
   ['faq-onboarding', 'What does onboarded mean?', <>Setup shows Project onboarded when main declares the command that serves the real app and a <Term term="feature map"/>. Batch and deploy checks run against it. A missing one or a placeholder serve shows as not onboarded, and the Lead fixes it.</>],
   ['faq-filing', 'How do I file and prioritise work?', <>On Work, press <strong>New work item</strong>. A title and a sentence or two are enough; the Lead writes the acceptance criteria, and <strong>Advanced</strong> takes full detail. Set priority from P0 (first) to P3 on the item’s page; the next dispatch uses it. The Lead files work too, ranked by the product brief.</>],

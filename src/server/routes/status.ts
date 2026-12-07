@@ -154,6 +154,8 @@ export const statusRoutes = defineRoutes('status', [
         codeSize: codeSizeSummary(gate),
         // GY-4116: the deploy commands run for the latest verified commit, with the changes it carries, for each change's page.
         deploys: gate?.deploy ?? null,
+        // GY-5163: each merge the batch gate judged, by item, verified or reverted, for each item's stage strip.
+        gateMerges: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate?.merges ?? [] : [],
         // GY-3601, GY-4934: since when the release check on main has tried without passing, and any bisect-ended notice, for Home.
         releaseCheck: ((since, note) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}) } : null)(releaseCheckSince(gate, visibleWork), releaseCheckNotice(gate)),
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.

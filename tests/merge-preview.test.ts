@@ -245,11 +245,11 @@ test('unit:preview-capped-and-cleaned-up — at most two previews run at once; e
       // The default build shell kills the build's whole process group, descendants included, on cancellation and at its timeout.
       const cases = await Promise.all((['cancelled', 'timed-out'] as const).map(async label => {
         const buildDirectory = await scratch(`preview-build-group-${label}`);
-        const orphan = join(buildDirectory, `${label}-orphan`), started = join(buildDirectory, `${label}-started`);
+        const orphan = join(buildDirectory, `${label}-orphan`), started = join(buildDirectory, `${label}-started`), release = join(buildDirectory, `${label}-release`);
         const controller = new AbortController();
-        const command = label === 'cancelled'
-          ? `(touch ${started} && sleep 0.5 && touch ${orphan}) & sleep 30`
-          : `(sleep 0.5 && touch ${orphan}) & sleep 30`;
+        // GY-5204: the background child runs on only once the test releases it, after the build has answered — never on a
+        // wall-clock sleep the build's kill had to beat, which a late timer or a stalled event loop lost.
+        const command = `(touch ${started}; until [ -e ${release} ]; do sleep 0.02; done; touch ${orphan}) & sleep 30`;
         const buildPromise = buildStaticSite(command, buildDirectory, label === 'cancelled' ? 30_000 : 200, undefined, controller.signal, { PATH: process.env.PATH! });
         if (label === 'cancelled') {
           await until(() => existsSync(started), 'the cancelled build spawned its background child', 5_000, 10);
@@ -260,10 +260,10 @@ test('unit:preview-capped-and-cleaned-up — at most two previews run at once; e
         let left = '';
         try { left = execFileSync('pgrep', ['-f', `touch ${orphan}`], { encoding: 'utf8' }).trim(); } catch { /* pgrep exits 1 when nothing matches */ }
         assert.equal(left, '', `no descendant of the ${label} build outlives it`);
+        await writeFile(release, '');
+        assert.equal(existsSync(orphan), false, `the ${label} build's background child never ran on`);
         return { label, orphan, buildDirectory };
       }));
-      await new Promise(accept => setTimeout(accept, 600));
-      for (const { label, orphan } of cases) assert.equal(existsSync(orphan), false, `the ${label} build's background child never ran on`);
       assert.equal(await buildStaticSite('echo built', cases[0]!.buildDirectory, 5_000), null, `a build exiting zero passes (${existsSync(cases[0]!.buildDirectory)})`);
     })(),
 

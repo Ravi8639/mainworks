@@ -1,5 +1,6 @@
-import type { ArchitectureDocument, Component, Edge } from './extract.js';
+import type { ArchitectureDocument, Component, Edge, Evidence } from './extract.js';
 import { districtOf } from './layout.js';
+import { buildingOf } from './overlays.js';
 import { evidenceFingerprint, isOpen, sameKey, type AskView, type Ruling } from './rulings.js';
 import { staleBriefLabel, type BriefStatus, type ComponentBrief } from './briefs.js';
 
@@ -104,4 +105,111 @@ export function knowledgeAt(
       };
     }),
   };
+}
+
+// ---- Slices of the knowledge base for agents (GY-5113) --------------------------------------------------
+// `mainworks map PATH|NAME` and the Lead's worker prompt read the same knowledge base the Map shows.
+
+/** A link as a component's card states it: the other component, the link's kind, and where it is observed. */
+export interface KnowledgeCardEdge {
+  componentId: string;
+  componentName: string;
+  kind: RuledEdge['kind'];
+  confidence: RuledEdge['confidence'];
+  table?: string;
+  evidence: Evidence[];
+}
+
+/** One component's slice of `knowledgeAt`: the component as the Map draws it, with its links either way round. */
+export interface KnowledgeCard {
+  revision: string;
+  component: KnowledgeComponent;
+  /** The links leaving the component. */
+  dependsOn: KnowledgeCardEdge[];
+  /** The links reaching it: what uses it. */
+  usedBy: KnowledgeCardEdge[];
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+const normalizePath = (value: string) => value.trim().replace(/^\.\//, '').replace(/\/+$/, '');
+const internalComponents = (knowledge: Pick<Knowledge, 'components'>) => knowledge.components.filter(component => component.kind !== 'external');
+
+/** The component a `map` argument names: its id, its name, one of its roots, or a path under one of them; null when none does. */
+export function findKnowledgeComponent(knowledge: Pick<Knowledge, 'components'>, query: string): KnowledgeComponent | null {
+  const raw = query.trim();
+  if (!raw) return null;
+  const byId = knowledge.components.find(component => component.id === raw);
+  if (byId) return byId;
+  const byName = knowledge.components.find(component => component.name.toLowerCase() === raw.toLowerCase());
+  if (byName) return byName;
+  const path = normalizePath(raw);
+  const internal = internalComponents(knowledge);
+  const byRoot = internal.find(component => component.paths.some(root => normalizePath(root) === path));
+  if (byRoot) return byRoot;
+  const building = buildingOf(internal, path);
+  return internal.find(component => component.id === building) ?? null;
+}
+
+/** One component's card: the component with every link leaving it and every link reaching it. */
+export function knowledgeCard(knowledge: Knowledge, component: KnowledgeComponent): KnowledgeCard {
+  const nameOf = (id: string) => knowledge.components.find(entry => entry.id === id)?.name ?? id;
+  const entry = (edge: RuledEdge, componentId: string): KnowledgeCardEdge => ({
+    componentId, componentName: nameOf(componentId), kind: edge.kind, confidence: edge.confidence,
+    ...(edge.table ? { table: edge.table } : {}), evidence: edge.evidence,
+  });
+  return {
+    revision: knowledge.revision, component,
+    dependsOn: knowledge.edges.filter(edge => edge.from === component.id).map(edge => entry(edge, edge.to)),
+    usedBy: knowledge.edges.filter(edge => edge.to === component.id).map(edge => entry(edge, edge.from)),
+  };
+}
+
+/** `mainworks map PATH|NAME` output: what the Map's building panel shows, as plain text. */
+export function formatKnowledgeCard({ revision, component, dependsOn, usedBy }: KnowledgeCard): string {
+  const lines = [
+    `${component.name} (${[component.kind, component.district, `${component.size.modules} modules`, `${component.size.lines} lines`].join(', ')}) at ${revision.slice(0, 12)}`,
+    `Purpose: ${oneLine(component.purpose)}`,
+  ];
+  const list = (heading: string, items: readonly string[]) => {
+    if (!items.length) return;
+    lines.push(`${heading}:`);
+    for (const item of items.slice(0, 5)) lines.push(`  - ${oneLine(item)}`);
+  };
+  list('Responsibilities', component.responsibilities ?? []);
+  list('Gotchas', component.gotchas ?? []);
+  list('Source', component.modules.length ? component.modules : component.paths);
+  // The Map shows each link's first evidence line; the count names how many more sites the link has.
+  const link = (arrow: '->' | '<-', { componentName, kind, table, evidence }: KnowledgeCardEdge) =>
+    `  ${arrow} ${componentName} · ${kind}${table ? ` (${table})` : ''} — ${evidence[0] ? `${evidence[0].path}:${evidence[0].line}` : 'no evidence'}${evidence.length > 1 ? ` (+${evidence.length - 1} more)` : ''}`;
+  lines.push(`Depends on (${dependsOn.length}):`, ...dependsOn.map(edge => link('->', edge)));
+  lines.push(`Used by (${usedBy.length}):`, ...usedBy.map(edge => link('<-', edge)));
+  return `${lines.join('\n')}\n`;
+}
+
+/** One line per internal component, in district then name order: the digest `mainworks map` prints and `ask` prepends. */
+export function knowledgeDigest(knowledge: Pick<Knowledge, 'components'>): string {
+  return internalComponents(knowledge)
+    .slice()
+    .sort((a, b) => a.district.localeCompare(b.district) || a.name.localeCompare(b.name))
+    .map(component => {
+      const root = component.paths[0];
+      const where = root && root !== component.name ? ` (${root})` : '';
+      return `${component.name}${where}: ${oneLine(component.purpose)}`;
+    })
+    .join('\n');
+}
+
+/** The purpose line of each component the planned files lie in, once each; empty when none is known. */
+export function plannedComponentsDigest(
+  knowledge: { components: readonly Pick<KnowledgeComponent, 'id' | 'name' | 'kind' | 'paths' | 'rule' | 'purpose'>[] } | null | undefined,
+  plannedFiles: readonly string[] | null | undefined,
+): string {
+  const internal = knowledge ? knowledge.components.filter(component => component.kind !== 'external') : [];
+  const planned = new Set<string>();
+  for (const file of plannedFiles ?? []) {
+    const id = buildingOf(internal, normalizePath(file));
+    if (id) planned.add(id);
+  }
+  const lines = internal.filter(component => planned.has(component.id)).map(component => `${component.name}: ${oneLine(component.purpose)}`);
+  return lines.length ? `Planned components: ${lines.join('; ')}. ` : '';
 }

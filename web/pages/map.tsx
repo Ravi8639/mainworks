@@ -6,6 +6,7 @@ import { layoutArchitecture, type ArchitectureLayout } from '../../src/architect
 import type { Work } from '../../src/model';
 import type { Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
+import { poll } from '../poll';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
@@ -114,6 +115,26 @@ export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending
 
 const MAX_READ_ERROR_DETAIL = 240;
 
+/** GY-5166: how long a Map read waits before the header says the control plane has not answered, and how long before it is given up as failed. */
+const mapReadSlowMs = 10_000, mapReadGiveUpMs = 60_000;
+/** Plain header line while the Map's read has waited past `mapReadSlowMs` and nothing is drawn yet; it keeps the 'Reading…' the goal review's capture waits past. */
+const mapSlowLabel = `Reading the map… The control plane has not answered in ${mapReadSlowMs / 1000} seconds; it keeps waiting.`;
+
+/**
+ * GY-5166: one Map read whose wait is seen. `waiting` turns true once `mapReadSlowMs` passed without an
+ * answer and false when the read ends; a read still unanswered at `mapReadGiveUpMs` fails as 'no answer
+ * in N seconds', so the page never sits on one read forever. A slow answer is kept: it still draws.
+ */
+async function mapRead<T>(api: Dashboard['api'], path: string, waiting: (value: boolean) => void = () => {}): Promise<T> {
+  const controller = new AbortController();
+  const slow = setTimeout(() => waiting(true), mapReadSlowMs), giveUp = setTimeout(() => controller.abort(), mapReadGiveUpMs);
+  try { const body: T = await api(path, undefined, controller.signal); return body; }
+  catch (error) {
+    if (controller.signal.aborted) throw new Error(`no answer in ${mapReadGiveUpMs / 1000} seconds`);
+    throw error;
+  } finally { clearTimeout(slow); clearTimeout(giveUp); waiting(false); }
+}
+
 /** Plain build-progress line while the loop is reading the repository across passes. */
 export function mapProgressLabel(progress: ArchitectureProgress): string {
   if (progress.blobs <= 0) return 'Building map…';
@@ -170,8 +191,12 @@ export interface MapViewProps {
   reply: ArchitectureReply | null;
   /** Why that read failed, when it did; it retries every 5 seconds. */
   error: string;
+  /** GY-5166: that read has waited past 10 seconds without an answer and nothing is drawn yet. */
+  waiting?: boolean;
   /** Who is changing which building, read live; null until it answers. */
   overlays: Overlays | null;
+  /** GY-5166: why the overlays read failed, when it did; it retries every 5 seconds. */
+  overlaysError?: string;
   zoom: MapZoom;
   selection: MapSelection;
   /** The Work snapshot and what is live, for the factory's stations. */
@@ -211,7 +236,7 @@ export const CARD_WIDTH = 356;
  * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
  * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
  */
-export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief }: MapViewProps) {
+export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
@@ -369,13 +394,14 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
           return <li key={ref}><button type="button" className="text-button mono" data-brief-evidence-ref={ref} onClick={() => onSource(path, component.brief!.revision)}>{ref}</button></li>;
         }}</FirstFive>
       </section>}
-      <section aria-label="Working here"><h3>Working here</h3>
+      {/* GY-5166: nobody is named until who is working has answered; the page's own line says it is being read. */}
+      {overlays && <section aria-label="Working here"><h3>Working here</h3>
         {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
           <strong>{figure.role} {figure.name}</strong>{figure.previous && <> · previously {figure.previous}</>} · {figure.key} {figure.title}
           <br/><small>{figure.counts.map(entry => `${names.get(entry.building) ?? entry.building} ${entry.files}`).join(' · ')}{figure.source === 'planned' ? ' (planned)' : ''}</small>
           {figure.contested.length > 0 && <><br/><small className="contested">Shared file: {figure.contested.join(', ')}</small></>}
         </li>}</FirstFive> : <p className="muted">Nobody is changing it now.</p>}
-      </section>
+      </section>}
       {changed.length > 0 && <section aria-label="Changed since served"><h3>Changed since served</h3>
         <FirstFive items={changed} className="map-working">{entry => <li key={entry.key} data-changed={entry.key}>{entry.key} {entry.title}</li>}</FirstFive>
       </section>}
@@ -438,7 +464,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   </div>;
 
   return <div className="map-page" data-map-page>
-    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
+    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : waiting ? mapSlowLabel : 'Reading the map…')}</span>}
       actions={town && <>
         <div className="map-views" role="group" aria-label="View">
           <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => setView('2d')}>2D</button>
@@ -448,6 +474,8 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
           {!trace ? 'Trace an item' : trace.index === trace.steps.length - 1 ? 'Finish trace' : 'Next step'}</button>
         <button type="button" onClick={() => onNavigate({ kind: 'campus' }, selection)}>Whole base</button>
       </>}/>
+    {/* GY-5166: who is working is its own read, the slow one on a busy control plane; until it answers this line says so, and a failed read says that. */}
+    {knowledge && (overlaysError || !overlays) && <p className="map-note" data-map-who>{overlaysError || 'Reading who is working…'}</p>}
     {trace && <p className="map-trace" data-map-trace={trace.item.key} data-trace-station={trace.steps[trace.index]!.station} data-trace-place={trace.steps[trace.index]!.place}
       data-trace-reached={trace.steps[trace.index]!.reached ? 'true' : 'false'}>{traceLine(trace.item, trace.steps, trace.index)}</p>}
     {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
@@ -526,8 +554,10 @@ export default function MapPage(dashboard: Dashboard) {
   const [zoom, setZoom] = useState<MapZoom>(initial.zoom);
   const [selection, setSelection] = useState<MapSelection>(initial.selection);
   const [source, setSource] = useState<{ path: string; revision: string; text: string } | null>(null);
-  // GY-4979: who is changing which building, read on the same poll; it never touches the layout, zoom or selection.
+  // GY-4979: who is changing which building, read live; it never touches the layout, zoom or selection.
   const [overlays, setOverlays] = useState<Overlays | null>(null);
+  const [overlaysError, setOverlaysError] = useState('');
+  const [waiting, setWaiting] = useState(false);
   const [notMoving, setNotMoving] = useState<{ key: string; ageMs: number }[]>([]);
   const [closed, setClosed] = useState<Work[] | null>(null);
   const line = useMemo(() => closed && [...work, ...closed.filter(item => !work.some(open => open.id === item.id))], [work, closed]);
@@ -535,20 +565,23 @@ export default function MapPage(dashboard: Dashboard) {
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [investigateError, setInvestigateError] = useState('');
 
+  // GY-5166: each read is asked again 5 seconds after its last run began, never on top of one still waiting (web/poll),
+  // so a busy control plane is not buried under the reads queued behind the first; each read's wait and failure show on the page.
   useEffect(() => {
     let active = true;
-    const load = () => {
-      void api('architecture').then((body: ArchitectureReply) => {
-        if (!active) return;
-        setReply(body);
-        setError('');
-      }, (err: Error) => { if (active) setError(`The map could not be read (${err.message}); it retries every 5 seconds.`); });
-      void api('architecture/overlays').then((body: Overlays) => { if (active && body && Array.isArray(body.figures) && Array.isArray(body.lobby)) setOverlays(body); }, () => {});
-      void api('not-moving').then((body: { notMoving?: { key: string; ageMs: number }[] }) => { if (active) setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : []); }, () => {});
-    };
-    load();
-    const timer = setInterval(load, 5000);
-    return () => { active = false; clearInterval(timer); };
+    const read = <T,>(path: string, keep: (body: T) => void, fail: (message: string) => void = () => {}, waitFor: (value: boolean) => void = () => {}) => () =>
+      mapRead<T>(api, path, value => { if (active) waitFor(value); }).then(
+        body => { if (active) keep(body); },
+        (err: Error) => { if (active) fail(err.message); },
+      );
+    const map = poll(read<ArchitectureReply>('architecture', body => { setReply(body); setError(''); },
+      message => setError(`The map could not be read (${message}); it retries every 5 seconds.`), setWaiting), 5000);
+    const who = poll(read<Overlays>('architecture/overlays', body => {
+      if (body && Array.isArray(body.figures) && Array.isArray(body.lobby)) setOverlays(body);
+      setOverlaysError('');
+    }, message => setOverlaysError(`Who is working could not be read (${message}); it retries every 5 seconds.`)), 5000);
+    const stuck = poll(read<{ notMoving?: { key: string; ageMs: number }[] }>('not-moving', body => setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : [])), 5000);
+    return () => { active = false; map.stop(); who.stop(); stuck.stop(); };
   }, [api]);
 
   // The dashboard's snapshot holds open items; the week's deliveries are read beside it whenever the delivered count moves, so a merge and the factory's Gate and Live counts show here without polling closed work when nothing has merged.
@@ -606,7 +639,9 @@ export default function MapPage(dashboard: Dashboard) {
   return <MapView
     reply={reply}
     error={error}
+    waiting={waiting}
     overlays={overlays}
+    overlaysError={overlaysError}
     zoom={zoom}
     selection={selection}
     work={line ?? work}

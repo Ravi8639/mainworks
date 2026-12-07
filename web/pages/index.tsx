@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
+import type { Work } from '../../src/model';
 import type { Dashboard } from './dashboard';
 import HomePage from './home';
 import WorkPage, { workFilters, type WorkFilter } from './work';
+import WorkDetails from './work-details';
 import HumanRequestsPage from './human-requests';
 import MasterPage from './master';
 import DeliveryPage from './delivery';
@@ -93,6 +95,20 @@ export function firstViewOfSection(dashboard: Dashboard, section: Section): View
 
 /** The page for a view id; old aliases resolve to their new place, unknown ids fall back to work. */
 export const viewFor = (id: string) => views.find(view => view.id === (oldRouteRedirects[id] ?? id)) ?? views.find(view => view.id === 'work')!;
+
+/**
+ * The active page inside `<main>`: an open item replaces the page it was opened from at once,
+ * including while its full document is still loading (GY-5158), so the old page's forms never
+ * absorb input and lose it when the item arrives.
+ */
+export function MainPage({ dashboard, item }: { dashboard: Dashboard; item: Work | undefined }) {
+  if (dashboard.selected) {
+    return item
+      ? <WorkDetails key={item.id} {...dashboard} item={item}/>
+      : <article className="item-page" aria-busy="true"><button type="button" className="text-button back" onClick={() => dashboard.setSelected(null)}>← Back</button><p className="muted">Loading…</p></article>;
+  }
+  return viewFor(dashboard.view).render(dashboard);
+}
 
 /** GY-3600: the removed Now and Shipped pages' routes open Work with the matching filter. */
 export const redirects: Readonly<Record<string, WorkFilter>> = { now: 'in-flight', shipped: 'shipped-today' };

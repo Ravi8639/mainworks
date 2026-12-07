@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createServer, request } from 'node:http';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { useTestStore } from './helpers/test-store.js';
+import { defaultChildRun } from '../src/child-runner.js';
+import { goalReviewViewports } from '../src/model/goal-review.js';
+import { goalShotsTool } from '../src/master/goal-review.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
+import type { Principal } from '../src/model.js';
+import type { Store } from '../src/store.js';
+
+// GY-5173: every goal review on 12-07 saw Settings, the Lead page and the 390 px Map stuck on
+// "Verifying connection…". The live install signs a viewer in in 3-4 s (each API read answers in about
+// a second); the capture waited only for "Reading/Loading/Reconnecting…" lines, so it shot the sign-in
+// spinner after 2 s. Here the real control plane, holding a few hundred items, sits behind a proxy that
+// answers each API read 1.5 s late, as the live one does under load.
+
+const owner: Principal = { id: 'owner', role: 'admin' };
+const token = `owner-token-${'x'.repeat(32)}`;
+let store: Store, url: string;
+useTestStore('goal-review-signs-in', { repository: 'owner/project', credentials: [{ ...owner, token }] }, ctx => { ({ store, url } = ctx); });
+
+test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lead page and the Map past sign-in at 1280 and 390 px on a live-paced install', { timeout: 600_000 }, async () => {
+  for (let n = 0; n < 300; n++) {
+    const work = workFixture({ id: randomUUID(), key: `GY-${1000 + n}`, title: `Item ${n} of a real-sized board`, goal: `Goal ${n % 12}`, stage: n % 3 ? 'done' : 'ready',
+      ...(n % 3 ? { delivery: { mergedAt: new Date().toISOString(), mergeSha: 'a'.repeat(40), authorizationRevision: 1 } } : {}) });
+    await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
+  }
+  const target = new URL(url);
+  const proxy = createServer((req, res) => {
+    const forward = () => req.pipe(request({ host: target.hostname, port: target.port, path: req.url, method: req.method, headers: req.headers }, answer => {
+      res.writeHead(answer.statusCode ?? 502, answer.headers); answer.pipe(res);
+    }).on('error', () => res.destroy()));
+    if (req.url?.startsWith('/api/')) setTimeout(forward, 1500); else forward();
+  });
+  await new Promise<void>(done => proxy.listen(0, '127.0.0.1', done));
+  try {
+    const scratch = await temporaryDirectory('goal-review-signs-in');
+    const tokenFile = join(scratch, 'owner.token'), out = join(scratch, 'shots');
+    await writeFile(tokenFile, token, { mode: 0o600 });
+    const address = proxy.address() as { port: number };
+    const pages = ['settings', 'sre', 'lead', 'map'];
+    const started = Date.now();
+    const stdout = await defaultChildRun(process.execPath, [goalShotsTool, '--url', `http://127.0.0.1:${address.port}`, '--token-file', tokenFile, '--goal', 'Goal 1', '--pages', pages.join(','), '--out', out], { cwd: process.cwd(), timeoutMs: 540_000 });
+    const report = JSON.parse(stdout.trim().split('\n').at(-1)!) as { shots: string[] };
+    assert.deepEqual(report.shots, goalReviewViewports.flatMap(({ width }) => pages.map(page => `goal-review-${page}-${width}.png`)));
+    const text = (page: string, width: number) => readFile(join(out, `goal-review-${page}-${width}.txt`), 'utf8');
+    for (const { width } of goalReviewViewports) {
+      for (const page of pages) {
+        const shown = await text(page, width);
+        assert.doesNotMatch(shown, /Verifying connection/, `${page} at ${width} px is past sign-in`);
+        assert.match(shown, /Overview[\s\S]*Settings/, `${page} at ${width} px shows the signed-in dashboard`);
+      }
+      assert.match(await text('settings', width), /\d+ settings in 5 tabs/, `Settings renders at ${width} px`);
+      assert.match(await text('sre', width), /Allow SRE actions/, `Settings › More shows the SRE switch at ${width} px`);
+    }
+    // Eight pages, each signing in afresh: every one is past sign-in well inside 10 s.
+    assert.ok(Date.now() - started < pages.length * goalReviewViewports.length * 20_000, 'each page signs in and settles within its bound');
+  } finally { proxy.close(); }
+});

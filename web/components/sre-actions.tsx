@@ -13,17 +13,17 @@ export function sreActionLine(action: SreAction) {
   return `${action.setting} ${action.from} → ${action.to} · ${action.reason} · ${action.metric} ${number(action.before)} → ${number(action.after)}${change(action.before, action.after)}`;
 }
 
-/** GY-5034: the Lead page's list of SRE actions, newest first, and whether they are off; the first `limit` show until expanded (GY-5170). */
-export function SreActionList({ view, now, limit = 5 }: { view: SreActionsView | null; now: number; limit?: number }) {
+/** GY-5034: the Lead page's list of SRE actions, newest first, and whether they are off. */
+export function SreActionList({ view, now }: { view: SreActionsView | null; now: number }) {
   const [expanded, setExpanded] = useState(false);
   if (!view) return null;
-  const shown = expanded ? view.actions : view.actions.slice(0, limit);
+  const shown = expanded ? view.actions : view.actions.slice(0, 5);
   return <section className="panel" aria-label="SRE actions" data-sre-actions>
     <h2>SRE actions <span className="count">{view.actions.length}</span></h2>
     {!view.enabled && <p className="amber" data-sre-off>SRE actions are off: none is recorded or applied until the owner turns them on in Settings › More.</p>}
     {view.actions.length > 0
       ? <><ul className="lead-rows">{shown.map(action => <li key={action.id} data-kind={action.kind}><span title={sreActionLine(action)}>{sreActionLine(action)}</span><span className="muted">{formatAge(action.at, now)}</span></li>)}</ul>
-        {view.actions.length > limit && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${view.actions.length - limit} more`}</button>}</>
+        {view.actions.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${view.actions.length - 5} more`}</button>}</>
       : <p className="muted">No SRE actions yet; each setting the SRE changes shows here.</p>}
   </section>;
 }

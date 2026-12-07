@@ -11,6 +11,7 @@ import { openLivePlane, signInWithLink } from './signed-in';
 import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
+import { checkBuilderList } from './builder-ui-preflight';
 
 // e2e:ui-lead — GY-4958 (Factory UI 6/7): the Lead page is four tabs — Conversation, Live session,
 // History and Product — with decisions, the latest update and the composer first, and held and
@@ -86,6 +87,18 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
       'Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5 (+1)',
     ]);
     await expect(sre).not.toContainText('No SRE actions yet');
+    // Seven recorded actions: the latest five show, Show 2 more reveals all seven and Show fewer restores five.
+    for (const n of [3, 4, 5, 6, 7]) expect((await post('test-coordinator', 'sre-actions', { setting: 'Trial slots', from: String(n), to: String(n + 1), reason: 'Trials wait', metric: 'Merges an hour', before: n })).ok).toBe(true);
+    await page.reload();
+    sre = conversation.getByRole('region', { name: 'SRE actions' });
+    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 7', settled);
+    await checkBuilderList(sre, 'li', 7, settled.timeout);
+    const phone = await openAs(browser, url, 'test-human-operator', '#lead', { width: 390, height: 844 }); pages.push(phone);
+    const phoneSre = phone.getByRole('region', { name: 'Conversation with the Lead' }).getByRole('region', { name: 'SRE actions' });
+    await phoneSre.getByRole('button', { name: 'Show 2 more', exact: true }).click();
+    await expect(phoneSre.locator('li')).toHaveCount(7, settled);
+    expect(await sideways(phone), 'SRE actions open at 390 px scroll sideways').toBeLessThanOrEqual(0);
+    await phone.context().close();
     // Decisions: one collapsed line with its count; open, the request's own choices answer in place.
     const decisions = conversation.locator('[data-decisions]');
     await expect(decisions.locator('summary')).toHaveText('Decisions (1)', settled);

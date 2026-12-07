@@ -54,6 +54,7 @@ import { lastIdleStoppedAccount } from '../model/attempt-bound.js';
 import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { stateDirectory } from '../install/layout.js';
 import { loopAuthorEnvironment, sessionAuthorEnvironment, workerCommitterEnvironment } from '../check-in-author.js';
+import { plannedComponentsDigest, type KnowledgeComponent } from '../architecture/knowledge.js';
 
 /** The launcher's own runner: the CLI as a child, and git. */
 type WorkerCommand = (command: string, args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: ('ignore' | 'pipe' | 'inherit')[] }) => string | Buffer | Promise<string | Buffer>;
@@ -365,7 +366,9 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const harness = await installWorkerHarness(config, { ...profile, kind: launch.kind as WorkerProfile['kind'] }, work.key, prepared).catch(error => ({ applied: false, reason: error instanceof Error ? error.message : 'Worker rules could not be written' }));
     const memory = await readProjectMemory(root).catch(() => null);
     const maps = await verificationMaps(root, config.baseBranch).catch(() => []);
-    const prompt = workerPrompt({ ...config, fastGates: workerFastGatesPresent(root), kind: launch.kind }, prepared.work ?? work, profile, prepared.epoch, prepared.dependencies ?? null, memory, prepared.base, maps, rework, diagnosis + await preservedWorkNote(root, work.key, defaultChildRun));
+    const activeWork = prepared.work ?? work;
+    const knowledge = activeWork.plannedFiles?.length ? await readWorkerKnowledge(config, profile).catch(() => null) : null;
+    const prompt = workerPrompt({ ...config, fastGates: workerFastGatesPresent(root), kind: launch.kind }, activeWork, profile, prepared.epoch, prepared.dependencies ?? null, memory, prepared.base, maps, rework, diagnosis + await preservedWorkNote(root, work.key, defaultChildRun), knowledge);
     const sessionHarness = await prepareSessionHarness(root, config, { role: 'worker', kind: launch.kind, profile: profile.name, branch: prepared.branch ?? `graphyard/${work.key.toLowerCase()}-${prepared.epoch}`, credentialFiles: [profile.credentialFile!] });
     let sandbox: ReturnType<typeof verifyWorkerSandbox> | null = null;
     try {
@@ -539,7 +542,7 @@ export const workerLeadSection = (work: Partial<Pick<Work, 'why' | 'simplest'>>)
   ? `Read why and simplest first and stay inside them. Why: ${work.why ?? 'not stated'} Simplest: ${work.simplest ?? 'not stated'} ` : '';
 export function workerPrompt(
   config: Pick<MasterConfig, 'cliPath'> & Partial<Pick<MasterConfig, 'repository' | 'run'>> & { fastGates?: boolean; kind?: string },
-  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages' | 'sourceRefs'>>,
+  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages' | 'sourceRefs' | 'plannedFiles'>>,
   profile: Pick<WorkerProfile, 'principal'>,
   epoch: number,
   dependencies?: Pick<SharedDependencies, 'shared'> | null,
@@ -548,18 +551,23 @@ export function workerPrompt(
   verificationMaps?: readonly VerificationMap[] | null,
   rework?: AppliedRework | null,
   diagnosis = '',
+  /** GY-5113: the knowledge base the Map shows, for the planned components' purpose lines; null or omitted adds nothing. */
+  knowledge?: Parameters<typeof plannedComponentsDigest>[0],
 ) {
   const installed = dependencies?.shared.length ? `The assigned worktree needs no dependency install: ${dependencies.shared.map(entry => `${entry.name} ${entry.how === 'reachable' ? 'already resolves to' : 'is shared with'} the install at ${entry.source}`).join(', ')}, for this exact lockfile. Do not install dependencies again unless you change the lockfile. ` : '';
   const memoryDigest = projectMemoryDigest(memory, 'worker', { baseSha: baseSha ?? undefined });
   const standards = reviewStandards(work), criteria = criteriaListing(work.criteria, work.scenarioRequirements);
   return `Implement ${work.key}: ${work.title}. ${workerLeadSection(work)}Done when every criterion below holds on a commit on your assigned branch, submitted with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; on lease loss, stop (guide complete). `
-    + `Run node ${config.cliPath} status ${work.key} before editing, node ${config.cliPath} ask ${work.key} QUESTION to investigate, and never weaken criteria. Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
+    // GY-5113: `map` reads the knowledge base the Map shows — what a file's component is for and what uses it — before a file is touched.
+    + `Run node ${config.cliPath} status ${work.key} and node ${config.cliPath} map PATH before editing, node ${config.cliPath} ask ${work.key} QUESTION; never weaken criteria. `
+    + `Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
     + attemptBoundSection(config.run, work, epoch)
     + installed
     // GY-5185: the branches or commits an item lands are in its checkout on the coordinator by their own names, and on a build machine also under refs/graphyard/source/*.
     + (work.sourceRefs?.length ? `This item lands existing work. Its source refs ${work.sourceRefs.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/graphyard/source/ plus its name without the refs/heads/ or refs/remotes/ prefix. Land them with git merge or git cherry-pick. ` : '')
     + (memoryDigest || '')
     + verificationMapDigest(verificationMaps, [...new Set([work.description ?? '', ...(work.criteria ?? []).map(criterion => criterion.text)].flatMap(namedPaths))], 'worker')
+    + plannedComponentsDigest(knowledge, work.plannedFiles)
     + standards.simplicity
     + (work.type === 'feature' || work.type === 'bug' ? standards.ux : '')
     + (config.kind === 'claude' ? destructivePromptGuidance : config.kind === 'opencode' ? externalDirectoryPromptGuidance : '')
@@ -575,6 +583,16 @@ export function workerPrompt(
     + `Before complete: 1. Run node ${config.cliPath} sync ${work.key} and resolve conflicts. 2. ${submissionPolicyRule}${config.fastGates ? workerFastGatesSentence : ''}`
     + `3. Run node ${config.cliPath} review self ${work.key} and fix each BLOCKING finding. 4. ${sandboxFailureRule}${trialCheckRule(config.cliPath, work.key)}`
     + `You decide and act on your own; end with complete or a recorded blocker naming the command and its error (node ${config.cliPath} blocked ${work.key} ${epoch} REASON).`;
+}
+
+/** GY-5113: the knowledge base the Map shows, read with the Builder's own credential as its `map` reads it; the caller drops whatever fails. */
+async function readWorkerKnowledge(config: Pick<MasterConfig, 'url'>, profile: Pick<WorkerProfile, 'credentialFile'>) {
+  const token = await readCredentialFile(profile.credentialFile!);
+  const response = await fetch(`${config.url.replace(/\/+$/, '')}/api/architecture/card`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000) });
+  if (!response.ok) throw new Error(`the control plane answered ${response.status}`);
+  const body = await response.json() as { components?: KnowledgeComponent[] };
+  if (!Array.isArray(body?.components)) throw new Error('the control plane answered no components');
+  return { components: body.components };
 }
 
 function attemptBoundSection(run: MasterConfig['run'] | undefined, work: Partial<Pick<Work, 'lastAssignment' | 'pipeline'>>, epoch: number) {

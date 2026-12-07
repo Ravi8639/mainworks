@@ -102,7 +102,7 @@ export function awaitHeadlessRun(directory: string, options: { signal?: AbortSig
         const stdout = (readText(files.stdout) ?? '').slice(-outputLimit), stderr = (readText(files.stderr) ?? '').slice(-4000);
         if (exit === '0') return done(() => resolve(stdout));
         const said = stderr.trim().slice(-400) || runtimeError(stdout);
-        return done(() => reject(Object.assign(new Error(`${command} ${exit === 'spawn' ? 'could not be started' : `exited with code ${exit}`}${said ? `: ${said}` : ''}`), { output: `${stdout.slice(-4000)}\n${stderr}`, exitCode: exit === 'spawn' ? null : Number(exit) })));
+        return done(() => reject(Object.assign(new Error(`${command} ${exit === 'spawn' ? 'could not be started' : `exited with code ${exit}`}${said ? `: ${said}` : ''}`), { output: `${stdout.slice(-4000)}\n${stderr}`, stderr: stderr.trim(), exitCode: exit === 'spawn' ? null : Number(exit) })));
       }
       const failed = options.failure?.();
       if (failed) return done(() => reject(new Error(failed)));
@@ -295,8 +295,8 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
         }
         const loggedOut = output === null && input.moveAccount && !controller.signal.aborted ? detectLoggedOut(printed) : null;
         if (loggedOut) { launch = await prepareAccount(await input.moveAccount!(loggedOut, 'login')); attempt = 0; continue; }
-        // GY-5260: the runtime binary never started: a launch failure of that runtime on this host, so the run moves to another account at once.
-        const unlaunched = output === null && input.moveAccount && !controller.signal.aborted ? confinedExecFailure(raw) : null;
+        // GY-5260: the runtime binary never started — the confinement's own line, on the run's stderr — is a launch failure of that runtime on this host, so the run moves to another account at once.
+        const unlaunched = output === null && input.moveAccount && !controller.signal.aborted ? confinedExecFailure((error as { stderr?: string } | null)?.stderr ?? '') : null;
         if (unlaunched) { launch = await prepareAccount(await input.moveAccount!(unlaunched, 'runtime')); attempt = 0; continue; }
         if (controller.signal.aborted || attempt >= headlessAttempts) throw withContained(new Error(`no answer accepted after ${attempt} run${attempt === 1 ? '' : 's'}: ${refused}`));
       }

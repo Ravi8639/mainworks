@@ -11,6 +11,7 @@ import { daemonStatePath, emptyDaemonState } from '../src/daemon/state.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { detectConsentPrompt, ownCheckoutTrustAnswer } from '../src/consent-prompt.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
+import { masterConfinementVariable } from '../src/master/confinement.js';
 import { awaitRuntimeStart, SessionStartError, startAgentSession, type StartBounds } from '../src/master/launch.js';
 import { launchMasterSession } from '../src/master/master-session.js';
 import { proposedRuntimes } from '../src/model/registry.js';
@@ -50,9 +51,10 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
   const { config } = await loopConfigWithToken('lead-settings-trust', { cliPath: '/bin/graphyard' });
   const root = await temporaryDirectory('lead-settings-trust-checkout');
   await gitRepo({ root });
-  // Herdr is faked below, so no runtime runs; bwrap answers only the launch's host namespace probe.
+  // Herdr is faked below, so no runtime runs: bwrap is on PATH for the wrapper's words, and, as a process
+  // already inside the master boundary, the launch skips its host namespace probe (as master-mission-line does).
   await writeFile(join(root, 'bwrap'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-  patchEnv({ PATH: `${root}:${process.env.PATH}` }, t);
+  patchEnv({ PATH: `${root}:${process.env.PATH}`, [masterConfinementVariable]: 'master' }, t);
   const settings = join(root, '.claude', 'settings.local.json');
   let clock = Date.parse('2026-12-07T09:00:00Z');
   const registry = memoryRegistry(undefined, { now: () => clock });

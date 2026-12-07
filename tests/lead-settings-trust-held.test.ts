@@ -1,0 +1,178 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ChildRun } from '../src/child-runner.js';
+import { hostAccountsVariable } from '../src/host-accounts.js';
+import { runCycle } from '../src/daemon/cycle.js';
+import { masterLaunchKey } from '../src/daemon/cycle-master.js';
+import { daemonStatePath, emptyDaemonState } from '../src/daemon/state.js';
+import { masterStatusReport } from '../src/cli/master-status.js';
+import { detectConsentPrompt, ownCheckoutTrustAnswer } from '../src/consent-prompt.js';
+import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
+import { awaitRuntimeStart, SessionStartError, startAgentSession, type StartBounds } from '../src/master/launch.js';
+import { launchMasterSession } from '../src/master/master-session.js';
+import { proposedRuntimes } from '../src/model/registry.js';
+import { loopConfigWithToken, loopEffects } from './helpers/loop-fixture.js';
+import { memoryRegistry } from './helpers/registry-fixture.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { patchEnv } from './helpers/env.js';
+
+// GY-5246: a Claude Lead launch whose screen ends on the folder-trust prompt for settings.local.json
+// is never answered with trust; the loop holds the launch behind one attention line naming the file
+// until the file changes, instead of opening a pane each backoff.
+
+const iso = (at: number) => new Date(at).toISOString();
+
+/** Claude Code 2.1's folder-trust dialog for a folder holding a settings file, as the cortex Lead met it: its confirm dialog hides the option numbers and starts on "No, exit". */
+const settingsTrustDialog = (folder: string, settings = '.claude/settings.local.json') => [
+  ' Accessing workspace:', '', ` ${folder}`, '',
+  " Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.", '',
+  " Claude Code'll be able to read, edit, and execute files here.", '',
+  ` Trusting this folder loads ${settings}.`, '',
+  ' ❯ No, exit', '   Yes, I trust this folder', '',
+  ' Enter to confirm · Esc to cancel',
+].join('\n');
+/** The same question with numbered options, the spelling an older Claude Code draws and the only one a rule can answer by number. */
+const numberedTrustDialog = (settings: string | null) => [
+  ' Do you trust the files in this folder?', '', ' /home/vish/code/cortex', '',
+  ' Claude Code may read, write, or execute files contained in this directory.', '',
+  ...(settings ? [` Trusting this folder loads ${settings}.`, ''] : []),
+  ' ❯ 1. Yes, I trust this folder', '   2. No, exit',
+].join('\n');
+
+test('e2e:create-work-item — a Lead launch whose screen ends on the settings.local.json folder-trust prompt is never trusted, is not relaunched while the file is unchanged, and status names the file once', { timeout: 180_000 }, async t => {
+  const home = await temporaryDirectory('lead-settings-trust-home');
+  // A home, and host account records, of the test's own (GY-5133).
+  patchEnv({ HOME: home, [hostAccountsVariable]: join(home, 'accounts') }, t);
+  const { config } = await loopConfigWithToken('lead-settings-trust', { cliPath: '/bin/graphyard' });
+  const root = await temporaryDirectory('lead-settings-trust-checkout');
+  await gitRepo({ root });
+  // Herdr is faked below, so no runtime runs; bwrap answers only the launch's host namespace probe.
+  await writeFile(join(root, 'bwrap'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  patchEnv({ PATH: `${root}:${process.env.PATH}` }, t);
+  const settings = join(root, '.claude', 'settings.local.json');
+  let clock = Date.parse('2026-12-07T09:00:00Z');
+  const registry = memoryRegistry(undefined, { now: () => clock });
+  registry.mutate('apply', { runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'opus', id: null }],
+    accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: config.hostId, home: null } }],
+    roles: [{ name: 'master', accounts: ['claude-a'], concurrency: 1 }], reason: 'fixture' });
+  // The fixture Herdr: a pane shows the trust dialog while the settings file exists, as Claude Code does.
+  const panes: { pane: string; keys: string[][]; closed: boolean }[] = [];
+  const run: ChildRun = async (_command, given) => {
+    const args = herdrSubcommand(given), json = (result: unknown) => JSON.stringify({ result });
+    if (args[0] === 'tab' && args[1] === 'create') { panes.push({ pane: `p${panes.length + 1}`, keys: [], closed: false }); return json({ pane_id: panes.at(-1)!.pane, tab_id: `t${panes.length}` }); }
+    const pane = panes.find(entry => entry.pane === args[2]);
+    if (args[0] === 'pane' && args[1] === 'send-keys') { pane!.keys.push(args.slice(3)); return json({}); }
+    if (args[0] === 'pane' && args[1] === 'read') return pane && existsSync(settings) ? settingsTrustDialog(root) : 'Claude Code v2.1.332\n∙ Working… (esc to interrupt)\n';
+    if (args[0] === 'agent' && args[1] === 'get') return json({ agent: { agent: 'claude', agent_status: 'idle' } });
+    if (args[0] === 'pane' && args[1] === 'close') { pane!.closed = true; return json({}); }
+    if (args[1] === 'list') return json({ panes: [], tabs: [], agents: [] });
+    return json({});
+  };
+  const state = emptyDaemonState(config);
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [], now: iso(clock) }),
+    herdr: () => ({ agents: [], available: true }),
+    dispatch: async () => { throw new Error('no worker dispatch in this test'); },
+    masterSession: {
+      // The loop's own launcher end to end: the registry pick, the Lead's rules file, the confined launch and its start bound.
+      launch: async handover => {
+        const { delivery: _, ...launched } = await launchMasterSession(root, config, { agents: [], available: true }, handover, run, { registry: registry.client, quota: false, now: () => clock });
+        return launched;
+      },
+      end: async (id, reason) => { await registry.client.end(id, reason); },
+    },
+  });
+  const cycle = async () => { await runCycle(config, state, effects, () => clock); clock += 20_000; };
+
+  // The first launch stops on the prompt: nothing is typed into it, and its pane is closed.
+  await cycle();
+  assert.equal(panes.length, 1, 'the Lead is launched once');
+  assert.deepEqual(panes[0]!.keys, [], 'the folder-trust prompt that would load settings.local.json is never answered, not with trust');
+  assert.ok(panes[0]!.closed, 'the pane that stopped on it is closed');
+  assert.equal(state.actions[masterLaunchKey]?.state, 'failed');
+  assert.match(state.actions[masterLaunchKey]!.detail, /settings\.local\.json/, 'the failure names the file');
+  assert.deepEqual(registry.live(), [], 'the launch holds no registry session while it waits');
+
+  // Cycles across every backoff window open no pane while the file is unchanged.
+  for (const later of [20_000, 60_000, 5 * 60_000, 16 * 60_000, 60 * 60_000]) { clock += later; await cycle(); }
+  assert.equal(panes.length, 1, 'the Lead is not relaunched while the file is unchanged');
+
+  // Status carries one attention line naming the file and what the owner can do.
+  await writeFile(daemonStatePath(config), JSON.stringify(state));
+  const report = await masterStatusReport(root, config, async () => ({ work: [], now: iso(clock) }), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
+  const lines = report.attention.filter(line => /settings\.local\.json/.test(`${line.text} ${line.next}`));
+  assert.equal(lines.length, 1, JSON.stringify(report.attention));
+  assert.ok(lines[0]!.text.includes(settings), lines[0]!.text);
+  assert.match(lines[0]!.next, /trust the folder once/i);
+  assert.match(lines[0]!.next, /file changes/, 'the line says when the Lead launches again');
+  assert.equal(lines[0]!.next.includes(settings), true);
+
+  // The owner changes the file: the next cycle launches the Lead again, and the prompt is still never answered.
+  await rm(settings);
+  await cycle();
+  assert.equal(panes.length, 2, 'a changed file launches the Lead again');
+  assert.deepEqual(panes[1]!.keys, [], 'and still nothing is typed into the prompt');
+  assert.ok(panes[1]!.closed);
+  // The launcher writes the Lead's own rules back into that file before each launch, so the prompt returns with the file and the hold with it.
+  assert.ok(existsSync(settings), 'the Lead\'s rules file is written back at the launch');
+  assert.equal(state.master.trustHold?.file, settings);
+  clock += 60 * 60_000; await cycle();
+  assert.equal(panes.length, 2, 'held again until the file changes once more');
+});
+
+test('e2e:create-work-item — the settings.local.json folder-trust prompt is never answered, where the launcher answers the plain one, and the refusal names the file', async () => {
+  const command = 'GY=/c/.graphyard/launch/graphyard-master-cortex; claude --permission-mode bypassPermissions "$(cat "$GY.request")"';
+  /** A Herdr pane on a virtual clock that shows its screen until the keys it accepts arrive, then the runtime at work. */
+  class StubPane {
+    keys: string[][] = [];
+    now = Date.now();
+    constructor(private screen: string, private accepts: string[]) {}
+    bounds(): StartBounds { return { clock: () => this.now, wait: (ms: number) => { this.now += ms; } }; }
+    run = (_command: string, args: string[]): string => {
+      const json = (result: unknown) => JSON.stringify({ result });
+      const accepted = this.keys.some(sent => sent.join(' ') === this.accepts.join(' '));
+      if (args[0] === 'pane' && args[1] === 'send-keys') { this.keys.push(args.slice(3)); return ''; }
+      if (args[0] === 'pane' && args[1] === 'read') return accepted ? 'Claude Code\n∙ Working… (esc to interrupt)\n' : this.screen;
+      if (args[0] === 'agent' && args[1] === 'get') return json({ agent: { agent: 'claude', agent_status: accepted ? 'working' : 'idle' } });
+      return json({});
+    };
+  }
+  const root = await temporaryDirectory('lead-settings-trust-launcher');
+
+  // Numbered: the one spelling the install's own checkout's rule (GY-3336) answers, so the launch runs there.
+  const numbered = new StubPane(numberedTrustDialog('.claude/settings.local.json'), ['1']);
+  await assert.rejects(leadLaunch(root, numbered),
+    (error: unknown) => error instanceof SessionStartError && error.startCase === 'awaiting consent' && error.settingsFile === join(root, '.claude', 'settings.local.json') && /would load \.claude\/settings\.local\.json/.test(error.message));
+  assert.deepEqual(numbered.keys, [], 'never answered, not even for the install\'s own checkout');
+  assert.equal(detectConsentPrompt(numberedTrustDialog('.claude/settings.local.json'), [ownCheckoutTrustAnswer])?.keys, null);
+
+  // Unnumbered, as Claude Code 2.1 draws it: the same refusal, the same file.
+  const unnumbered = new StubPane(settingsTrustDialog(root), ['1']);
+  await assert.rejects(awaitRuntimeStart('w1V:pC1', 'claude', command, unnumbered.run, { ...unnumbered.bounds(), trustFolder: true }),
+    (error: unknown) => error instanceof SessionStartError && error.settingsFile === '.claude/settings.local.json');
+  assert.deepEqual(unnumbered.keys, []);
+  assert.equal(detectConsentPrompt(settingsTrustDialog(root))?.loads, '.claude/settings.local.json');
+
+  // The same dialog without the settings line is still answered for the install's own checkout (GY-3336 is unchanged).
+  const plain = new StubPane(numberedTrustDialog(null), ['1']);
+  const started = await leadLaunch(root, plain);
+  assert.equal(started.started.state, 'started');
+  assert.deepEqual(plain.keys, [['1']]);
+  assert.equal(detectConsentPrompt(numberedTrustDialog(null))?.loads, undefined);
+
+  // What the detection must not read as a settings prompt: the words quoted by a session over an unrelated list, or over a dialog of another kind.
+  for (const screen of [
+    `● Implemented login handling.\nTrusting this folder loads .claude/settings.local.json.\n● Next I will:\n1. Update the docs\n2. Run the tests`,
+    `1 hook is new or changed.\nTrusting this folder loads .claude/settings.local.json.\n❯ 1. Review hooks\n2. Trust all and continue\n3. Continue without trusting`,
+    numberedTrustDialog('.claude/settings.local.json').replace('Trusting this folder loads', 'Trusting this folder downloads'),
+  ]) assert.equal(detectConsentPrompt(screen, [ownCheckoutTrustAnswer])?.loads, undefined, screen.split('\n')[0]);
+});
+
+/** A launch the way the loop's Lead gets it: its directory is the coordinator checkout, the folder whose trust the launcher answers (master-session.ts). */
+const leadLaunch = (directory: string, pane: { run: ChildRun; bounds: () => StartBounds }) =>
+  startAgentSession('graphyard-master-cortex', 'claude', 'w1V:pC1', ['--permission-mode', 'bypassPermissions'], 'Run the loop', pane.run,
+    { directory, coordinatorRoot: directory, confinement: false, ...pane.bounds() });

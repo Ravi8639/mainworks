@@ -298,7 +298,6 @@ function goTo(dashboard: Dashboard, section: Section) {
 function openView(dashboard: Dashboard, view: string) {
   dashboard.setSelected(null);
   dashboard.setView(view);
-  // A destination's first page opens under the destination's address: Overview's page is `home` at #overview.
   const hash = sections.find(section => firstViewOfSection(dashboard, section.id).id === view)?.id ?? view;
   if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${hash}`);
 }

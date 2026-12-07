@@ -49,7 +49,7 @@ if (!Object.keys(sides).length || !pages.length) { console.error('usage: --befor
 if (!guard) await mkdir(out, { recursive: true });
 
 // A loading line as a reader sees it: `innerText` leaves out what a page hides at a width (the Overview's folded details).
-const loadingLine = page => page.locator('main').innerText().then(text => /(Reading|Loading)[^\n]*…/.exec(text)?.[0] ?? null);
+const loadingLine = page => page.evaluate(() => /(Reading|Loading)[^\n]*…/.exec(document.querySelector('main')?.innerText ?? '')?.[0] ?? null);
 /** A page is read once two checks 250 ms apart show no loading line, or once `waitMs` has passed whatever it shows: the line still there, or null. */
 const settle = async (page, waitMs) => {
   const deadline = Date.now() + waitMs;

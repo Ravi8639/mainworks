@@ -5,7 +5,6 @@
 // review's build, or a Builder trial check's local part, which nothing adopts after a loop restart.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { controlPlaneRecordPath, deployOnce, deployRecordPath, readControlPlaneRecord } from '../src/deploy-watch.js';
 import { restartWouldKill } from '../src/cli/upgrade.js';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
@@ -39,15 +38,13 @@ test('integration:deploy-skips-test-machine-checks — a gate-verified tip deplo
   const runsOn = (label: string) => heldSlots(slots).filter(entry => entry.owner?.label === label).map(entry => entry.owner?.host ? 'test machine' : 'this machine').sort();
 
   // A real Builder trial check: it takes its slot on the test machine as the loop's does, and its run there goes on until released.
-  let running!: () => void, finish!: () => void;
-  const started = new Promise<void>(done => { running = done; });
-  const trial = (async () => { running(); await new Promise<void>(done => { finish = done; }); return { build: 'pass', tests: { passed: ['a.test.ts'], failed: [] }, files: 1, logTail: 'the check passed' }; }) as unknown as typeof runMergeTrial;
+  let finish!: () => void;
+  const trial = (async () => { await new Promise<void>(done => { finish = done; }); return { build: 'pass', tests: { passed: ['a.test.ts'], failed: [] }, files: 1, logTail: 'the check passed' }; }) as unknown as typeof runMergeTrial;
   const check = runBuilderTrial({ root: repo.root, base: root, baseBranch: 'main', head: repo.head, work: { key: 'GY-5104', criteria: [] }, trial, slots, pollMs: 10 });
   await until(() => runsOn('builder trial check GY-5104').length === 1, 'the check holds its slot on the test machine');
-  const checkStarted = until(() => runsOn('builder trial check GY-5104').length === 1, 'the check holds its slot on the test machine');
   // A product review whose local build is being launched, as the loop's review ledger holds it.
-  const review = { id: randomUUID(), key: 'GY-1', pr: 1, sha: a, baseSha: a, policyRevision: 1, profile: 'reviewer', agentName: 'reviewer-1', pane: null, sessionDirectory: root,
-    requestedAt: new Date().toISOString(), tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), state: 'pending', launching: true, product: true } as ReviewRecord;
+  const review: ReviewRecord = { id: randomUUID(), key: 'GY-1', pr: 1, sha: a, baseSha: a, policyRevision: 1, profile: 'reviewer', agentName: 'reviewer-1', pane: null, sessionDirectory: root,
+    requestedAt: new Date().toISOString(), tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), state: 'pending', launching: true, product: true };
   const restarts: string[] = [];
   // The deploy watch's ports, with the settling read `watchPorts` wires.
   const ports = deployPorts(b, a, { settling: () => restartWouldKill(root, mainworksRepository, slots), restart: async commit => { restarts.push(commit); } });

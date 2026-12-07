@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { servedClone } from './helpers/served-clone.js';
@@ -28,8 +28,11 @@ test('unit:test-browser-tests-map-hover-card-mainworks-spec-ts-pinned — the ho
   const { commit, main, atMain, pending } = await servingReport(clone, 'mainworks/map-hover-card', 'main', async args => git(clone, ...args));
   assert.deepEqual({ commit, main, atMain, pending }, { commit: served, main: served, atMain: true, pending: 0 });
 
-  // The spec itself clones through servedClone, not a clone of its own.
-  const spec = readFileSync(join(process.cwd(), 'browser-tests/map-hover-card-mainworks.spec.ts'), 'utf8');
-  assert.match(spec, /await servedClone\(checkout, scratch\)/);
-  assert.doesNotMatch(spec, /'--no-checkout'/);
+  // The spec clones through servedClone, and so does every sibling that clones this checkout: home-is-map signs in
+  // again after it points the plane at its clone, so a clone of its own walked the same gap on that sign-in.
+  const read = (name: string) => readFileSync(join(process.cwd(), 'browser-tests', name), 'utf8');
+  assert.match(read('map-hover-card-mainworks.spec.ts'), /await servedClone\(checkout, scratch\)/);
+  const specs = readdirSync(join(process.cwd(), 'browser-tests')).filter(name => name.endsWith('.spec.ts'));
+  assert.deepEqual(specs.filter(name => /'--no-checkout'/.test(read(name))), []);
+  assert.match(read('home-is-map.spec.ts'), /await servedClone\(process\.cwd\(\), scratch\)/);
 });

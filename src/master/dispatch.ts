@@ -28,7 +28,7 @@ import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessi
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
 import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
-import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
+import { coolSessionHost, errorHeadAndTail, remoteLaunchCooldownMs } from '../hosts.js';
 import { runtimeSessionId } from '../model/token-costs.js';
 import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
@@ -174,7 +174,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     }
     try {
       prefer = workerPreference(work, startFailures.length);
-      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts], ...(continuing ? { only: continuing.account } : {}) });
+      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts], ...(continuing ? { only: continuing.account } : {}), ...(coordinatorRoot !== undefined ? { coordinatorRoot } : {}) });
     } catch (error) {
       if (continuing && error instanceof NoHealthyAccountError) { fresh = `${continuing.account} is not available: ${failureText(error).slice(0, 300)}`; continuing = null; continue; }
       if (lastLoadError && !startFailures.length && error instanceof NoHealthyAccountError) throw lastLoadError;
@@ -522,7 +522,7 @@ export function classifyRemoteLaunchFault(output: string): RemoteLaunchFault | n
   }
   if (!step) return null;
   const stepLabel = remoteLaunchStepLabels[step];
-  const detail = cleaned.replace(/\s+/g, ' ').slice(-300);
+  const detail = errorHeadAndTail(cleaned, 300).replace(/\s+/g, ' ');
   return { step, stepLabel, detail, cooldownReason: `${stepLabel} failed: ${detail}` };
 }
 export function autonomousSession(outcome: string, blocker: string, failureException = '') {

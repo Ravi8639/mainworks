@@ -51,6 +51,12 @@ async function writeTimed<T extends { until: string }>(prefix: string, target: s
   await ensureParent(path); await atomicPrivateWrite(path, record); return record;
 }
 export const sessionCooldown = (target: string, file?: string) => readTimed<SessionCooldown>('session-cooldown', target, file);
+/** GY-5205: a long failure keeps its first error line (a missing module's path) ahead of its tail. */
+export function errorHeadAndTail(text: string, limit = 500): string {
+  if (text.length <= limit) return text;
+  const head = /^\s*\w*Error(?: \[\w+\])?: .+$/m.exec(text)?.[0].trim().slice(0, 200);
+  return head ? `${head} … ${text.slice(-(limit - head.length - 3))}` : text.slice(-limit);
+}
 export const coolSessionHost = async (
   target: string,
   reason: string,
@@ -60,7 +66,7 @@ export const coolSessionHost = async (
   'session-cooldown',
   target,
   {
-    reason: reason.slice(-500),
+    reason: errorHeadAndTail(reason),
     ...(options.step ? { step: options.step } : {}),
     until: new Date((options.now ?? Date.now()) + (options.durationMs ?? hostBenchMs)).toISOString(),
   },

@@ -4,7 +4,7 @@ import { gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-ga
 import { batchGateStep, verifiedPushWaitMs } from '../src/daemon/cycle-batch-gate.js';
 import { mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { Launcher, runCycle } from '../src/daemon/cycle.js';
-import { tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
+import { masterWaitMs, tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
 import { diskHeadroomKey, reclaimWaitMs } from '../src/daemon/disk-headroom.js';
 import { daemonEffects } from '../src/daemon/effects.js';
 import { mainworksRepository } from '../src/scenarios.js';
@@ -98,6 +98,47 @@ test('unit:loop-step-bounded — a dispatcher tick still launching a session run
   await cycle;
   assert.ok(!lines.some(line => line.includes('the dispatch step failed')), lines.join('\n'));
   assert.ok(persisted > 0, 'the cycle persisted');
+});
+
+// GY-5191: after the dispatcher's tick, the dispatch step awaited the Lead session's upkeep (pane
+// screen reads, conversation capture, peer messages, wakes) with no bound, so one slow read took the
+// step past its timeout. The step now waits it out for masterWaitMs only; a slower one runs on beside
+// the cycle and is not started again while it runs.
+test('unit:loop-step-bounded — a slow Lead session upkeep runs beside the cycle: the dispatch step settles, the upkeep is not started twice, and the next cycle tends it again once it ends', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0, finish!: () => void;
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [], now: '2030-04-02T12:00:00.000Z' }),
+    masterMessages: () => { reads++; return new Promise(resolve => { finish = () => resolve([]); }); },
+    masterSession: { wake: async () => {}, launch: async () => ({ pane: 'p', agentName: 'lead' }) } as never,
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  let firstDone = false;
+  const first = runCycle(config, state, effects, () => Date.parse('2030-04-02T12:00:00Z'), launcher, line => lines.push(line)).finally(() => { firstDone = true; });
+  await settle();
+  assert.equal(reads, 1, 'the Lead session upkeep started');
+  assert.equal(firstDone, false, 'the cycle gives a fast upkeep its bounded wait first');
+  t.mock.timers.tick(masterWaitMs);
+  await settle();
+  assert.ok(firstDone, 'the cycle settled once the upkeep wait expired, long before the step timeout');
+  await first;
+  assert.ok(!lines.some(line => line.includes('the dispatch step failed')), lines.join('\n'));
+
+  let secondDone = false;
+  const second = runCycle(config, state, effects, () => Date.parse('2030-04-02T12:00:30Z'), launcher, line => lines.push(line)).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while the upkeep still runs settles without waiting');
+  await second;
+  assert.equal(reads, 1, 'an upkeep still running is not started again');
+  assert.ok(lines.some(line => line.includes('the Lead session upkeep is still running since 2030-04-02T12:00:00.000Z')), 'the skipped upkeep is logged with when it began');
+
+  finish();
+  await settle();
+  const third = runCycle(config, state, { ...effects, masterMessages: async () => { reads++; return []; } }, () => Date.parse('2030-04-02T12:01:00Z'), launcher, line => lines.push(line));
+  await settle();
+  await third;
+  assert.equal(reads, 2, 'once the slow upkeep ended, the next cycle tends the Lead session again');
 });
 
 // GY-3957: the release tag push was awaited inside the merge writer step, bounded only by the 90 s
@@ -552,4 +593,41 @@ test('unit:loop-step-bounded — an unanswering control plane costs the close st
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// GY-5203: the attempt-bound stop keeps the attempt's uncommitted work (git status, add and commit in
+// its worktree) and writes the capacity record; under a loaded host two such stops took the close
+// step past its 60 s timeout. The stop now runs beside the cycle.
+test('unit:loop-step-bounded — a slow attempt-bound stop runs beside the cycle: the close step settles, the stop is not started twice, and its outcome is recorded when it ends', async () => {
+  const now = Date.parse('2030-04-02T12:00:00Z'), claimedAt = new Date(now - 9 * 3_600_000).toISOString();
+  const session = { id: 'w:1', kind: 'implementation', principal: 'w', epoch: 1, runtime: 'claude', host: 'machine-a', workspace: null, tab: null, pane: 'p1', agentName: 'agent-w', role: null, head: null, attach: null, transcript: null, subject: 'GY-1: Stalls', startedAt: claimedAt, updatedAt: claimedAt, endedAt: null, state: 'running', outcome: null, workTree: { head: 'a'.repeat(40), dirty: null, at: claimedAt } };
+  const work = [workFixture({ id: 'GY-1', key: 'GY-1', stage: 'build', epoch: 1, lease: { owner: 'w', epoch: 1, expiresAt: new Date(now + 3_600_000).toISOString() },
+    lastAssignment: { owner: 'w', epoch: 1, claimedAt }, sessions: [session], updatedAt: claimedAt,
+    workspaces: [{ host: 'machine-a', epoch: 1, path: '/repo/.graphyard/worktrees/GY-1-1', owner: 'w', branch: 'graphyard/gy-1-1' }] } as never)];
+  let finish!: () => void;
+  const stops: string[] = [], recorded: string[] = [];
+  const effects = loopEffects({
+    snapshot: async () => ({ work, now: new Date(now).toISOString() }),
+    dispatchTick: async () => {},
+    worktreeState: () => ({ head: 'a'.repeat(40), dirty: null }),
+    recordSession: async (_item, handle) => { recorded.push(handle.state); },
+    endAttemptBound: (item, _session, why) => { stops.push(`${item.key}: ${why}`); return new Promise(resolve => { finish = () => resolve({ state: 'committed', commit: 'b'.repeat(40), detail: 'kept' }); }); },
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const cycle = () => Promise.race([runCycle(config, state, effects, () => now, launcher, line => lines.push(line)),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the cycle waited on the attempt-bound stop')), 2_000).unref())]);
+  await cycle();
+  assert.equal(stops.length, 1, 'the stop started');
+  assert.match(stops[0]!, /8h ceiling/);
+  assert.ok(!lines.some(line => line.includes('the close step failed')), lines.join('\n'));
+  await cycle();
+  assert.equal(stops.length, 1, 'a stop still running is not started again');
+  finish();
+  await launcher.idle();
+  assert.equal(state.actions['close:GY-1:w:1']?.state, 'done');
+  assert.match(state.actions['close:GY-1:w:1']!.detail, /its uncommitted work is kept as bbbbbbbbbbbb/);
+  assert.deepEqual(recorded, ['finished'], 'the stopped session is recorded finished');
+  const next = await cycle();
+  assert.ok(next.actions.some(action => action.kind === 'close' && action.detail.startsWith('Ended w:1')), 'the settled stop is reported with the next cycle');
+  assert.equal(stops.length, 1, 'a stopped attempt is not stopped again');
 });

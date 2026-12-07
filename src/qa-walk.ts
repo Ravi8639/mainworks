@@ -26,7 +26,7 @@ export async function runQaWalk(input: QaWalkInput, ports: QaWalkPorts) {
   const defects = distinctDefects([...captured.defects, ...judged]), filed: string[] = [], noted: string[] = [];
   for (const defect of defects) {
     const item = qaDefectItem(defect, input.sha, ports.url);
-    const result = await fileLoopFault({ work: input.work, now: ports.now(), note: ports.note, createWork: ports.createWork }, item, qaRepeatNote(defect, input.sha), item.faultKey, true);
+    const result = await fileLoopFault({ work: input.work, now: ports.now(), note: ports.note, createWork: ports.createWork }, item, qaRepeatNote(defect, input.sha), `${item.faultKey}:${input.sha}`, true);
     if (result.action === 'noted') noted.push(result.item);
     if (result.action === 'filed' && result.item) filed.push(result.item);
   }

@@ -1,6 +1,7 @@
 // GY-3405, GY-4004, GY-4343: agent sessions on added compute hosts. Runs the runtime in a container via
 // graphyard-host-shim `run-session`, streaming login files in memory only, mirroring checkout state back to
-// this worktree, relaying `mainworks` CLI calls here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
+// this worktree, handing over the commits of the refs the item names (GY-5185), relaying `mainworks` CLI calls
+// here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -11,13 +12,13 @@ import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { cleanupSshSession, coolSessionHost, hostBench, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
-import { trialHotCelsius } from './merge-writer/trial-load.js';
 import { borrowedEnvironment, conversationPaths, conversationSkippedLine, injectMemoryHomeIntoBwrap, lendWhole, LoginUnavailableError, tokenFiles, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { noSessionSlotExit } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
+import { machineSlots } from './master/verification-slots.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
@@ -103,6 +104,14 @@ prior = handover.get('priorAttempts')
 if prior:
     if prior.get('bundle'): unbundle('prior.bundle', prior['bundle'])
     for ref, oid in prior.get('refs', {}).items(): git('update-ref', ref, oid)
+source = handover.get('sourceRefs')
+if source:
+    # GY-5185: the commits of the refs the item names, as one pack against the base; each under refs/graphyard/source/.
+    if source.get('pack'):
+        path = os.path.join(session, 'source.pack')
+        open(path, 'wb').write(base64.b64decode(source['pack']))
+        subprocess.run(['git', 'index-pack', '--stdin'], stdin=open(path, 'rb'), capture_output=True, check=True)
+    for ref, oid in source.get('refs', {}).items(): git('update-ref', ref, oid)
 def sync():
     try: send()
     except Exception: pass
@@ -211,10 +220,21 @@ export interface RemoteSession {
   homes?: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
+  /** GY-5185: branches or commits of the coordinator repository the session receives under refs/graphyard/source/*. */
+  sources?: string[];
   run?: ChildRun; image?: string; syncSeconds?: number; output?: NodeJS.WritableStream; errors?: NodeJS.WritableStream;
 }
 
 const droppedExit = 255;
+
+/** GY-5185: the ref a session holds a source an item names under: the source without its refs/heads/ or refs/remotes/ prefix. */
+const sourceSessionRef = (source: string) => `refs/graphyard/source/${source.replace(/^refs\/(?:heads|remotes)\//, '')}`;
+/** GY-5185: the commit a source an item names in the repository at `directory`; one the repository lacks refuses in one line. */
+export async function sourceCommit(run: ChildRun, directory: string, source: string): Promise<string> {
+  const oid = (await Promise.resolve().then(() => run('git', ['-C', directory, 'rev-parse', '--verify', '--end-of-options', `${source}^{commit}`])).catch(() => '')).trim();
+  if (!oid) throw new Error(`source ref ${JSON.stringify(source)} is not a branch or commit in the coordinator repository; name one it holds`);
+  return oid;
+}
 
 /** GY-5004: a borrowed login home as a build machine reads it: a `~/` home lent from the login-home host becomes this
  * user's absolute home path, its lent files and every variable naming it moved there, since the host only binds absolute homes. */
@@ -348,6 +368,19 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       const bundle = await git('rev-list', '-n', '1', ...names, '--not', sha).catch(() => '') ? await bundleToBase64('prior', names, sha) : null;
       return { refs, bundle };
     };
+    // GY-5185: the commits the item's source refs add over the base, as one pack; `git bundle` takes only tips that are refs, and an item may name a bare commit.
+    const packToBase64 = async (name: string, tips: readonly string[]) => {
+      const path = join(scratch, `${name}.pack`);
+      try {
+        await run('sh', ['-c', 'git pack-objects --stdout --revs -q > "$1"', 'sh', path], { cwd: input.worktree, input: [...tips, `^${sha}`].join('\n') + '\n' });
+        return readFileSync(path).toString('base64');
+      } finally { await rm(path, { force: true }); }
+    };
+    const sourceRefs = async (names: readonly string[]) => {
+      const refs: Record<string, string> = {};
+      for (const name of names) refs[sourceSessionRef(name)] = await sourceCommit(run, input.worktree, name);
+      return { refs, pack: await packToBase64('source', Object.values(refs)) };
+    };
     const mirror = async (body: string) => {
       const { head, work, bundle, mergeHead, unmerged, mergeMsg } = JSON.parse(body) as {
         head: string; work: string; bundle: string | null; mergeHead?: string | null; unmerged?: string[]; mergeMsg?: string | null;
@@ -408,7 +441,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
     const keepsConversation = Boolean(input.loginHome?.conversation && !borrowed?.conversationSkipped);
-    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
+    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}), ...(input.sources?.length ? { sourceRefs: await sourceRefs(input.sources) } : {}) };
     // GY-5114: each tick renews the lease this session holds; without one, it borrows again and the container is sent any token the holder refreshed.
     const homePath = (path: string) => input.loginHome!.home + path.slice(containerHome.length);
     const follow = async () => {
@@ -502,23 +535,63 @@ export const loadWaitText = 'no machine has load headroom for a new Builder';
 export const loadWaitPhrase = 'waits for machine load headroom, retried next cycle';
 export const loadRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { loadWait?: unknown }).loadWait : null; return typeof tag === 'string' ? tag : null; };
 
-/** A ready, cool added host open to sessions with room for one more of `kind` and shard room left; null keeps the session on this machine. */
-export async function remoteSessionHost(kind: string, live: () => readonly string[], run: ChildRun = defaultChildRun, file?: string, options?: RemoteSessionHostOptions & { loaded?: string[] }): Promise<string | null> {
-  if (!remoteRuntimes.includes(kind)) return null;
-  for (const host of await readHosts(file).catch(() => [])) {
-    if (await sessionCooldown(host.target, file) || await hostBench(host.target, file)) continue;
-    const mine = live().filter(target => target === host.target).length;
-    if (!host.sessions || mine >= host.sessions) continue;
+/** A ready, cool added host open to sessions (or any ready compute host serving this factory with free slots when the Lead is saturated) with room for one more of `kind` and shard room left; null keeps the session on this machine. */
+export async function remoteSessionHost(
+  kind: string,
+  live: () => readonly string[],
+  run: ChildRun = defaultChildRun,
+  file?: string,
+  options?: RemoteSessionHostOptions & {
+    loaded?: string[];
+    considered?: string[];
+    factory?: string;
+    leadSaturated?: boolean;
+    failedHosts?: ReadonlySet<string>;
+  },
+): Promise<string | null> {
+  const note = (line: string) => { options?.considered?.push(line); };
+  const hosts = await readHosts(file).catch(() => []);
+  if (!remoteRuntimes.includes(kind)) {
+    for (const host of hosts) note(`${host.target} (${kind} runs on Lead only)`);
+    return null;
+  }
+  const liveTargets = live();
+  for (const host of hosts) {
+    if (options?.failedHosts?.has(host.target)) { note(`${host.target} cooldown (failed this dispatch)`); continue; }
+    if (options?.factory && host.factories?.length && !host.factories.includes(options.factory)) { note(`${host.target} factory (${host.factories.join(',')})`); continue; }
+    const cooldown = await sessionCooldown(host.target, file);
+    if (cooldown) { note(`${host.target} cooldown until ${cooldown.until}`); continue; }
+    const bench = await hostBench(host.target, file);
+    if (bench) { note(`${host.target} away (benched until ${bench.until})`); continue; }
+    const mine = liveTargets.filter(target => target === host.target).length;
+    if (host.sessions === 0 || (!options?.leadSaturated && !host.sessions)) { note(`${host.target} slots (0 configured)`); continue; }
+    if (typeof host.sessions === 'number' && mine >= host.sessions) { note(`${host.target} slots (${mine}/${host.sessions} used)`); continue; }
     const probe = await probeHost(host.target, run);
-    const shardRoom = probe.ok && probe.cores ? probe.cores - 2 - (probe.load ?? 0) : 0;
-    const limit = typeof host.hotCelsius === 'number' && Number.isFinite(host.hotCelsius) ? host.hotCelsius : (probe.ok ? probe.limit : trialHotCelsius);
-    if (probe.ok && probe.cores && overCores(probe.load ?? 0, probe.cores)) options?.loaded?.push(hostLoadLine(host.target, probe.load ?? 0, probe.cores));
-    if (!probe.ok || !probe.verbs?.includes('run-session:1') || (probe.celsius !== null && probe.celsius >= limit) || shardRoom <= 0) continue;
+    if (!probe.ok) { note(`${host.target} away`); continue; }
+    if (!probe.verbs?.includes('run-session:1')) { note(`${host.target} away (old helper)`); continue; }
+    const cores = probe.cores ?? 0, load = probe.load ?? 0;
+    const limit = typeof host.hotCelsius === 'number' && Number.isFinite(host.hotCelsius) ? host.hotCelsius : probe.limit;
+    if (probe.celsius !== null && probe.celsius >= limit) { note(`${host.target} hot (${Math.round(probe.celsius)}°C/${Math.round(limit)}°C)`); continue; }
+    if (cores && overCores(load, cores)) {
+      const line = hostLoadLine(host.target, load, cores);
+      options?.loaded?.push(line);
+      note(line);
+      continue;
+    }
+    const shardRoom = cores ? cores - 2 - load : 0;
+    if (shardRoom <= 0) { note(cores ? `${host.target} load ${Math.floor(load)} on ${cores} cores (no shard room)` : `${host.target} load (cores unknown)`); continue; }
+    const capacity = typeof host.sessions === 'number' ? host.sessions : Math.max(1, machineSlots(cores));
+    const used = typeof host.sessions === 'number' ? mine : Math.max(mine, probe.runs ?? 0);
+    if (used >= capacity) { note(`${host.target} slots (${used}/${capacity} used)`); continue; }
     if (probe.share) {
       const room = Math.min(probe.share.sessionsTotal, Math.max(probe.share.sessions, Math.max(0, probe.share.sessionsTotal - probe.share.sessionsOthers)));
-      if (probe.share.sessionsTotal <= 0 || mine >= Math.min(host.sessions, room)) continue;
+      const shareLimit = Math.min(capacity, room);
+      if (probe.share.sessionsTotal <= 0 || mine >= shareLimit) { note(`${host.target} slots (${mine}/${Math.max(0, shareLimit)} share)`); continue; }
     }
-    if ((options?.account || options?.launchCheck || probe.launchChecks?.[kind]) && !(await checkHostAccountReadiness(host.target, { account: options?.account ?? kind, kind, homes: options?.homes, hasLoginHome: options?.hasLoginHome }, { run, file, probeLaunchChecks: probe.launchChecks, launchCheck: options?.launchCheck, loginFiles, readinessTtlMs: options?.readinessTtlMs })).ok) continue;
+    if ((options?.account || options?.launchCheck || probe.launchChecks?.[kind]) && !(await checkHostAccountReadiness(host.target, { account: options?.account ?? kind, kind, homes: options?.homes, hasLoginHome: options?.hasLoginHome }, { run, file, probeLaunchChecks: probe.launchChecks, launchCheck: options?.launchCheck, loginFiles, readinessTtlMs: options?.readinessTtlMs })).ok) {
+      note(`${host.target} unready (${options?.account ?? kind})`);
+      continue;
+    }
     return host.target;
   }
   return null;

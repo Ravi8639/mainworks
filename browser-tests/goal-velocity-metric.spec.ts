@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Route } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { Engine } from '../src/engine';
 import type { Principal } from '../src/model';
@@ -50,6 +50,8 @@ async function seeder(engine: Engine, now: number) {
       await merge({ goal, dependencies: [first.key] }, hour); // on the same chain, merged 1 h ago: 4 h
       await merge({ goal }, 0); // filed and merged now: 0 h
     },
+    /** `count` goal merges about two days ago: inside the 7-day window, outside the last day. */
+    async week(count: number) { for (let i = 0; i < count; i++) await merge({ goal }, 50 * hour + i * 60_000); },
   };
 }
 
@@ -74,20 +76,32 @@ const fontSizes = (selector: string) => {
 
 for (const width of [390, 1140, 1440]) {
   test(`e2e:goal-velocity-metric — lead status flow and Overview's headline with 3 goal merges a day and a 3 h goal-chain lead time at ${width}px`, async ({ page, context }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
     const coordinatorToken = 'test-loop';
     const { engine, url, close } = await openLivePlane(context, `goal_velocity_${randomUUID().slice(0, 8)}`);
+    // The page's flow read comes from the live plane: held back until `release`, answered 500 while `flowRead` is 'fail'.
+    let flowRead: 'hold' | 'pass' | 'fail' = 'hold', release!: () => void;
+    const gate = new Promise<void>(done => { release = done; });
+    await page.route('**/flow', async (route: Route) => {
+      if (flowRead === 'fail') return route.fulfill({ status: 500, body: '{"error":"down"}', contentType: 'application/json' });
+      const response = await route.fetch({ url: `${url}/api/flow` });
+      if (flowRead === 'hold') await gate;
+      await route.fulfill({ response }).catch(() => {});
+    });
     try {
       const seed = await seeder(engine, Date.now());
       await seed.notCounted();
-
-      // Before any goal merge, Overview's headline says so instead of disappearing.
       await page.setViewportSize({ width, height: 900 });
       await signInWithLink(page, url, 'overview');
-      await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible({ timeout: 20_000 });
-      const block = page.locator('[data-velocity]');
-      await expect(block).toContainText('No goal merges in the last 24 hours', { timeout: 20_000 });
-      await expect(page.locator('[data-velocity-figure]')).toHaveCount(0);
+      const block = page.locator('[data-velocity]'), figure = page.locator('[data-velocity-figure]'), trend = page.locator('[data-velocity-trend]');
+      const noSideScroll = () => expect(page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).resolves.toBe(true);
+
+      // While the flow loads the block says so, first in the main area, instead of showing nothing.
+      await expect(block).toHaveText('Reading goal merges…', { timeout: 20_000 });
+      expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
+      release(); flowRead = 'pass';
+      // Before any goal merge, the headline says so instead of disappearing.
+      await expect(block).toHaveText('No goal merges in the last 24 hours', { timeout: 20_000 });
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
 
       await seed.goalMerges();
@@ -110,36 +124,44 @@ for (const width of [390, 1140, 1440]) {
       // Overview opens with goal velocity: the first thing in the main area, the page's largest figure.
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('[data-velocity-figure]')).toHaveText('3.0', { timeout: 20_000 });
+      await expect(figure).toHaveText('3.0', { timeout: 20_000 });
       await expect(block).toContainText('goal merges a day');
       // Three goal merges in 7 days average 0.4 a day; the last day is 2.6 above that.
-      await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 2.6 above the 7-day average of 0.4');
+      await expect(trend).toHaveText('↑ 2.6 above the 7-day average of 0.4');
       await expect(page.locator('[data-velocity-lead]')).toHaveText('Goal chains take 3 h');
-      await expect(block).not.toContainText('No goal merges');
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       const sizes = await page.evaluate(fontSizes, '[data-velocity-figure]');
       expect(sizes.own).toBeGreaterThan(sizes.others);
       const blockBox = (await block.boundingBox())!;
       const stationsBox = (await page.getByRole('region', { name: 'Changes by state' }).boundingBox())!;
       expect(blockBox.y).toBeLessThan(stationsBox.y);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await noSideScroll();
       // Merges an hour sits further down, under Details.
       await page.locator('.overview-more summary').click();
       await page.getByRole('button', { name: 'Incidents and health' }).click();
       const throughput = page.locator('[data-kpi="throughput"]');
       await expect(throughput).toContainText('merges an hour');
       expect((await throughput.boundingBox())!.y).toBeGreaterThan(blockBox.y);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await noSideScroll();
+
+      // The arrow follows the week: eighteen more goal merges make 3.0 a day over 7 days, level with today; three more, 3.4.
+      await seed.week(18); forgetFlow(engine.store);
+      await page.reload();
+      await expect(trend).toHaveText('→ level with the 7-day average of 3.0', { timeout: 20_000 });
+      await seed.week(3); forgetFlow(engine.store);
+      await page.reload();
+      await expect(trend).toHaveText('↓ 0.4 below the 7-day average of 3.4', { timeout: 20_000 });
+      await expect(figure).toHaveText('3.0');
 
       // A failed flow read says so instead of loading forever.
-      await page.route('**/flow', route => route.fulfill({ status: 500, body: '{"error":"down"}', contentType: 'application/json' }));
+      flowRead = 'fail';
       await page.reload();
       await expect(block).toHaveText('Could not read goal merges. Reload to retry.', { timeout: 20_000 });
+      flowRead = 'pass';
 
       // The headline opens Goals.
-      await page.unroute('**/flow');
       await page.reload();
-      await expect(page.locator('[data-velocity-figure]')).toHaveText('3.0', { timeout: 20_000 });
+      await expect(figure).toHaveText('3.0', { timeout: 20_000 });
       await block.click();
       await expect(page.getByRole('heading', { name: 'Goals', level: 1 })).toBeVisible();
     } finally { await close(); }

@@ -124,6 +124,8 @@ for (const width of [390, 1140, 1440]) {
       expect(status.flow!['6h'].goalMergesPerDay).toBe(12);
 
       // Overview opens with goal velocity: the first thing in the main area, the page's largest figure.
+      // Sign-in clears the hash and the Map is home, so the reloads below keep Overview in the address.
+      await page.evaluate(() => { location.hash = 'overview'; });
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible({ timeout: 20_000 });
       await expect(figure).toHaveText('3.0', { timeout: 20_000 });

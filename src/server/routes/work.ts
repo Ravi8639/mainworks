@@ -14,7 +14,6 @@ import { closeWork } from '../close.js';
 import { productScreenshotBodyLimit, readProductScreenshot, recordProductReviewByHand, recordReviewLaunch, recordReviewVerdict, renewReviewRequest } from '../review-verdict.js';
 import { readTrialScreenshot } from '../trial-screenshots.js';
 import { goalReviewBodyLimit, recordGoalReview } from '../goal-review.js';
-import { qaWalkBodyLimit, recordQaWalk } from '../qa-walk.js';
 import { mergeRecordInput, recordMergeEvent } from '../merge-record.js';
 import { save } from '../../store.js';
 import { workIdByRef } from '../../store/locked-read.js';
@@ -151,14 +150,6 @@ export const workRoutes = defineRoutes('work', [
     async handle(context, [id]) {
       await refuseLead(context, id, 'goal-review');
       return recordGoalReview(context.services, context.actor, decodeURIComponent(id), await parseJson(context, goalReviewBodyLimit), context.idempotencyKey());
-    },
-  },
-  // GY-5267: the QA walk's sighting of a defect on the live dashboard after a deploy, kept on the defect's item.
-  {
-    method: 'POST', path: /^\/api\/work\/([^/]+)\/qa-walk$/,
-    async handle(context, [id]) {
-      await refuseLead(context, id, 'qa-walk');
-      return recordQaWalk(context.services, context.actor, decodeURIComponent(id), await parseJson(context, qaWalkBodyLimit), context.idempotencyKey());
     },
   },
   // A real-world check (GY-2986): the loop asks for it on Needs you and a person answers it with a note and any photo.

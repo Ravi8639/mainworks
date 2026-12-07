@@ -8,9 +8,9 @@
  * alone. It used to join work_items and detoast each done document two or three times to read one
  * field of it (GY-4918).
  *
- * The one history it keeps is the item's post-deploy records (GY-5220): a goal's outcome check
- * reads of each of its items whether its declared `manual:post-deploy/*` checks passed, and a
- * merged item is the one that carries them.
+ * The one history it keeps beyond those sessions is the item's post-deploy records (GY-5220): a
+ * goal's outcome check reads of each of its items whether its declared `manual:post-deploy/*`
+ * checks passed, and a merged item is the one that carries them.
  */
 const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'exclusiveResources', 'workspaces', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'policyRevision', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest', 'goalReview'];
 

@@ -157,7 +157,7 @@ export interface MapViewProps {
   investigating: string | null;
   investigateError: string;
   onNavigate(zoom: Zoom, selection: Selection): void;
-  onSource(path: string): void;
+  onSource(path: string, revision?: string): void;
   onInvestigate(edge: RuledEdge): void;
   onAsk(ask: AskView): void;
 }
@@ -210,6 +210,19 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
       <h2 data-building-name>{component.name}</h2>
       <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
       <p data-responsibility>{component.purpose}</p>
+      {component.brief?.stale && component.brief.label && <p className="muted" data-brief-stale>{component.brief.label}</p>}
+      {component.responsibilities && component.responsibilities.length > 0 && <section aria-label="Responsibilities"><h3>Responsibilities</h3>
+        <ul data-brief-responsibilities>{component.responsibilities.map(item => <li key={item}>{item}</li>)}</ul>
+      </section>}
+      {component.gotchas && component.gotchas.length > 0 && <section aria-label="Gotchas"><h3>Gotchas</h3>
+        <ul data-brief-gotchas>{component.gotchas.map(item => <li key={item}>{item}</li>)}</ul>
+      </section>}
+      {component.brief && component.brief.evidence.length > 0 && <section aria-label="Brief evidence"><h3>Evidence</h3>
+        <ul className="map-sources" data-brief-evidence>{component.brief.evidence.map(ref => {
+          const path = ref.replace(/:\d+(?:-\d+)?$/, '');
+          return <li key={ref}><button type="button" className="text-button mono" data-brief-evidence-ref={ref} onClick={() => onSource(path, component.brief!.revision)}>{ref}</button></li>;
+        })}</ul>
+      </section>}
       <section aria-label="Working here"><h3>Working here</h3>
         {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
           <strong>{figure.role} {figure.name}</strong>{figure.previous && <> · previously {figure.previous}</>} · {figure.key} {figure.title}
@@ -353,9 +366,9 @@ export default function MapPage(dashboard: Dashboard) {
     if (typeof history !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}${mapHash(nextZoom, nextSelection)}`);
   };
 
-  const openSource = (path: string) => {
+  const openSource = (path: string, revision?: string) => {
     setSource({ path, text: 'Reading…' });
-    void api(`architecture/blob?revision=${reply?.shown}&path=${encodeURIComponent(path)}`).then(
+    void api(`architecture/blob?revision=${revision ?? reply?.shown}&path=${encodeURIComponent(path)}`).then(
       (body: { text: string }) => setSource({ path, text: body.text }),
       (err: Error) => setSource({ path, text: err.message }));
   };

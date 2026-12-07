@@ -132,8 +132,8 @@ test('e2e:knowledge-brief-mainworks — loop passes brief src/master with real e
       { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     ],
   });
-  const ok = (path: string, body?: unknown, token = adminToken) => apiOk(plane.url, token, path, { body });
-  const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}` } })).json()) as T;
+  const ok = (path: string, body?: unknown, token = adminToken) => apiOk(plane.url, token, path, { body, headers: { Connection: 'close' } });
+  const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}`, Connection: 'close' } })).json()) as T;
 
   try {
     // Register an investigator account on the host coordinator.

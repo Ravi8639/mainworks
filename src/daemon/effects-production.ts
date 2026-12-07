@@ -285,7 +285,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       served: () => readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip ?? null,
       postGraph: body => mutate('architecture/graphs', body, 'error' in body ? undefined : `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
       postOverlays: body => mutate('architecture/overlays', body),
-      investigate: body => mutate('architecture/investigate', body) },
+      investigate: body => mutate('architecture/investigate', body),
+      brief: body => mutate('architecture/brief', body) },
     // GY-3553: the readings that clear environment blockers, the stamp repair, and the unblock itself.
     repairCliStamp: () => repairCliStamp(installDirectory(installIdFor(current().repository))),
     environmentReadings: async () => {

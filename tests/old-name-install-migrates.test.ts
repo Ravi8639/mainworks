@@ -115,7 +115,8 @@ test('unit:old-name-install-migrates — an install under the old names moves to
   await Promise.all([bin, apparmor, units, join(home, '.local', 'bin')].map(dir => mkdir(dir, { recursive: true })));
   await standIns(bin, state, log, root);
   const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD|MAINWORKS)_/.test(name)));
-  const env = { HOME: home, XDG_CONFIG_HOME: undefined, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_APPARMOR_DIRECTORY: apparmor, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CONFIG_HOME: undefined, GRAPHYARD_TRIAL_IMAGE: undefined };
+  // The control plane serves from the small fixture checkout, not this repository, whose git reads its status answer would wait on.
+  const env = { HOME: home, XDG_CONFIG_HOME: undefined, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_APPARMOR_DIRECTORY: apparmor, MAINWORKS_REPOSITORY_ROOT: root, GRAPHYARD_REPOSITORY_ROOT: undefined, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CONFIG_HOME: undefined, GRAPHYARD_TRIAL_IMAGE: undefined };
   await withEnv(env, async () => {
     // --- The old layout ---
     const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });

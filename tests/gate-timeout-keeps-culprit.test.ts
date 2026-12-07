@@ -304,6 +304,38 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out twice k
   assert.deepEqual(yard.notes(), [said(yard.tip, 'reverted', `reverted GY-2 for failing ${check}`)], 'the loop keeps one line per tip, saying what its latest run came to');
 });
 
+test('integration:gate-timeout-keeps-culprit — a hold ends the kept verdict: a revert that no longer applies cleanly holds the gate on that tip, and the next tip is gated from its checks again', { timeout: 60_000 }, async () => {
+  let newer = '';
+  const yard = await world('gate-timeout-keeps-culprit-held', async (revert) => {
+    if (revert === 1) {
+      // A merge rewrites the culprit's own file while the gate's trial of its revert runs past its bound.
+      newer = await yard.merge('gy-5', 'two.ts', 'five\n', 'GY-5: change', 'Merge GY-5: change');
+      throw timedOut();
+    }
+    return passingTrial;
+  });
+
+  await yard.gate();
+  const first = timedOutRun(yard.calls);
+  assert.deepEqual(first.at(-1), { revert: 'GY-2' }, `the first run bisected ${check} to GY-2 and started its revert: ${JSON.stringify(yard.calls)}`);
+  assert.deepEqual(yard.calls.slice(first.length), [], `the retry ran no check and reached no trial: it went straight to the revert, which no longer applies on the newer tip: ${JSON.stringify(yard.calls)}`);
+  let record = readGateRecord(yard.file)!;
+  assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.tip, record.culprit, record.held?.tip], ['held', newer, undefined, newer], 'the hold ended the kept verdict');
+  assert.equal(record.held?.reason, `the revert of GY-2's merge ${yard.culpritSha.slice(0, 12)} does not apply cleanly on ${newer.slice(0, 12)}: two.ts`);
+  assert.deepEqual([yard.pushes, yard.relands, gatePushHold(yard.state)], [[], [], null], 'nothing was pushed or filed, and no push is held');
+
+  // The held tip waits for main to move; on the next tip the gate starts from its checks, as any batch does.
+  await yard.gate();
+  assert.equal(yard.calls.length, first.length, 'nothing ran on the held tip');
+  const later = await yard.merge('gy-7', 'seven.ts', 'seven\n', 'GY-7: change', 'Merge GY-7: change');
+  await yard.gate();
+  assert.deepEqual(yard.calls.slice(first.length), [
+    { check: later }, { check: later }, { check: yard.culpritSha }, { check: git(yard.coordinator, 'rev-parse', `${yard.culpritSha}^`) },
+  ], `the next tip ran its batch and bisected again before its revert, which was refused the same way: ${JSON.stringify(yard.calls)}`);
+  record = readGateRecord(yard.file)!;
+  assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.tip, record.culprit], ['held', later, undefined]);
+});
+
 test('integration:gate-timeout-keeps-culprit — a timeout anywhere else names no culprit: a batch run that times out is retried from its checks, which bisect once', { timeout: 60_000 }, async () => {
   /** The record's kept culprit at each revert trial. */
   const kept: unknown[] = [];

@@ -6,6 +6,7 @@ import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
 import { observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreenOrError } from '../master/prompt-delivery.js';
+import { detectPaneLoggedOut } from '../master/runtime-prompt.js';
 import type { Work } from '../model/work.js';
 import { type ChildRun, defaultChildRun } from '../child-runner.js';
 import { daemonSummary, pinnedCliLine } from '../daemon/run.js';
@@ -476,7 +477,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     loop: loop ? { state: loop.liveness.state, detail: loop.liveness.detail, cycle: loop.cycle, steps: loop.metrics?.steps ?? null } : { state: 'absent', detail: 'The loop cursor cannot be read' },
     // The loop's own master session (GY-2949): working / idle / `limited until T` while the account hold stands / absent.
     // GY-4194: nextHeartbeat shows the next Lead heartbeat time (or paused when no work can move) in one line.
-    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now), screenError,
+    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now),
+      // GY-5304: a Lead whose pane shows its runtime's login refusal says so until the loop relaunches it.
+      screenError: masterScreen && detectPaneLoggedOut(masterScreen) ? 'login expired' : screenError,
       // GY-4899: whether the running Lead is sandboxed, and what its next launch changes.
       ...((sandbox) => sandbox ? { sandbox } : {})(leadSandboxLine(root, master.run.leadSandbox)) },
     delivery: stalled.length ? { state: 'stalled', reason: stalled.map(cause => cause.detail).join('\n'), nextAction: stalledDeliveryAction }

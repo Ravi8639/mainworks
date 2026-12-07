@@ -2,7 +2,7 @@ import { deliveryStatus } from '../../model/delivery-status.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
-import { newestCaretakerReport } from './caretaker.js';
+import { caretakerFaults, newestCaretakerReport } from './caretaker.js';
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
@@ -45,6 +45,7 @@ import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
 import { setting } from '../../setting.js';
 import { overviewBottleneck } from '../../model/overview-bottleneck.js';
+import { goalSeamsSql, withGoalSeams } from '../../model/goal-seam.js';
 import type { Engine } from '../../engine.js';
 
 
@@ -177,6 +178,8 @@ export const statusRoutes = defineRoutes('status', [
         sessions: loopRegistry(engine).live(observedAt)?.sessions ?? [],
         // GY-3593: the caretaker's newest report; Home shows its "needs the owner" lines under Needs you.
         caretaker: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await newestCaretakerReport(engine.store.pool),
+        // GY-5269: the faults the dashboard itself reported, each once per page and kind, for the Caretaker list.
+        dashboardFaults: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFaults(engine.store.pool),
         // The installation facts the master and doctor raise as attention: capacity variables
         // that no longer cover the roster, what production serves against the base branch, and
         // the build/protocol the CLI checks before brokering a merge. Production names work
@@ -252,8 +255,10 @@ export const statusRoutes = defineRoutes('status', [
       if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), pinnedCli: loopCheckoutTrust(req.headers[loopPinnedCliHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]) }, new Date());
       if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]), new Date());
       if (loopInterval !== null) loopWhereRegistry(services.engine).observe(loopWhere(req.headers[loopWhereHeader.toLowerCase()]));
+      // GY-5234: each item carries its goal's seam spec, so the builder and reviewer the loop launches quote it.
+      const seams = view === 'dashboard' || view === 'closed' ? [] : (await services.engine.store.pool.query(goalSeamsSql)).rows;
       const scope = <T extends { work: Work[]; jobs: IntegrationJob[] }>(snapshot: T) => {
-        const visibleWork = operatorVisible(snapshot.work);
+        const visibleWork = withGoalSeams(operatorVisible(snapshot.work), seams);
         return { ...snapshot, workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), work: visibleWork, jobs: actor.role === 'operator-agent' ? snapshot.jobs.filter(job => visibleWork.some(work => work.id === job.work_id)) : snapshot.jobs };
       };
       if (view === 'dashboard' || view === 'closed') {
@@ -328,7 +333,8 @@ export const statusRoutes = defineRoutes('status', [
     async handle({ services, operatorVisible }, [id]) {
       const work = await workDocument(services.engine.store.pool, decodeURIComponent(id));
       demand(work && operatorVisible([work]).length, 'Work item not found', 404);
-      return work!;
+      // GY-5234: with its goal's seam spec, so `review self` judges the diff by it as the reviewer will.
+      return work!.goal ? withGoalSeams([work!], (await services.engine.store.pool.query(goalSeamsSql)).rows)[0]! : work!;
     },
   },
   {

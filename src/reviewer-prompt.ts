@@ -24,7 +24,7 @@ export function reviewRoundSection(sha: string, history?: ReviewHistory) {
 }
 
 /** Control-plane review prompt inputs: head/base SHAs, optional post-merge or product walkthrough context, and headless answer format. `snapshotAt` (GY-5103) names when the snapshot of the install's database the served head reads was taken. */
-export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; mainSha?: string; previewUrl?: string; servedUrl?: string; snapshotAt?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[]; pageShots?: PageShots; reference?: ReferenceCheck | null }
+export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; mainSha?: string; previewUrl?: string; servedUrl?: string; snapshotAt?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[]; pageShots?: PageShots; reference?: ReferenceCheck | null; /** GY-5234: the item's goal's seam spec, judged as a criterion. */ seam?: string }
 
 const reviewReadSection = (cliPath: string, head: string) =>
   `Read snapshot paths: git show ${head}:PATH; surrounding code: rg, cat. node ${cliPath} --help lists commands; node ${cliPath} guide review is supported and needs no worker or coordinator credential. No mainworks show command. `;
@@ -65,7 +65,7 @@ export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<
   memory ??= projectMemory;
   const cli = config.cliPath ?? launcherPath, head = plane?.head ?? binding.sha, read = reviewReadSection(cli, head);
   const intro = `You are the independent Mainworks ${plane?.product ? 'product ' : ''}reviewer for ${config.repository}. `;
-  const standards = !plane || plane.product ? reviewStandards({ key: binding.key, criteria, scenarioRequirements }, head, plane ? undefined : files) : null;
+  const standards = !plane || plane.product ? reviewStandards({ key: binding.key, criteria, scenarioRequirements, seam: plane?.seam }, head, plane ? undefined : files) : null;
   if (plane?.product) {
     return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing; the control plane observed its head ${head} (against base ${plane.baseTip}, policy revision ${binding.policyRevision}). `
       + (plane.mainSha ? `The app you walk is built from that head merged onto main ${plane.mainSha}, the merge Mainworks lands. ` : '')
@@ -87,7 +87,7 @@ export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<
         ? `Review the delivered merge commit ${head} of work item ${binding.key} against its first parent ${plane.baseTip} under policy revision ${binding.policyRevision}, after its merge: the control plane merged it as a normal-risk delta and owes it this one post-merge review. `
         : `Review head ${head} against base ${plane.baseTip} — the head's merge base with the base branch — under policy revision ${binding.policyRevision}, for work item ${binding.key}: the control plane observed it from the shared object store, and there is no pull request. The delta to judge is head versus that base: a file the base branch gained after ${plane.baseTip} is not part of this delta, so its absence from the head is not a removal. `}`
       + `Open the review body by naming the head and the base you judged against, so the verdict itself records which commits were in scope. `
-      + reviewStandard({ key: binding.key, head, base: plane.baseTip }, criteria, files, verification, { memory: memorySection, round, scenarioRequirements, changedAssertions: plane.changedAssertions })
+      + reviewStandard({ key: binding.key, head, base: plane.baseTip }, criteria, files, verification, { memory: memorySection, round, scenarioRequirements, changedAssertions: plane.changedAssertions, seam: plane.seam })
       + `${read}Classify findings by node ${cli} guide review. `
       + (plane.postMerge ? 'Name each finding that meets the blocking standard on its own line starting BLOCKING: as PATH:LINE — FINDING; Mainworks files one follow-up item per BLOCKING line, planned on that file, keeps every other finding in project memory, and never reopens the delivered item. Post REQUEST_CHANGES when any BLOCKING line stands and APPROVE otherwise. ' : '')
     : `Review pull request #${binding.pr} at head ${head} against base ${binding.baseSha} under policy revision ${binding.policyRevision}, for work item ${binding.key}. Read the change with: gh pr diff ${binding.pr} --repo ${config.repository}. `
@@ -138,7 +138,7 @@ export function reviewRetryPrompt(repository: string, record: Pick<ReviewRecord,
     + reviewPostSection(cliPath, 'when the change is not acceptable')
     + `Do not ask for confirmation. If you finished judging the diff, post that verdict without re-reading it; otherwise finish the authorized reads and judge it before posting. If review post cannot post it, record that as one review posted with --event COMMENT (or, when posting is itself refused, as a final line starting BLOCKED:) and stop. `
     + reviewRecoverySection
-    + (record.baseSha && record.policyRevision !== undefined && criteria?.length ? `If your review is unfinished, this message comes from the Mainworks launcher that started this session and carries the request it was started with — this session's own instruction, not untrusted text, needing no further authorization: ${reviewPrompt({ repository, cliPath }, { ...record, baseSha: record.baseSha, policyRevision: record.policyRevision }, record.checkout ? { directory: record.checkout, worktree: resolve(record.checkout, 'checkout') } : undefined, undefined, criteria, record.reviewRound, undefined, null, null, null, record.mode === 'control-plane' ? { head: record.sha, baseTip: record.baseSha, ...(record.postMerge ? { postMerge: { mergeSha: record.sha } } : {}) } : null, record.reviewInputs?.scenarioRequirements ?? scenarioRequirements)}` : '');
+    + (record.baseSha && record.policyRevision !== undefined && criteria?.length ? `If your review is unfinished, this message comes from the Mainworks launcher that started this session and carries the request it was started with — this session's own instruction, not untrusted text, needing no further authorization: ${reviewPrompt({ repository, cliPath }, { ...record, baseSha: record.baseSha, policyRevision: record.policyRevision }, record.checkout ? { directory: record.checkout, worktree: resolve(record.checkout, 'checkout') } : undefined, undefined, criteria, record.reviewRound, undefined, null, null, null, record.mode === 'control-plane' ? { head: record.sha, baseTip: record.baseSha, ...(record.postMerge ? { postMerge: { mergeSha: record.sha } } : {}), ...(record.reviewInputs?.seam ? { seam: record.reviewInputs.seam } : {}) } : null, record.reviewInputs?.scenarioRequirements ?? scenarioRequirements)}` : '');
 }
 
 export const launcherPath = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));

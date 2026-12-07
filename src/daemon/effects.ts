@@ -44,12 +44,14 @@ export function refusedBodyDetail(result: unknown): string {
   return `${body.error}: ${named}`;
 }
 
+/** The loop's reading of an attempt's checkout; `testing` while a test script runs in it (GY-5259). */
+export interface WorktreeReading { head: string | null; dirty: string | null; testing?: true }
 export interface DaemonEffects {
   /** GY-4976: the base checkout the architecture step maps after each merge, and where it posts; absent, no map is kept. */
   architecture?: import('./architecture-step.js').ArchitectureEffects;
   inventory?: () => Promise<SessionInventory>;
   /** The coordination read: the work snapshot, one GET. */
-  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; host: string; state: string }[] }>;
+  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; epoch?: number; host: string; state: string }[] }>;
   /** Full session history, read only to recover ownership of leftover panes omitted by coordination. */
   sessionHistory?: (work: Work) => Promise<SessionHandle[]>;
   /** Herdr's agent inventory: an empty list when Herdr cannot be read. */
@@ -89,7 +91,7 @@ export interface DaemonEffects {
    * of its uncommitted changes — the reading whose change is the worktree progress that extends
    * the attempt bound. Null when the worktree cannot be read. Absent, no progress is recorded.
    */
-  worktreeState?: (space: { path: string; epoch: number }) => { head: string | null; dirty: string | null } | null | Promise<{ head: string | null; dirty: string | null } | null>;
+  worktreeState?: (space: { path: string; epoch: number }) => WorktreeReading | null | Promise<WorktreeReading | null>;
   /**
    * Ends a worker attempt the attempt bound stopped (GY-2961): keeps what the attempt had not
    * committed as one WIP commit on its own branch (a successor receives the diff), and records the

@@ -11,6 +11,8 @@ import { stateDirectory } from './install/layout.js';
 const sha40 = z.string().regex(/^[0-9a-f]{40}$/i);
 /** Max BLOCKING lines of a post-merge verdict filed as individual follow-ups. */
 export const postMergeFindingsMax = 100;
+/** The highest session number one request's review record carries; a request with this many sessions is spent. */
+export const sessionAttemptCeiling = 50;
 export const reviewRecordSchema = z.object({
   id: z.string().uuid(),
   key: z.string().min(1).max(40),
@@ -22,7 +24,7 @@ export const reviewRecordSchema = z.object({
   pane: z.string().min(1).max(200).nullable(), sessionDirectory: z.string().min(1),
   requestedAt: z.string().min(1).max(40), tokenExpiresAt: z.string().min(1).max(40),
   requestId: z.string().min(1).max(64).optional(),
-  attempt: z.number().int().min(1).max(50).optional(),
+  attempt: z.number().int().min(1).max(sessionAttemptCeiling).optional(),
   session: z.string().min(1).max(200).optional(),
   account: z.string().min(1).max(120).optional(),
   requestClosedAt: z.string().min(1).max(40).optional(),
@@ -50,6 +52,7 @@ export const reviewRecordSchema = z.object({
   reviewInputs: z.object({
     criteria: z.array(z.object({ id: z.string(), text: z.string(), proofs: z.array(z.string()) })),
     scenarioRequirements: z.array(z.object({ proof: z.string(), revision: z.number(), environment: z.string(), hash: z.string() })),
+    seam: z.string().optional(),
   }).optional(),
   reviewRound: z.object({ previousHead: sha40.optional(), changesRequested: z.number().int().nonnegative(), earlierFindings: z.array(z.string().min(1).max(300)).max(10).optional() }).strip().optional(),
   mode: z.literal('control-plane').optional(),

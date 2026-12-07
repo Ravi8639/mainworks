@@ -1,7 +1,7 @@
 // GY-5239: the one migration module that moves an install laid out under the old name to the new
-// one (mainworks). It runs before every command that starts or upgrades an install
-// (cli/index.ts), so an upgrade needs no owner action. Each resource is found by its old name and
-// moved or reused once; where nothing old exists it does nothing, so a second run changes nothing.
+// one (mainworks). It runs before every command that starts a serving build (cli/index.ts), so an
+// upgrade needs no owner action, and never before the new build has passed its health check (GY-5299).
+// Each resource is found by its old name and moved or reused once; where nothing old exists it does nothing, so a second run changes nothing.
 //
 // - Config and credentials directory ~/.config/graphyard and each checkout's .graphyard state
 //   directory: renamed (modes kept, so credentials stay 0600), with the old name left as a symlink
@@ -268,15 +268,21 @@ export async function migrateOldNames(options: OldNameMigrationOptions = {}): Pr
   }
 }
 
-/** The commands that start or upgrade an install, before which the migration runs. */
-export const migratingCommands = new Set(['install', 'up', 'upgrade', 'lead', 'master']);
+/**
+ * The commands that start a serving build, before which the migration runs (GY-5299). Not `install`, nor
+ * `upgrade` without --watch: an upgrade or deploy runs those on a build before its health check, and its
+ * rollback runs them too, so a rolled-back build would find its homes moved. Once the new build serves,
+ * the deploy watch hands over and its `upgrade --watch` start migrates.
+ */
+export const migratingCommands = new Set(['up', 'upgrade --watch', 'lead', 'master']);
 
 /**
- * Runs the migration before a command that starts or upgrades an install, from the checkout in the
+ * Runs the migration before a command that starts a serving build, from the checkout in the
  * working directory. A failure is reported in one line and the command goes on: every step is
  * retried on the next start. Under the test runner only a home in a temporary directory is touched.
  */
-export async function migrateBeforeCommand(command: string | undefined, cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env) {
+export async function migrateBeforeCommand(argv: readonly string[], cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env) {
+  const command = argv[0] === 'upgrade' && argv.includes('--watch') ? 'upgrade --watch' : argv[0];
   if (!command || !migratingCommands.has(command)) return;
   const home = env.HOME?.trim() || homedir(), appArmorDirectory = setting('APPARMOR_DIRECTORY', env);
   // Under the test runner it runs only for a test standing in for the whole host: home, units and AppArmor all temporary.

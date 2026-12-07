@@ -47,8 +47,9 @@ export async function preservePartialWork(path: string, label: string, run: Chil
   if (!await git('status', '--porcelain')) return { state: 'clean', commit: await git('rev-parse', 'HEAD'), ...described, detail: 'the worktree held no uncommitted change; every commit of the attempt is on its branch' };
   try {
     await git('add', '-A');
-    // GY-3850: authored by the owner's 'NAME (Mainworks)'; the committer stays Mainworks.
-    await run('git', ['-C', path, '-c', 'user.name=Mainworks', '-c', 'user.email=mainworks@localhost', 'commit', '--no-verify', '-m', `WIP: ${label}`], { env: { ...process.env, ...loopAuthorEnvironment() } });
+    // GY-3850: authored by the owner's 'NAME (Mainworks)'; the committer stays Mainworks even when the
+    // loop's environment carries an agent's GIT_COMMITTER_* (GY-5292), which would override `-c user.name`.
+    await run('git', ['-C', path, '-c', 'user.name=Mainworks', '-c', 'user.email=mainworks@localhost', 'commit', '--no-verify', '-m', `WIP: ${label}`], { env: { ...process.env, ...loopAuthorEnvironment(), GIT_COMMITTER_NAME: 'Mainworks', GIT_COMMITTER_EMAIL: 'mainworks@localhost' } });
     return { state: 'committed', commit: await git('rev-parse', 'HEAD'), ...described, detail: 'uncommitted changes were committed on the attempt branch, unpushed' };
   } catch (error) {
     await git('reset', '--hard'); await git('clean', '-fd');

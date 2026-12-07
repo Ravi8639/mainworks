@@ -566,7 +566,8 @@ export async function withBorrowedLogin<T>(
   const whole = (data: string) => { try { JSON.parse(Buffer.from(data, 'base64').toString('utf8')); return true; } catch { return false; } };
   const refreshedSince = (files: Record<string, string>) => Object.fromEntries(Object.entries(changedSince(files, tokenFiles)).filter(([path, data]) => !path.endsWith('.json') || whole(data)));
   const syncSeconds = Number(setting('SESSION_SYNC_SECONDS'));
-  // Every five seconds, as a remote session syncs its work, unless SESSION_SYNC_SECONDS says otherwise.
+  // Every five seconds, as a remote session syncs its work, unless SESSION_SYNC_SECONDS says otherwise, and never
+  // further apart than a third of the lease, so the renewal keeps it.
   const tick = async () => {
     if (leaseId) {
       await client.renew({ account: request.account, leaseId, ttlMs: request.ttlMs }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
@@ -590,7 +591,7 @@ export async function withBorrowedLogin<T>(
     if (!prepared || ticking) return;
     ticking = true;
     void tick().catch(() => {}).finally(() => { ticking = false; });
-  }, Number.isFinite(syncSeconds) && syncSeconds > 0 ? Math.max(50, syncSeconds * 1000) : 5_000);
+  }, Math.min(Number.isFinite(syncSeconds) && syncSeconds > 0 ? Math.max(50, syncSeconds * 1000) : 5_000, Math.max(50, Math.floor((request.ttlMs ?? 60_000) / 3))));
   timer.unref();
   try {
     writeConversationFiles(memoryHome, lent.conversationFiles ?? {});

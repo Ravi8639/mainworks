@@ -428,7 +428,8 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       if (Object.keys(fresh).length) { send(`${JSON.stringify({ refresh: fresh })}\n`); given = { ...given, ...fresh }; }
     };
     let following = false;
-    loginTimer = setInterval(() => { if (following) return; following = true; void follow().catch(() => {}).finally(() => { following = false; }); }, Math.max(100, syncInterval * 1000));
+    // As often as the session syncs its work, and at least every 20 seconds, so the renewal keeps the 60-second lease.
+    loginTimer = setInterval(() => { if (following) return; following = true; void follow().catch(() => {}).finally(() => { following = false; }); }, Math.min(20_000, Math.max(100, syncInterval * 1000)));
     loginTimer.unref();
     let agentStarted = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));

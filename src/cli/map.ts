@@ -26,7 +26,7 @@ export const mapCommands = defineCommands([{
     // A refusal reaches the terminal as its one line, not the JSON body it travelled in.
     const reply = await context.api(`architecture/card${params.size ? `?${params}` : ''}`).catch((error: Error) => {
       let message = error.message;
-      try { message = (JSON.parse(message) as { error?: unknown }).error as string ?? message; } catch { /* not a refusal body */ }
+      try { const body = JSON.parse(message) as { error?: unknown }; if (typeof body?.error === 'string') message = body.error; } catch { /* not a refusal body */ }
       throw new Error(message);
     }) as KnowledgeCard | { digest: string };
     if (values.json) return context.print(reply);

@@ -135,6 +135,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 - The loop posts each revision's document to `POST /api/architecture/graphs` (`document`, or `sameAs` an unchanged earlier revision). Revisions are immutable, so a repeat post stores nothing.
 - `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and `knowledge`. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
 - `knowledge` is the knowledge base at the shown revision, the one read the Map and agents share: the document's components, each with its `district` and `purpose`, and its links with the rulings applied (`ruled_out` holds the denied ones).
+- `mainworks map PATH|NAME` prints what the Map's building panel shows for the component holding a path (or named by id or name): its purpose, responsibilities, gotchas and source, then each link away and each link in with the line it is observed at. With no argument it prints one line per component: the digest `ask` starts its investigator with, and the Lead adds to a Builder's brief for the components its planned files lie in. Both read `GET /api/architecture/card?query=`, which answers the digest and the internal `components` with no query.
 - Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
 
 ```json

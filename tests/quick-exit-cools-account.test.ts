@@ -273,7 +273,7 @@ test('unit:quick-exit-cools-account — when a cooled account is excluded and ev
     }, crypto.randomUUID());
     const held = await workers.registry.select(coordinator, { role: 'worker', host: workers.hostId, work: 'GY-9999', group: null, principal: 'worker-a', exclude: ['cooled'], observations: [] }, crypto.randomUUID());
     assert.equal(held.selected, true, JSON.stringify(held));
-    assert.equal(held.account?.name, 'busy');
+    assert.equal(held.session?.account, 'busy');
 
     const work = await createItem(workers, 'Wait while other account is busy');
     // First cycle launches on `cooled`, which exits at once and cools down on this host.

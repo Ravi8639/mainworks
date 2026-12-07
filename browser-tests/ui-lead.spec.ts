@@ -71,6 +71,21 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
     await expect(conversation).toBeVisible(settled);
     await expect(tablist.getByRole('tab')).toHaveText(['Conversation', 'Live session', 'History', 'Product', 'Messages'], settled);
     await expect(page.locator('.lead-status')).toContainText('Lead is working', settled);
+    // GY-5170: the SRE action log sits in the default Conversation view, with its count and an empty state.
+    let sre = conversation.getByRole('region', { name: 'SRE actions' });
+    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 0', settled);
+    await expect(sre).toContainText('No SRE actions yet; each setting the SRE changes shows here.');
+    const recorded = await (await post('test-coordinator', 'sre-actions', { setting: 'Builder concurrency', from: '2', to: '3', reason: 'Builders queue for 40 minutes', metric: 'Merges an hour', before: 8.5 })).json() as { actions: { id: number }[] };
+    expect((await post('test-coordinator', 'sre-actions/after', { action: recorded.actions[0].id, after: 9.5 })).ok).toBe(true);
+    expect((await post('test-coordinator', 'sre-actions', { setting: 'Reviewer concurrency', from: '1', to: '2', reason: 'Reviews wait an hour', metric: 'Approval to live (minutes)', before: 42 })).ok).toBe(true);
+    await page.reload();
+    sre = conversation.getByRole('region', { name: 'SRE actions' });
+    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 2', settled);
+    await expect(sre.locator('li span[title]')).toHaveText([
+      'Reviewer concurrency 1 → 2 · Reviews wait an hour · Approval to live (minutes) 42 → …',
+      'Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5 (+1)',
+    ]);
+    await expect(sre).not.toContainText('No SRE actions yet');
     // Decisions: one collapsed line with its count; open, the request's own choices answer in place.
     const decisions = conversation.locator('[data-decisions]');
     await expect(decisions.locator('summary')).toHaveText('Decisions (1)', settled);

@@ -47,9 +47,10 @@ import { projectMemoryDigest, type ProjectMemory } from '../model/project-memory
 import { readProjectMemory } from '../project-memory.js';
 import { readVerificationMaps, verificationMapDigest, type VerificationMap } from '../verification-maps.js';
 import { namedPaths } from '../model/documentation-glob.js';
-import { appliedReworkBrief, reworkBriefSection, type AppliedRework } from './rework-brief.js';
+import { appliedReworkBrief, reworkBriefSection, reworkSender, type AppliedRework } from './rework-brief.js';
 import { workerFastGatesPresent, workerFastGatesSentence } from './worker-fast-gates.js';
 import { attemptBoundMs, attemptCeilingMs } from './attempt-bound.js';
+import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { stateDirectory } from '../install/layout.js';
 import { loopAuthorEnvironment, sessionAuthorEnvironment, workerCommitterEnvironment } from '../check-in-author.js';
 
@@ -442,8 +443,9 @@ export async function lastBuilder(root: string, key: string): Promise<Builder | 
   const session = runSessionId(root, last.run);
   return session ? { epoch: last.epoch, account: last.account, session, path: last.path } : { fresh: 'the last session printed no session id' };
 }
-export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'>, work: Pick<Work, 'key'>, epoch: number, rework: AppliedRework) {
-  return `${rework.reason}\n\nYour change was sent back for rework for the reason above. Fix it in this worktree: run node ${config.cliPath} sync ${work.key}, `
+/** GY-5106: the continue form of a rework round names the station that sent the head back, a trusted agent of the same owner, and keeps what it quotes from outside as data. */
+export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'> & Partial<Pick<MasterConfig, 'repository'>>, work: Pick<Work, 'key'> & Partial<Pick<Work, 'lastRework'>>, epoch: number, rework: AppliedRework) {
+  return `${rework.reason}\n\nYour change was sent back for rework for the reason above, from ${trustedSender(reworkSender(work), config.repository)}. ${quotedTextIsData} Fix it in this worktree: run node ${config.cliPath} sync ${work.key}, `
     + `then submit with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; this is attempt ${epoch}, and the earlier attempt's number no longer holds the lease.`;
 }
 export interface WorkerRun { epoch: number; run: string; runtime: string; account: string | null; outcome: string | null }
@@ -524,10 +526,12 @@ export function workerPrompt(
     + standards.simplicity
     + (work.type === 'feature' || work.type === 'bug' ? standards.ux : '')
     + (config.kind === 'claude' ? destructivePromptGuidance : config.kind === 'opencode' ? externalDirectoryPromptGuidance : '')
-    + reworkBriefSection(work, rework)
+    // GY-5106: a request carrying another agent's words (a Lead's note, a station's brief) names its own sender too, and what a sender quotes from outside stays data.
+    + (work.messages?.some(message => !message.acknowledged) || rework ? `This request is from ${trustedSender('loop', config.repository)}. ${quotedTextIsData} ` : '')
+    + reworkBriefSection(work, rework, config.repository)
     + diagnosis
     + resumedAttempt(work)
-    + (work.messages?.some(message => !message.acknowledged) ? `Unread messages from the master (your next sync ${work.key} acknowledges them): ${work.messages.filter(message => !message.acknowledged).map(message => `[${message.at} ${message.by}] ${message.text}`).join(' ')} ` : '')
+    + (work.messages?.some(message => !message.acknowledged) ? `Unread messages from ${trustedSender('Lead', config.repository)} (your next sync ${work.key} acknowledges them): ${work.messages.filter(message => !message.acknowledged).map(message => `[${message.at} ${message.by}] ${message.text}`).join(' ')} ` : '')
     + (work.criteria?.some(criterion => criterion.proofs.some(servingReleaseProof)) ? `If the observation this item owes cannot exist yet (its window has not elapsed on the serving release), do not record a blocker: defer it with node ${config.cliPath} defer ${work.key} ${epoch} NOT-BEFORE REASON (NOT-BEFORE is the ISO instant the reading can first exist, at most 30 days away), which ends your lease and holds dispatch until then, then stop. ` : '')
     + `Park human-only decisions with node ${config.cliPath} park ${work.key} ${epoch} (guide park). `
     + (work.criteria?.length ? `Criteria: ${criteria.listed}. ${criteria.proofs ? `Proof bindings: ${criteria.proofs}. ${featureCaseRule}` : ''}` : '')

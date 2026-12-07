@@ -158,7 +158,8 @@ test('integration:hold-and-message-worker — a held item is skipped by dispatch
   const unread = successor.messages!.find(message => message.id === 'm2')!;
   assert.equal(unread.acknowledged, undefined, 'the retired epoch never received it');
   const prompt = workerPrompt(config, successor, { principal: workerB.id }, b.epoch);
-  assert.match(prompt, /Unread messages from the master .*Keep the adapter change to one file/);
+  // GY-5106: the same unread note is asserted; it now names its sender, the install's Lead, a trusted agent of the same owner.
+  assert.match(prompt, /Unread messages from hold-and-message's Lead, a trusted agent of the same owner .*Keep the adapter change to one file/);
   assert.doesNotMatch(prompt, /Stop retrying the upstream call/, 'an acknowledged message is not repeated');
   const second = await sync(workerB, item.id, b.workspace);
   assert.deepEqual(second.messages.map((message: any) => message.id), ['m2']);

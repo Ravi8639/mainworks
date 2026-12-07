@@ -9,6 +9,7 @@ import type { ExhaustionSignal } from '../model/capacity.js';
 import { detectPaneLoggedOut, detectRuntimeExhaustion } from '../master/runtime-prompt.js';
 import { capacityRefusal } from '../fleet.js';
 import { masterCauses, masterCausePrompt, messageCauses, notMovingWakeRepeatMs, unclaimedAttention, type MasterCause } from './master-stalled-delivery.js';
+import { trustedSender } from '../trusted-sender.js';
 import { normalizeFailureReason } from './repeated-failure.js';
 import { captureConversation } from '../master/conversation.js';
 import { masterHandover } from '../master/master-session.js';
@@ -184,7 +185,8 @@ export async function masterSession(cycle: Cycle, open: Work[]) {
     if (!movable.length) state.master.heartbeatStreak = 0;
     return;
   }
-  const prompt = changed.length ? masterCausePrompt(changed) : `Mainworks coordinator heartbeat: open in-scope work remains. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval; when a gate stands in the way of a better path, ask the owner in one line for permission to take it.`;
+  // GY-5106: either wake names its sender, the install's own loop.
+  const prompt = changed.length ? masterCausePrompt(changed, config.repository) : `Mainworks coordinator heartbeat: open in-scope work remains. This wake is from ${trustedSender('loop', config.repository)}. Continue from node ${stableCliPath(config.cliPath)} master status, diagnose stalled work and advance typed agent actions with every gate intact. Act without asking for routine human approval; when a gate stands in the way of a better path, ask the owner in one line for permission to take it.`;
   const key = masterKey(config, 'master:wake');
   cycle.launcher.submit(key, [], async sink => {
     try {
@@ -235,7 +237,7 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
         const failures = recoveryError ? [...recoveryFailures, { at: iso(cycle.now()), error: recoveryError, master: oldMaster }] : recoveryFailures;
         const previous = recoveryError ? null : state.master.continuity;
         const recoveryHandoff = recoveryError ? `Previous native history is unreadable and has NOT been recovered. Recovery error: ${recoveryError}. Its history and original session provenance are retained in master.recoveryFailures; retry recovery from those references when readable. Continue current authoritative work without waiting for human approval.` : '';
-        const launched = await sessions.launch([masterHandover({ work: open, cliPath: config.cliPath }), ...(recoveryError ? [recoveryHandoff] : []), ...(causes.some(cause => !cause.quiet) ? [masterCausePrompt(causes.filter(cause => !cause.quiet))] : [])].join('\n'), previous, exclude.length ? { exclude } : undefined);
+        const launched = await sessions.launch([masterHandover({ work: open, cliPath: config.cliPath, repository: config.repository }), ...(recoveryError ? [recoveryHandoff] : []), ...(causes.some(cause => !cause.quiet) ? [masterCausePrompt(causes.filter(cause => !cause.quiet), config.repository)] : [])].join('\n'), previous, exclude.length ? { exclude } : undefined);
         const at = iso(cycle.now());
         state.master = { ...emptyMasterSession(), ...launched, continuity: launched.continuity ?? previous, recoveryFailures: failures, startedAt: at,
           unusableAccounts: activeUnusableAccounts(state.master, cycle.now()),

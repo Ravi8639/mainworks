@@ -629,7 +629,8 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     gateStarts.set(cycle.state, { since: cycle.now(), started: false });
     live.gate = settleFlight(async () => {
       // A timed-out run starts again at once: runGate cleared its batch, so the retry is cut from
-      // main's newest tip; a second timeout holds (GY-3383), which ends the loop.
+      // main's newest tip; a second timeout holds (GY-3383), which ends the loop. A run that timed
+      // out reverting a named culprit keeps it (GY-5284): the retry starts with that revert.
       for (;;) {
         // The batch each checkpoint carries — tip, files, checks, finished steps — is what the next loop adopts after a restart (GY-3135).
         const before = gated.verified;

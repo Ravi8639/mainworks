@@ -12,6 +12,9 @@ export function onSearchPath(program: string, path = process.env.PATH ?? '') {
   return null;
 }
 
+/** `path` with its folder's symlinks resolved, so mise's `latest` names the version folder it points to (GY-5260). */
+const realFolder = (path: string) => { try { return join(realpathSync(dirname(path)), basename(path)); } catch { return path; } };
+
 /** A mise shim: anything in mise's `shims` directory, or a link to mise itself (GY-3090). */
 export const isMiseShim = (found: string) => {
   if (basename(dirname(found)) === 'shims') return true;
@@ -23,6 +26,7 @@ export const isMiseShim = (found: string) => {
  * for shim" wherever the launch environment carries no mise config — MISE_NO_CONFIG, another
  * working directory, a confined home — so a shim is resolved to the real install: `mise which`
  * when it answers, otherwise the newest version under mise's installs directory beside the shim.
+ * The install is named by its real folder, never through a `latest` symlink (GY-5260).
  * Anything else, or a shim with no install found, launches as named.
  */
 export function realRuntimeBinary(program: string, environment: NodeJS.ProcessEnv = process.env): string {
@@ -30,7 +34,7 @@ export function realRuntimeBinary(program: string, environment: NodeJS.ProcessEn
   if (!found || !isMiseShim(found)) return program;
   try {
     const which = execFileSync('mise', ['which', program], { encoding: 'utf8', env: environment, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim().split('\n')[0];
-    if (which && !isMiseShim(which) && executable(which)) return which;
+    if (which && !isMiseShim(which) && executable(which)) return realFolder(which);
   } catch { /* no configured version here: read the installs directory */ }
   const data = basename(dirname(found)) === 'shims' ? dirname(dirname(found)) : environment.MISE_DATA_DIR ?? join(environment.XDG_DATA_HOME ?? join(environment.HOME ?? '', '.local/share'), 'mise');
   const installs = join(data, 'installs');
@@ -40,5 +44,6 @@ export function realRuntimeBinary(program: string, environment: NodeJS.ProcessEn
     // pi 1.8.0 installs as <version>/pi/pi (GY-5245).
     for (const path of [join(installs, tool, version, 'bin', program), join(installs, tool, version, program), join(installs, tool, version, program, program)]) if (executable(path)) candidates.push({ version, path });
   }
-  return candidates.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).at(-1)?.path ?? program;
+  const newest = candidates.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).at(-1)?.path;
+  return newest ? realFolder(newest) : program;
 }

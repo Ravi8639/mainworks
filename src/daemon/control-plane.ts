@@ -116,14 +116,14 @@ function existingFaultItem(work: readonly Work[], faultKey: string, now: number,
  * (delivered or closed) within the last 24 hours, and records an observation note on it instead.
  * GY-3973: `openOnly` — a recurrence after its recorded item is done — notes an open item only.
  */
-export async function fileLoopFault(
+export async function fileLoopFault<Item extends { faultKey: string } = FaultItem>(
   ports: {
     work: readonly Work[];
     now: number;
-    createWork?: (input: FaultItem, idempotencyKey: string) => Promise<{ key?: string } | null>;
+    createWork?: (input: Item, idempotencyKey: string) => Promise<{ key?: string } | null>;
     note?: (item: Pick<Work, 'id' | 'key'>, text: string, idempotencyKey: string) => Promise<unknown>;
   },
-  item: FaultItem,
+  item: Item,
   observation: string,
   idempotencyKey = item.faultKey,
   openOnly = false,

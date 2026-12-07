@@ -504,8 +504,9 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       beforeClose: () => queue,
     }));
     startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError(`${input.target} has no free session slot`, 'full');
-    // GY-5225: another install took back the borrowed session share this session ran on; the attempt goes on here, under the same lease, from the work mirrored here.
-    if (yielded) throw new SessionPreparationError(`${input.target} took back the borrowed session share this session ran on`, 'full');
+    // GY-5225: another install took back the borrowed session share this session ran on (the helper says so, then exits 143 or 75);
+    // the attempt goes on here, under the same lease, from the work mirrored here. A session that ended 0 is done.
+    if (yielded && code !== 0) throw new SessionPreparationError(`${input.target} took back the borrowed session share this session ran on`, 'full');
     // GY-5033: an agent whose whole output is its login refusal is signed out on this host, not failing its work: the
     // attempt runs here, where the account's login is, and this account stays off the host until its readiness recheck.
     const signedOut = code !== 0 && code !== droppedExit ? detectLoggedOut(said) : null;

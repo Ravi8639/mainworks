@@ -89,12 +89,12 @@ test(`${proof} — a Builder session whose borrowed share is taken back goes on 
 
 // The same ending as the build machine's helper writes it — the session started, wrote output, then the helper's
 // yield line and exit 143 — for machines that cannot nest the fixture's bubblewrap.
-test(`${proof} — the helper's yield line and exit 143 start the attempt on this machine, with the host left open`, { timeout: 60_000 }, async () => {
+async function endingAfterYieldLine(exit: number) {
   const directory = await temporaryDirectory('borrowed-session-yield');
   const { root } = await gitRepo({ root: join(directory, 'repo'), files: { 'base.txt': 'base' } });
   const bin = join(directory, 'bin'), hostsFile = join(directory, 'hosts.json'), reclaimed = 'gy-compute@reclaimed';
   await mkdir(bin);
-  await writeFile(join(bin, 'ssh'), `#!/bin/sh\nfor arg; do case "$arg" in -fNM|-O) exit 0;; esac; done\nprintf '\\036mainworks-started {}\\n' >&2\necho working\necho 'graphyard-host-shim: yielded borrowed share' >&2\nexit 143\n`);
+  await writeFile(join(bin, 'ssh'), `#!/bin/sh\necho "$*" >> /tmp/gy5225-ssh.log\nfor arg; do case "$arg" in -fNM|-O) exit 0;; esac; done\nprintf '\\036mainworks-started {}\\n' >&2\necho working\necho 'graphyard-host-shim: yielded borrowed share' >&2\nexit ${exit}\n`);
   await chmod(join(bin, 'ssh'), 0o755);
   const run: ChildRun = async (command, args, options) => {
     if (command === 'docker') return args[0] === 'images' ? '' : `sha256:${'ab'.repeat(32)}`;
@@ -106,8 +106,20 @@ test(`${proof} — the helper's yield line and exit 143 start the attempt on thi
   const sink = { write(text: string) { printed += text; return true; } } as NodeJS.WritableStream;
   const code = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runRemoteSession({ target: reclaimed, worktree: root, homes: [], cli: join(directory, 'cli'), hostsFile, run,
     argv: [process.execPath, '-e', 'process.exit(3)'], localArgv: [process.execPath, '-e', 'process.exit(0)'], env: {}, onLocal: () => { local = true; }, output: sink, errors: sink }));
+  return { code, local, printed, reclaimed, hostsFile };
+}
+
+test(`${proof} — the helper's yield line and exit 143 start the attempt on this machine, with the host left open`, { timeout: 60_000 }, async () => {
+  const { code, local, printed, reclaimed, hostsFile } = await endingAfterYieldLine(143);
   assert.equal(code, 0, printed);
   assert.ok(local, `the attempt went on on this machine: ${printed}`);
   assert.match(printed, /gy-compute@reclaimed took back the borrowed session share this session ran on\. Starting this attempt on this machine\./);
   assert.equal(await sessionCooldown(reclaimed, hostsFile), null, 'a reclaimed share pauses no host');
+});
+
+test(`${proof} — a session that ends 0 after the yield line is done, not started again on this machine`, { timeout: 60_000 }, async () => {
+  const { code, local, printed } = await endingAfterYieldLine(0);
+  assert.equal(code, 0, printed);
+  assert.equal(local, false, `a finished session is not started again here: ${printed}`);
+  assert.doesNotMatch(printed, /Starting this attempt on this machine/);
 });

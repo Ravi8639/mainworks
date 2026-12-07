@@ -344,38 +344,56 @@ export function webglAvailable(): boolean {
   return Boolean(context);
 }
 
-/** What each building is for and who is changing it: what a hover says. */
-export interface HoverCard { name: string; colour: string; purpose: string; detail: string; who: string[] }
+/** What hovering `id` (a building, `block:<district>`, the factory or the yard) says. */
+export interface HoverCard {
+  id: string;
+  name: string;
+  colour: string;
+  purpose: string;
+  detail: string;
+  /** A building's links as one line, "depends on N / used by M" (GY-5112); nothing for the rest. */
+  links: string | null;
+  /** Who holds an item that changes it (GY-5112). */
+  working: Figure[];
+  /** Its last three merged items (GY-5112). */
+  recent: KnowledgeComponent['recent'];
+}
 
 const shapeWords: Record<Shape, string> = {
   tower: 'a tower, for control and loops', warehouse: 'a warehouse, for a large core module', tanks: 'tanks, for storage', plant: 'a plant, for gates and deploy',
   depot: 'a depot, for launch and install', office: 'an office, for a service or interface', hut: 'a hut, for a small module',
 };
 
-/** What hovering `id` (a building, `block:<district>`, the factory or the yard) says. */
-export function hoverCard(town: Town, knowledge: Pick<Knowledge, 'components'>, figures: readonly Figure[], waiting: number, lineTotal: number, id: string): HoverCard | null {
+export function hoverCard(town: Town, knowledge: Pick<Knowledge, 'components' | 'edges'>, figures: readonly Figure[], waiting: number, lineTotal: number, id: string): HoverCard | null {
   const lotOf = (district: string) => town.districts.find(entry => entry.id === district)!;
+  const plain = { links: null as string | null, working: [] as Figure[], recent: [] as KnowledgeComponent['recent'] };
   const building = town.buildings.find(entry => entry.id === id);
   if (building) {
+    const component = knowledge.components.find(entry => entry.id === id);
+    const dependsOn = new Set(knowledge.edges.filter(edge => edge.from === id && edge.to !== id).map(edge => edge.to)).size;
+    const usedBy = new Set(knowledge.edges.filter(edge => edge.to === id && edge.from !== id).map(edge => edge.from)).size;
     return {
-      name: building.name, colour: lotOf(building.district).colour,
-      purpose: knowledge.components.find(component => component.id === id)?.purpose ?? '',
+      id: building.id, name: building.name, colour: lotOf(building.district).colour,
+      purpose: component?.purpose ?? '',
       detail: `${building.lines.toLocaleString('en-US')} lines · ${shapeWords[building.shape]}`,
-      who: figures.filter(figure => figure.at === building.id).map(figure => `${figure.role} ${figure.name}: ${figure.key} ${figure.title}`),
+      links: `depends on ${dependsOn} / used by ${usedBy}`,
+      working: figures.filter(figure => figure.counts.some(entry => entry.building === id)),
+      recent: (component?.recent ?? []).slice(0, 3),
     };
   }
   const block = town.blocks.find(entry => `block:${entry.district}` === id);
-  if (block) return { name: `${block.count} more in ${lotOf(block.district).label}`, colour: lotOf(block.district).colour, purpose: `The smaller buildings of ${lotOf(block.district).label} share one block. Click to list them.`, detail: `${block.count} buildings`, who: [] };
-  if (id === FACTORY_ID) return { name: 'Mainworks line', colour: '#d4874a', purpose: 'Every item on the line, from the same snapshot as the Work page.', detail: `${lineTotal} item${lineTotal === 1 ? '' : 's'}`, who: [] };
-  if (id === 'yard') return { name: 'Waiting yard', colour: '#d4874a', purpose: waiting ? `${waiting} released item${waiting === 1 ? '' : 's'} with no files yet. A crate leaves when dispatch picks an account for it.` : 'Released items with no files yet wait here.', detail: `${waiting} waiting`, who: [] };
+  if (block) return { id, name: `${block.count} more in ${lotOf(block.district).label}`, colour: lotOf(block.district).colour, purpose: `The smaller buildings of ${lotOf(block.district).label} share one block. Click to list them.`, detail: `${block.count} buildings`, ...plain };
+  if (id === FACTORY_ID) return { id, name: 'Mainworks line', colour: '#d4874a', purpose: 'Every item on the line, from the same snapshot as the Work page.', detail: `${lineTotal} item${lineTotal === 1 ? '' : 's'}`, ...plain };
+  if (id === 'yard') return { id, name: 'Waiting yard', colour: '#d4874a', purpose: waiting ? `${waiting} released item${waiting === 1 ? '' : 's'} with no files yet. A crate leaves when dispatch picks an account for it.` : 'Released items with no files yet wait here.', detail: `${waiting} waiting`, ...plain };
+  // A building the shown revision no longer has: nothing to say.
   return null;
 }
 
 /** What the 3D scene and the 2D view both draw, and how they hand a click back to the page. */
 export interface SceneProps {
   town: Town;
-  /** The knowledge base the town was built from: what each building is for. */
-  knowledge: Pick<Knowledge, 'components'>;
+  /** The knowledge base the town was built from: what each building is for and what it links to. */
+  knowledge: Pick<Knowledge, 'components' | 'edges'>;
   figures: readonly Figure[];
   zoom: MapZoom;
   selection: MapSelection;

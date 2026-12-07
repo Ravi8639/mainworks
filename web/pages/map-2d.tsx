@@ -4,7 +4,7 @@ import {
   DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, frameBounds, freeRegion,
   type Box, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
-import FactoryBoard from './map-board';
+import { FactoryBoard, Hover } from './map-parts';
 
 /**
  * GY-5117: the Map's 2D view — the same town from above, a little from the south-east, drawn with SVG
@@ -176,8 +176,9 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
     if (!thing) return null;
     const extent = 'size' in thing ? thing.size : thing;
     const point = screen(thing.x + extent.width / 2, thing.z - extent.depth / 2);
-    // The card stands beside the thing, clear of the side card.
-    return { left: Math.max(4, Math.min(size.width - insetRight - 300, point.x + 10)), top: Math.max(4, point.y - 24 - (card ? 70 + card.who.length * 18 : 0)) };
+    // The card stands beside the thing, its foot at the thing's roof: clear of the side card, and never below the view.
+    const cardHeight = card ? 96 + (card.links ? 22 : 0) + (card.working.length ? 26 + card.working.length * 17 : 0) + (card.recent.length ? 26 + card.recent.length * 17 : 0) : 0;
+    return { left: Math.max(4, Math.min(size.width - insetRight - 300, point.x + 10)), top: Math.max(4, Math.min(size.height - cardHeight - 4, point.y - 24 - cardHeight)) };
   })();
 
   const pointerDown = (event: ReactPointerEvent<SVGSVGElement>) => { if (event.button === 0) drag.current = { x: event.clientX, y: event.clientY, view }; };
@@ -270,12 +271,7 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
         style={{ display: labels.get(FACTORY_ID) ? undefined : 'none', transform: (() => { const spot = labels.get(FACTORY_ID); return spot ? `translate(${spot.left.toFixed(1)}px,${spot.top.toFixed(1)}px)` : undefined; })() }}
         data-x={town.factory.x} data-z={town.factory.z}/>
     </div>
-    {card && anchor && <div className="map-tip" data-map-tooltip role="tooltip" style={{ left: anchor.left, top: anchor.top }}>
-      <strong className="map-tip-name" style={{ color: card.colour }}>{card.name}</strong>
-      <p>{card.purpose}</p>
-      <small>{card.detail}</small>
-      {card.who.length > 0 && <ul className="map-tip-who">{card.who.map(line => <li key={line}>{line}</li>)}</ul>}
-    </div>}
+    {card && anchor && <div className="map-tip" data-map-tooltip data-map-hover-card={card.id} role="tooltip" style={{ left: anchor.left, top: anchor.top }}><Hover card={card}/></div>}
   </div>;
 }
 

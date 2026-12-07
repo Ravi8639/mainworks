@@ -14,6 +14,7 @@ import type { Principal } from '../src/model';
 import type { ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { withoutWebGL } from './map-scene';
 
 // e2e:map-hover-card-working-here — GY-5112 AC-2. While a Builder holds a lease on an item whose
 // worktree touches a component, hovering that component on the Map names the Builder and item;
@@ -32,6 +33,8 @@ const go = (page: Page, hash: string) => page.evaluate(link => { location.hash =
 test('e2e:map-hover-card-working-here — hovering a component touched by a Builder\'s live worktree names the Builder and item, and clears when the lease ends', async ({ page, context }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1280, height: 800 });
+  // The Map's 2D view carries this case, as it does the older Map cases: its buildings are SVG groups a pointer reaches directly.
+  await withoutWebGL(context);
 
   const repo = await gitRepo({
     label: 'hover-working-repo',

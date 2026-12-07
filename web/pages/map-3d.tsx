@@ -4,9 +4,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
   DOUBLE_CLICK_MS, FACTORY_ID, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, shapeTop, freeRegion,
-  type Box, type HoverCard, type MapSelection, type SceneProps, type TagLabel,
+  type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
-import FactoryBoard from './map-board';
+import { FactoryBoard, Hover } from './map-parts';
 
 /**
  * GY-5117: the Map's 3D scene — the town the knowledge base gives, drawn with Three.js (a pinned
@@ -571,7 +571,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       const card = tip.current, box = currentHover ? next.get(currentHover) : undefined;
       // The card stands beside the thing, inside the room the side card and the minimap leave.
       if (card && box) {
-        card.style.transform = `translate(${Math.max(room.left + 4, Math.min(room.left + room.width - card.offsetWidth - 4, box.left + box.width + 10)).toFixed(1)}px,${Math.max(4, box.top).toFixed(1)}px)`;
+        card.style.transform = `translate(${Math.max(room.left + 4, Math.min(room.left + room.width - card.offsetWidth - 4, box.left + box.width + 10)).toFixed(1)}px,${Math.max(4, Math.min(height - card.offsetHeight - 4, box.top)).toFixed(1)}px)`;
       }
       boxes = next;
     };
@@ -750,17 +750,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       <FactoryBoard ref={tagRef(FACTORY_ID)} lineTotal={lineTotal} stations={stations} aria-pressed={isSelected(FACTORY_ID)} data-x={town.factory.x} data-z={town.factory.z} onClick={() => pick(FACTORY_ID)}/>
       {waiting > 0 && <button type="button" className="map-tag map-sign" ref={tagRef('yard')} data-tag="yard" data-tag-id="yard" tabIndex={-1} onClick={() => pick('yard')}>{`Waiting · ${Math.min(waiting, 99)}`}</button>}
       <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence}/>)}</span>
-      {card && <div ref={tip} className="map-tip" data-map-tooltip role="tooltip"><Hover card={card}/></div>}
+      {card && <div ref={tip} className="map-tip" data-map-tooltip data-map-hover-card={card.id} role="tooltip"><Hover card={card}/></div>}
     </div>
   </div>;
-}
-
-/** What hovering says: the name in its district's colour, what it is for, its size and who is changing it. */
-function Hover({ card }: { card: HoverCard }) {
-  return <>
-    <strong className="map-tip-name" style={{ color: card.colour }}>{card.name}</strong>
-    <p>{card.purpose}</p>
-    <small>{card.detail}</small>
-    {card.who.length > 0 && <ul className="map-tip-who">{card.who.map(line => <li key={line}>{line}</li>)}</ul>}
-  </>;
 }

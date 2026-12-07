@@ -4,7 +4,7 @@ import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/archite
 import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
-import type { Overlays } from '../../src/architecture/overlays';
+import type { Figure, Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';

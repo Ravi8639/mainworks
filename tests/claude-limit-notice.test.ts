@@ -96,7 +96,6 @@ test('unit:claude-limit-wordings-recognised — Claude\'s session, usage and Fab
   await chosen.release?.('fixture');
   const solo = loopConfig({ ...config, workers: [worker(['claude-a'])] });
   fleet.workerAccounts(['claude-a']);
-  // GY-3092: a role whose only account is held fails over to a usable fleet account, never the held one.
-  const failover = await selectAccount(solo, 'worker', solo.workers[0], probe);
-  assert.equal(failover.account?.name, 'claude-b', 'a role with only the held account fails over rather than reusing it');
+  // GY-5124: a worker role whose only account is held is refused, never the held one and never an account outside the role.
+  await assert.rejects(selectAccount(solo, 'worker', solo.workers[0], probe), /No healthy agent account for worker profile builder: no eligible account for worker: claude-a quota is exhausted until .*Fable limit/, 'a role with only the held account waits rather than reusing it');
 });

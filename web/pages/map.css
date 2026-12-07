@@ -16,8 +16,9 @@
 .map-overlay{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .map-pin{position:absolute;left:0;top:0;pointer-events:none;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;min-width:0;min-height:0}
 .map-pin:focus-visible{outline:2px solid var(--map-ink);outline-offset:-2px}
-.map-tag{pointer-events:none;background:none;border:0;padding:0;margin:0;min-height:0;font:600 12px/1.35 var(--font-sans);color:var(--map-ink);white-space:nowrap;cursor:pointer;text-align:left}
-.map-overlay .map-tag{position:absolute;left:0;top:0}
+.map-tag{pointer-events:auto;background:none;border:0;padding:0;margin:0;min-height:0;font:600 12px/1.35 var(--font-sans);color:var(--map-ink);white-space:nowrap;cursor:pointer;text-align:left}
+/* In 3D the scene reads every pointer itself, so its labels let them through; in the 2D view they take them. */
+.map-overlay .map-tag{position:absolute;left:0;top:0;pointer-events:none}
 .map-overlay .map-sign{background:var(--lot);border:1px solid color-mix(in srgb,var(--map-ink) 40%,transparent);border-radius:999px;padding:3px 11px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .map-overlay .map-building-label{background:color-mix(in srgb,#0a122a 74%,transparent);border:1px solid color-mix(in srgb,var(--map-ink) 18%,transparent);border-radius:999px;padding:2px 9px}
 .map-overlay .map-building-label.selected,.map-overlay .map-building-label:hover{background:#ffc35c;color:#1b1407;border-color:#ffc35c}

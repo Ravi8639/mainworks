@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 /**
  * GY-5117: what the Map's scene states in the DOM. The 3D view (Three.js, WebGL) and the 2D view
@@ -56,6 +56,14 @@ export function expectTagsApart(tags: TagBox[], what: string) {
     const overlap = Math.min(a.right, b.right) - Math.max(a.x, b.x) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 0.5;
     expect(overlap, `${what}: the ${a.kind} label "${a.text}" overlaps the ${b.kind} label "${b.text}"`).toBe(false);
   }
+}
+
+/** Makes the context's browser one without WebGL, before any page loads: the Map then draws its 2D view (AC-3). */
+export async function withoutWebGL(context: BrowserContext) {
+  await context.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) { return /^webgl/.test(type) ? null : (original as (this: HTMLCanvasElement, type: string, ...rest: unknown[]) => RenderingContext | null).call(this, type, ...rest); } as typeof original;
+  });
 }
 
 /** One building in the scene, in either view. */

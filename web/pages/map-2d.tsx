@@ -26,8 +26,8 @@ const style = (colour: string): CSSProperties => ({ '--lot': colour } as CSSProp
 export default function MapScene2D({ town, knowledge, figures, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, onNavigate, insetRight = 0, shift = { x: 0, y: 0 } }: SceneProps & { insetRight?: number }) {
   const host = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const [view, setView] = useState<View>({ x: -1, y: -1, w: 2, h: 2 });
+  // The view needs a shape before the scene is measured: a plain one stands in for the first moment (and for a page rendered on the server).
+  const [size, setSize] = useState({ width: 1280, height: 720 });
   const [hovered, setHovered] = useState<string | null>(null);
   const [labels, setLabels] = useState<Map<string, { left: number; top: number }>>(new Map());
   const drag = useRef<{ x: number; y: number; view: View } | null>(null);
@@ -71,6 +71,8 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
     const lot = town.districts.find(entry => entry.id === at.id);
     return lot ? around(lot.x, lot.z, Math.max(lot.half, lot.halfDepth) * 2 * 1.6) : home;
   };
+  // The view starts where its zoom and selection put it, so even a page rendered before any effect draws the right base.
+  const [view, setView] = useState<View>(() => targetFor(zoom, selection));
   // The view is resized, or the base is redrawn from a new knowledge base: the view snaps to where it was going.
   useEffect(() => { cancelAnimationFrame(flight.current); setView(targetFor(zoom, selection)); }, [home]); // eslint-disable-line react-hooks/exhaustive-deps
   // A click, a link or the Whole base button: the view flies there.
@@ -154,6 +156,7 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
     const building = town.buildings.find(entry => entry.id === id);
     if (building) return onNavigate({ kind: 'district', id: building.district }, { kind: 'building', id });
     if (town.blocks.some(entry => `block:${entry.district}` === id)) return onNavigate({ kind: 'district', id: id.slice('block:'.length) }, { kind: 'block', id: id.slice('block:'.length) });
+    if (id.startsWith('district:')) return onNavigate({ kind: 'district', id: id.slice('district:'.length) }, null);
     onNavigate({ kind: 'campus' }, id === 'yard' ? { kind: 'yard' } : { kind: 'factory' });
   };
   // A click selects after a moment in case a second click follows: a double-click flies there instead, once.
@@ -200,18 +203,18 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
     return { x: view.x + box.left / scale, y: view.y + box.top / scale, w: labelWidth(text) / scale, h: height / scale, cx: view.x + (box.left + labelWidth(text) / 2) / scale, baseline: view.y + (box.top + height - 5) / scale };
   };
   const sign = (id: string, text: string, colour: string, tag: TagLabel['tag'], attributes: Record<string, string> = {}) => {
+    // A sign that has found no place yet keeps its name in the page, out of sight.
     const box = placed(id, text, SIGN_HEIGHT);
     return <g className="map-tag map-sign" data-tag={tag} data-tag-id={id.replace(/^(district|block):/, '')} {...attributes} {...handlers(id)}
-      transform={box ? `translate(${box.x},${box.y})` : undefined} display={box ? undefined : 'none'} role="button" tabIndex={0} aria-label={text}>
-      {box && <rect width={box.w} height={box.h} rx={box.h / 2} fill={colour}/>}
-      {box && <text x={box.w / 2} y={box.h - 5 / scale} textAnchor="middle" style={{ fontSize: FONT / scale }}>{text}</text>}
+      transform={box ? `translate(${box.x},${box.y})` : 'scale(0)'} display={box ? undefined : 'none'} role="button" tabIndex={0} aria-label={text}>
+      <rect width={box?.w ?? 0} height={box?.h ?? 0} rx={(box?.h ?? 0) / 2} fill={colour}/>
+      <text x={(box?.w ?? 0) / 2} y={(box?.h ?? 0) - 5 / scale} textAnchor="middle" style={{ fontSize: FONT / scale }}>{text}</text>
     </g>;
   };
 
   // Painted from the north-west back, so a building covers what stands behind its roof.
   const painted = [...town.buildings].sort((a, b) => a.z + a.x - (b.z + b.x));
-  // Until the scene has a size on the page there is nothing to scale a view to.
-  if (!(size.width > 0 && size.height > 0 && Number.isFinite(scale) && scale > 0)) return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near="false"/>;
+  if (!(Number.isFinite(scale) && scale > 0)) return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near="false"/>;
   return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near={near ? 'true' : 'false'}>
     <svg ref={svg} className="map-flat" viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="img" aria-label="The base from above"
       onPointerDown={pointerDown} onClickCapture={swallow} onDoubleClickCapture={swallow}>
@@ -254,10 +257,10 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
         {sign(FACTORY_ID, 'Mainworks line', '#d4874a', 'factory', { 'data-tag-id': FACTORY_ID })}
         {waiting > 0 && sign('yard', `Waiting · ${Math.min(waiting, 99)}`, '#d4874a', 'yard', { 'data-tag-id': 'yard' })}
         {town.buildings.map(building => {
+          // A name that has found no place yet (far, neither hovered nor selected) stays in the page, out of sight.
           const box = placed(building.id, building.label);
-          if (!box) return null;
           return <text key={building.id} className={building.id === selectedId ? 'map-tag map-building-label selected' : 'map-tag map-building-label'} data-tag="building" data-tag-id={building.id}
-            x={box.cx} y={box.baseline} textAnchor="middle" style={{ fontSize: FONT / scale }} {...handlers(building.id)}>{building.label}</text>;
+            x={box?.cx ?? 0} y={box?.baseline ?? 0} textAnchor="middle" style={{ fontSize: FONT / scale }} display={box ? undefined : 'none'} {...handlers(building.id)}>{building.label}</text>;
         })}
       </g>
     </svg>

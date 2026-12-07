@@ -179,10 +179,13 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   const figures = useMemo(() => overlays?.figures ?? [], [overlays?.figures.map(figure => `${figure.key} ${figure.role} ${figure.at} ${figure.previous ?? ''} ${figure.contested.join(',')}`).join('\n')]);
   const sizeClasses = useMemo<Record<string, string>>(() => Object.fromEntries(layout?.placements.map(entry => [entry.id, entry.size_class]) ?? []), [layout]);
 
-  // A building opened from a link (Work's Map row) arrives with the whole base in view: it flies to its district once the layout is known.
-  // Whole base later keeps the card and stays wide, so this follows the selected building alone, not the zoom.
-  const linkedDistrict = selection?.kind === 'building' ? layout?.placements.find(entry => entry.id === selection.id)?.district : undefined;
-  useEffect(() => { if (linkedDistrict && zoom.kind === 'campus') onNavigate({ kind: 'district', id: linkedDistrict }, selection); }, [linkedDistrict]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A building opened from a link (Work's Map row, a shared address) arrives with the whole base in view: the view flies to its district
+  // once the layout is known. Whole base later keeps the card and stays wide, so this follows the selected building alone, not the zoom.
+  const linkedBuilding = selection?.kind === 'building' ? selection.id : null;
+  const linkedDistrict = linkedBuilding ? layout?.placements.find(entry => entry.id === linkedBuilding)?.district : undefined;
+  useEffect(() => {
+    if (linkedDistrict && zoom.kind === 'campus') onNavigate({ kind: 'district', id: linkedDistrict }, selection);
+  }, [linkedBuilding, linkedDistrict]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
   useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
 

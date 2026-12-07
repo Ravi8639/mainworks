@@ -570,7 +570,7 @@ export async function launchReview(root: string, work: Work, profileName: string
           ...(serving ? { serve: serving.directory } : {}) };
         if (product) await mkdir(headlessContext.screenshots = host ? join(checkout.worktree, '.mainworks-screenshots') : join(checkout.directory, 'screenshots'), { recursive: true });
         // GY-4790: a change to the dashboard (web/) is judged on whole-page screenshots of every page
-        // it touches, before (the base tip's build) and after (the head's), on the large fixture — or,
+        // it touches, before (the base tip's build) and after (the head's), on the realistic seed — or,
         // when the head is served on the install's own data (GY-5103), after only, read from that served head.
         let pageShots: PageShots | null = null;
         const pages = product && observed ? touchedPages(observed.files) : null;

@@ -16,6 +16,8 @@
 // - The loaded AppArmor trial profile: written and loaded under the new name beside the old one.
 // - Compose project, data volume and database: kept as they are (renaming a Postgres volume loses
 //   nothing only if nothing moves), recorded in the install's reused-names.json for the rename.
+// - Env vars: units' Environment lines take MAINWORKS_; the install's env files and the owner's shell
+//   keep GRAPHYARD_ ones, which setting() reads as the MAINWORKS_ ones.
 import { constants } from 'node:fs';
 import { access, chmod, lstat, readdir, readFile, rename, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -141,7 +143,8 @@ async function ignoreStateDirectory(root: string, transport: Transport, changes:
 async function migrateImages(transport: Transport, changes: string[]) {
   const docker = (args: string[], input?: string) => transport.exec('docker', args, { allowFailure: true, timeout: 600_000, ...(input === undefined ? {} : { input }) });
   const listed = await docker(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}']);
-  if (listed.code !== 0) return;
+  // No Docker on the host means no old images; a Docker that does not answer is retried on the next start.
+  if (listed.code !== 0) { if (/ENOENT/.test(listed.stderr)) return; throw new Error(`docker image ls exited ${listed.code}: ${listed.stderr.trim().split('\n').at(-1)}`); }
   const images = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => line && !line.endsWith(':<none>')));
   for (const image of images) {
     if (!image.startsWith(`${OLD}-`) || image === trialImage.old) continue;
@@ -189,7 +192,8 @@ async function recordReusedNames(installDir: string, changes: string[]) {
 
 /** Moves an install laid out under the old name to the new names; returns one line per change, none when nothing old exists. */
 export async function migrateOldNames(options: OldNameMigrationOptions = {}): Promise<string[]> {
-  const env = options.env ?? process.env, home = options.home ?? (env.HOME?.trim() || homedir());
+  // A given home is the whole install: its units live under it, never under this process's XDG_CONFIG_HOME.
+  const env = options.env ?? (options.home ? { HOME: options.home } : process.env), home = options.home ?? (env.HOME?.trim() || homedir());
   const transport = options.transport ?? localTransport(), root = options.root ? resolve(options.root) : null;
   const changes: string[] = [];
   const configHome = join(home, '.config', NEW);
@@ -213,8 +217,8 @@ export async function migrateOldNames(options: OldNameMigrationOptions = {}): Pr
   // The host-wide steps ask Docker and sudo, so they run until they have succeeded once.
   const done = join(configHome, 'old-names-migrated');
   if (await present(done)) return changes;
-  await migrateAppArmor(options.appArmorDirectory ?? '/etc/apparmor.d', transport, changes);
   await migrateImages(transport, changes);
+  await migrateAppArmor(options.appArmorDirectory ?? '/etc/apparmor.d', transport, changes);
   if (await isDirectory(configHome)) await writeFile(done, `${new Date().toISOString()}\n`, { mode: 0o600 });
   return changes;
 }

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
 import { signInProcess } from '../tests/helpers/sign-in-process';
+import { checkBuilderList } from './builder-ui-preflight';
 
 // e2e:client-beacon — GY-5269: the dashboard tells the control plane when a script error escapes it, when a read
 // fails and when a loading line stays for over 10 s, each once per page, kind and session, and Overview's Caretaker
@@ -83,6 +84,22 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     await expect(list).toBeHidden();
     await expect(page).toHaveURL(/#overview$/);
     await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
+
+    // Six faults of the dashboard's own, four more filed through the route: at 1280 and 390 px the list keeps five rows and folds the sixth, fits the page, and a line opens its page.
+    for (const [route, kind, detail] of [['work', 'error', 'TypeError: board is undefined'], ['goals', 'stuck_loading', 'Loading goals…'], ['map', 'failed_request', 'GET /api/flow answered 503'], ['item', 'stuck_loading', 'Loading…']])
+      await json('caretaker/faults', { method: 'POST', body: JSON.stringify({ route, kind, detail, version }) });
+    await expect(pill).toHaveAttribute('data-caretaker-faults', '6');
+    const panel = pill.locator('.caretaker-faults-panel');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await pill.locator('summary').click();
+      await checkBuilderList(panel, 'li', 6);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width} px`).toBe(true);
+      for (const link of await panel.getByRole('link').all()) expect(await link.evaluate(el => el.scrollWidth <= el.clientWidth), `a fault line wraps inside the list at ${width} px`).toBe(true);
+      await panel.getByRole('link').filter({ hasText: 'Dashboard error: beacon crash' }).click();
+      await expect(panel).toBeHidden();
+      await expect(page).toHaveURL(/#overview$/);
+    }
   } finally {
     if (priorBuild === undefined) delete process.env.MAINWORKS_BUILD_SHA; else process.env.MAINWORKS_BUILD_SHA = priorBuild;
     await http.close(); await database.close();

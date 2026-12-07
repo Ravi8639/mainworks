@@ -11,16 +11,18 @@ import { layoutArchitecture } from '../src/architecture/layout';
 import { repositoryPolicyAssignment } from '../src/model-boundary/repository-policy';
 import { makeRevisions } from '../fixtures/architecture-world/make-revisions.mjs';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { withoutWebGL } from './map-scene';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { mapFocus, mapHash } from '../web/pages/map';
 import { account, architectureWorld, source } from './architecture-world';
 
 // e2e:ui-architecture — GY-4978: Map, the seventh shell destination, over a real control plane serving
-// the Architecture world fixture through the real serve pass. Campus zoom shows district zones, a
-// district's buildings draw at their size class, a building's panel opens its files at the shown
-// revision and traces an edge to the other building; the header follows what serves (pending, then
-// rollback) keeping zoom and selection; the factory building counts the Work snapshot's items per
-// station and a Work item's Map row opens the map. Screenshots at workshop, districts and shrink.
+// the Architecture world fixture through the real serve pass, in its 2D view (a browser without
+// WebGL, GY-5117): district signs sit on their lots, every building draws at its size class, a
+// building's panel opens its files at the shown revision and traces an edge to the other building; a
+// district's sign flies to its district; the header follows what serves (pending, then rollback)
+// keeping zoom and selection; the factory building counts the Work snapshot's items per station and
+// a Work item's Map row opens the map. Screenshots at workshop, districts and shrink.
 
 const destinations = ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings'] as const;
 const shots = 'test-results/screenshots/ui-architecture';
@@ -50,6 +52,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     mkdirSync(shots, { recursive: true });
     const shot = (name: string) => page.screenshot({ path: `${shots}/${name}-${viewport.width}.png`, fullPage: true });
 
+    // GY-5117: the Map's 2D view, in a browser without WebGL.
+    await withoutWebGL(context);
     const world = makeRevisions(await temporaryDirectory(`ui-architecture-${viewport.width}`));
     const named = (name: string) => world.revisions.find(entry => entry.name === name)!.sha;
     const [workshop, districts, shrink] = [named('workshop'), named('growth'), named('shrink')];
@@ -128,25 +132,29 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(destination(page, name)).toHaveAttribute('aria-current', 'page');
       }
 
-      // Districts: zones at campus zoom with their names.
+      // Districts: every district's sign on its lot, with its name.
       await serve(districts);
       await expect(header(page)).toContainText('Live revision', { timeout: 20_000 });
       await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(districts), { timeout: 20_000 });
       const layout = layoutArchitecture(documents[districts]!, null, { seed: repository });
-      const zones = layout.districts.filter(entry => entry.id !== 'external');
+      const zones = layout.districts;
       expect(zones.length, 'the districts revision has several districts').toBeGreaterThan(1);
-      for (const zone of zones) await expect(page.locator(`[data-district="${zone.id}"] .map-zone-label`)).toHaveText(zone.label);
+      await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible();
+      for (const zone of zones) await expect(page.locator(`[data-map-canvas] [data-tag="district"][data-district="${zone.id}"]`)).toHaveText(zone.label);
       await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');
 
-      // Zoom into src: each building at its size class.
-      await page.locator('[data-district="src"]').click();
+      // Every building of every district is on the base at its size class (GY-5117: the whole base is one view).
+      await expect(page.locator('[data-map-canvas] g[data-building]:not([data-factory])')).toHaveCount(layout.placements.length);
+      for (const entry of layout.placements) await expect(page.locator(`[data-map-canvas] g[data-building="${entry.id}"]`)).toHaveAttribute('data-size-class', entry.size_class);
+      // Links are roads: one per pair of buildings the document links.
+      const pairs = new Set(documents[districts]!.edges.filter(entry => layout.placements.some(place => place.id === entry.from) && layout.placements.some(place => place.id === entry.to)).map(entry => [entry.from, entry.to].sort().join('->')));
+      await expect(page.locator('[data-map-canvas] [data-road]')).toHaveCount(pairs.size);
+
+      // A district's sign flies the view to its district.
+      await page.locator(`[data-map-canvas] [data-tag="district"][data-district="src"]`).click();
       await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
       const inSrc = layout.placements.filter(entry => entry.district === 'src');
-      await expect(page.locator('[data-map-canvas] [data-building]')).toHaveCount(inSrc.length);
-      for (const entry of inSrc) await expect(page.locator(`[data-map-canvas] [data-building="${entry.id}"]`)).toHaveAttribute('data-size-class', entry.size_class);
-      // Links between a district's buildings are its roads.
-      const srcIds = new Set(inSrc.map(entry => entry.id));
-      await expect(page.locator('[data-map-canvas] [data-road]')).toHaveCount(documents[districts]!.edges.filter(entry => srcIds.has(entry.from) && srcIds.has(entry.to)).length);
+      for (const entry of inSrc) await expect(page.locator(`[data-map-canvas] g[data-building="${entry.id}"]`)).toBeVisible();
 
       // The packing building's panel: responsibility, size basis, sources opening at the revision, edges with evidence.
       const packing = documents[districts]!.components.find(entry => entry.name === 'src/packing')!;
@@ -176,8 +184,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(panel.locator('[data-building-name]')).toHaveText('src/quality');
       await expect(page.locator(`[data-map-canvas] [data-building="${quality.id}"]`)).toHaveClass(/selected/);
 
-      // Back on packing; the shrink releases: quality is gone, packing stays, zoom and selection kept.
-      await page.locator(`[data-map-canvas] [data-building="${packing.id}"]`).click();
+      // Back on packing, by the link from quality to it (the view flew to quality); the shrink releases: quality is gone, packing stays, zoom and selection kept.
+      await panel.locator(`[data-edge="${packing.id}->${quality.id}"] [data-trace-edge]`).click();
+      await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
       await serve(shrink);
       await expect(header(page)).toContainText('Live revision', { timeout: 20_000 });
       await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(shrink), { timeout: 20_000 });
@@ -204,7 +213,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
 
       // The factory building: station counts from the Work snapshot, and its items listed.
-      await page.getByRole('button', { name: 'Campus' }).click();
+      await page.getByRole('button', { name: 'Whole base' }).click();
       const factory = page.locator('[data-factory="true"]');
       await factory.click();
       const line = page.locator('[data-map-panel="factory"]');

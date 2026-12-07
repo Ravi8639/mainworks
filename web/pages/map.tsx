@@ -189,7 +189,7 @@ export interface MapViewProps {
 }
 
 /** The side card's width on a wide screen, which the scene keeps the base clear of. */
-const CARD_WIDTH = 356;
+export const CARD_WIDTH = 356;
 
 /**
  * GY-4978: Map — seventh shell destination. GY-5109: everything it draws comes from the knowledge

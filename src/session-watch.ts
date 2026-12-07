@@ -12,8 +12,7 @@ import { maskSecrets } from './redaction.js';
 import { reservedCpuPrefix, reservedCpuProperties } from './reserved-cpus.js';
 import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './session-share.js';
 import { setting } from './setting.js';
-import { detectHeadlessExhaustion, detectLoggedOut } from './master/runtime-prompt.js';
-import { isLoginUnavailableMessage } from './login-home.js';
+import { detectHeadlessExhaustion, detectLoggedOut, isLoginUnavailableMessage } from './master/runtime-prompt.js';
 
 interface Renewal { lease: { epoch: number; expiresAt: string } | null; updatedAt: string }
 

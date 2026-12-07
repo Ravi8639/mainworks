@@ -243,6 +243,9 @@ export function detectHeadlessExhaustion(output: string, runtime: string | null 
  * credentials: run `muse login`" (GY-3441).
  */
 // GY-5072: Claude Code's lapsed OAuth login answers `Failed to authenticate` / `OAuth session (token) expired`.
+const loginUnavailablePattern = /login home unreachable|login home token file .* is missing|no usable login|live session outside the lease|login home [^\n]+ answered (?:401|403|404|5\d\d)|is outside allowed login homes/i;
+/** Whether TEXT says a session could not borrow a usable login from the login home (GY-5056); kept here so the watch supervisor reads it without loading the login home. */
+export const isLoginUnavailableMessage = (text: string): boolean => loginUnavailablePattern.test(text);
 const loggedOutMessage = /login expired|failed to authenticate|oauth (?:session|token) (?:has )?expired|authentication required|not logged in|not authenticated|please run .{0,20}login|(codex|agent|auth|muse) login|missing \w+ credentials|no api key found|\bauth\.json\b.{0,60}\b(?:does not exist|not found|is missing)\b|\b(?:no such file or directory|does not exist|not found)\b.{0,80}\bauth\.json\b/i;
 /** The line of a failed run's output that says its account is not logged in, or null. Only short output is read: a login refusal is the whole of what the agent printed, never a line inside its work. */
 export function detectLoggedOut(output: string): string | null {

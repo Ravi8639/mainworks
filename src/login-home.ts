@@ -15,6 +15,7 @@ import { loginFiles, remoteRuntimes } from './remote-session.js';
 import { expandLoginHome, runtimeDefaultHome } from './model/login-homes.js';
 import { runtimeAdapter } from './master/runtimes.js';
 import { setting } from './setting.js';
+import { isLoginUnavailableMessage } from './master/runtime-prompt.js';
 import { installConfigHomes } from './install/paths.js';
 import { unitCheckout } from './install/units.js';
 
@@ -120,7 +121,6 @@ export const defaultLoginHomePort = 4395;
 export const defaultLoginHomeUrl = `http://127.0.0.1:${defaultLoginHomePort}`;
 export const loginHomeUnitName = 'mainworks-login-home.service';
 
-const loginUnavailablePattern = /login home unreachable|login home token file .* is missing|no usable login|live session outside the lease|login home [^\n]+ answered (?:401|403|404|5\d\d)|is outside allowed login homes/i;
 const refusedHomePattern = /\bhome\s+([^\s'"]+)\s+is outside allowed login homes/i;
 export const extractRefusedLoginHome = (text: string): string | null => refusedHomePattern.exec(text)?.[1] ?? null;
 /** Raised when a session cannot borrow a usable login; callers wait or try another account without recording a strike (GY-5056). */
@@ -138,7 +138,7 @@ export class LoginHomeRefusedError extends LoginUnavailableError {
     this.home = home;
   }
 }
-export const isLoginUnavailableMessage = (text: string): boolean => loginUnavailablePattern.test(text);
+export { isLoginUnavailableMessage };
 export const isLoginUnavailableError = (error: unknown): boolean =>
   error instanceof LoginUnavailableError
   || (typeof error === 'object' && error !== null && (error as { loginUnavailable?: unknown }).loginUnavailable === true)

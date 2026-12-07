@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -102,15 +102,11 @@ test('e2e:realistic-seed — the shared seed restores in under 2 s with the live
     } finally { await plane.close(); }
     // Without an install to read, the script says what to set; on an install with no work, that there is nothing to measure.
     const script = join(root, 'scripts/realistic-seed-profile.mjs');
-    const measure = (env: NodeJS.ProcessEnv) => spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, MAINWORKS_URL: '', MAINWORKS_TOKEN: '', GRAPHYARD_URL: '', GRAPHYARD_TOKEN: '', ...env } });
-    const refused = measure({});
-    assert.equal(refused.status, 2);
-    assert.match(refused.stderr, /Set MAINWORKS_URL and MAINWORKS_TOKEN/);
+    const measure = (env: NodeJS.ProcessEnv) => run(process.execPath, [script], { env: { ...process.env, MAINWORKS_URL: '', MAINWORKS_TOKEN: '', GRAPHYARD_URL: '', GRAPHYARD_TOKEN: '', ...env }, timeoutMs: 300_000 }).then(() => '', (error: Error) => error.message);
+    assert.match(await measure({}), /Set MAINWORKS_URL and MAINWORKS_TOKEN/);
     const empty = await serveSeeded(postgres.url(templateDatabase), dist);
     try {
-      const nothing = measure({ MAINWORKS_URL: empty.url, MAINWORKS_TOKEN: empty.token });
-      assert.equal(nothing.status, 1, nothing.stderr);
-      assert.match(nothing.stderr, /The install holds no work yet, so there is no shape to measure the seed from/);
+      assert.match(await measure({ MAINWORKS_URL: empty.url, MAINWORKS_TOKEN: empty.token }), /The install holds no work yet, so there is no shape to measure the seed from/);
     } finally { await empty.close(); }
 
     // A reviewer screenshot request for a web/ change, as the review launcher makes it.

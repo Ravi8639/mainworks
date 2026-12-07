@@ -413,7 +413,7 @@ function stripLeadingSubsequence(argv: readonly string[], sub: readonly string[]
 
 /** Start one worker run under `mainworks watch`; returns early if it exits within `startupMs`, otherwise lists it live. */
 export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: string; ended: { output: string; ok: boolean; containedStep?: ContainedStepInput | null } | null }> {
-  const persistConversation = input.work !== 'caretaker' && input.work !== 'planner' && continuable(input.kind, input.contract);
+  const persistConversation = input.work !== 'caretaker' && input.work !== 'planner' && input.work !== 'goal-review' && continuable(input.kind, input.contract);
   const launch = await prepareHeadlessRun({ ...input, ...(input.loginHome && persistConversation ? { loginHome: { ...input.loginHome, conversation: `${input.loginHome.factory ?? input.loginHome.holder}:${input.work}` } } : {}) }, input.prompt, input.directory, input.coordinatorRoot, false, input.cores);
   const id = randomUUID(), directory = resolve(workerRunsDirectory(input.root), id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });

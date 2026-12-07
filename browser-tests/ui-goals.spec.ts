@@ -1,9 +1,15 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
+import { deployRecordPath } from '../src/deploy-watch';
+import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
+import { gitRepo } from '../tests/helpers/git-repo';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 
 // e2e:ui-goals — GY-4956 (Factory UI 4/7): Goals lets the owner delegate an outcome with a success
@@ -201,8 +207,20 @@ function crowdedProject() {
     goal: 'Factory clarity', stage: 'done', stageEnteredAt: at(-n * minute), delivery: { mergedAt: at(-n * minute), mergeSha: sha(String(n % 10)), authorizationRevision: 1 },
     ...(n % 4 ? {} : { releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: at(-n * minute + 5 * minute), interval: { from: at(-n * minute), to: at(0) } }] }),
   }));
-  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale], delivered };
+  // GY-5104: a goal whose items are all live, reviewed on the live install with one shortfall filed under it,
+  // and one whose review found none, so it is delivered.
+  const shot = 'goal-review-map-1280.png';
+  const mapGoal = item(500, 'Readable map', { goal: 'Readable map', stage: 'done', why: 'The owner reads the whole Map at a glance', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('5'), authorizationRevision: 1 },
+    goalReview: { goal: 'Readable map', state: 'shortfalls', at: at(-hour), items: ['GY-500', 'GY-501'], screenshots: [shot, 'goal-review-map-390.png'], shortfalls: [{ text: 'The Map is an unreadable 270 px column at 1280 px.', screenshot: shot, key: 'GY-502' }] } });
+  const mapItem = item(501, 'Map columns fit 390 px', { goal: 'Readable map', stage: 'done', delivery: { mergedAt: at(-90 * minute), mergeSha: sha('6'), authorizationRevision: 1 } });
+  const mapShortfall = item(502, 'Goal review: The Map is an unreadable 270 px column at 1280 px.', { goal: 'Readable map', stage: 'ready' });
+  const shipped = item(503, 'Clear deploys', { goal: 'Clear deploys', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('7'), authorizationRevision: 1 },
+    goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [] } });
+  // One whose items are all live but which no goal review has looked at yet: it waits, in the row.
+  const waiting = item(504, 'Speedy setup', { goal: 'Speedy setup', stage: 'done', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('8'), authorizationRevision: 1 } });
+  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting] };
 }
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test(`e2e:ui-goals — AC-2/4/5: crowded goals with failed and stale states at ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
@@ -222,6 +240,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       }
       if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
       if (path === 'work/GY-99') return route.fulfill({ json: open[0] });
+      if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: png });
+      if (path === 'work/GY-500') return route.fulfill({ json: delivered.find(w => w.key === 'GY-500') });
       if (path === 'status' && route.request().method() === 'GET') {
         const real = await (await route.fetch({ url: `${url}/api/status` })).json();
         return route.fulfill({ json: { ...real, now: at(0), production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
@@ -245,14 +265,23 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const goalsList = page.getByRole('region', { name: 'Open goals' });
       const rows = goalsList.locator('.goal-row');
       await expect(rows).toHaveCount(5, { timeout: 15_000 });
-      await expect(goalsList.getByRole('button', { name: 'Show 2 more', exact: true })).toBeVisible();
       for (const text of await rows.allTextContents()) expect(text, 'a goal row is a name and a count').toMatch(/^[^.]+\d+\/\d+ verified live ›$/);
       await check('Goals');
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
-      await goalsList.getByRole('button', { name: 'Show 2 more', exact: true }).click();
-      await expect(rows).toHaveCount(7);
+      // GY-5104: this crowded fixture holds nine open goals — five rows, then all nine, then five again.
+      await checkBuilderList(goalsList, '.goal-row', 9);
+      await goalsList.getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await expect(rows).toHaveCount(9);
+      // A goal whose items are all live and which no review has looked at yet says it waits for one.
+      await expect(rows.filter({ hasText: 'Speedy setup' })).toContainText('Goal review waits for the deploy ›');
+      await check('Goals');
+      // GY-5104: a goal is delivered only once its goal review found nothing short; it lists apart.
+      const deliveredList = page.getByRole('region', { name: 'Delivered goals' });
+      await checkBuilderList(deliveredList, '.goal-row', 1);
+      await expect(deliveredList.locator('.goal-row[data-goal="Clear deploys"]')).toContainText('verified live ›');
+      await expect(rows.filter({ hasText: 'Clear deploys' })).toHaveCount(0);
       await expect(page.locator('.goal-row[data-goal="Factory clarity"]')).toContainText('1000/4014 verified live');
       await expect(page.locator('.goal-row[data-goal="Faster trials"]')).toContainText('0/14 verified live');
 
@@ -276,9 +305,23 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await goalItems.getByRole('button', { name: `Show ${remaining} more`, exact: true }).click();
       await expect(items).toHaveCount(5 + remaining);
 
-      // The failed state: the item checking the target failed, so the outcome check says so beside 0 verified live.
+      // GY-5104: the goal review — its shortfall with the item it filed, and the screenshots from the live install.
       await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 2 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.locator('.goal-row[data-goal="Readable map"]').click();
+      const review = page.getByRole('region', { name: 'Goal review' });
+      await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
+      await expect(review.locator('img[alt="Goal review screenshot goal-review-map-1280.png"]')).toBeVisible();
+      await expect(review.locator('img')).toHaveCount(2);
+      await check('Readable map');
+      await page.screenshot({ path: `${shots}/goal-review-${viewport.width}.png`, fullPage: true });
+      await review.locator('[data-item="GY-502"]').click();
+      await expect(main).toContainText('Goal review: The Map is an unreadable 270 px column at 1280 px.');
+
+      // The failed state: the item checking the target failed, so the outcome check says so beside 0 verified live.
+      await goalsNav(page).click();
+      if (await page.getByRole('button', { name: '← All goals' }).isVisible()) await page.getByRole('button', { name: '← All goals' }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Faster trials"]').click();
       await expect(facts).toContainText(trialsTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');
@@ -291,3 +334,73 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     }
   });
 }
+
+test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor of the serving release shows Live and counts in Verified live', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const repo = await gitRepo({ label: 'ui-goals-live', files: { 'README.md': 'base\n' } });
+  const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+  const merge1 = commit('Merge GY-1: SRE log and off switch');
+  const servingSha = commit('Merge later release containing GY-1');
+  const merge2 = commit('Merge GY-2: Follow-up not yet deployed');
+  const writeDeploy = (tip: string) => {
+    const file = deployRecordPath(repo.root);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
+  };
+  writeDeploy(servingSha);
+  const restore = pointRepositoryRoot(repo.root);
+  const { url, store, close } = await openLivePlane(context, `ui_goals_live_${Date.now()}`, {
+    repository: 'fixture/shop',
+    principals: principals as never,
+    gitRunner: gitRunnerFor(repo.root),
+  });
+  await serveXterm(context);
+  const call = (token: string, path: string, body?: unknown) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `ui-goals-live-${path}-${Math.random()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const goal = 'SRE role in every install';
+  const createMerged = async (title: string, mergeSha: string, mergedAt: string) => {
+    const response = await call('test-human-operator', 'work', {
+      title, goal, why: 'The SRE log and off switch run on every install', simplest: 'Log SRE actions behind an off switch',
+      criteria: [], dependencies: [], policy: { review: true, checks: ['test'] },
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const created = await response.json() as { id: string; key: string };
+    const { rows } = await store.pool.query('SELECT document FROM work_items WHERE id = $1', [created.id]);
+    const merged = { ...rows[0].document, stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
+    await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [created.id, JSON.stringify(merged)]);
+    return created;
+  };
+  try {
+    const t1 = new Date(Date.now() - 2 * hour).toISOString();
+    const t2 = new Date(Date.now() - 30 * minute).toISOString();
+    const item1 = await createMerged('Record each SRE action behind an off switch', merge1, t1);
+    const item2 = await createMerged('Follow-up SRE check not yet deployed', merge2, t2);
+
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes', { timeout: 15_000 });
+    const items = page.getByRole('region', { name: 'Goal items' });
+    await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
+    await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Merged, not live yet · \d/);
+
+    // Once the serving release advances to include the second merge, both items show Live and count in Verified live.
+    writeDeploy(merge2);
+    await page.reload();
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await goalsNav(page).click();
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
+    await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Live · \d/);
+  } finally {
+    await page.close();
+    await close();
+    restore();
+  }
+});

@@ -12,7 +12,7 @@ import type { Store } from '../src/store.js';
 import { apiOk } from './helpers/api.js';
 import { server } from '../src/server/index.js';
 import { emptyRegistry, type AgentRegistry } from '../src/model/registry.js';
-import { capacityWaitHint, type FleetProbe } from '../src/fleet.js';
+import { capacityWaitHint, capacityWaitOnly, type FleetProbe } from '../src/fleet.js';
 import { atomicPrivateWrite, loadMasterConfig } from '../src/master/config.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { selectAccount } from '../src/master/environments.js';
@@ -247,4 +247,8 @@ test('unit:capacity-wait-no-wake — a dispatch whose usable accounts are all at
   const after = await ok('agent-registry/document', coordinator) as AgentRegistry;
   assert.equal(after.sessions.filter(session => session.account === 'claude-a' && !session.endedAt).length, 3, 'the freed session is taken by the launch');
   for (const session of after.sessions.filter(session => !session.endedAt)) await ok(`agent-registry/sessions/${session.id}/end`, coordinator, { reason: 'fixture completed' });
+
+  // All accounts exhausted until a known reset still wait (GY-5082), while a dispatch-excluded account beside only signed-out ones fails rather than waiting for a slot.
+  assert.equal(capacityWaitOnly([{ reason: 'opencode-a quota is exhausted until 2026-12-08T00:00:00.000Z (limit)' }]), true);
+  assert.equal(capacityWaitOnly([{ reason: 'claude-a already failed to start a session under this dispatch' }, { reason: 'claude-b is not logged in: Not logged in' }]), false);
 });

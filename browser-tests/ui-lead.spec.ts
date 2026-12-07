@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
@@ -11,6 +11,8 @@ import { openLivePlane, signInWithLink } from './signed-in';
 import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
+import { saveMasterState } from './master-state';
+import { encodeLoopPanes, loopPanesHeader, loopPresenceHeader } from '../src/model/loop-presence';
 
 // e2e:ui-lead — GY-4958 (Factory UI 6/7): the Lead page is four tabs — Conversation, Live session,
 // History and Product — with decisions, the latest update and the composer first, and held and
@@ -26,6 +28,31 @@ async function aboveFold(locator: Locator, height: number, label: string) {
   const box = (await locator.boundingBox())!;
   expect(box.y, `${label} starts on screen`).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height, `${label} above the fold`).toBeLessThanOrEqual(height);
+}
+/** AC-1 (GY-5175): at 390 px every card showing in the feed shows its whole text, and the line under the
+ *  composer sits whole above the version label and the bottom navigation. */
+async function phoneBoxes(page: Page, footer: Locator, label: string) {
+  const feed = page.locator('.lead-feed');
+  await expect(page.locator('.version-label'), `${label}: version label`).toBeVisible(settled);
+  await expect(footer, `${label}: footer`).toBeVisible(settled);
+  await page.waitForTimeout(500);
+  const [header, list, version, nav, note] = await Promise.all([page.locator('header.main-top-bar'), feed, page.locator('.version-label'), page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
+  expect(list.y, `${label}: the feed starts below the header`).toBeGreaterThanOrEqual(header.y + header.height);
+  let showing = 0;
+  for (const card of await feed.locator('.lead-card').all()) {
+    const box = (await card.boundingBox())!;
+    if (box.y + box.height <= list.y || box.y >= list.y + list.height) continue;
+    showing++;
+    const text = (await card.locator('.lead-what').boundingBox())!;
+    expect(text.y, `${label}: a showing card's text is not cut off at the top`).toBeGreaterThanOrEqual(list.y);
+    expect(text.y + text.height, `${label}: a showing card's text is not cut off at the bottom`).toBeLessThanOrEqual(list.y + list.height);
+  }
+  expect(showing, `${label}: a card shows`).toBeGreaterThan(0);
+  expect(await footer.evaluate(element => element.scrollHeight - element.clientHeight), `${label}: footer clipped`).toBeLessThanOrEqual(0);
+  const clip = await footer.evaluate(element => element.closest('.lead-conversation')!.getBoundingClientRect().bottom);
+  expect(note.y + note.height, `${label}: footer cut off by the conversation`).toBeLessThanOrEqual(clip);
+  expect(note.y + note.height, `${label}: footer over the version label`).toBeLessThanOrEqual(version.y);
+  expect(note.y + note.height, `${label}: footer over the bottom navigation`).toBeLessThanOrEqual(nav.y);
 }
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
@@ -167,6 +194,47 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
   }
 });
 
+// GY-5172: with the Lead running, the page shows it within 10 s at both widths, before its terminal answers.
+// The status line read the Lead only from the terminal socket, which on the live install answers late
+// (xterm.js from a CDN, then herdr reads on a loaded host), so the page said 'Lead is connecting…'. The loop
+// names the Lead's pane on its own read; the page shows the Lead running from that, then the terminal's state.
+test('e2e:ui-lead — GY-5172: a running Lead shows as running within 10 s at 1280 and 390 px while its terminal has not answered, then as working', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const database = await signInDatabase();
+  const site = await temporaryDirectory('ui-lead-running');
+  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  const stateFile = join(site, 'master.daemon.json');
+  await saveMasterState(stateFile, { master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'working', since: new Date().toISOString() });
+  const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HOME: site, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: stateFile, GRAPHYARD_TEST_BRIDGE_STATE: stateFile, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+  const [{ url }] = await once(child, 'message') as [{ url: string }];
+  const terminals = async (type: 'hold-terminals' | 'release-terminals') => { const answered = once(child, 'message'); child.send({ type }); await answered; };
+  try {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      // The loop's own read names the Lead's pane, as it does every cycle.
+      const read = await fetch(`${url}/api/status`, { headers: { Authorization: 'Bearer test-coordinator', [loopPresenceHeader]: '30',
+        [loopPanesHeader]: encodeLoopPanes({ configHome: null, session: null, host: 'host-1', running: true, master: 'w1:master' }) } });
+      expect(read.status).toBe(200);
+      // The page's terminal has not answered yet, as on a loaded host.
+      await terminals('hold-terminals');
+      const page = await openAs(browser, url, 'test-human-operator', '#master', viewport);
+      const status = page.locator('.lead-status');
+      await expect(status, `at ${viewport.width} px the Lead shows as running`).toHaveAttribute('data-lead-state', 'running', { timeout: 10_000 });
+      await expect(status).toHaveText('Lead is running');
+      expect(await sideways(page), `no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `${shots}/running-${viewport.width}.png`, fullPage: true });
+      // The terminal answers: its reading replaces the loop's.
+      await terminals('release-terminals');
+      await expect(status, `at ${viewport.width} px the Lead shows as working`).toHaveAttribute('data-lead-state', 'working', { timeout: 10_000 });
+      await expect(status).toContainText('Lead is working');
+      await page.context().close();
+    }
+  } finally {
+    const ended = once(child, 'exit'); child.send('stop'); await ended;
+    await database.close(); await rm(site, { recursive: true, force: true });
+  }
+});
+
 // ── AC-1/4/5: a crowded project with failed and stale states, and a Lead that is not attached ──
 const minute = 60_000, hour = 60 * minute;
 const NOW = Date.parse('2026-12-05T10:00:00Z');
@@ -193,17 +261,25 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
     expect(counts.delivered).toBeGreaterThanOrEqual(4000);
     await page.setViewportSize(viewport);
-    const { url, engine, close } = await openLivePlane(context, `ui_lead_${viewport.width}_${Date.now()}`);
+    const { url, engine, close } = await openLivePlane(context, `ui_lead_${viewport.width}_${Date.now()}`, { principals: [
+      { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+      { id: 'watcher', role: 'reader', sessionKind: 'human', token: 'test-watch' },
+    ] });
     // The Lead's latest update is a real decision on the real ledger: a priority change on a real item.
     const operator = { id: 'operator', role: 'admin', sessionKind: 'human' } as const;
     let goal = await engine.execute(operator, 'create', null, { type: 'chore', title: 'Release check repair', priority: 2, criteria: [{ id: 'AC-1', text: 'Proven', proofs: ['e2e:fixture'] }] }, randomUUID());
+    // Earlier decisions fill the feed above it, as on a live Lead, so the feed scrolls.
+    for (const title of ['Docs refresh', 'Settings copy', 'Agent seat review']) {
+      const earlier = await engine.execute(operator, 'create', null, { type: 'chore', title, priority: 2, criteria: [{ id: 'AC-1', text: 'Proven', proofs: ['e2e:fixture'] }] }, randomUUID());
+      await engine.execute(operator, 'priority', earlier!.id, { priority: 1, reason: `${title} waits on the release check.` }, randomUUID());
+    }
     goal = await engine.execute(operator, 'priority', goal!.id, { priority: 0, reason: 'The release check blocks every merge.' }, randomUUID());
     await serveXterm(context);
     // No Lead session answers: the page must say the Lead is not attached.
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     const notMoving = open.slice(0, 25).map(row => ({ key: row.key, title: row.title, stage: row.stage, ageMs: NOW - Date.parse(row.stageEnteredAt as string), owner: 'nobody', blocker: row.blocker }));
     const held = open.slice(25, 30).map(row => ({ key: row.key, title: row.title, stage: 'ready', ageMs: 3 * hour, reason: 'Waiting for goal order' }));
-    await page.route('**/api/**', async route => {
+    const mock = async (route: Route) => {
       const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
       if (path === 'work-snapshot') {
         const real = await (await route.fetch({ url: `${url}/api/work-snapshot` })).json();
@@ -214,10 +290,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       if (path === 'not-moving') return route.fulfill({ json: { notMoving, held } });
       if (path === 'status' && route.request().method() === 'GET') {
         const real = await (await route.fetch({ url: `${url}/api/status` })).json();
-        return route.fulfill({ json: { ...real, now: at(0), production: { observedAt: at(-6 * hour), serving: 'c'.repeat(40), error: 'Production watch has not answered for 6 h', incidents: [] } } });
+        return route.fulfill({ json: { ...real, now: at(0), build: { ...real.build, commit: 'c6ddb5d'.padEnd(40, '0') }, production: { observedAt: at(-6 * hour), serving: 'c'.repeat(40), error: 'Production watch has not answered for 6 h', incidents: [] } } });
       }
       return route.fallback();
-    });
+    };
+    await page.route('**/api/**', mock);
     try {
       await signInWithLink(page, url, 'lead');
       const conversation = page.getByRole('region', { name: 'Conversation with the Lead' });
@@ -227,6 +304,18 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await aboveFold(update, viewport.height, 'the latest update');
       await aboveFold(page.locator('#lead-message'), viewport.height, 'the composer');
       await aboveFold(page.getByRole('button', { name: 'Send', exact: true }), viewport.height, 'Send');
+      if (viewport.width === 390) {
+        await expect(conversation).toContainText('Messages you send are queued in this browser', { timeout: 30_000 });
+        await phoneBoxes(page, conversation.locator('.lead-box-note').last(), 'operator');
+        const watcher = await context.newPage();
+        await watcher.setViewportSize(viewport);
+        // The viewer sees the real project: nothing held or not moving, so the watch note is the page's last line.
+        await watcher.route('**/api/status', mock);
+        await watcher.addInitScript(() => sessionStorage.setItem('graphyard-token', 'test-watch'));
+        await watcher.goto('/#lead');
+        await phoneBoxes(watcher, watcher.getByText(watchNote), 'viewer');
+        await watcher.close();
+      }
       // Not moving and held: one collapsed line each with its count; open, each row a short status and an age.
       for (const [selector, label, count] of [['[data-not-moving]', 'Not moving', 25], ['[data-held]', 'Held', 5]] as const) {
         const section = conversation.locator(selector), summary = section.locator('summary');

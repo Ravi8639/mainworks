@@ -27,7 +27,7 @@ import { unlaunchableLine, unlaunchableNext, workerAccounts, workersAllowed } fr
 import { fixedHeavyJobLimit, heavyDrainLine, heavyJobBudget, heavyJobLimit, heavyJobsDirectory, imbalanceLine, liveSlots, readHeavyDrain, readMachines, readStrictCap, shardsOnHost, slotHolders, trialPlacementLines } from '../master/verification-slots.js';
 import { budgetLine, fallbackLine, machineLine, machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
 import { lastHostFallbacks } from '../merge-writer/trial-run.js';
-import { standingLimit } from '../master/profiles.js';
+import { schedulesPaused, standingLimit } from '../master/profiles.js';
 import { attemptBoundSummary } from '../master/attempt-bound.js';
 import { mergeWriterSummary, quietedBaseFailures, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
 import { baseFailureName } from '../merge-writer/base-failure-revert.js';
@@ -410,6 +410,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-4332: when the deploy watch's last pass ran, what it saw, and whether it is stale (>10m).
     deployWatch: deployWatchStatus(controlRecord, now),
     // GY-3890, GY-4396, GY-4585, GY-5043: whether the planner is on (or off with who turned it off), how many open planner drafts await criteria, the waiting drafts+ready buffer count against its minimum, and the loop's planner record (at, filedAt, result, failures, nextAt).
+    // GY-5165: while the owner's pause stands, the one line saying the daily full run and planner are paused, by whom, since and until when.
+    ...(schedulesPaused(master.run, now) ? { schedules: `Full runs and planner paused by ${master.run.schedules!.by} since ${master.run.schedules!.at}${master.run.schedules!.until ? ` until ${master.run.schedules!.until}` : ''}. Resume: mainworks lead config schedules=on` } : {}),
     planner: {
       ...(master.run.planner?.enabled === false
         ? { on: false, by: master.run.planner.by, at: master.run.planner.at }

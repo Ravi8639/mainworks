@@ -213,23 +213,23 @@ export function loopReads(where: Where, options: { gate: boolean; attribute?: bo
 }
 
 /** One loop process: its own daemon state and effects over the world; `cycle()` runs one coordination cycle. `architecture` is the loop's architecture step over the world's checkout, posting to the world's plane. */
-export function pipelineLoop(where: Where, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads; architecture?: ArchitectureEffects }) {
+export function pipelineLoop(where: Where, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads; architecture?: ArchitectureEffects; now?: () => number; planner?: DaemonEffects['planner'] }) {
   const state: DaemonState = emptyDaemonState(where.config);
   const lines: string[] = [], reworks: string[] = [];
   let gate = options.gate, lastSnapshot: Work[] = [];
   const effects = () => {
     const mergeWriter = loopReads(where, { gate, attribute: options.attribute });
     return { agents: () => [], herdr: () => ({ agents: [], available: true }), credentials: async () => ({}),
-      snapshot: async () => ({ work: lastSnapshot = await where.snapshot(), now: new Date().toISOString() }), closeSession: () => {}, dispatch: async () => {},
+      snapshot: async () => ({ work: lastSnapshot = await where.snapshot(), now: new Date((options.now ?? Date.now)()).toISOString() }), closeSession: () => {}, dispatch: async () => {},
       decisions: async () => ({ decisions: [] }), persist: async () => {}, github: githubDouble, merge: githubDouble,
       mergeWriter: options.wrapMergeWriter ? options.wrapMergeWriter(mergeWriter) : mergeWriter, rework: async (item: Work) => { reworks.push(item.key); },
-      ...(options.architecture ? { architecture: options.architecture } : {}) } as unknown as DaemonEffects;
+      ...(options.architecture ? { architecture: options.architecture } : {}), ...(options.planner ? { planner: options.planner } : {}) } as unknown as DaemonEffects;
   };
   return {
     state, lines, reworks,
     get lastSnapshot() { return lastSnapshot; },
     gating: (on: boolean) => { gate = on; },
-    cycle: () => runCycle(where.config, state, effects(), Date.now, undefined, line => { lines.push(line); }),
+    cycle: () => runCycle(where.config, state, effects(), options.now ?? Date.now, undefined, line => { lines.push(line); }),
   };
 }
 

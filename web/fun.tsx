@@ -83,7 +83,7 @@ export function ShippedToast({ item, goal, onClose }: { item: Work; goal?: strin
   const builder = builderOf(item), name = builder ? friendlyName(builder) ?? builder : builder, took = buildTime(item);
   return <><div className="toast pulse" aria-live="polite" data-toast={item.key} onClick={onClose}>
     <TaskKey itemKey={item.key}/>{' '}
-    {builder ? <span title={builder}>{name}</span> : PRODUCT_NAME} shipped “{item.title}”{took && <> in {took}</>} 🎉{goal && <> That finishes “{goal}”.</>}
+    {builder ? <span title={builder}>{name}</span> : PRODUCT_NAME} shipped “{item.title}”{took && <> in {took}</>} 🎉{goal && <> That was the last change of “{goal}”. Its goal review is next.</>}
   </div><Confetti big={!!goal}/></>;
 }
 /** The goal whose last non-closed task is `item`, now that it shipped (GY-3601). */

@@ -116,7 +116,7 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.deepEqual(confirmedView.ruled_out, []);
     const { schema, edges, ruled_out, components, ...rest } = confirmedView;
     assert.deepEqual({ ...rest, schema: two.schema, edges: two.edges, components: two.components, ruled_out: undefined }, { ...two, ruled_out: undefined }, 'the knowledge base adds each component\'s district and purpose, the rulings on the edges and nothing else');
-    assert.deepEqual(components.map(({ district, purpose, ...own }) => own), two.components, 'each component is the document\'s, plus its district and purpose');
+    assert.deepEqual(components.map(({ purpose, ...own }) => own), two.components, 'each component is the document\'s, plus its purpose');
     assert.deepEqual(components.map(entry => entry.purpose), two.components.map(entry => entry.responsibility.text));
     const standing = await investigate({ repository, document: two, edge: edge(outbox) });
     assert.equal(standing.status, 409);

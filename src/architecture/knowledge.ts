@@ -47,6 +47,13 @@ export function knowledgeAt(document: ArchitectureDocument, rulings: readonly Ru
   });
   return {
     ...document, schema: 'mainworks.knowledge/1', edges, ruled_out,
-    components: document.components.map(component => ({ ...component, district: districtOf(component), purpose: component.responsibility.text })),
+    components: document.components.map(component => ({
+      ...component,
+      district: component.district ?? districtOf(component),
+      keyFiles: component.keyFiles ?? [],
+      fingerprint: component.fingerprint ?? '',
+      recent: component.recent ?? [],
+      purpose: component.responsibility.text,
+    })),
   };
 }

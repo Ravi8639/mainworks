@@ -462,8 +462,8 @@ const pillText = (pill: Locator) => pill.evaluate(node => {
   const outer = node.getBoundingClientRect(), lines = new Set<number>(); let cut = node.scrollWidth > node.clientWidth;
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
   for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    let clipped = false;
-    for (let element = text.parentElement!; element && element !== node && !clipped; element = element.parentElement) {
+    let element: HTMLElement | null = text.parentElement, clipped = false;
+    for (; element && element !== node && !clipped; element = element.parentElement) {
       const style = getComputedStyle(element);
       clipped = element.classList.contains('caretaker-faults-panel') || style.display === 'none' || style.visibility === 'hidden' || style.clip !== 'auto';
     }
@@ -551,8 +551,8 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     await page.screenshot({ path: `${shots}/status-pill-390.png` });
 
     // The Caretaker count opens the list of the five faults it counts, each a link to the page that shows it.
-    const count = pill.locator('summary');
-    await expect(count).toHaveAccessibleName('Caretaker: 5 faults · 0 min ago');
+    const count = pill.locator('.caretaker-count');
+    await expect(pill.locator('summary')).toHaveAccessibleName('Caretaker: 5 faults · 0 min ago');
     await count.click();
     const list = page.getByRole('list', { name: 'Caretaker faults' }), links = list.getByRole('link');
     await expect(links).toHaveCount(5);
@@ -591,6 +591,14 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     expect(wide.x).toBeGreaterThanOrEqual(0);
     expect(wide.x + wide.width).toBeLessThanOrEqual(1280);
     await page.screenshot({ path: `${shots}/status-pill-faults-1280.png` });
+    await count.click();
+    // Between the two, a narrower bar gives way in its activity figures, and the count stays whole on its one line.
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await oneLine('at 1024 px');
+    await expect(count).toHaveText('Caretaker: 5 faults · 0 min ago');
+    await expect(count).toBeInViewport({ ratio: 1 });
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/status-pill-1024.png` });
   } finally {
     setRepositoryPolicy(policy);
     await page.close();

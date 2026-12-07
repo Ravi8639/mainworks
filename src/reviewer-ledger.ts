@@ -52,6 +52,7 @@ export const reviewRecordSchema = z.object({
   reviewInputs: z.object({
     criteria: z.array(z.object({ id: z.string(), text: z.string(), proofs: z.array(z.string()) })),
     scenarioRequirements: z.array(z.object({ proof: z.string(), revision: z.number(), environment: z.string(), hash: z.string() })),
+    seam: z.string().optional(),
   }).optional(),
   reviewRound: z.object({ previousHead: sha40.optional(), changesRequested: z.number().int().nonnegative(), earlierFindings: z.array(z.string().min(1).max(300)).max(10).optional() }).strip().optional(),
   mode: z.literal('control-plane').optional(),

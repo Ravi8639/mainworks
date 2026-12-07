@@ -86,6 +86,19 @@ export async function settled(page: Page, locator: Locator) {
 /** The pointer rests on the building; in 3D the scene's own pointer handling reads it off the canvas. */
 export const hoverBuilding = async (page: Page, id: string) => { const target = building(page, id); await settled(page, target); await target.hover({ force: true }); };
 
+/** What the WebGL canvas itself has painted around the building, with every label, card and record on top of it hidden. */
+export async function paintedAround(page: Page, id: string): Promise<Buffer> {
+  const box = (await building(page, id).boundingBox())!;
+  const viewport = page.viewportSize()!;
+  const pad = 40, x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
+  const clip = { x, y, width: Math.min(viewport.width, box.x + box.width + pad) - x, height: Math.min(viewport.height, box.y + box.height + pad) - y };
+  const hide = await page.addStyleTag({ content: '[data-map-canvas] *:not(canvas){visibility:hidden!important}[data-map-canvas] canvas{visibility:visible!important}' });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const shot = await page.screenshot({ clip });
+  await hide.evaluate(node => (node as Element).remove());
+  return shot;
+}
+
 /** Selects the building; in 3D the click lands on the canvas under the building's record. */
 export const clickBuilding = async (page: Page, id: string) => { const target = building(page, id); await settled(page, target); await target.click({ force: true }); };
 

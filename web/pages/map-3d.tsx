@@ -378,6 +378,9 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     const crates = new THREE.Group();
     scene.add(crates);
     let crateCount = -1;
+    // A frame is drawn only when something changed: the camera, the people, a ring or a highlight.
+    let dirty = true;
+    const requestRender = () => { dirty = true; };
     const drawPeople = (people: readonly Figure[], waitingCount: number) => {
       const shown = people.flatMap(figure => { const building = town.buildings.find(entry => entry.id === figure.at); return building ? [{ figure, building }] : []; }).slice(0, BOT_CAPACITY);
       shown.forEach(({ figure, building }, index) => {
@@ -389,6 +392,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       });
       botBody.count = botHead.count = shown.length;
       for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
+      requestRender();
       if (crateCount === Math.min(12, waitingCount)) return;
       crateCount = Math.min(12, waitingCount);
       crates.clear();
@@ -413,9 +417,11 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     };
     const selectedRing = ring(THEME.accent), hoveredRing = ring('#ffffff');
     const mark = (mesh: THREE.Mesh, thing: Thing | undefined) => {
+      const radius = thing ? Math.max(thing.width, thing.depth) * 0.72 + 1 : 0;
+      if (mesh.visible === Boolean(thing) && (!thing || (mesh.position.x === thing.x && mesh.position.z === thing.z && mesh.scale.x === radius))) return;
+      requestRender();
       mesh.visible = Boolean(thing);
       if (!thing) return;
-      const radius = Math.max(thing.width, thing.depth) * 0.72 + 1;
       mesh.position.set(thing.x, ROAD_TOP + 0.08, thing.z);
       mesh.scale.set(radius, radius, radius);
       mesh.updateMatrix();
@@ -551,6 +557,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       mark(selectedRing, key ? reachable.get(key) : current?.kind === 'factory' ? reachable.get(FACTORY_ID) : current?.kind === 'yard' ? reachable.get('yard') : undefined);
       town.roads.forEach((road, index) => roads.setColorAt(index, colour.set(key && (road.from === key || road.to === key) ? THEME.roadLit : road.confidence === 'inferred' ? THEME.roadInferred : THEME.road)));
       if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
+      requestRender();
     };
 
     // The pointer reaches a thing by its volume, else by its record on the page, else by a label: a district's sign, a name, a block, the board.
@@ -612,8 +619,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     listen('webglcontextlost', onLost);
 
     // Drawing only when something moved; the records follow every drawing.
-    let dirty = true, frame = 0, placed = false;
-    const requestRender = () => { dirty = true; };
+    let frame = 0, placed = false;
     controls.addEventListener('change', requestRender);
     // The side card's width leaves the view, and the base sits right and up of the minimap's corner; a view of the whole base is fitted again.
     const reframe = () => {

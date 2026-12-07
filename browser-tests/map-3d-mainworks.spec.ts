@@ -19,7 +19,7 @@ import type { ArchitectureReply } from '../web/pages/map';
 import { buildingSize, largestModuleLines, shapeOf } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickBuilding, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags, wholeBase } from './map-scene';
+import { building, clickBuilding, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -153,7 +153,12 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     // Hover names a building: what it does, its size and who is building there; its label shows and still nothing overlaps.
     const store = knowledge.components.find(component => component.kind === 'storage')!;
     const biggest = [...knowledge.components].sort((a, b) => b.size.lines - a.size.lines)[0]!;
+    // The scene paints the hover ring with the camera standing still: nothing but the pointer moved.
+    await settled(page, building(page, store.id));
+    const unhovered = await paintedAround(page, store.id);
     await hoverBuilding(page, store.id);
+    const hovered = await paintedAround(page, store.id);
+    expect(hovered.equals(unhovered), 'the hover ring is painted on the canvas while the camera stands still').toBe(false);
     const tooltip = page.locator('[data-map-tooltip]');
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toContainText(store.name);

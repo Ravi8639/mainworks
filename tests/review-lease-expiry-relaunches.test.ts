@@ -293,12 +293,13 @@ test('e2e:review-lease-expiry-relaunches — a review whose lease runs out with 
   assert.equal(await liveReview(key), false, 'no reviewer session is live');
   await covered(refused, key, 'cycle 8');
   // Lead status names the cause in one line for the item; the Lead that would read it still cannot launch.
-  const attention = await itemAttention(key);
+  const leadStatus = await status();
+  const attention = leadStatus.attention.filter(line => line.subject === key);
   assert.equal(attention.length, 1, JSON.stringify(attention));
   assert.match(attention[0]!.text, new RegExp(`^${key}'s review of ${head.slice(0, 12)} has no reviewer: .*${profiles[0]}[^;]*${escaped(signedOut)}.*${profiles[1]}[^;]*${escaped(signedOut)}`));
   assert.equal(attention[0]!.next, `Make a reviewer account eligible — log it in, wait for its reset, or add one to the reviewer role (mainworks master registry role set reviewer ACCOUNT[,ACCOUNT…] --reason R) — then mainworks master review ${key}`);
   assert.equal(state.actions[masterLaunchKey]!.state, 'failed');
-  assert.match((await status()).attention.find(line => line.subject === 'the master session')?.text ?? '', /trust consent dialog/, "the Lead's own failure is the line beside it");
+  assert.match(leadStatus.attention.find(line => line.subject === 'the master session')?.text ?? '', /trust consent dialog/, "the Lead's own failure is the line beside it");
 
   // Cycle 9: the retry is queued; nothing launches before it, and the line stands.
   const waiting = await cycle();

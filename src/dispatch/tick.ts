@@ -128,7 +128,8 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
   const attachTo = (pane: string) => `herdr pane attach ${pane}${config.herdrWorkspace ? ` --workspace ${config.herdrWorkspace}` : ''}`;
   // Each launch is bounded on its own (GY-1373): one its runtime never acknowledges fails as that
   // request's refusal naming the runtime, and the launches step — and with it the tick — goes on.
-  const withinBound = <T>(handle: SessionHandleInput, start: () => Promise<T>) => () => boundedLaunch(start, { runtime: handle.runtime, host: config.hostId, subject: handle.subject ?? handle.id, boundMs: launchBound });
+  const bound = <T>(handle: SessionHandleInput, start: () => Promise<T>) => boundedLaunch(start, { runtime: handle.runtime, host: config.hostId, subject: handle.subject ?? handle.id, boundMs: launchBound });
+  const withinBound = <T>(handle: SessionHandleInput, start: () => Promise<T>) => () => bound(handle, start);
   /**
    * The slots recorded sessions still hold. A handle is the durable record of a live session, so a
    * session this host has not listed yet — or one another host launched — holds its profile's slot
@@ -354,13 +355,17 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
     const subject = product ? `${item.key}: product review ${request.sha.slice(0, 12)}`
       : postMerge ? `${item.key}: post-merge review ${request.sha.slice(0, 12)}`
       : `${item.key}: review ${request.sha.slice(0, 12)} (PR #${request.pr})`;
-    const launch = product ? effects.launchProductReview! : postMerge ? effects.launchPostMergeReview! : effects.launchReview;
+    const launch = postMerge ? effects.launchPostMergeReview! : effects.launchReview;
     const launchReason = product ? 'product review' : postMerge ? 'post-merge review of the delivered merge commit' : undefined;
     try {
       // Register before starting the runtime and write coordinates once started (GY-172); post-merge items carry no live request handle.
       const launched = await launchInTurns(request, withRoom(), candidate => {
         const handle = launchedSessionHandle('review', request, subject, config.hostId, undefined, candidate.kind, config.herdrWorkspace);
-        return registeredLaunch(postMerge ? undefined : record(item), handle, withinBound(handle, withLaunchedRuntime(handle, () => launch(item, request, candidate, inventory(), observedAt))), result => coordinates(candidate, request, result), attachTo);
+        // GY-5200: a product review's serve and screenshots are bounded by their own steps; the launch bound starts at its hand-off to the runtime.
+        const start = product
+          ? withLaunchedRuntime(handle, () => effects.launchProductReview!(item, request, candidate, inventory(), observedAt, runtime => bound(handle, runtime)))
+          : withinBound(handle, withLaunchedRuntime(handle, () => launch(item, request, candidate, inventory(), observedAt)));
+        return registeredLaunch(postMerge ? undefined : record(item), handle, start, result => coordinates(candidate, request, result), attachTo);
       }, effects.holdAccount ? exhaustedAtLaunch('review', item, request) : undefined);
       if (!launched) busy();
       else {

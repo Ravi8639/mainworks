@@ -4,6 +4,9 @@ import { needsProductReview } from '../model/product-review.js';
 import { standingProductReview } from './product-review.js';
 import { createHash } from 'node:crypto';
 import { dispatchIneligibility, automatableOutcomes, producerGroupDecisions } from '../model/mechanical-proofs.js';
+import { exactApproval } from '../model/review.js';
+import { carriedApproval } from '../model/carry.js';
+import { boundedAgentRequests, deciderFor, type AgentRequest } from '../model/agent-requests.js';
 export function productReviewNeed(work: Work): { needed: boolean; reason: string; state: ProductReviewState } {
   if (!needsProductReview(work)) return { needed: false, state: 'not-required', reason: `${work.type} items that change no web/ file and carry no e2e: proof owe no product review` };
   const candidate = work.candidate, observation = work.observation;
@@ -21,6 +24,28 @@ export function productReviewNeed(work: Work): { needed: boolean; reason: string
 }
 
 const requestId = (parts: (string | number)[]) => createHash('sha256').update(['dispatch', ...parts].join('\0')).digest('hex').slice(0, 32);
+
+function noteUnopenedProducerGroups(
+  work: Work, all: Work[], now: Date, state: AutoDispatch, why: string,
+  decisions = producerGroupDecisions(work, all, now),
+) {
+  const candidate = work.candidate;
+  if (!candidate || (!exactApproval(work) && !carriedApproval(work))) return;
+  const at = now.toISOString();
+  for (const decision of decisions) {
+    if (decision.state !== 'request') continue;
+    if (state.producers.some(request => request.group === decision.group && request.state === 'requested' && binds(request, work))) continue;
+    const id = requestId(['producer-unopened', work.key, decision.group, candidate.sha, candidate.baseSha, work.policyRevision]);
+    if ((work.agentRequests ?? []).some(entry => entry.id === id)) continue;
+    const note: AgentRequest = {
+      id, type: 'note', epoch: null, requestedBy: 'graphyard', at,
+      reason: `${work.key}: no ${decision.group} producer request opened for ${short(candidate.sha)} on ${short(candidate.baseSha)} (${decision.unproven.join(', ')}): ${why}`,
+      decider: deciderFor(work.key, { type: 'note' }),
+      releasedLease: false, state: 'open',
+    };
+    work.agentRequests = boundedAgentRequests([...(work.agentRequests ?? []), note], note);
+  }
+}
 
 /**
  * Bring `work.autoDispatch` in line with the record as it stands and return what changed. Pure
@@ -77,6 +102,7 @@ export function reconcileAutoDispatch(work: Work, all: Work[], now: Date): Dispa
     if (work.observation?.source === 'control-plane') {
       for (const request of state.producers) resolve(request, 'cancelled', 'the control plane is the merge writer: its trial judges the proofs, so no producer is asked');
       state.producers = [];
+      noteUnopenedProducerGroups(work, all, now, state, 'the control plane is the merge writer: its trial judges these proofs, so no producer request is opened');
       work.autoDispatch = state;
       return transitions;
     }
@@ -97,6 +123,7 @@ export function reconcileAutoDispatch(work: Work, all: Work[], now: Date): Dispa
     }
     state.producers = kept;
     // Proofs gate nothing under GitHub delivery, so no producer request is opened for them.
+    noteUnopenedProducerGroups(work, all, now, state, 'proofs gate nothing under GitHub delivery, so no producer request is opened', decisions);
   }
   work.autoDispatch = state;
   return transitions;

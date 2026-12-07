@@ -392,12 +392,12 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       const denied = await forbiddenHome(home);
       if (denied) return denied;
       noteFactory(body.factory ?? req.headers['x-mainworks-factory']);
+      const outside = outsideLease(body.remote, account, home);
+      if (outside) return outside;
       const existing = activeLease(account, now);
       const grant = !existing || existing.sessionId === sessionId
         ? { leaseId: existing?.leaseId ?? randomUUID(), account, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
         : null;
-      const outside = grant ? outsideLease(body.remote, account, home) : null;
-      if (outside) return outside;
       if (grant) leases.set(account, grant);
       const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens, body.tokens === true ? tokenFiles : loginFiles);
       const conversation = typeof body.conversation === 'string' ? lendConversation(conversationHome(onDisk(home), body.conversation)) : {};

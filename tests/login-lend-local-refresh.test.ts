@@ -304,6 +304,8 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
     assert.equal(loginHome.activeLease('claude-a'), null, 'the refused lend took no lease');
     const local = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'local-a', holder: 'lead-a' });
     assert.equal(local.canRefresh, true, 'a local session still borrows claude-a through the lease');
+    const heldRefusal = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'remote-b', holder: 'lead-a', remote: true }).then(() => null, (error: Error) => error.message);
+    assert.match(heldRefusal ?? '', /claude-a has a live session outside the lease on lead-a/, 'nor is claude-a lent to another host while that local session holds the lease');
     await client.release({ account: 'claude-a', leaseId: local.leaseId! });
 
     // Dispatch to a remote host passes claude-a over and launches on opencode-b, saying why.

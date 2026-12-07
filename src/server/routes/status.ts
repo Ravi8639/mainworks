@@ -2,7 +2,7 @@ import { deliveryStatus } from '../../model/delivery-status.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
-import { newestCaretakerReport } from './caretaker.js';
+import { caretakerFaults, newestCaretakerReport } from './caretaker.js';
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
@@ -172,7 +172,9 @@ export const statusRoutes = defineRoutes('status', [
         // GY-3438: every live agent session's CPU and memory use against its caps, for the Workers page.
         sessions: loopRegistry(engine).live(observedAt)?.sessions ?? [],
         // GY-3593: the caretaker's newest report; Home shows its "needs the owner" lines under Needs you.
-        caretaker: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await newestCaretakerReport(engine.store.pool),
+        // GY-5269: with the dashboard's own faults, each once per page and kind, for the Caretaker list.
+        caretaker: actor.role === 'operator-agent' || actor.role === 'reporter' ? null
+          : { ...(await newestCaretakerReport(engine.store.pool) ?? { at: null, lines: [], needsOwner: [] }), faults: await caretakerFaults(engine.store.pool) },
         // The installation facts the master and doctor raise as attention: capacity variables
         // that no longer cover the roster, what production serves against the base branch, and
         // the build/protocol the CLI checks before brokering a merge. Production names work

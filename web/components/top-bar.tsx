@@ -3,7 +3,7 @@ import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
-import { firstViewOfSection, sections, viewFor, visibleViews, type Section, type View } from '../pages';
+import { firstViewOfSection, resolveViewId, sections, viewFor, visibleViews, type Section, type View } from '../pages';
 import type { Dashboard } from '../pages/dashboard';
 import { mergedAt, shippedCounts } from '../groups';
 import { workersView } from '../workers-view';
@@ -162,21 +162,18 @@ const meaning = (label: string): GlossaryTerm | null => {
 export interface CaretakerFault { summary: string; view: string }
 
 /**
- * GY-3598: what the Caretaker pill reports. Once GY-3593 reports `status.caretaker`, it reads that;
- * until then, it reads from master status attention and the stall alarm.
+ * GY-3598, GY-5269: what the Caretaker pill reports: the faults the control plane stored (`status.caretaker.faults`,
+ * the dashboard's own, each once per page and kind) beside the ones read here from master status attention and the
+ * stall alarm. The two lists are joined, since the control plane stores none of the second.
  */
 function caretakerSummary(status: Dashboard['status'], work: Work[], now: number): { faults: CaretakerFault[]; minutesAgo: number } {
   const reported = status?.caretaker as { faults?: { summary?: string; view?: string }[]; checkedAt?: string } | null | undefined;
   const checkedAtMs = typeof reported?.checkedAt === 'string' ? Date.parse(reported.checkedAt)
     : typeof status?.now === 'string' ? Date.parse(status.now) : now;
   const minutesAgo = Number.isFinite(checkedAtMs) ? Math.max(0, Math.floor((now - checkedAtMs) / 60_000)) : 0;
-  if (reported && Array.isArray(reported.faults)) {
-    return {
-      faults: reported.faults.map(f => ({ summary: String(f.summary ?? 'Fault'), view: typeof f.view === 'string' ? f.view : 'lead' })),
-      minutesAgo,
-    };
-  }
-  const faults: CaretakerFault[] = [];
+  const faults: CaretakerFault[] = Array.isArray(reported?.faults)
+    ? reported.faults.map(f => ({ summary: String(f.summary ?? 'Fault'), view: resolveViewId(typeof f.view === 'string' ? f.view : 'lead') }))
+    : [];
   if (typeof status?.setup?.stallAlarm === 'string' && status.setup.stallAlarm.trim()) {
     faults.push({ summary: status.setup.stallAlarm, view: 'lead' });
   }
@@ -289,13 +286,15 @@ function MainworksMark() {
 
 /** Open a destination: its first page this session may see, with the destination's own address. */
 function goTo(dashboard: Dashboard, section: Section) {
-  openView(dashboard, firstViewOfSection(dashboard, section).id, section);
+  openView(dashboard, firstViewOfSection(dashboard, section).id);
 }
 
-/** Open one page by its view id, an open work item closed, under the given address (the page's own unless named). */
-function openView(dashboard: Pick<Dashboard, 'setSelected' | 'setView'>, view: string, hash = view) {
+/** Open one page by view id, an open work item closed: the first page of a destination opens under the address of that destination, any other page under its own. */
+function openView(dashboard: Dashboard, view: string) {
   dashboard.setSelected(null);
   dashboard.setView(view);
+  // A destination's first page opens under the destination's address: Overview's page is `home` at #overview.
+  const hash = sections.find(section => firstViewOfSection(dashboard, section.id).id === view)?.id ?? view;
   if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${hash}`);
 }
 

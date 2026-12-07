@@ -10,7 +10,7 @@ import { openSetting } from './settings-row';
 
 // e2e:help-opens-how-mainworks-works — GY-5190: Help's guide link and the first-time checklist's guide link both
 // read 'How Mainworks works' and open /how-mainworks-works.html, served by the dashboard itself, in a new tab.
-// That page answers 200 as text/html, shows Version 6 in its bottom-left corner, is titled 'How Mainworks works',
+// That page answers 200 as text/html, shows Version 7 in its bottom-left corner, is titled 'How Mainworks works',
 // draws eight steps from Idea to Live, and choosing Combine shows Combine in its readout, with no script errors
 // at 1280 and 380 px wide. No link to the old artifact remains under web/.
 
@@ -31,7 +31,7 @@ const status = { actor: { id: 'operator', role: 'admin', sessionKind: 'human' },
 const steps = ['Idea', 'Plan', 'Ready', 'Build', 'Check', 'Combine', 'Test', 'Live'];
 const oldArtifact = 'claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
 
-/** The link opens the served page in a new tab on this origin; that tab shows Version 6, draws the steps, and Combine shows in the readout. */
+/** The link opens the served page in a new tab on this origin; that tab shows Version 7, draws the steps, and Combine shows in the readout. */
 async function opensTheGuide(page: Page, link: ReturnType<Page['getByRole']>, width: number) {
   await expect(link).toHaveText('How Mainworks works');
   await expect(link).toHaveAttribute('target', '_blank');
@@ -47,7 +47,7 @@ async function opensTheGuide(page: Page, link: ReturnType<Page['getByRole']>, wi
   await expect(tab).toHaveTitle('How Mainworks works');
   const version = tab.locator('#page-version');
   await expect(version).toBeVisible();
-  await expect(version).toContainText('Version 6');
+  await expect(version).toContainText('Version 7');
   const box = await version.boundingBox();
   expect(box).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(0);
@@ -87,7 +87,7 @@ test('e2e:help-opens-how-mainworks-works — Help and the first-time checklist o
     expect(served.headers.get('content-type')).toMatch(/^text\/html/);
     const html = await served.text();
     expect(html).toContain('<title>How Mainworks works</title>');
-    expect(html).toContain('Version 6');
+    expect(html).toContain('Version 7');
 
     await installApiFixture(page, { work: [merged], now: () => new Date().toISOString(), status: () => ({ ...status, now: new Date().toISOString() }) });
     await page.goto(`${http.url}/?sign-in#home`);

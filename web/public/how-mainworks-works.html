@@ -55,6 +55,7 @@ th,td{text-align:left;padding:10px 14px 10px 0;border-bottom:1px solid var(--rul
 th{font-weight:600;color:var(--mut);font-size:14px}
 td:first-child{width:38%}
 .scroll{overflow-x:auto}
+.soon{display:inline-block;vertical-align:middle;margin-left:8px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;color:var(--or);border:1px solid var(--or)}
 @media(max-width:640px){.fig{min-height:380px}}
 @media(max-width:820px){.readout,.two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){table{font-size:14px}td:first-child{width:auto}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}.readout dl{grid-template-columns:minmax(0,1fr)}.readout dt{margin-top:6px}}
@@ -63,7 +64,7 @@ body{padding-bottom:56px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
 <body>
-<div class="ver" id="page-version" title="Each published change to this page raises the version">Version 6 · updated 7 Dec 2026</div>
+<div class="ver" id="page-version" title="Each published change to this page raises the version">Version 7 · updated 7 Dec 2026</div>
 
 <section class="band"><div class="wrap">
   <h1>Mainworks is a team of AI helpers that builds your software, and checks its own work before your users see it.</h1>
@@ -91,7 +92,7 @@ body{padding-bottom:56px}
   <p class="intro">Only one of these is a person: you.</p>
   <div class="grid">
     <div class="you"><h3>You, the owner</h3><p>You decide three things: what to work on and in what order, anything that costs money or needs a new account, and passwords or access for people. Everything else is decided for you and written down, and you can undo any of it.</p></div>
-    <div><h3>The Lead</h3><p>An AI agent that acts like a project manager. It turns your goals into small pieces of work, writes how each one will be tested, decides what comes first, and sorts out anything that gets stuck.</p></div>
+    <div><h3>The Lead</h3><p>An AI agent that acts like a project manager. It turns your goals into small pieces of work, writes how each one will be tested, decides what comes first, and sorts out anything that gets stuck. It also writes each goal’s short design note.</p></div>
     <div><h3>The planner</h3><p>An AI agent that suggests what to do next. When the builders are about to run out of work, it reads your goals, what shipped recently and what keeps going wrong, and drafts a few new pieces of work. The Lead decides which drafts to keep.</p></div>
     <div><h3>Builders</h3><p>AI agents that write the code. Each takes one piece of work at a time, works on its own copy of the code so it cannot disturb anyone else, tests what it made, and hands in one change.</p></div>
     <div><h3>Checkers</h3><p>Other AI agents, never the one that built the change. They read the change against the piece of work's rules, and when users will see it they try it in a real web browser.</p></div>
@@ -114,6 +115,29 @@ body{padding-bottom:56px}
 </div></section>
 
 <section class="band"><div class="wrap two">
+  <div>
+    <h2>Who decides how the code is designed</h2>
+    <p>Software can work today and still be hard to change tomorrow, so someone has to think about how it is put together. Today that judgement is spread thin:</p>
+    <ul class="plain">
+      <li><b>Builders</b> make design choices inside their own piece of work only.</li>
+      <li><b>Checkers</b> block only problems a user would hit, broken rules, leaked secrets or lost data. Design concerns are noted but not enforced.</li>
+      <li><b>The planner</b> notices when parts of the code keep growing and suggests clean-up work. Last week, 112 finished pieces of work were clean-ups like this.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>What is changing <span class="soon">Coming soon</span></h2>
+    <ul class="plain">
+      <li><b>Every goal gets a short design note:</b> where its code goes, which existing parts to reuse and what is out of scope. Builders follow it, and checkers can send work back that ignores it.</li>
+      <li><b>Problems that keep coming back become automatic checks.</b> When checkers note the same issue three times, Mainworks turns it into a test that builders hit in seconds, long before review.</li>
+      <li><b>The Lead steps back to review the plan</b> when a goal finishes, when a goal gets stuck, or when too much time goes to fixing things.</li>
+      <li><b>Stuck builders are stopped sooner:</b> after 20 minutes without changing anything, instead of 2.5 hours, and the work passes to another builder.</li>
+      <li><b>Progress is measured by goals,</b> not just by how many changes go in.</li>
+    </ul>
+    <p class="small">Agreed on 7 Dec 2026 after a second AI reviewed the approach. These are being built now.</p>
+  </div>
+</div></section>
+
+<section class="band alt"><div class="wrap two">
   <div>
     <h2>Why you can trust what it does</h2>
     <ul class="plain">
@@ -142,7 +166,7 @@ body{padding-bottom:56px}
   </div>
 </div></section>
 
-<section class="band alt"><div class="wrap two">
+<section class="band"><div class="wrap two">
   <div>
     <h2>Your part, day to day</h2>
     <ul class="plain">
@@ -163,7 +187,7 @@ body{padding-bottom:56px}
   </div>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band alt"><div class="wrap">
   <h2>Other words you may see in the dashboard</h2>
   <div class="scroll"><table class="stack">
     <thead><tr><th>Word</th><th>What it means</th></tr></thead>

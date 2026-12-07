@@ -7,8 +7,9 @@ import { patchEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { herdrSubcommand } from '../src/master/herdr.js';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { hostAccountsVariable } from '../src/host-accounts.js';
 import { type DaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import type { MasterConfig } from '../src/master/profiles.js';
@@ -26,6 +27,8 @@ const clock = Date.parse('2026-10-24T07:00:00Z'); // 00:00 in America/Los_Angele
 const iso = (at: number) => new Date(at).toISOString();
 const MASTER = 'graphyard-master-project';
 const config = async () => (await loopConfigWithToken('master-limit', { cliPath: '/bin/graphyard' })).config;
+/** GY-5133: a home, and host account records, of the test's own. The fixture's accounts name no home, so each reads its runtime's default home under HOME, and the host records every check on it: under one shared home, the first test's renewed login reached the next test as a newer pass on its refused account. */
+const ownHome = async (t: TestContext) => { const home = await temporaryDirectory('expired-login-home'); return patchEnv({ HOME: home, [hostAccountsVariable]: join(home, 'accounts') }, t); };
 
 /** The control plane's registry, in memory: a master role on claude-c and codex, concurrency 1, with the live session the spent pane runs under. */
 async function registryFixture(single = false) {
@@ -75,7 +78,8 @@ async function effectsFor(config: MasterConfig, agents: { name?: string; pane_id
 }
 
 
-test('integration:expired-login-fails-over — a Lead login prompt holds the account, moves in one cycle, and clears its Home notice only after a fresh login works', async () => {
+test('integration:expired-login-fails-over — a Lead login prompt holds the account, moves in one cycle, and clears its Home notice only after a fresh login works', async t => {
+  await ownHome(t);
   const master = await config(), registry = await registryFixture(), observed = fixture();
   observed.screen = 'Login expired · Please run /login';
   const agents = [{ name: MASTER, pane_id: 'pM', agent_status: 'working' }];
@@ -106,7 +110,8 @@ test('integration:expired-login-fails-over — a Lead login prompt holds the acc
   assert.ok(!incidentsFromStatus({ fleet: { accounts: restored.accounts } }, [], clock + 1000).some(entry => entry.broke.includes('sign-in expired')));
 });
 
-test('integration:expired-login-fails-over — no alternate account leaves the Lead absent without opening another pane, and a failed registry write leaves its session intact', async () => {
+test('integration:expired-login-fails-over — no alternate account leaves the Lead absent without opening another pane, and a failed registry write leaves its session intact', async t => {
+  await ownHome(t);
   const master = await config(), registry = await registryFixture(true), observed = fixture();
   observed.screen = '\x1b[31mLogin expired · Please run /login\x1b[0m' + '\n'.repeat(40);
   const agents = [{ name: MASTER, pane_id: 'pM', agent_status: 'working' }];
@@ -129,6 +134,7 @@ test('integration:expired-login-fails-over — no alternate account leaves the L
 });
 
 test('integration:expired-login-fails-over — the real Lead launcher records a login refusal before closing its failed startup and the cycle tries the successor immediately', async t => {
+  await ownHome(t);
   const master = await config(), registry = await registryFixture(), observed = fixture();
   const root = await temporaryDirectory('expired-lead-launch');
   await gitRepo({ root });
@@ -161,7 +167,8 @@ test('integration:expired-login-fails-over — the real Lead launcher records a 
   assert.ok(calls.includes('pane close') || calls.includes('tab close'), 'the failed launch was cleaned up');
 });
 
-test('integration:expired-login-fails-over — pane login detection reads the current runtime refusal, not quoted work or scrollback', async () => {
+test('integration:expired-login-fails-over — pane login detection reads the current runtime refusal, not quoted work or scrollback', async t => {
+  await ownHome(t);
   for (const screen of ['I will add a test for Login expired · Please run /login', 'Login expired · Please run /login\n' + 'working\n'.repeat(20)]) {
     const master = await config(), registry = await registryFixture(), observed = fixture();
     observed.screen = screen;

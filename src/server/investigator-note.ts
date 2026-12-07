@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { demand, type Principal } from '../model.js';
 import { workIdByRef } from '../store/locked-read.js';
 import type { Services } from './routes.js';
+import { senderFrame } from '../trusted-sender.js';
 
 const line = z.string().trim().min(1).max(2000);
 const noteSchema = z.union([
@@ -18,6 +19,7 @@ export async function recordInvestigatorNote(services: Services, actor: Principa
     const work = (await db.query(`SELECT id, key FROM work_index WHERE id = ${workIdByRef('$1')}`, [id])).rows[0];
     demand(work, 'Work item not found', 404);
     await db.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [work.id, actor.id, kind, JSON.stringify({ details, at: now.toISOString() })]);
-    return { key: work.key, kind, ...details };
+    // GY-5106: the answer reaches whoever asked framed with its sender, the install's own read-only investigator.
+    return { key: work.key, kind, ...details, sender: senderFrame('investigator', services.repository) };
   });
 }

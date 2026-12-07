@@ -265,6 +265,8 @@ test.describe('motion', () => {
       await expect(pause).toHaveAttribute('aria-pressed', 'true');
       await expect(pause).toHaveText('Resume motion');
       await expect(scene).toHaveAttribute('data-motion', 'off');
+      // The frame that holds the pose lands; from here on nothing more is painted.
+      await frames(page, 6);
       const held = await clock(), still = await sceneShot(page);
       await frames(page, 30);
       expect(await clock(), 'the clock stands still').toBe(held);

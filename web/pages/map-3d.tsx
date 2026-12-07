@@ -470,6 +470,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     };
 
     // The clock (GY-5118): one time poses everything that moves — the smoke rising and thinning, the beacons' pulse, the belt's crates, the bots' bob and the selected ring's pulse.
+    // Whatever else comes to move on the base (the train and the storm of the base reacting to the line) is posed here too, so it is stilled the same way.
     // With motion off it stands still wherever it is, so nothing more is drawn; under prefers-reduced-motion it never starts.
     let clockTime = 0, last = performance.now();
     const pose = () => {

@@ -5,6 +5,8 @@ import { referenceStateWords, type GoalReference, type ReferenceDecision } from 
 import { isClosed, type Work } from '../../src/model';
 import { formatAge, formatDuration } from '../../src/model/duration';
 import { plainStage } from '../../src/model/plain-stage';
+import { flowTarget } from '../../src/flow-numbers';
+import type { FlowReport } from '../../src/server/flow';
 import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { releaseView } from '../../src/model/release';
 import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs, goalReviewOn } from '../../src/model/goal-review';
@@ -89,6 +91,16 @@ export function outcomeCheck(items: Work[], target: string | null): Outcome {
   return failing ? 'Failing' : 'Pending';
 }
 
+/** GY-5177: a target naming a flow measure lead status reports reads its 6 h and 24 h values; Met while both meet it. */
+export function flowOutcome(target: string | null, flow: FlowReport | null): string | null {
+  const bound = target ? flowTarget(target) : null;
+  if (!bound || !flow) return null;
+  const values = [flow['6h'], flow['24h']].map(window => bound.read(window) ?? null);
+  const meets = (value: number | null) => value !== null && (bound.below ? value < bound.value : value >= bound.value);
+  const shown = (value: number | null) => value === null ? '—' : String(Math.round(value * 10) / 10);
+  return `${values.every(meets) ? 'Met' : 'Failing'} · ${shown(values[0])} over 6 h · ${shown(values[1])} over 24 h · target ${bound.words}`;
+}
+
 function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number }; onBack(): void }) {
   const { work, status, observedAt, api, setSelected, setQuery, setView } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
@@ -112,7 +124,14 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     }, () => {});
     return () => { active = false; };
   }, [first?.key, api]);
-  const outcome = outcomeCheck(items, target);
+  // GY-5177: the flow numbers, for a target that names one of them.
+  const [flow, setFlow] = useState<FlowReport | null>(null);
+  useEffect(() => {
+    let active = true;
+    void api('flow').then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
+    return () => { active = false; };
+  }, [api]);
+  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target);
   const line = goalReviewLine(work, goal), reviewed = goalReviewOn(work, goal);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';

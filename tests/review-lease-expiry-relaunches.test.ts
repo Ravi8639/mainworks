@@ -135,8 +135,9 @@ esac
     runtimes.push({ name, launch: { kind, args: [], headlessArgs: ['one-task', '--prompt', '{request}'], environment: { PATH: `${bin}:/usr/bin:/bin`, HOME: home }, homeVariable: 'RUNTIME_HOME', modelFlag: '--model', toolsFlag: '--tools' } });
     accounts.push({ enabled: true, maxSessions: null, name, runtime: name, model: 'fixture', credential: { host: hostId, home } } as never);
   }
+  // One reviewer slot: the run-out session's has to be given back before its relaunch can take one.
   await registry.mutate(coordinator, 'apply', { runtimes, accounts, models: [{ name: 'fixture', id: 'fixture-model' }],
-    roles: [{ name: 'reviewer', accounts: [...profiles], concurrency: 4, policy: { args: [], tools: ['read'] } }], reason: 'two reviewer profiles' }, randomUUID());
+    roles: [{ name: 'reviewer', accounts: [...profiles], concurrency: 1, policy: { args: [], tools: ['read'] } }], reason: 'two reviewer profiles' }, randomUUID());
   await registry.observe(coordinator, { host: hostId, observations: profiles.map(account => ({ account, quota: { loggedIn: true, state: 'available' }, smoke: { result: 'pass', reason: null } })) }, randomUUID());
 }
 const mode = (account: string, value: 'work' | 'refuse' | 'approve', failure = signedOut) => Promise.all([
@@ -249,6 +250,8 @@ test('e2e:review-lease-expiry-relaunches — a review whose lease runs out with 
   const runOut = attemptOf(await reviewsOf(key), 1);
   assert.equal(runOut.state, 'expired', 'the attempt that outlived its lease is settled expired');
   assert.match(runOut.resolution ?? '', /the reviewer token expired at .* without a verdict/);
+  assert.equal(liveRun(attempt1.agentName), null, 'its session is stopped');
+  assert.ok((await registry.document(coordinator)).sessions.find(session => session.id === runOut.session)?.endedAt, 'and its reviewer slot is given back');
   assert.equal(liveRun(attempt1.agentName), null, 'its session is stopped');
   assert.deepEqual(second.launched.map(entry => [entry.work, entry.profile]), [[key, profiles[1]]], 'relaunched at once on another profile: ' + JSON.stringify(second.waiting));
   const attempt2 = attemptOf(await reviewsOf(key), 2);

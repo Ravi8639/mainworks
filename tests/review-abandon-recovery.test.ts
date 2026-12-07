@@ -56,3 +56,19 @@ test('integration:review-abandon-recovery — sessions whose runtime could not s
   assert.equal(cursor.abandoned[request.id], undefined, JSON.stringify(tick.waiting));
   assert.deepEqual(tick.launched.map(entry => entry.work), ['GY-9602'], JSON.stringify(tick));
 });
+
+test('integration:review-abandon-recovery — a review whose lease ran out with no verdict is due at once and spends none of the request’s budget, however many run out; failures beside it still count, and a producer keeps its retry schedule', () => {
+  const at = Date.parse('2026-11-16T12:00:00Z'), hour = 3_600_000, iso = (ms: number) => new Date(at + ms).toISOString();
+  const ranOut = (index: number) => ({ requestId: 'r', state: 'expired', requestedAt: iso(index * hour), closedAt: iso((index + 1) * hour), resolution: 'the reviewer token expired at 2026-11-16T13:00:00.000Z without a verdict on 0123456789ab' });
+  const failed = (index: number) => ({ requestId: 'r', state: 'failed', requestedAt: iso(index * hour), closedAt: iso(index * hour + 60_000), resolution: 'the reviewer session finished (headless opencode: opencode exited with code 1: the session crashed mid-review) without posting a verdict' });
+  // Twenty leases run out: more than the four sessions that used to abandon a request and the twelve that bound every other kind.
+  const runOut = Array.from({ length: 20 }, (_, index) => ranOut(index));
+  const review = sessionRetry(runOut, 'r', at + 21 * hour, true);
+  assert.deepEqual([review.exhausted, review.launch, review.nextAt, review.started, review.attempts], [false, true, iso(20 * hour), 0, 20], JSON.stringify(review));
+  const producer = sessionRetry([ranOut(0)], 'r', at + hour, false);
+  assert.deepEqual([producer.exhausted, producer.launch, producer.nextAt, producer.started], [false, false, iso(hour + 60_000), 1], 'a producer whose lease ran out keeps the widening retry schedule');
+  // Sessions that ran and failed still count beside them: the fourth spends the request.
+  const beside = [...runOut.slice(0, 12), ...[0, 1, 2].map(failed)];
+  assert.equal(sessionRetry(beside, 'r', at + 21 * hour, true).exhausted, false);
+  assert.equal(sessionRetry([...beside, failed(3)], 'r', at + 21 * hour, true).exhausted, true);
+});

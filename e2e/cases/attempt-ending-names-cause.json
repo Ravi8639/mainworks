@@ -7,7 +7,7 @@
   "steps": [{
     "kind": "command",
     "name": "code-1 endings name their cause",
-    "run": "node --import tsx tests/helpers/run-tests.ts tests/attempt-ending-names-cause.test.ts",
+    "run": "node --import tsx tests/helpers/run-tests.ts tests/attempt-ending-names-cause.test.ts tests/remote-session-stderr-bound.test.ts",
     "timeoutSeconds": 600
   }]
 }

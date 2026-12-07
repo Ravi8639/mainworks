@@ -6,6 +6,7 @@ import { join, posix } from 'node:path';
 import { resolveRelativeImport } from '../cli/relative-imports.js';
 import { configFile, configFiles } from '../model/repository-policy.js';
 import { extractors as defaultExtractors } from './extractors/index.js';
+import { districtOf } from './layout.js';
 import { words, type Evidence, type Extractor, type SourceExtract, type Unit } from './units.js';
 
 export type { Evidence };
@@ -30,10 +31,25 @@ export interface ArchitectureDocument {
   stats: { blobs: number; blobs_read: number; blobs_cached: number };
 }
 
+export interface KeyFile {
+  path: string;
+  inDegree: number;
+  exports: string[];
+}
+
+export interface RecentItem {
+  key: string;
+  title: string;
+  sha: string;
+  at: string;
+}
+
 export interface Component {
   id: string;
   name: string;
   kind: 'module' | 'library' | 'external' | 'service' | 'job' | 'storage';
+  /** The district the building stands in: `external` for third-party packages, else its first path's top-level directory (`root` for root modules and root-level deploy files). */
+  district: string;
   /** The partition rule that made this a component: workspace-package, source-directory, root-modules, override or external-package; for a service, job or storage the extractor that found it. */
   rule: string;
   paths: string[];
@@ -42,6 +58,12 @@ export interface Component {
   size: { modules: number; lines: number; bytes: number; excluded: number };
   /** For a service or job: the modules reachable from its entries and from no other service or job. */
   modules: string[];
+  /** Up to five modules most imported by other components, each with its exported names. */
+  keyFiles: KeyFile[];
+  /** SHA-256 of the component's public shape (modules, exports, out-edges, routes, tables); unchanged by body-only edits. */
+  fingerprint: string;
+  /** Up to ten recent first-parent merged items (`Merge KEY-N: title`) whose commits touched this component's paths. */
+  recent: RecentItem[];
   /** Services, jobs and storage (GY-4974): what starts it, from which entry modules, and the deploy-file lines that say so. */
   deploy?: {
     command: string | null;
@@ -72,6 +94,7 @@ export interface PartialExtraction { schema: 'mainworks.architecture/1'; revisio
 export type Git = (args: string[], input?: string) => Promise<string>;
 interface SourceFacts {
   imports: { specifier: string; line: number; text: string }[];
+  exports: string[];
   routes: { method: string; path: string; line: number; text: string }[];
   calls: { path: string; inferred: boolean; line: number; text: string }[];
   lines: number;
@@ -90,12 +113,13 @@ interface SourceFacts {
 type Facts = SourceFacts | { text: string };
 
 const pythonPattern = /\.py$/;
+const jsxPattern = /\.[jt]sx$/i;
 const sourcePattern = /\.[cm]?[jt]sx?$|\.py$/;
 const testPattern = /\.(test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/;
 /** Directories that hold no product source: dependencies, build output, vendored code, fixtures and tests. */
 const skippedSegment = /^(\..+|node_modules|dist|build|out|coverage|vendor|third_party|fixtures|__fixtures__|__mocks__|__tests__|tests?|specs?|[\w.-]+-tests|__pycache__|venv)$/;
 const builtins = new Set(builtinModules);
-const factsVersion = 3;
+const factsVersion = 4;
 
 export const defaultGit = (repo: string): Git => (args, input) => new Promise((resolve, reject) => {
   const child = execFile('git', ['-C', repo, ...args], { encoding: 'latin1', maxBuffer: 1 << 30 }, (error, stdout, stderr) => error ? reject(new Error(`git ${args[0]}: ${stderr.trim() || error.message}`)) : resolve(stdout));
@@ -108,13 +132,35 @@ const lineOf = (source: string, offset: number) => source.slice(0, offset).split
 const lineText = (source: string, line: number) => (source.split('\n')[line - 1] ?? '').trim();
 
 /** The facts one source module contributes, whatever component it lands in. */
-async function sourceFacts(source: string, extractors: Extractor[]): Promise<SourceFacts> {
-  const { preProcessFile } = await import('typescript');
+async function sourceFacts(source: string, extractors: Extractor[], jsx = false): Promise<SourceFacts> {
+  const ts = await import('typescript');
   const lines = source.split('\n');
-  const imports = preProcessFile(source, true, true).importedFiles.map(entry => {
+  const imports = ts.preProcessFile(source, true, true).importedFiles.map(entry => {
     const line = lineOf(source, entry.pos);
     return { specifier: entry.fileName, line, text: (lines[line - 1] ?? '').trim() };
   });
+  const exported = new Set<string>();
+  const collectBinding = (name: import('typescript').BindingName) => {
+    if (ts.isIdentifier(name)) exported.add(name.text);
+    else for (const el of name.elements) if (ts.isBindingElement(el)) collectBinding(el.name);
+  };
+  const sf = ts.createSourceFile(jsx ? 'file.tsx' : 'file.ts', source, ts.ScriptTarget.Latest, false, jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  for (const stmt of sf.statements) {
+    if (ts.isExportDeclaration(stmt)) {
+      if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) for (const el of stmt.exportClause.elements) exported.add(el.name.text);
+      else if (stmt.exportClause && ts.isNamespaceExport(stmt.exportClause)) exported.add(stmt.exportClause.name.text);
+      continue;
+    }
+    if (ts.isExportAssignment(stmt)) { exported.add('default'); continue; }
+    const modifiers = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined;
+    if (!modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    if (modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)) { exported.add('default'); continue; }
+    if (ts.isVariableStatement(stmt)) { for (const decl of stmt.declarationList.declarations) collectBinding(decl.name); continue; }
+    if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt) || ts.isEnumDeclaration(stmt) || ts.isModuleDeclaration(stmt)) && stmt.name && ts.isIdentifier(stmt.name)) {
+      exported.add(stmt.name.text);
+    }
+  }
+  const exports = [...exported].sort();
   const routes = [...source.matchAll(/\.(get|post|put|patch|delete|all)\(\s*(['"`])(\/[^'"`$]*)\2/g)].map(match => {
     const line = lineOf(source, match.index);
     return { method: match[1]!.toUpperCase(), path: match[3]!, line, text: (lines[line - 1] ?? '').trim() };
@@ -142,7 +188,7 @@ async function sourceFacts(source: string, extractors: Extractor[]): Promise<Sou
   const reexport = /export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s+(['"])([^'"]+)\1\s*;?/g;
   const reexports = [...withoutComments.matchAll(reexport)].map(match => match[2]!);
   return {
-    imports, routes, calls, loops, catchAll, extracted: Object.fromEntries(extractors.filter(entry => entry.source).map(entry => [entry.name, entry.source!(source)])), lines: lines.length, bytes: Buffer.byteLength(source), generated, comment: leadingComment(source),
+    imports, exports, routes, calls, loops, catchAll, extracted: Object.fromEntries(extractors.filter(entry => entry.source).map(entry => [entry.name, entry.source!(source)])), lines: lines.length, bytes: Buffer.byteLength(source), generated, comment: leadingComment(source),
     reexports: reexports.length && !withoutComments.replace(reexport, '').trim() ? reexports : null,
   };
 }
@@ -199,8 +245,13 @@ function pythonSourceFacts(source: string, extractors: Extractor[]): SourceFacts
   const docstring = /^\s*(?:#.*\n)*\s*(?:"""([\s\S]*?)"""|'''([\s\S]*?)''')/.exec(body);
   const commentLines = /^(\s*#.*\n?)+/.exec(body)?.[0].split('\n').map(l => l.replace(/^\s*#\s?/, '')).join(' ');
   const comment = firstSentence(docstring?.[1] ?? docstring?.[2] ?? commentLines ?? '');
+  const exported = new Set<string>();
+  for (const raw of lines) {
+    const match = /^(?:(?:async\s+)?def|class)\s+([A-Za-z][A-Za-z0-9_]*)\b/.exec(raw);
+    if (match) exported.add(match[1]!);
+  }
   return {
-    imports, routes, calls: [], loops: [], catchAll: [],
+    imports, exports: [...exported].sort(), routes, calls: [], loops: [], catchAll: [],
     extracted: Object.fromEntries(extractors.filter(entry => entry.source).map(entry => [entry.name, entry.source!(source)])),
     lines: lines.length, bytes: Buffer.byteLength(source), generated, comment, reexports: null,
   };
@@ -243,14 +294,14 @@ async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string
   if (missing.length) {
     const out = await git(['cat-file', '--batch'], `${missing.join('\n')}\n`);
     let at = 0;
-    const kindOf = new Map([...wanted].map(([path, sha]) => [sha, pythonPattern.test(path) ? 'py' : sourcePattern.test(path) ? 'js' : 'text']));
+    const kindOf = new Map([...wanted].map(([path, sha]) => [sha, pythonPattern.test(path) ? 'py' : jsxPattern.test(path) ? 'tsx' : sourcePattern.test(path) ? 'ts' : 'text']));
     while (at < out.length) {
       const end = out.indexOf('\n', at);
       const [sha, , size] = out.slice(at, end).split(' ');
       const text = utf8(out.slice(end + 1, end + 1 + Number(size)));
       at = end + 2 + Number(size);
       const kind = kindOf.get(sha!);
-      cache[sha!] = kind === 'py' ? pythonSourceFacts(text, extractors) : kind === 'js' ? await sourceFacts(text, extractors) : { text };
+      cache[sha!] = kind === 'py' ? pythonSourceFacts(text, extractors) : kind === 'tsx' || kind === 'ts' ? await sourceFacts(text, extractors, kind === 'tsx') : { text };
     }
     if (cacheFile) {
       await mkdir(cacheDir!, { recursive: true });
@@ -660,8 +711,20 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   // Responsibility: override, manifest description, README, barrel or index comment, the most-imported module's comment, then the module names.
   const importedCount = new Map<string, number>();
   for (const [path] of owner) for (const imported of source(path).imports) {
-    const file = pythonPattern.test(path) ? resolvePythonImport(path, imported.specifier, paths) : (/^\.{1,2}\//.test(imported.specifier) ? resolveRelativeImport(path, imported.specifier, paths) : null);
-    if (file && owner.get(file) !== owner.get(path)) importedCount.set(file, (importedCount.get(file) ?? 0) + 1);
+    const resolvedFiles: string[] = [];
+    if (pythonPattern.test(path)) {
+      const file = resolvePythonImport(path, imported.specifier, paths);
+      if (file) resolvedFiles.push(file);
+    } else if (/^\.{1,2}\//.test(imported.specifier)) {
+      const file = resolveRelativeImport(path, imported.specifier, paths);
+      if (file) resolvedFiles.push(file);
+    } else {
+      const name = packageName(imported.specifier), pkg = byManifest.get(name);
+      if (pkg) resolvedFiles.push(...packageEntry(pkg, imported.specifier.slice(name.length + 1)));
+    }
+    for (const file of resolvedFiles) {
+      if (owner.get(file) !== owner.get(path)) importedCount.set(file, (importedCount.get(file) ?? 0) + 1);
+    }
   }
   // `src/store.ts` beside `src/store/` that imports from it is that directory's entry.
   const isSiblingEntry = (path: string) => source(path).imports.some(entry => entry.specifier.startsWith(`./${posix.basename(path).replace(sourcePattern, '')}/`));
@@ -737,19 +800,120 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
 
   for (const draft of runtimes.values()) ids.set(draft, `${draft.kind}:${draft.name}`);
   for (const draft of runtimes.values()) if (draft.deploy) draft.deploy.libraries = draft.deploy.libraries.map(name => ids.get(drafts.get(name)!)!).sort();
+  const outEdgesByDraft = new Map<Draft, Set<string>>();
+  for (const edge of edges.values()) {
+    let set = outEdgesByDraft.get(edge.from);
+    if (!set) outEdgesByDraft.set(edge.from, set = new Set());
+    set.add(`${ids.get(edge.to)!}\0${edge.kind}\0${edge.table ?? ''}`);
+  }
   const components: Component[] = [...all, ...runtimes.values()].map(draft => {
     const counted = draft.modules.filter(path => !/\.d\.[cm]?ts$/.test(path) && !/\.min\.[cm]?js$/.test(path) && !source(path).generated);
+    const sortedPaths = [...draft.paths].sort();
+    const sortedModules = [...draft.modules].sort();
+    const keyFiles: KeyFile[] = [...draft.modules]
+      .sort((a, b) => (importedCount.get(b) ?? 0) - (importedCount.get(a) ?? 0) || a.localeCompare(b))
+      .slice(0, 5)
+      .map(path => ({ path, inDegree: importedCount.get(path) ?? 0, exports: source(path).exports }));
+    const fingerprint = createHash('sha256').update(JSON.stringify({
+      modules: sortedModules,
+      exports: sortedModules.map(path => [path, source(path).exports]),
+      outEdges: [...(outEdgesByDraft.get(draft) ?? [])].sort(),
+      routes: sortedModules.flatMap(path => source(path).routes.map(route => `${route.method} ${route.path}`)).sort(),
+      tables: (draft.tables ?? []).map(table => table.name).sort(),
+    })).digest('hex');
     return {
-      id: ids.get(draft)!, name: draft.name, kind: draft.kind, rule: draft.rule, paths: [...draft.paths].sort(), manifest: draft.manifest, responsibility: responsibility(draft),
+      id: ids.get(draft)!, name: draft.name, kind: draft.kind, district: districtOf({ kind: draft.kind, paths: sortedPaths }),
+      rule: draft.rule, paths: sortedPaths, manifest: draft.manifest, responsibility: responsibility(draft),
       size: { modules: draft.modules.length, lines: counted.reduce((sum, path) => sum + source(path).lines, 0), bytes: counted.reduce((sum, path) => sum + source(path).bytes, 0), excluded: draft.modules.length - counted.length },
-      modules: [...draft.modules].sort(),
+      modules: sortedModules, keyFiles, fingerprint, recent: [],
       ...(draft.deploy ? { deploy: draft.deploy } : {}), ...(draft.tables ? { tables: draft.tables } : {}),
     };
   });
+  await populateRecent(git, revision, previous, components);
   return {
     schema: 'mainworks.architecture/1', revision, previous_revision: previous?.revision ?? null, components,
     edges: [...edges.values()].map(edge => ({ from: ids.get(edge.from)!, to: ids.get(edge.to)!, kind: edge.kind, confidence: edge.confidence, ...(edge.table ? { table: edge.table } : {}), evidence: edge.evidence }))
       .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to) || a.kind.localeCompare(b.kind) || a.confidence.localeCompare(b.confidence) || (a.table ?? '').localeCompare(b.table ?? '')),
     retired, unknown: unknown.sort((a, b) => a.subject.localeCompare(b.subject)), warnings, stats,
   };
+}
+
+const mergeSubjectPattern = /^Merge\s+([A-Z][A-Z0-9]+-\d+):\s*(.+)$/;
+const recentItemLimit = 10;
+const recentLogLimit = 300;
+
+function componentOwnsPath(component: Pick<Component, 'kind' | 'rule' | 'paths' | 'modules'>, file: string): boolean {
+  if (component.kind === 'external') return false;
+  if (component.modules.includes(file)) return true;
+  if (component.rule === 'root-modules') {
+    return component.paths.some(dir => dir === '.' ? !file.includes('/') : file.startsWith(`${dir}/`) && !file.slice(dir.length + 1).includes('/'));
+  }
+  if (component.kind === 'service' || component.kind === 'job' || component.kind === 'storage') {
+    return component.paths.includes(file);
+  }
+  return component.paths.some(dir => dir !== '.' && (file === dir || file.startsWith(`${dir}/`)));
+}
+
+function parseFirstParentMerges(raw: string): (RecentItem & { files: string[] })[] {
+  const items: (RecentItem & { files: string[] })[] = [];
+  for (const record of raw.split('\x1e')) {
+    if (!record.trim()) continue;
+    const lines = record.split('\n');
+    const [sha, at, ...subjectParts] = lines[0]!.split('\t');
+    const subject = subjectParts.join('\t').trim();
+    const match = mergeSubjectPattern.exec(subject);
+    if (!match || !sha || !at) continue;
+    const files = lines.slice(1).map(line => line.trim()).filter(Boolean);
+    if (!files.length) continue;
+    items.push({ key: match[1]!, title: match[2]!.trim(), sha, at, files });
+  }
+  return items;
+}
+
+/** Populates each non-external component's `recent` merged items from first-parent history, reusing `previous` incrementally when possible. */
+async function populateRecent(git: Git, revision: string, previous: ArchitectureDocument | null, components: Component[]): Promise<void> {
+  const internal = components.filter(component => component.kind !== 'external');
+  if (!internal.length) return;
+  const prevById = new Map((previous?.components ?? []).map(component => [component.id, component]));
+  const canIncrement = !!previous
+    && internal.every(component => Array.isArray(prevById.get(component.id)?.recent))
+    && (previous.revision === revision || await git(['merge-base', '--is-ancestor', previous.revision, revision]).then(() => true, () => false));
+  if (canIncrement) {
+    if (previous.revision === revision) {
+      for (const component of internal) component.recent = prevById.get(component.id)!.recent.slice(0, recentItemLimit);
+      return;
+    }
+    const raw = utf8(await git(['-c', 'core.quotepath=false', 'log', '--first-parent', '-m', '--format=%x1e%H%x09%cI%x09%s', '--name-only', `${previous.revision}..${revision}`]));
+    const added = parseFirstParentMerges(raw);
+    for (const component of internal) {
+      const prev = prevById.get(component.id)!.recent;
+      const seen = new Set<string>();
+      const merged: RecentItem[] = [];
+      for (const item of added) {
+        if (item.files.some(file => componentOwnsPath(component, file)) && !seen.has(item.sha)) {
+          seen.add(item.sha);
+          merged.push({ key: item.key, title: item.title, sha: item.sha, at: item.at });
+          if (merged.length >= recentItemLimit) break;
+        }
+      }
+      for (const item of prev) {
+        if (merged.length >= recentItemLimit) break;
+        if (!seen.has(item.sha)) { seen.add(item.sha); merged.push(item); }
+      }
+      component.recent = merged;
+    }
+    return;
+  }
+  const raw = utf8(await git(['-c', 'core.quotepath=false', 'log', '--first-parent', '-m', '--format=%x1e%H%x09%cI%x09%s', '--name-only', '-n', String(recentLogLimit), revision]));
+  const merges = parseFirstParentMerges(raw);
+  for (const component of internal) {
+    const recent: RecentItem[] = [];
+    for (const item of merges) {
+      if (item.files.some(file => componentOwnsPath(component, file))) {
+        recent.push({ key: item.key, title: item.title, sha: item.sha, at: item.at });
+        if (recent.length >= recentItemLimit) break;
+      }
+    }
+    component.recent = recent;
+  }
 }

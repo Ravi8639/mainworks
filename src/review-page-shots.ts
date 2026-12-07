@@ -35,17 +35,13 @@ export const pageShotNames = (pages: readonly string[], widths: readonly number[
 export const servedPageShotNames = (pages: readonly string[], widths: readonly number[] = pageShotWidths) =>
   pages.flatMap(page => widths.map(width => pageShotName('after', page, width)));
 
-/** The widths the layout guard walks each page at: a phone, a tablet, the owner's laptop window and a desktop. */
-export const layoutWidths = [390, 800, 1140, 1280] as const;
-/** Every Settings row's tab (web/pages/settings.tsx, `settingRows`), each a page since GY-4959 folded nine pages into Settings. */
-export const settingsTabs = ['agents', 'workers', 'costs', 'slack', 'release', 'setup', 'environments', 'guide', 'automation'] as const;
-/** The pages the layout guard walks: every dashboard page and every Settings tab. */
-export const layoutPages = [...dashboardPages, ...settingsTabs];
-
 /** What a product review request is told about its whole-page screenshots: `baseTip` and `head` are the commits the before and after shots were built from; `served` names the live control plane the after shots were read from instead of the seed — the head on the install's own repository and a snapshot of its database taken at `snapshotAt`, with no before pair. `sideways` and `notLoaded` are the capture's findings, one line each (GY-5244: a page whose work snapshot did not answer in time is captured as it stood and named). */
 export interface PageShots { directory: string; pages: string[]; widths: number[]; names: string[]; sideways: string[]; notLoaded: string[]; baseTip?: string; head: string; served?: { url: string; snapshotAt: string } }
 
-/** The capture tool, beside this code: scripts/product-review-pages.mjs. */
+/**
+ * The capture tool, beside this code: scripts/product-review-pages.mjs. With `--guard` the same
+ * walk is the layout guard (GY-5264): every page at every width, measured and not shot.
+ */
 export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pages.mjs', import.meta.url));
 
 /** One run of the tool: the shots it names are all there, or the capture failed — the reviewer's environment's fault, never the head's. */
@@ -67,24 +63,6 @@ async function capture(input: { run: ChildRun; cwd: string; pages: readonly stri
  */
 export async function pageShotsFor(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; before: string; after: string; baseTip: string; head: string; widths?: readonly number[] }): Promise<PageShots> {
   return capture(input, ['--before', input.before, '--after', input.after]);
-}
-
-/** Every fault the layout guard found on its walk, one line each; all empty when every page held at every width. */
-export interface LayoutFaults { sideways: string[]; clipped: string[]; offscreen: string[]; covered: string[]; notLoaded: string[] }
-
-/**
- * GY-5264: the layout guard — every dashboard page and Settings tab at each layout width, on the
- * built dashboard in `after` served by a real control plane on a fresh copy of the realistic seed
- * (src/e2e/realistic-seed.ts). A page that scrolls sideways, cuts text off, paints text past the
- * window's edge or under another element, or is still loading after 15 s is one line in the answer.
- * The tool runs in this code's own tree, so its seed and browser come from there.
- */
-export async function layoutFaultsFor(input: { run: ChildRun; cwd: string; after: string; out: string; pages?: readonly string[]; widths?: readonly number[] }): Promise<LayoutFaults> {
-  const stdout = String(await input.run(process.execPath, [pageShotsTool, '--after', input.after, '--guard', '--pages', (input.pages ?? layoutPages).join(','), '--out', input.out, '--widths', [...(input.widths ?? layoutWidths)].join(',')], { cwd: input.cwd, timeoutMs: 20 * 60_000 }));
-  const last = stdout.trim().split('\n').at(-1) ?? '';
-  const report = z.object({ sideways: z.array(z.string()), clipped: z.array(z.string()), offscreen: z.array(z.string()), covered: z.array(z.string()), notLoaded: z.array(z.string()) }).safeParse(last ? JSON.parse(last) : {});
-  if (!report.success) throw new Error(`the layout guard did not report its walk: ${last || 'no report'}`);
-  return report.data;
 }
 
 /**

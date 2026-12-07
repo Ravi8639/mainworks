@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { seedCounts, serveSeeded, startSeededPostgres, type SeedProfile } from '../src/e2e/realistic-seed.js';
-import { layoutFaultsFor, layoutWidths, pageShotsFor, touchedPages } from '../src/review-page-shots.js';
+import { dashboardPages, pageShotsFor, touchedPages } from '../src/review-page-shots.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 
@@ -25,6 +25,20 @@ const run = (command: string, args: string[], options?: { cwd?: string; timeoutM
   new Promise<string>((resolve, reject) => execFile(command, args, { encoding: 'utf8', cwd: options?.cwd, timeout: options?.timeoutMs, maxBuffer: 64 * 1024 * 1024, env: options?.env },
     (error, stdout, stderr) => error ? reject(new Error(`${command} ${args.join(' ')} failed: ${error.message}
 ${stderr}`)) : resolve(stdout)));
+/** The widths the layout guard walks each page at: a phone, a tablet, the owner's laptop window and a desktop. */
+const layoutWidths = [390, 800, 1140, 1280];
+/** Every dashboard page and every Settings tab (the rows of web/pages/settings.tsx, since GY-4959 folded nine pages into Settings). */
+const layoutPages = [...dashboardPages, 'agents', 'workers', 'costs', 'slack', 'release', 'setup', 'environments', 'guide', 'automation'];
+const faultKinds = ['sideways', 'clipped', 'offscreen', 'covered', 'notLoaded'] as const;
+/** The layout guard's walk of `pages` at `widths` on the built dashboard in `after`: every fault it found, by kind. */
+const layoutFaultsFor = async (after: string, out: string, pages: readonly string[] = layoutPages, widths: readonly number[] = layoutWidths) => {
+  const stdout = await run(process.execPath, [join(root, 'scripts/product-review-pages.mjs'), '--after', after, '--guard', '--pages', pages.join(','), '--out', out, '--widths', widths.join(',')], { cwd: root, timeoutMs: 20 * 60_000 });
+  const last = stdout.trim().split('\n').at(-1) ?? '';
+  const report = JSON.parse(last) as Record<string, unknown>;
+  const faults = Object.fromEntries(faultKinds.map(kind => [kind, report[kind]])) as Record<(typeof faultKinds)[number], unknown>;
+  if (!last || !Object.values(faults).every(Array.isArray)) throw new Error(`the layout guard did not report its walk: ${last || 'no report'}`);
+  return faults as Record<(typeof faultKinds)[number], string[]>;
+};
 const builtDashboard = async () => {
   if (!existsSync(join(root, 'dist/index.html'))) await ensureDashboardBuilt(root);
   return join(root, 'dist');
@@ -115,7 +129,7 @@ test('e2e:realistic-seed — the shared seed restores in under 2 s with the live
 test('e2e:layout-guard — every dashboard page and Settings tab holds at 390, 800, 1140 and 1280 px on the seed, and a page that spills, runs off-screen, is cut off or overlaps is reported', { timeout: 1_500_000 }, async () => {
   const dist = await builtDashboard();
   const out = await temporaryDirectory('layout-guard');
-  const faults = await layoutFaultsFor({ run, cwd: root, after: dist, out });
+  const faults = await layoutFaultsFor(dist, out);
   assert.deepEqual(faults, { sideways: [], clipped: [], offscreen: [], covered: [], notLoaded: [] }, 'no page spills, sits off-screen, is cut off, overlaps or is still loading on the seed');
 
   // The guard is not vacuous: a page with each fault is reported, each fault named.
@@ -131,11 +145,10 @@ test('e2e:layout-guard — every dashboard page and Settings tab holds at 390, 8
 <div style="position:relative;height:40px"><span>text drawn under another element</span><div style="position:absolute;inset:0;background:#ccc">over it</div></div>
 <script src="/read.js"></script></main></body></html>
 `);
-  const reported = await layoutFaultsFor({ run, cwd: root, after: join(broken, 'dist'), out, pages: ['broken'], widths: [390] });
+  const reported = await layoutFaultsFor(join(broken, 'dist'), out, ['broken'], [390]);
   assert.equal(reported.sideways.length, 1); assert.match(reported.sideways[0]!, /^after-broken at 390 px scrolls \d+ px sideways$/);
   assert.match(reported.clipped.join('\n'), /^after-broken at 390 px: span's text is cut off by div#cut \("text a box cuts off/);
   assert.match(reported.offscreen.join('\n'), /^after-broken at 390 px: span ends \d+ px past the window's edge \("text that runs past/);
   assert.match(reported.covered.join('\n'), /^after-broken at 390 px: span is drawn under div \("text drawn under/);
   assert.deepEqual(reported.notLoaded, []);
-  assert.deepEqual(layoutWidths, [390, 800, 1140, 1280]);
 });

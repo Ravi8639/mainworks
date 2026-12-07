@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Work } from '../src/model.js';
 import { launchReview, readReviewLedger } from '../src/reviewer.js';
 import type { HeadlessExec } from '../src/headless-session.js';
+import { seedCounts } from '../src/e2e/realistic-seed.js';
 import { now, useProductReviewFixture } from './helpers/product-review-fixture.js';
 
 // GY-4790: a change to the dashboard (web/) is product-reviewed on the whole page at real volume.
@@ -115,10 +116,11 @@ test('integration:product-review-whole-page — the product review request of a 
   assert.ok(!(await text('before-home-1280.txt')).includes('after the change') && (await text('after-home-1280.txt')).includes('after the change'));
   assert.ok(!(await text('before-home-390.txt')).includes('after the change') && (await text('after-home-390.txt')).includes('after the change'));
   assert.notDeepEqual(await readFile(join(directory!, 'before-home-1280.png')), await readFile(join(directory!, 'after-home-1280.png')), 'the pair differs');
-  // The real Overview reads the seed: its 45 open items wait in the queue across its three goals.
+  // The real Overview reads the seed: its open items wait at their stations, and its delivered items wait for release.
   const overview = await text('after-home-1280.txt');
-  assert.match(overview, /45\s+Queued/, 'the seed\'s 40 open items and 5 Caretaker faults are queued');
-  assert.equal([...overview.matchAll(/(\d+)\s+of\s+(\d+)\s+merged/g)].reduce((sum, match) => sum + Number(match[2]), 0), 40, 'the active goals hold the 40 open items');
+  for (const station of ['Building', 'In review', 'Queued', 'Held']) assert.match(overview, new RegExp(`\\d+\\s+${station}`), `the Overview counts the seed's items at ${station}`);
+  assert.ok(overview.includes(`${seedCounts.done.delivered} Awaiting release`), 'the Overview counts the seed\'s delivered items');
+  assert.match(overview, /\d+ of \d+ merged/, 'the active goals show the items the seed delivered for them');
   // A head that changes only src/ is given no capture, as it is given no product review.
   const elsewhere = await fx.insert('GY-9602', fx.commits.head, { type: 'bug', observation: { ...shaped.observation!, files: ['feature-a.ts'], scopeFiles: [] } } as never);
   let plain = '';

@@ -43,14 +43,28 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
   writeFileSync(trust, '[safe]\n\tdirectory = *\n');
   execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone], { env: { ...process.env, GIT_CONFIG_GLOBAL: trust } });
 
-  const restoreRoot = pointRepositoryRoot(clone);
   const plane = await openLivePlane(context, `home_is_map_${Date.now()}`, { repository, gitRunner: 'default', principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     { id: 'builder-1', role: 'worker', token: workerToken },
   ] });
   const call = <T>(token: string, path: string, body?: unknown) => apiOk(plane.url, token, path, { method: body === undefined ? 'GET' : 'POST', body }) as Promise<T>;
+  let restoreRoot = () => {};
   try {
+    // A worker blocks one item and parks another on the owner's decision, through the API, under this checkout's own policy.
+    const criteria = [{ id: 'AC-1', text: 'Works', proofs: ['e2e:home-is-map'] }];
+    const claimed = async (title: string) => {
+      const filed = await call<Work>(adminToken, 'work', { type: 'chore', title, why: 'The export fails', simplest: 'Fix the export', criteria, policy: { checks: ['test'], review: true } });
+      const ready = await call<Work>(adminToken, `work/${filed.id}/ready`, { expectedRevision: filed.revision, reason: 'Ready to build' });
+      return call<Work>(workerToken, `work/${ready.id}/claim`, {});
+    };
+    const stuck = await claimed('Export the monthly report');
+    await call(workerToken, `work/${stuck.id}/blocked`, { epoch: stuck.epoch, reason: 'The export helper throws on empty months' });
+    const asking = await claimed('Live-install proofs');
+    const parked = await call<Work>(workerToken, `work/${asking.id}/park`, { epoch: asking.epoch, kind: 'money-or-accounts', needed: 'A provider account for the live-install proofs', reason: 'The proof needs a paid account', recommendation: 'Approve', why: 'Nothing else unblocks the item.' });
+    const decision = humanAsk(parked.humanRequest!);
+
+    restoreRoot = pointRepositoryRoot(clone);
     // The loop maps this checkout's HEAD and the serve pass serves it.
     const posts: GraphPost[] = [];
     const effects: ArchitectureEffects = {
@@ -63,18 +77,6 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
     await until(() => posts.some(post => 'document' in post), 'the loop pass posts the knowledge base', 240_000);
     await servingFixture(clone)(served);
 
-    // A worker blocks one item and parks another on the owner's decision, through the API.
-    const criteria = [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }];
-    const claimed = async (title: string) => {
-      const filed = await call<Work>(adminToken, 'work', { type: 'chore', title, why: 'The export fails', simplest: 'Fix the export', criteria, policy: { checks: ['test'], review: true } });
-      const ready = await call<Work>(adminToken, `work/${filed.id}/ready`, { expectedRevision: filed.revision, reason: 'Ready to build' });
-      return call<Work>(workerToken, `work/${ready.id}/claim`, {});
-    };
-    const stuck = await claimed('Export the monthly report');
-    await call(workerToken, `work/${stuck.id}/blocked`, { epoch: stuck.epoch, reason: 'The export helper throws on empty months' });
-    const asking = await claimed('Live-install proofs');
-    const parked = await call<Work>(workerToken, `work/${asking.id}/park`, { epoch: asking.epoch, kind: 'money-or-accounts', needed: 'A provider account for the live-install proofs', reason: 'The proof needs a paid account', recommendation: 'Approve', why: 'Nothing else unblocks the item.' });
-    const decision = humanAsk(parked.humanRequest!);
     const status = await call<{ bottleneck: { title: string; next: string } }>(adminToken, 'status');
     expect(status.bottleneck.title).toBe('Work blocked');
 

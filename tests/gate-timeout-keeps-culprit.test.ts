@@ -6,7 +6,7 @@ import { afterGateRevert, gatePushHold } from '../src/daemon/gate-revert-hold.js
 import type { MergeRecordEvent, MergeTrialRun } from '../src/merge-writer/executor.js';
 import { revertMergeCommit, tipRevertsMerge } from '../src/merge-writer/serve-revert.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
-import { TrialTimeoutError } from '../src/merge-writer/trial-log.js';
+import { TrialHostFaultError, TrialTimeoutError } from '../src/merge-writer/trial-log.js';
 import type { Work } from '../src/model.js';
 import { gateWorld, passingTrial } from './helpers/gate-world.js';
 import { git } from './helpers/git-repo.js';
@@ -178,9 +178,9 @@ test('integration:gate-timeout-keeps-culprit — a kept revert that fails or wai
   const yard = await world('gate-timeout-keeps-culprit-retries', async (revert) => {
     if (revert === 1) throw timedOut();
     if (revert === 2) {
-      // The retry's trial dies with its container; a merge lands on main meanwhile.
+      // The retry's trial cannot start its container; a merge lands on main meanwhile.
       tips.push(await yard.merge('gy-5', 'five.ts', 'five\n', 'GY-5: change', 'Merge GY-5: change'));
-      throw new Error('the trial container is gone');
+      throw new TrialHostFaultError('tests', null, 'docker start: could not start the container');
     }
     if (revert === 3) {
       // The next cycle's revert trials well, but a merge lands under its leased push.
@@ -194,8 +194,9 @@ test('integration:gate-timeout-keeps-culprit — a kept revert that fails or wai
   const first = timedOutRun(yard.calls);
   assert.deepEqual(first.at(-1), { revert: 'GY-2' }, `the first run bisected ${check} to GY-2 and started its revert: ${JSON.stringify(yard.calls)}`);
   let record = readGateRecord(yard.file)!;
+  const hostFault = 'the trial\'s tests step could not start its container: docker start: could not start the container; this is the trial host\'s load, not the head\'s';
   assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.reason, record.lastOutcome?.tip, record.culprit, record.inFlight, gatePushHold(yard.state)],
-    ['error', 'the trial container is gone', yard.tip, verdict, null, null], 'the failed run ended with no verdict of its own, so the kept one stands and nothing is held');
+    ['error', `Trial-host fault: ${hostFault}`, yard.tip, verdict, null, null], 'the failed run ended with no verdict of its own, so the kept one stands and nothing is held');
 
   await yard.gate();
   record = readGateRecord(yard.file)!;
@@ -214,7 +215,7 @@ test('integration:gate-timeout-keeps-culprit — a kept revert that fails or wai
   assert.deepEqual(yard.ledger.map(entry => entry.item), ['GY-2'], 'and its ledger holds that one revert');
   assert.deepEqual(yard.notes(), [
     said(yard.tip, 'timeout', 'past 45 minutes; retrying now on the newest main'),
-    'The batch gate failed and runs again next cycle: the trial container is gone',
+    `The batch gate failed and runs again next cycle: Trial-host fault: ${hostFault}`,
     said(moved, 'retry', 'the leased push of the revert of GY-2\'s merge was rejected; the base moved'),
     said(under, 'reverted', `reverted GY-2 for failing ${check}`),
   ], 'the loop said what each run came to');

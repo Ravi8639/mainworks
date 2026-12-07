@@ -27,7 +27,7 @@ export interface DispatchEffects {
   /** Herdr's agent list, or null when Herdr could not be read; read asynchronously, never blocking the loop beside it. */
   agents: () => RuntimeSession[] | null | Promise<RuntimeSession[] | null>;
   credentials: (profiles: ProducerProfile[]) => Promise<Record<string, { available: boolean; reason: string | null }>>;
-  /** `released` names the panes, with their names, of settled sessions the pass closed (GY-1072): those names are free for this tick's launches. */
+  /** `released` names the panes, with their names, of settled sessions the pass closed (GY-1072), and the headless sessions it stopped (GY-5262): those names are free for this tick's launches. */
   reconcileReviews: (work: Work[], agents: RuntimeSession[] | null, registry?: AgentRegistry | null) => Promise<{ reviews: ReviewRecord[]; released?: { pane: string; agentName: string }[]; notLive?: { key: string; sha: string; requestId?: string; id: string; agentName: string; account?: string; session?: string; resolution: string }[] }>;
   reconcileProducers: (work: Work[], agents: RuntimeSession[] | null) => Promise<{ producers: ProducerRecord[] }>;
   launchReview: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
@@ -100,6 +100,8 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
   const current = typeof config === 'function' ? config : () => config;
   // The coordinator mutation every handle, closure and wake is recorded through: the loop's own (effects-production.ts).
   const mutate = deps.mutate;
+  // The clock the session recorders read (deps.now, else the wall clock), so a launched review's lease runs out on the same clock its expiry is judged by.
+  const clock = deps.now ? { now: () => new Date(deps.now()) } : {};
   // An answered request's observation is woken at most once a minute per item (GY-1429): a prioritized
   // resync that waits on no tick, the same wake the loop sends for a refused step (GY-710).
   const observationWakes = new Map<string, number>();
@@ -119,13 +121,13 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
     },
     // Each launch's reads of its own pane are watched: a runtime that exited on its provider's
     // limit notice is failed over below rather than counted as a refusal.
-    launchReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, ...(deps.headlessStartupMs !== undefined ? { headlessStartupMs: deps.headlessStartupMs } : {}), ...(deps.probe ? { probe: deps.probe } : {}), coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision } }),
+    launchReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, ...(deps.headlessStartupMs !== undefined ? { headlessStartupMs: deps.headlessStartupMs } : {}), ...(deps.probe ? { probe: deps.probe } : {}), coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, ...clock }),
     // The product review (GY-2989): the same session machinery, with the product prompt and a product launch registration.
-    launchProductReview: (work, request, profile, agents, observedAt, handoff) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, product: true, refuseServeTurn: true, handoff }),
+    launchProductReview: (work, request, profile, agents, observedAt, handoff) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, product: true, refuseServeTurn: true, handoff, ...clock }),
     launchProducer: (work, request, profile, agents, observedAt) => { const watch = watchInstantExit(run, deps.now); return launchProducer(root, work, request, profile, agents, observedAt, { run: watch.run, start: watch.start, coordinatorRoot: deps.coordinatorRoot }).catch(error => { throw watch.classify(error); }); },
     // Post-merge reviews (GY-1525): launched like a review of the delivered merge commit; the follow-ups
     // are filed as the master's operator-agent identity, the one that may create work, never the coordinator's.
-    launchPostMergeReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, postMerge: { mergeSha: request.sha, ...(request.baseSha !== unknownParent ? { baseTip: request.baseSha } : {}) } }),
+    launchPostMergeReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, postMerge: { mergeSha: request.sha, ...(request.baseSha !== unknownParent ? { baseTip: request.baseSha } : {}) }, ...clock }),
     createWork: async (body, requestId) => {
       const config = current();
       if (!config.operatorAgent) throw new Error('No master operator-agent identity is provisioned; run mainworks master autonomy --admin-token-stdin --apply so the loop can file follow-up items');

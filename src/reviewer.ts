@@ -882,6 +882,8 @@ export async function reconcileReviews(root: string, config: MasterConfig, depen
   }
   // Sweep settled sessions that still hold a pane in Herdr (bounded by settledCloseAttempts).
   const released: { pane: string; agentName: string }[] = [];
+  // GY-5262: a session this pass settled holds its name no longer — its headless run is stopped, its pane closed — so the dispatcher launches the request's next attempt in this same tick instead of reading the runtime listing from before the settle as a session still serving the request.
+  for (const record of ledger.reviews) if (pendingBefore.has(record.id) && record.state !== 'pending' && !record.closeFailure) released.push({ pane: record.pane ?? '', agentName: record.agentName });
   const listed = new Set((dependencies.agents ?? []).map(agent => paneKey(agent.pane_id, agent.name)));
   const pendingNames = new Set(ledger.reviews.filter(record => record.state === 'pending').map(record => record.agentName));
   for (const record of dependencies.agents ? ledger.reviews : []) {

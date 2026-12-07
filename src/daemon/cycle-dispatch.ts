@@ -20,6 +20,7 @@ import { hotspots } from './hotspots.js';
 import { hostCauseRefusal, loopOwnedRefusal, ownerHoldRefusal } from '../model/loop-owned.js';
 import { actionStallDelay, actionStallThreshold } from '../model/action-progress.js';
 import { backedOffAccounts, canaryOffer, canaryVerdict, profileHealth, recordLaunchFailure } from './sessions.js';
+import { lastIdleStoppedOwner } from '../model/attempt-bound.js';
 import { pinnedInstall, repinRuntime, type CanaryOffer } from '../model/registry.js';
 import { snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
@@ -170,7 +171,11 @@ async function dispatchScope(cycle: Cycle) {
     if (launched.some(other => sharedPlannedTestFiles(item, other).length) || reworkCapHeld(item) || failureHeld(state.failureRuns[item.id])
       || (incident?.state === 'failed' && incident.attempts >= actionStallThreshold && clock - Date.parse(incident.at) < actionStallDelay(incident.attempts))
       || launcher.busy(key) || state.actions[key]?.state === 'done' || item.priority > slotHeldAbove) continue;
-    const free = health.filter(entry => entry.busy || taken.has(entry.profile.name)).length < allowed ? health.find(entry => entry.healthy && !taken.has(entry.profile.name)) : undefined;
+    const idleOwner = lastIdleStoppedOwner(item);
+    const free = health.filter(entry => entry.busy || taken.has(entry.profile.name)).length < allowed
+      ? health.find(entry => entry.healthy && !taken.has(entry.profile.name) && (!idleOwner || entry.profile.principal !== idleOwner))
+        ?? health.find(entry => entry.healthy && !taken.has(entry.profile.name))
+      : undefined;
     if (!free) continue;
     const held = backedOffAccounts(state, registry, free.profile, item, clock, config.hostId);
     if (held.all) continue;

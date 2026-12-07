@@ -50,6 +50,7 @@ import { namedPaths } from '../model/documentation-glob.js';
 import { appliedReworkBrief, reworkBriefSection, reworkSender, type AppliedRework } from './rework-brief.js';
 import { workerFastGatesPresent, workerFastGatesSentence } from './worker-fast-gates.js';
 import { attemptBoundMs, attemptCeilingMs } from './attempt-bound.js';
+import { lastIdleStoppedAccount } from '../model/attempt-bound.js';
 import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { stateDirectory } from '../install/layout.js';
 import { loopAuthorEnvironment, sessionAuthorEnvironment, workerCommitterEnvironment } from '../check-in-author.js';
@@ -141,7 +142,9 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   assertNoApprovalOptOut(profile.kind ?? 'unnamed', profile.approvals);
   const rework = appliedReworkBrief(work);
   const builder = rework ? await lastBuilder(root, work.key) : null;
-  let continuing = builder && 'session' in builder ? builder : null, fresh = builder && 'fresh' in builder ? builder.fresh : null;
+  const idleAccount = lastIdleStoppedAccount(work);
+  let allowIdleFallback = false;
+  let continuing = builder && 'session' in builder && builder.account !== idleAccount ? builder : null, fresh = builder && 'fresh' in builder ? builder.fresh : null;
   const holdAt = options.probe?.now?.() ?? Date.parse(observedAt), clock = { now: () => holdAt };
   await holdRepeatedLimitAccount(config, work, holdAt, { registry: options.probe?.registry, smoke: options.probe?.smoke }).catch((error: unknown) => {
     throw new Error(`${work.key}'s last worker launches each ended on ${repeatedLimitAccount(work, holdAt)?.account ?? 'one account'}'s limit notice, and the hold that keeps the next launch off it could not be placed: ${failureText(error).slice(0, 300)}; nothing was claimed`, { cause: error });
@@ -174,8 +177,9 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     }
     try {
       prefer = workerPreference(work, startFailures.length);
-      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts], ...(continuing ? { only: continuing.account } : {}) });
+      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts, ...(idleAccount && !allowIdleFallback ? [idleAccount] : [])], ...(continuing ? { only: continuing.account } : {}) });
     } catch (error) {
+      if (idleAccount && !allowIdleFallback && error instanceof NoHealthyAccountError) { allowIdleFallback = true; continue; }
       if (continuing && error instanceof NoHealthyAccountError) { fresh = `${continuing.account} is not available: ${failureText(error).slice(0, 300)}`; continuing = null; continue; }
       if (lastLoadError && !startFailures.length && error instanceof NoHealthyAccountError) throw lastLoadError;
       if (lastLoginUnavailable && !startFailures.length && error instanceof NoHealthyAccountError) throw lastLoginError ?? new LoginUnavailableError(lastLoginUnavailable, { cause: error });

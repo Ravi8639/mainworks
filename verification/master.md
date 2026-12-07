@@ -2,24 +2,24 @@ Paths: src/master/**, src/master.ts, src/daemon/**, src/reviewer.ts
 
 ## Tests
 
-- `tests/dispatch-collision.test.ts`, `tests/dispatch-overlap.test.ts`: dispatch.
-- `tests/headless-workers.test.ts`: headless workers, limit handoff, run logs.
+- `tests/dispatch-collision.test.ts`, `tests/dispatch-overlap.test.ts`.
+- `tests/headless-workers.test.ts`: limit handoff, run logs.
 - `tests/launch-prompt-delivery.test.ts`, `tests/project-memory.test.ts`: session requests.
 - `tests/master.test.ts`, `tests/master-daemon.test.ts`, `tests/managed-worktree-root.test.ts`.
 - `tests/reviewer-session-release.test.ts`, `tests/review-verdict.test.ts`: review launch/settlement, no App credentials.
 - `tests/lost-review-session-relaunched.test.ts`: verdictless reviewer stops relaunch on another profile next cycle.
-- `tests/reviews-run-on-a-build-machine.test.ts`: reviews on a host with room, else here.
+- `tests/reviews-run-on-a-build-machine.test.ts`: on a host with room, else here.
 - `tests/master-config-retired-keys.test.ts`: legacy `githubAppId`/`mergeMethod` load without App IDs.
 - `tests/rework-review-findings.test.ts`: CHANGES_REQUESTED puts BLOCKING findings in `lastRework` and brief.
 - `tests/five-step-cycle.test.ts`: snapshot, close, dispatch, merge writer, persist.
 - `tests/trial-merge.test.ts`: failed trials rework candidates without base-break waits.
 - `tests/deploy-unit.test.ts`: graphyard-deploy.service (`upgrade --watch`); loop restarts onto served tip.
-- `tests/main-batch-gate.test.ts`, `tests/publish-verified.test.ts`, `tests/diagnostic-filing-carries-output.test.ts`, `tests/browser-trial-failure-diagnosis.test.ts`, `tests/host-cause-files-upstream.test.ts`: batch gate, diagnostics; browser failures preserve test/error across teardown in verdict, revert, gate; a host cause on another repository's install goes to the upstream install, never its backlog.
+- `tests/main-batch-gate.test.ts`, `tests/publish-verified.test.ts`, `tests/diagnostic-filing-carries-output.test.ts`, `tests/browser-trial-failure-diagnosis.test.ts`, `tests/host-cause-files-upstream.test.ts`: batch gate, diagnostics; browser failures preserve test/error through teardown: verdict, revert, gate; another repository's host cause goes upstream, never its backlog.
 - `tests/worker-credit-handoff.test.ts`: limit stops preserve work and commit for next account; `e2e:worker-credit-handoff`.
 
 ## Drive
 
-`master status` reads loop state; tests inject preparers, probes, `tests/helpers/headless-runs.ts`. `master restart` runs `systemctl --user restart` (ExecStart: `master run`) when up, stopping or restart-queued; never two loops.
+`master status` reads loop state; tests inject preparers, probes, `tests/helpers/headless-runs.ts`. `master restart` runs `systemctl --user restart` when up, stopping or restart-queued; never two loops.
 
 ## Invariants
 

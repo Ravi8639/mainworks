@@ -6,6 +6,7 @@
 // the item (`lastRework`), and the launcher puts it in the request.
 import type { Work } from '../model.js';
 import { attemptSummaryMax, oneLineSummary, reworkStation } from '../model/rework-ground.js';
+import { trustedSender } from '../trusted-sender.js';
 
 /** The longest reason the request carries; the full text stays in the item's history. */
 export const reworkBriefMax = 4000;
@@ -39,13 +40,20 @@ function attemptLedger(work: BriefWork, rework: AppliedRework): string {
 }
 
 /** The applied reason, with distinct instructions for pre-submit handoffs and submitted rework. */
-export function reworkBriefSection(work: BriefWork, rework: AppliedRework | null | undefined): string {
+/** GY-5106: the agent a rework brief is from — the station that refused the attempt, or the Lead for a rework it applied itself (no binding). */
+export function reworkSender(work: Pick<BriefWork, 'lastRework'>): string {
+  if (!work.lastRework?.binding) return 'Lead';
+  return { review: 'reviewer', 'product review': 'product reviewer', 'merge trial': 'merge writer', acceptance: 'control plane', 'base moved': 'merge writer' }[reworkStation(work.lastRework)];
+}
+
+export function reworkBriefSection(work: BriefWork, rework: AppliedRework | null | undefined, repository?: string | null): string {
   if (!rework) return '';
   const reason = rework.reason.length > reworkBriefMax ? `${rework.reason.slice(0, reworkBriefMax)}… (truncated; read the whole reason in the item's history)` : rework.reason;
-  if (!work.submission) return `Applied master guidance for ${work.key} before its first submission (applied at ${rework.at}), for this attempt: ${reason} `
+  const sender = trustedSender(reworkSender(work), repository);
+  if (!work.submission) return `Applied master guidance for ${work.key} before its first submission (applied at ${rework.at}), from ${sender}, for this attempt: ${reason} `
     + 'Follow this guidance on the assigned branch; when it asks only to verify preserved work, a new source commit is not required. Submit the resulting head with complete --head. ';
   const head = work.candidate?.sha ? ` at head ${work.candidate.sha.slice(0, 12)}` : '';
   const ledger = attemptLedger(work, rework);
-  return `This attempt is a rework round of change #${work.submission.pr}${head}.\n${ledger}The rework applied at ${rework.at} sent it back for this reason, which is this round's brief: ${reason} `
+  return `This attempt is a rework round of change #${work.submission.pr}${head}.\n${ledger}The rework applied at ${rework.at} sent it back for this reason, which is this round's brief from ${sender}: ${reason} `
     + 'Answer every point it names with a new commit on the assigned branch, submitted with complete --head; resubmitting the same head answers nothing, because what sent it back still stands on it. ';
 }

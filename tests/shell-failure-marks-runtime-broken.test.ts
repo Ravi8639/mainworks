@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
 import { brokenShellAttention, checkFaultAttention } from '../src/cli/master-status.js';
@@ -50,7 +50,19 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
       { name: 'next', kind: 'codex' },
     ]);
     // A second account of the same runtime on the same machine; its live checks run the same muse, ending the same way.
-    const museHome = workers.homes.get('muse')!, twinHome = workers.homes.get('muse-twin')!;
+    const museHome = workers.homes.get('muse')!, twinHome = workers.homes.get('muse-twin')!, shellDown = join(museHome, 'shell-down');
+    // GY-5186: Muse's live check asks for a shell command from the start; this Muse runs it unless its shell is down.
+    const executable = join(museHome, 'bin/muse');
+    const shellCheck = [
+      "if (args.some(arg => arg.includes('MAINWORKS_SHELL_CHECK'))) {",
+      `  if (fs.existsSync(${JSON.stringify(shellDown)})) {`,
+      "    console.log('Execution blocked — the sandbox shell is down, so I could not run the command.');",
+      "    console.log('- `echo \"$MAINWORKS_SHELL_CHECK\"` failed before starting: ' + " + JSON.stringify(failure) + ");",
+      "  } else console.log(execFileSync('/bin/sh', ['-c', 'echo \"$MAINWORKS_SHELL_CHECK\"'], { encoding: 'utf8' }).trim());",
+      "  process.exit(0);",
+      "}",
+    ].join('\n');
+    await writeFile(executable, (await readFile(executable, 'utf8')).replace("const home = process.env.RUNTIME_HOME, args = process.argv.slice(2);", `const home = process.env.RUNTIME_HOME, args = process.argv.slice(2);\n${shellCheck}`));
     await writeFile(join(twinHome, 'release'), '');
     await workers.registry.mutate(coordinator, 'account.set', { account: { enabled: true, maxSessions: null, name: 'muse-twin', runtime: 'muse', model: 'fixture', credential: { host: workers.hostId, home: twinHome } }, reason: 'same runtime' }, randomUUID());
     // A live check before the failure leaves a pass in the host's check cache.
@@ -114,6 +126,7 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
       await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: account.name, quota }] }, randomUUID());
       return quota;
     };
+    await writeFile(shellDown, '');
     const failed = await live();
     assert.equal(failed.state, 'broken');
     assert.match(failed.reason ?? '', /^shell failed before running commands: /);
@@ -137,9 +150,7 @@ test('unit:shell-failure-marks-runtime-broken — a Builder whose shell never st
     assert.equal(rateLimited.state, 'broken', 'rate limit during shell check does not drop the broken-shell hold');
     assert.match(rateLimited.reason ?? '', /^shell failed before running commands: /);
 
-    const executable = join(museHome, 'bin/muse');
-    await writeFile(executable, (await readFile(executable, 'utf8')).replace("if (args.includes('Reply with the single word OK.'))",
-      "if (args.some(arg => arg.includes('MAINWORKS_SHELL_CHECK'))) { console.log(execFileSync('/bin/sh', ['-c', 'echo \"$MAINWORKS_SHELL_CHECK\"'], { encoding: 'utf8' }).trim()); process.exit(0); }\nif (args.includes('Reply with the single word OK.'))"));
+    await rm(shellDown);
     const passed = await live({ now: () => rateLimitedAt + 31 * 60_000 });
     assert.equal(passed.state, 'available', 'a live check that ran a shell command restores the runtime');
     const restored = await workers.registry.snapshot(workers.hostId);

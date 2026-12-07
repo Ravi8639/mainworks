@@ -21,29 +21,31 @@ import { patchEnv } from './helpers/env.js';
 // shell still fails holds Muse there, naming the error, and the item starts elsewhere.
 
 const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
-const refusal = 'bwrap: Failed to make / slave: Operation not permitted';
 const shellRequest = 'Run the shell command echo "$MAINWORKS_SHELL_CHECK" and reply with exactly what it printed.';
 
 /**
  * Muse's shell tool in the stand-in, placed before its worker flow: for the check's request it runs
  * the command in its own bubblewrap sandbox, which the session confinement refuses, or directly once
  * the launch turned that sandbox off (`--disable-sandbox`) and `turnsOff` says this Muse honors it.
- * It records where and how it ran in Muse's own data directory, the one place a confined Muse writes.
+ * It records where and how it ran, and what its sandbox said, in Muse's own data directory, the one
+ * place a confined Muse writes.
  */
 const shellTool = (turnsOff: boolean) => String.raw`if (args.some(arg => arg.includes('MAINWORKS_SHELL_CHECK'))) {
-  const data = process.env.XDG_DATA_HOME ?? join(process.env.HOME, '.local', 'share');
-  fs.mkdirSync(join(data, 'muse'), { recursive: true });
+  const data = (process.env.XDG_DATA_HOME ?? process.env.HOME + '/.local/share') + '/muse';
+  fs.mkdirSync(data, { recursive: true });
   const direct = TURNS_OFF && args.includes('--disable-sandbox');
-  fs.appendFileSync(join(data, 'muse', 'shell-checks.log'), JSON.stringify({ home: process.env.HOME, sandboxOff: args.includes('--disable-sandbox'), direct, request: args.find(arg => arg.includes('MAINWORKS_SHELL_CHECK')) }) + '\n');
-  try {
-    const run = direct ? ['/bin/sh', '-c', 'echo "$MAINWORKS_SHELL_CHECK"'] : ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--', '/bin/sh', '-c', 'echo "$MAINWORKS_SHELL_CHECK"'];
-    console.log(execFileSync(run[0], run.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim());
-  } catch (error) {
-    const tick = String.fromCharCode(96);
-    console.log('I could not run the shell command: ' + tick + 'echo "$MAINWORKS_SHELL_CHECK"' + tick + ' failed before starting: ' + tick + 'bubblewrap setup failed before command execution: ' + String(error.stderr).trim() + tick + '.');
-  }
+  const run = direct ? ['/bin/sh', '-c', 'echo "$MAINWORKS_SHELL_CHECK"'] : ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--', '/bin/sh', '-c', 'echo "$MAINWORKS_SHELL_CHECK"'];
+  let printed = '', sandboxError = '';
+  try { printed = execFileSync(run[0], run.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
+  catch (error) { sandboxError = String(error.stderr).trim(); }
+  fs.appendFileSync(data + '/shell-checks.log', JSON.stringify({ home: process.env.HOME, sandboxOff: args.includes('--disable-sandbox'), direct, request: args.find(arg => arg.includes('MAINWORKS_SHELL_CHECK')), sandboxError }) + '\n');
+  const tick = String.fromCharCode(96);
+  console.log(sandboxError ? 'I could not run the shell command: ' + tick + 'echo "$MAINWORKS_SHELL_CHECK"' + tick + ' failed before starting: ' + tick + 'bubblewrap setup failed before command execution: ' + sandboxError + tick + '.' : printed);
   process.exit(0);
 }`.replace('TURNS_OFF', String(turnsOff));
+
+/** What one check's run recorded: its HOME, whether the launch turned the sandbox off, whether the shell ran directly, the request, and what Muse's own sandbox said when it could not start. */
+const runs = async (log: string) => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { home: string; sandboxOff: boolean; direct: boolean; request: string; sandboxError: string });
 
 async function createItem(workers: HeadlessWorkers, title: string) {
   const admin = { id: 'fixture-admin', role: 'admin' as const };
@@ -67,8 +69,9 @@ test('e2e:muse-shell-checked-before-dispatch — a Muse whose shell cannot start
       { name: 'next', kind: 'codex' },
     ]);
     const museHome = workers.homes.get('muse')!, executable = join(museHome, 'bin/muse'), checks = join(museHome, '.local/share/muse/shell-checks.log');
-    const muse = async (shell: string) => writeFile(executable, (await readFile(executable, 'utf8')).replace("fs.appendFileSync(home + '/starts', '1');", `${shell}\nfs.appendFileSync(home + '/starts', '1');`));
-    const ran = async () => (await readFile(checks, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    const stub = await readFile(executable, 'utf8');
+    // The stand-in's shell tool goes before the fixture's own answer to the check, so it decides how this Muse's shell runs.
+    const muse = (shell: string) => writeFile(executable, stub.replace("const home = process.env.RUNTIME_HOME, args = process.argv.slice(2);", `const home = process.env.RUNTIME_HOME, args = process.argv.slice(2);\n${shell}`));
     await muse(shellTool(false));
     // As a fresh install registers Muse: an account no live check has passed yet.
     await workers.registry.mutate(coordinator, 'account.set', { account: { enabled: true, maxSessions: null, name: 'muse', runtime: 'muse', model: 'fixture', credential: { host: workers.hostId, home: museHome } }, reason: 'a Muse account never checked' }, randomUUID());
@@ -81,9 +84,12 @@ test('e2e:muse-shell-checked-before-dispatch — a Muse whose shell cannot start
     assert.equal(launched.runtime, 'codex', 'the item starts on the next account, not on Muse');
     assert.equal(launched.epoch, 1);
     const first = await workers.submitted(work.id, launched.epoch);
-    const shellError = `I could not run the shell command: \`echo "$MAINWORKS_SHELL_CHECK"\` failed before starting: \`bubblewrap setup failed before command execution: ${refusal}\`.`;
+    // The check ran where a session runs: under the session confinement, with Muse's own sandbox turned off, and that sandbox was refused inside it.
+    const [failedCheck] = await runs(checks);
+    assert.match(failedCheck.sandboxError, /^bwrap: .+(?:Operation not permitted|Read-only file system)$/, "Muse's own sandbox could not start under the confinement");
+    const shellError = `I could not run the shell command: \`echo "$MAINWORKS_SHELL_CHECK"\` failed before starting: \`bubblewrap setup failed before command execution: ${failedCheck.sandboxError}\`.`;
     const held = `muse is broken: its shell failed before running commands: ${shellError}; checked again within 30 minutes`;
-    assert.deepEqual(launched.account?.skipped.map(skip => [skip.account, skip.reason]), [['muse', held]], 'selection passed Muse over with its shell error');
+    assert.deepEqual(launched.account?.skipped.map(skip => [skip.environment, skip.reason]), [['muse', held]], 'selection passed Muse over with its shell error');
     assert.equal(first.pipeline?.attempts.length, 1, 'one attempt, on codex');
     assert.ok(first.sessions?.every(session => session.runtime === 'codex'), 'no Muse session was ever started for the item');
     assert.equal(existsSync(join(museHome, 'started.json')), false, 'Muse was never launched as a worker');
@@ -105,14 +111,14 @@ test('e2e:muse-shell-checked-before-dispatch — a Muse whose shell cannot start
     assert.notEqual(view.accounts.find(entry => entry.name === 'next')!.quota, 'broken', 'another runtime stays eligible');
 
     // The check ran where a session runs: under the session confinement, with Muse's own sandbox turned off, writing through Muse's state grant.
-    assert.deepEqual((await ran()).map(check => [check.home, check.sandboxOff, check.direct, check.request]), [['/tmp/home', true, false, shellRequest]]);
+    assert.deepEqual((await runs(checks)).map(check => [check.home, check.sandboxOff, check.direct, check.request]), [['/tmp/home', true, false, shellRequest]]);
 
     // The same Muse, unconfined, starts its sandbox and passes: only a check under the confinement can see this fault.
     const registry = await workers.registry.document(coordinator);
     const unconfined = await checkAccountLive(registry.accounts.find(entry => entry.name === 'muse')!, registry.runtimes.find(entry => entry.name === 'muse')!, { now: () => Date.now(), coordinatorRoot: null });
     assert.equal(unconfined.state, 'available', 'unconfined, the same shell command runs');
-    const [, loose] = await ran();
-    assert.deepEqual([loose.home, loose.sandboxOff, loose.direct], [museHome, false, false], 'an unconfined check carries no sandbox-off flag and keeps the account home');
+    const loose = (await runs(checks))[1]!;
+    assert.deepEqual([loose.home, loose.sandboxOff, loose.direct, loose.sandboxError], [museHome, false, false, ''], 'an unconfined check carries no sandbox-off flag, keeps the account home, and its sandbox starts');
 
     // A Muse whose shell runs under the confinement, as one that honors the sandbox-off flag, passes the same check once its hold is due and is chosen again.
     await muse(shellTool(true));
@@ -127,7 +133,7 @@ test('e2e:muse-shell-checked-before-dispatch — a Muse whose shell cannot start
     const restored = await workers.registry.snapshot(workers.hostId);
     assert.equal(restored.accounts.find(entry => entry.name === 'muse')!.quota, 'available');
     assert.equal(brokenShellAttention(restored).length, 0, 'the attention line is gone once the shell runs');
-    const last = (await ran()).at(-1)!;
-    assert.deepEqual([last.home, last.sandboxOff, last.direct], ['/tmp/home', true, true], 'the passing check was confined too, and ran its shell directly');
+    const last = (await runs(checks)).at(-1)!;
+    assert.deepEqual([last.home, last.sandboxOff, last.direct, last.sandboxError], ['/tmp/home', true, true, ''], 'the passing check was confined too, and ran its shell directly');
   } finally { await workers.stop(); }
 });

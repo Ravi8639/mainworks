@@ -98,7 +98,7 @@ test('unit:builder-signed-out-relaunches — runtime login refusals move through
     assert.equal(submitted.pipeline?.reworkRounds ?? 0, 0);
     const view = await workers.registry.snapshot(workers.hostId);
     for (const account of accounts) {
-      assert.equal(await readFile(join(workers.homes.get(account.name)!, 'starts'), 'utf8'), '1');
+      assert.equal(await readFile(join(workers.homes.get(account.name)!, 'starts'), 'utf8'), '1', `${account.name} launched once`);
       assert.equal(view.accounts.find(entry => entry.name === account.name)!.loggedIn, false);
       assert.equal(submitted.capacity?.exhaustions.filter(entry => entry.account === account.name).length, 1);
     }

@@ -166,9 +166,17 @@ export async function headlessWorkers(label: string, leaseSeconds = 120, agentNa
         // The model executable: it records its argv, prints on both streams, leaves uncommitted work, and
         // then either stops on its failure or commits and submits its head as the leased worker.
         // Failure-only stubs use /bin/sh so limit-exit runs and live smoke probes avoid a Node startup each.
+        // GY-5186: Muse's live check asks for a shell command (MAINWORKS_SHELL_CHECK names the request): a healthy
+        // stub runs it, a failing one refuses as it refuses the smoke request. A test whose Muse's shell is its own
+        // replaces the stub's shell-check line, or places its own before it.
         writeFile(join(accountBin, executable), entry.failure && !entry.result && !entry.printed && !entry.wait && !entry.afterWait
           ? `#!/bin/sh
 for a in "$@"; do
+  case "$a" in
+    *MAINWORKS_SHELL_CHECK*)
+      ${entry.smokePass ? "printf '%s\\n' \"$MAINWORKS_SHELL_CHECK\"; exit 0" : `printf '%s\\n' ${shellQuote(entry.failure)} >&2; exit 1`}
+      ;;
+  esac
   if [ "$a" = "Reply with the single word OK." ]; then
     ${entry.smokePass ? "printf 'OK\\n'; exit 0" : `printf '%s\\n' ${shellQuote(entry.failure)} >&2; exit 1`}
   fi
@@ -195,6 +203,7 @@ exit 1
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const home = process.env.RUNTIME_HOME, args = process.argv.slice(2);
+if (args.some(arg => arg.includes('MAINWORKS_SHELL_CHECK'))) { const error = ${JSON.stringify(entry.smokePass ? '' : entry.failure ?? entry.result ?? entry.printed ?? '')}; if (error) { console.error(error); process.exit(1); } console.log(execFileSync('/bin/sh', ['-c', 'echo "$MAINWORKS_SHELL_CHECK"'], { encoding: 'utf8' }).trim()); process.exit(0); }
 if (args.includes('Reply with the single word OK.')) { const error = ${JSON.stringify(entry.smokePass ? '' : entry.failure ?? entry.result ?? entry.printed ?? '')}; if (error) { console.error(error); process.exit(1); } console.log('OK'); process.exit(0); }
 fs.appendFileSync(home + '/starts', '1');
 fs.writeFileSync(home + '/started.json', JSON.stringify({ args, cwd: process.cwd(), tty: !!process.stdout.isTTY }));

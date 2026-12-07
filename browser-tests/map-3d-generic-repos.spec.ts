@@ -10,7 +10,7 @@ import { OWN_BUILDINGS, buildingSize, largestModuleLines, shapeOf } from '../web
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, mainworksOnlyNames, pointRepositoryRoot, storeRepository, warehouseRepository } from './map-world';
-import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags } from './map-scene';
+import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-generic-repos — GY-5117 AC-2. Repositories that are not this one, in another language and
 // layout (Python services started from their own directories and plain packages), through a real
@@ -124,7 +124,9 @@ test('e2e:map-3d-generic-repos — a Python store draws its own districts and bu
     await expect(panel.locator(`[data-edge="${app.id}->${catalogue.id}"] [data-evidence]`)).toHaveText(`${link.evidence[0]!.path}:${link.evidence[0]!.line}`);
     await expect(panel.locator(`[data-edge="${app.id}->${billing.id}"] [data-trace-edge]`)).toHaveText(`→ billing · ${toBilling.kind}`);
     await page.screenshot({ path: join(shots, 'store-service-1280x800.png'), fullPage: true });
+    await wholeBase(page);
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.mouse.move(2, 2);
     await expect.poll(async () => (await apart(page, 'the store at 390')).filter(tag => tag.kind === 'district').length).toBe(districts.length);
     await page.screenshot({ path: join(shots, 'store-390x844.png'), fullPage: true });
     await noSideScroll(page, 'the store at 390');
@@ -147,6 +149,8 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
     const overflow = (district: string) => byDistrict.get(district)!.length - OWN_BUILDINGS;
     await open3D(page, plane.url, plane.served);
     await expect(page.locator('[data-map-header]')).toHaveText('Live revision · 5 districts · 300 buildings', { timeout: VERIFY_TIMEOUT_MS });
+    await page.mouse.move(2, 2);
+    await page.screenshot({ path: join(shots, 'warehouse-home-1280x800.png'), fullPage: true });
     await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: VERIFY_TIMEOUT_MS }).toBe(OWN_BUILDINGS * 2 + 10 + 8 + 1);
 
     // Each district's buildings that stand on their own, and one labelled block for the rest of a district past its lots.
@@ -168,7 +172,9 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
     for (const [district] of blocks) expect(scene.buildings.filter(entry => entry.district === district).length, `${district} keeps ${OWN_BUILDINGS} buildings of its own`).toBe(OWN_BUILDINGS);
     // The block's card lists exactly the components that overflowed, and each is one click from its own card.
     const block = page.locator('[data-map-canvas] [data-block="packages"]');
-    await expect(block.locator('.map-tag')).toBeVisible();
+    const blockLabel = page.locator('[data-map-canvas] .map-tag[data-tag="block"][data-tag-id="packages"]');
+    await expect(blockLabel).toBeVisible();
+    await expect(blockLabel).toHaveText(`${overflow('packages')} more`);
     await block.click({ force: true });
     const blockPanel = page.locator('[data-map-panel="block"][data-block="packages"]');
     await expect(blockPanel).toBeVisible();
@@ -189,8 +195,9 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
     await expect(page.locator('[data-map-panel="building"] [data-building-name]')).toHaveText(components.get(one)!.name);
 
     // The default view again: every district's sign shows and nothing overlaps.
-    await page.getByRole('button', { name: 'Whole base' }).click();
+    await wholeBase(page);
     await page.mouse.move(2, 2);
+    await page.screenshot({ path: join(shots, 'warehouse-300-1280x800.png'), fullPage: true });
     const tags = await apart(page, 'the warehouse at 1280');
     expect(tags.filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districtIds);
     await page.screenshot({ path: join(shots, 'warehouse-300-1280x800.png'), fullPage: true });
@@ -213,8 +220,7 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
         await expect(panel).toHaveAttribute('data-building', id);
         slowest.click = Math.max(slowest.click, Date.now() - started);
         // Back to the whole base for the next measurement.
-        await page.getByRole('button', { name: 'Whole base' }).click();
-        await expect.poll(async () => (await sceneState(page)).near).toBe(false);
+        await wholeBase(page);
         await page.mouse.move(2, 2);
       }
     }
@@ -222,7 +228,9 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
     expect(slowest.hover, 'a hover answers within 2 seconds').toBeLessThan(2000);
     expect(slowest.click, 'a click answers within 2 seconds').toBeLessThan(2000);
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.mouse.move(2, 2);
     await expect.poll(async () => (await apart(page, 'the warehouse at 390')).filter(tag => tag.kind === 'district').length).toBe(districtIds.length);
+    await page.screenshot({ path: join(shots, 'warehouse-300-390x844.png'), fullPage: true });
     await page.screenshot({ path: join(shots, 'warehouse-300-390x844.png'), fullPage: true });
     await noSideScroll(page, 'the warehouse at 390');
   } finally { await plane.close(); }

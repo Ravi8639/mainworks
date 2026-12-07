@@ -432,7 +432,8 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     // The camera: home shows the whole base left of the side card; a fly brings one thing close.
     const direction = HOME_DIRECTION.clone();
     const homeDistance = () => {
-      const shape = (Math.max(1, surface.clientWidth) + latest.current.insetRight) / Math.max(1, surface.clientHeight);
+      // The base fits the width the side card leaves free: the same scale holds across the whole view.
+      const shape = Math.max(1, surface.clientWidth - latest.current.insetRight) / Math.max(1, surface.clientHeight);
       return Math.max((bounds.maxZ - bounds.minZ) * direction.y * 1.3, (bounds.maxX - bounds.minX) * 1.22 / shape) / (2 * HALF_FOV);
     };
     /** Once the camera is at a distance, nothing near it changes until it is told to. */
@@ -620,19 +621,19 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     let dirty = true, frame = 0, placed = false;
     const requestRender = () => { dirty = true; };
     controls.addEventListener('change', requestRender);
+    // The side card's width leaves the view, and the base sits right and up of the minimap's corner; a view of the whole base is fitted again.
     const reframe = () => {
       const width = Math.max(1, surface.clientWidth), height = Math.max(1, surface.clientHeight);
-      // The side card's width leaves the view, and the base sits right and up of the minimap's corner.
       const { insetRight: card, shift: clear } = latest.current;
       camera.setViewOffset(width + card, height, card - clear.x, clear.y, width, height);
+      if (placed && atHome) home(false);
       requestRender();
     };
     const resize = () => {
-      const width = Math.max(1, surface.clientWidth), height = Math.max(1, surface.clientHeight);
-      renderer.setSize(width, height, false);
-      camera.aspect = width / height;
+      renderer.setSize(Math.max(1, surface.clientWidth), Math.max(1, surface.clientHeight), false);
+      camera.aspect = surface.clientWidth / Math.max(1, surface.clientHeight);
       reframe();
-      if (!placed || atHome) { placed = true; home(false); }
+      if (!placed) { placed = true; home(false); }
       requestRender();
     };
     const observer = new ResizeObserver(resize);
@@ -695,7 +696,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
         data-shape={entry.shape} data-lines={entry.lines} data-width={entry.size.width} data-depth={entry.size.depth} data-height={entry.size.height} data-x={entry.x} data-z={entry.z} data-size-class={sizeClasses[entry.id]}
         aria-label={`${entry.name}: ${entry.lines.toLocaleString('en-US')} lines`} aria-pressed={isSelected(entry.id)}
         onFocus={() => setHovered(entry.id)} onBlur={() => setHovered(null)} onClick={() => pick(entry.id)}>
-        <span className="map-sr">{entry.label}</span>
+        <span className="map-sr">{entry.name}</span>
         {figures.filter(figure => figure.at === entry.id).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-figure={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
         {figures.filter(figure => figure.at !== entry.id && figure.counts.some(count => count.building === entry.id)).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-marker={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
       </button>)}

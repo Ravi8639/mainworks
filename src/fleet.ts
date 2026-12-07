@@ -46,19 +46,20 @@ const roleAtCapacity = (reason: string) => /^role \S+ (?:is at its concurrency l
 /** The refusal's reason when `error` is a launch refused for its role's capacity, else null. */
 export const capacityRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { roleAtCapacity?: unknown }).roleAtCapacity : null; return typeof tag === 'string' ? tag : null; };
 
-/**
- * GY-5082: a skip that is only queueing — at its session limit, exhausted until a known reset, or broken on the
- * registry's record (its live check raised it, and checks again within 30 minutes). A logged-out, smoke-failed or
- * unconfigured account is a fault the master can act on now, and still wakes it.
- */
-export const accountCapacityWait = (reason: string) =>
+/** GY-5082, GY-5125: a skip a review waits out — at its session limit, exhausted until a known reset, or broken on record. */
+const accountCapacityWait = (reason: string) =>
   /^\S+ is at its (?:\S+ )?session limit \(/.test(reason)
   || /^\S+ quota is exhausted until \d{4}-\d{2}-\d{2}T/.test(reason)
   || /^\S+ quota is exhausted: .+ back \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(reason)
   || /^\S+ is broken: /.test(reason);
 const excludedByDispatch = (reason: string) => /^\S+ already failed to start a session under this dispatch$/.test(reason);
-/** GY-5082, GY-5069: every account the registry passed over is only waiting for capacity or excluded by this dispatch (backed off or cooled down on this host), so the launch waits for a slot instead of failing. */
-export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) || excludedByDispatch(entry.reason));
+/** GY-5194: a signed-out, spent or broken account has its own attention line or owner ask, so it is left out when judging a wait. */
+const attendedElsewhere = (reason: string) => /^\S+ (?:is not logged in|quota is exhausted|is broken: )/.test(reason);
+/** GY-5082, GY-5069, GY-5194: every usable account the registry passed over is at its session limit or excluded by this dispatch (backed off or cooled down on this host), so the launch waits for a slot instead of failing. */
+export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => {
+  const usable = skipped.filter(entry => !attendedElsewhere(entry.reason));
+  return usable.length > 0 && usable.every(entry => /^\S+ is at its (?:\S+ )?session limit \(/.test(entry.reason) || excludedByDispatch(entry.reason));
+};
 /** GY-5125: a review waits only on what clears by itself — a session limit or a known reset; a broken account still refuses, so master status names it. */
 const reviewWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) && !/^\S+ is broken: /.test(entry.reason));
 /** GY-5082: the earliest free slot or reset a capacity wait's reason names, for the loop's record and lead status. */

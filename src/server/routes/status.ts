@@ -156,8 +156,12 @@ export const statusRoutes = defineRoutes('status', [
         deploys: gate?.deploy ?? null,
         // GY-5163: each merge the batch gate judged, by item, verified or reverted, for each item's stage strip.
         gateMerges: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate?.merges ?? [] : [],
-        // GY-3601, GY-4934: since when the release check on main has tried without passing, and any bisect-ended notice, for Home.
-        releaseCheck: ((since, note) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}) } : null)(releaseCheckSince(gate, visibleWork), releaseCheckNotice(gate)),
+        // GY-3601, GY-4934, GY-5250: since when the release check on main has tried without passing, any bisect-ended notice, and a green in-flight check's slot-wait timing, for Home.
+        releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}), ...(flight ? { startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0 } : {}) } : null)(
+          releaseCheckSince(gate, visibleWork),
+          releaseCheckNotice(gate),
+          gate?.inFlight && !gate.held && !Object.values(gate.inFlight.results ?? {}).some(failed => failed.length > 0) ? gate.inFlight : null,
+        ),
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
         owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
         // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight

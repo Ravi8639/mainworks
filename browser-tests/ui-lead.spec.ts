@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { delimiter, join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
-import { openLivePlane, signInWithLink } from './signed-in';
+import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
@@ -20,6 +20,10 @@ import { itemObservation } from '../tests/helpers/observation-fixture';
 import { deliverThroughLedger } from '../tests/helpers/ledger-delivery';
 import { mergeIntent } from '../tests/helpers/merge-ledger';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy';
+import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
+import { gitRunnerFor } from '../src/merge-writer/local-observation';
+import { gitRepo } from '../tests/helpers/git-repo';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 
 // e2e:ui-lead — GY-4958 (Factory UI 6/7): the Lead page is four tabs — Conversation, Live session,
 // History and Product — with decisions, the latest update and the composer first, and held and
@@ -648,5 +652,60 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     setRepositoryPolicy(policy);
     await page.close();
     await close();
+  }
+});
+
+// GY-5250: a release check whose in-flight wait for test slots is most of its run shows on the Overview
+// as waiting for test slots with the minutes waited and what holds them; a failing check on main still says to fix it.
+test('e2e:ui-lead — a release check waiting most of its run for test slots says so on the Overview, while a failing check still says to fix it', async ({ page, context }, testInfo) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
+  const scratch = await temporaryDirectory('overview-slot-wait'), a = 'a'.repeat(40), b = 'b'.repeat(40), c = 'c'.repeat(40), repository = 'fixture/shop';
+  const { root } = await gitRepo({ root: await temporaryDirectory('checkout', scratch) });
+  const minute = 60_000, startedAt = new Date(Date.now() - 47 * minute).toISOString();
+  const baseGate = { ...bootstrapGate(repository, a), verified: b, verifiedAt: startedAt };
+  await writeGateRecord(gateRecordPath(root), { ...baseGate, inFlight: { tip: c, startedAt, waitedMs: 43 * minute } });
+  const restore = pointRepositoryRoot(root);
+  const plane = await openLivePlane(context, 'overview-slot-wait', {
+    repository,
+    gitRunner: gitRunnerFor(root),
+    principals: [
+      { id: 'owner', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+      { id: 'viewer', role: 'reader', token: 'test-viewer' },
+    ],
+  });
+  const openRecovery = async (token: string) => {
+    if (await page.getByLabel('Account menu').isVisible()) {
+      await page.getByLabel('Account menu').click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    }
+    await signIn(page, '#overview', token);
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    const alert = page.locator('[data-overview-alert]');
+    await expect(alert).toContainText('Release delayed', settled);
+    await alert.click();
+    const next = page.locator('[data-bottleneck-next]');
+    await expect(next).toBeVisible(settled);
+    return next;
+  };
+  const details = page.getByRole('region', { name: 'Details', exact: true });
+  try {
+    // Waiting check (43 of 47 min waited for test slots): names the wait, minutes waited and what holds them.
+    for (const token of ['test-human-operator', 'test-viewer']) {
+      await expect(await openRecovery(token)).toHaveText(/^Release check waits for test slots: 43 min of 4[78]; builder checks hold them$/);
+      await expect(details).not.toContainText('Fix the release check');
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: testInfo.outputPath(`overview-slot-wait-${token}-${width}.png`), fullPage: true });
+      }
+    }
+
+    // Failing check on main: still says to fix the release check on main.
+    await writeGateRecord(gateRecordPath(root), { ...baseGate, inFlight: null, held: { tip: c, reason: 'the batch failed its test check', at: startedAt } });
+    await expect(await openRecovery('test-human-operator')).toHaveText('Fix the release check on main so finished work can go live');
+  } finally {
+    restore();
+    await plane.close();
   }
 });

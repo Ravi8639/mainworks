@@ -1,5 +1,5 @@
 import './map.css';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
 import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, SLOT_SPACING, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
@@ -152,7 +152,7 @@ export interface MapViewProps {
   /** Whether this actor may file an investigation; a viewer reads rulings. */
   canInvestigate: boolean;
   /** The open panel's state: a source file shown, an investigation starting and its error, and the ask whose detail is open. */
-  source: { path: string; text: string } | null;
+  source: { path: string; revision?: string; text: string } | null;
   openAsk: AskView | null;
   investigating: string | null;
   investigateError: string;
@@ -179,6 +179,10 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const line = useMemo(() => lineCounts(work, live, now), [work, live, now]);
   const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, 0);
+  const sourceRef = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (source) sourceRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [source?.path, source?.revision]);
 
   const panel: ReactNode = (() => {
     if (!knowledge || !reply || !layout) return null;
@@ -212,16 +216,16 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
       <p data-responsibility>{component.purpose}</p>
       {component.brief?.stale && component.brief.label && <p className="muted" data-brief-stale>{component.brief.label}</p>}
       {component.responsibilities && component.responsibilities.length > 0 && <section aria-label="Responsibilities"><h3>Responsibilities</h3>
-        <ul data-brief-responsibilities>{component.responsibilities.map(item => <li key={item}>{item}</li>)}</ul>
+        <FirstFive items={component.responsibilities} data="data-brief-responsibilities">{item => <li key={item}>{item}</li>}</FirstFive>
       </section>}
       {component.gotchas && component.gotchas.length > 0 && <section aria-label="Gotchas"><h3>Gotchas</h3>
-        <ul data-brief-gotchas>{component.gotchas.map(item => <li key={item}>{item}</li>)}</ul>
+        <FirstFive items={component.gotchas} data="data-brief-gotchas">{item => <li key={item}>{item}</li>}</FirstFive>
       </section>}
       {component.brief && component.brief.evidence.length > 0 && <section aria-label="Brief evidence"><h3>Evidence</h3>
-        <ul className="map-sources" data-brief-evidence>{component.brief.evidence.map(ref => {
+        <FirstFive items={component.brief.evidence} className="map-sources" data="data-brief-evidence">{ref => {
           const path = ref.replace(/:\d+(?:-\d+)?$/, '');
           return <li key={ref}><button type="button" className="text-button mono" data-brief-evidence-ref={ref} onClick={() => onSource(path, component.brief!.revision)}>{ref}</button></li>;
-        })}</ul>
+        }}</FirstFive>
       </section>}
       <section aria-label="Working here"><h3>Working here</h3>
         {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
@@ -237,7 +241,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
         <FirstFive items={component.modules.length ? component.modules : component.paths} className="map-sources" data="data-sources">{path => (
           <li key={path}><button type="button" className="text-button mono" data-source-path={path} onClick={() => onSource(path)}>{path}</button></li>
         )}</FirstFive>
-        {source && <pre className="map-source" data-source-text={source.path}><strong>{source.path} at {shortRev(rev)}</strong>{'\n'}{source.text}</pre>}
+        {source && <pre ref={sourceRef} className="map-source" data-source-text={source.path} data-source-revision={source.revision ?? rev}><strong>{source.path} at {shortRev(source.revision ?? rev)}</strong>{'\n'}{source.text}</pre>}
       </section>
       <section aria-label="Links"><h3>Links</h3>
         {investigateError && <p className="error" role="alert">{investigateError}</p>}
@@ -324,7 +328,7 @@ export default function MapPage(dashboard: Dashboard) {
   const initial = mapFocus();
   const [zoom, setZoom] = useState<Zoom>(initial.zoom);
   const [selection, setSelection] = useState<Selection>(initial.selection);
-  const [source, setSource] = useState<{ path: string; text: string } | null>(null);
+  const [source, setSource] = useState<{ path: string; revision: string; text: string } | null>(null);
   // GY-4979: who is changing which building, read on the same poll; it never touches the layout, zoom or selection.
   const [overlays, setOverlays] = useState<Overlays | null>(null);
   const [openAsk, setOpenAsk] = useState<AskView | null>(null);
@@ -367,10 +371,11 @@ export default function MapPage(dashboard: Dashboard) {
   };
 
   const openSource = (path: string, revision?: string) => {
-    setSource({ path, text: 'Reading…' });
-    void api(`architecture/blob?revision=${revision ?? reply?.shown}&path=${encodeURIComponent(path)}`).then(
-      (body: { text: string }) => setSource({ path, text: body.text }),
-      (err: Error) => setSource({ path, text: err.message }));
+    const targetRev = revision ?? reply?.shown ?? '';
+    setSource({ path, revision: targetRev, text: 'Reading…' });
+    void api(`architecture/blob?revision=${targetRev}&path=${encodeURIComponent(path)}`).then(
+      (body: { text: string }) => setSource({ path, revision: targetRev, text: body.text }),
+      (err: Error) => setSource({ path, revision: targetRev, text: err.message }));
   };
 
   // An investigation is filed, and the knowledge base is read again: its link then carries the open ask.
@@ -476,6 +481,42 @@ function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, fig
   </div>;
 }
 
+const BUILDING_LABEL_MAX_CHARS = 13;
+const BUILDING_LABEL_MAX_LINES = 2;
+const BUILDING_LABEL_LINE_HEIGHT = 18;
+
+/** Wraps a building label to at most two lines that fit within one scaled district slot. */
+export function wrapBuildingLabel(label: string, maxChars = BUILDING_LABEL_MAX_CHARS, maxLines = BUILDING_LABEL_MAX_LINES): string[] {
+  const trimmed = label.trim();
+  if (trimmed.length <= maxChars) return [trimmed];
+  const clip = (word: string) => (word.length > maxChars ? `${word.slice(0, maxChars - 1)}…` : word);
+  const tokens = trimmed.split(/\s+/).flatMap(word => {
+    if (word.length <= maxChars || !word.includes('-')) return [word];
+    const parts = word.split('-');
+    return parts.map((part, index) => (index < parts.length - 1 ? `${part}-` : part)).filter(Boolean);
+  });
+  const lines: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (!lines.length) {
+      lines.push(clip(token));
+      continue;
+    }
+    const last = lines[lines.length - 1]!;
+    const sep = last.endsWith('-') ? '' : ' ';
+    if (last.length + sep.length + token.length <= maxChars) {
+      lines[lines.length - 1] = `${last}${sep}${token}`;
+    } else if (lines.length < maxLines) {
+      lines.push(clip(token));
+    } else {
+      const rest = tokens.slice(i).reduce((acc, part) => `${acc}${acc.endsWith('-') ? '' : ' '}${part}`, last);
+      lines[lines.length - 1] = rest.length > maxChars ? `${rest.slice(0, maxChars - 1)}…` : rest;
+      break;
+    }
+  }
+  return lines;
+}
+
 /** A building with the agents standing at it below its name, and a marker for each item that also touches it. */
 function Building({ building, figures, selected, onSelect }: { building: ComponentPlacement; figures: Figure[]; selected: boolean; onSelect(): void }) {
   const size = footprint(building.size_class);
@@ -483,11 +524,20 @@ function Building({ building, figures, selected, onSelect }: { building: Compone
   const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
   // Keep canvas figure labels inside the building's scaled slot bounds so adjacent buildings never overlap.
   const labelWidth = Math.round(SLOT_SPACING * DISTRICT_SCALE) - 6;
+  const labelLines = wrapBuildingLabel(building.name.split('/').pop() ?? building.name);
+  const figureY = size.height + 24 + (labelLines.length - 1) * BUILDING_LABEL_LINE_HEIGHT;
   const lineCount = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
   return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
+    <title>{building.name}</title>
     <rect width={size.width} height={size.height} rx="6" className={`map-footprint map-${building.size_class}`}/>
-    <text x={size.width / 2} y={size.height + 19} textAnchor="middle" className="map-building-label">{building.name.split('/').pop()}</text>
-    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={size.height + 24} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
+    <text x={size.width / 2} y={size.height + 19} textAnchor="middle" className="map-building-label">
+      {labelLines.length === 1
+        ? labelLines[0]
+        : labelLines.map((line, index) => index === 0
+          ? <tspan key={index} x={size.width / 2}>{line}</tspan>
+          : <Fragment key={index}>{labelLines[index - 1]!.endsWith('-') ? '' : ' '}<tspan x={size.width / 2} dy={BUILDING_LABEL_LINE_HEIGHT}>{line}</tspan></Fragment>)}
+    </text>
+    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={figureY} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
       <div className="map-figures">
         {here.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
           <div className="map-figure-line" title={`${figure.role} ${figure.name}`}>{figure.role} {figure.name}</div>
@@ -517,7 +567,7 @@ function districtBounds(placements: ComponentPlacement[], district?: { x: number
   }
   const xs = placements.map(p => p.x), ys = placements.map(p => p.y);
   const minX = Math.min(...xs) - 72, minY = Math.min(...ys) - 56;
-  const maxX = Math.max(...xs) + 72, maxY = Math.max(...ys) + 78;
+  const maxX = Math.max(...xs) + 72, maxY = Math.max(...ys) + 88;
   const width = Math.max(320, maxX - minX);
   const height = Math.max(220, maxY - minY);
   return {

@@ -37,6 +37,27 @@ const noSideScroll = async (page: Page, label: string) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
 };
 
+/** Asserts no two rendered building labels in the visible SVG district overlap each other. */
+const noLabelOverlap = async (page: Page, label: string) => {
+  const overlaps = await page.locator('[data-map-canvas]').evaluate(svg => {
+    const boxes = [...svg.querySelectorAll('.map-building-label')].map(el => {
+      const r = el.getBoundingClientRect();
+      return { text: el.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    });
+    const hits: string[] = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!, b = boxes[j]!;
+        if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+          hits.push(`${a.text} <-> ${b.text}`);
+        }
+      }
+    }
+    return hits;
+  });
+  expect(overlaps, `${label}: overlapping building labels`).toEqual([]);
+};
+
 // Stand-in investigator that reads the real exported origin/main tree and produces a grounded brief
 // with real file:line citations from files that exist in that tree.
 const standInMainworksInvestigator = `#!${process.execPath}
@@ -49,8 +70,10 @@ const files = [...question.matchAll(/(?:src|web|scripts|e2e)\\/[^\\s,):"]+\\.[a-
 const chosen = [...new Set(files)].slice(0, 3);
 if (!chosen.length && fs.existsSync('package.json')) chosen.push('package.json');
 if (compName === 'src/master') {
-  const dispatch = fs.existsSync('src/master/dispatch.ts') ? 'src/master/dispatch.ts:1' : chosen[0] + ':1';
-  const config = fs.existsSync('src/master/config.ts') ? 'src/master/config.ts:1' : dispatch;
+  const masterFiles = fs.existsSync('src/master')
+    ? fs.readdirSync('src/master').filter(f => f.endsWith('.ts')).sort().map(f => 'src/master/' + f + ':1')
+    : chosen.map(p => p + ':1');
+  const evidence = masterFiles.length >= 6 ? masterFiles.slice(0, 7) : [...new Set([...masterFiles, ...chosen.map(p => p + ':1')])];
   console.log(JSON.stringify({
     summary: [
       'Name: Master Orchestrator',
@@ -59,10 +82,13 @@ if (compName === 'src/master') {
       '- Dispatch implementation, review and proof sessions to host runtimes',
       '- Load master configuration and runtime adapter profiles',
       '- Reconcile session state and account leases',
+      '- Coordinate merge-writer and gate promotions',
+      '- Track host liveness and restart stalled workers',
+      '- Record operator decisions and audit history',
       'Gotchas:',
       '- Keep master dispatch independent of specific agent runtimes',
     ].join('\\n'),
-    evidence: [...new Set([dispatch, config])],
+    evidence,
   }));
   process.exit(0);
 }
@@ -185,7 +211,7 @@ test('e2e:knowledge-brief-mainworks — loop passes brief src/master with real e
       expect(kind, `evidence path ${path} exists at ${served}`).toBe('blob');
     }
 
-    // Real browser on Map shows src/master's briefed name and purpose.
+    // Real browser on Map shows src/master's briefed name, purpose, FirstFive-capped lists, and non-overlapping district labels.
     await signInWithLink(page, plane.url, 'map');
     await expect(page.locator('[data-map-page]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.evaluate(link => { location.hash = link; }, `map/building/${encodeURIComponent(master.id)}`);
@@ -194,16 +220,29 @@ test('e2e:knowledge-brief-mainworks — loop passes brief src/master with real e
     await expect(panel.locator('[data-building-name]')).toHaveText(master.name);
     await expect(panel.locator('[data-responsibility]')).toHaveText(master.purpose);
     await expect(panel.locator('[data-responsibility]')).not.toHaveText(masterDoc.responsibility.text);
+    // Lists over 5 rows show 5 and expand via "Show N more".
+    const respSection = panel.locator('section[aria-label="Responsibilities"]');
+    await expect(respSection.locator('li')).toHaveCount(5);
+    await expect(respSection.getByRole('button', { name: 'Show 1 more' })).toBeVisible();
+    const evidenceSection = panel.locator('section[aria-label="Brief evidence"]');
+    if (master.brief!.evidence.length > 5) {
+      await expect(evidenceSection.locator('li')).toHaveCount(5);
+      await expect(evidenceSection.getByRole('button', { name: `Show ${master.brief!.evidence.length - 5} more` })).toBeVisible();
+    }
     const firstEvidence = panel.locator('[data-brief-evidence-ref]').first();
     await expect(firstEvidence).toBeVisible();
     await firstEvidence.click();
     const firstEvidencePath = master.brief!.evidence[0]!.replace(/:\d+(?:-\d+)?$/, '');
-    await expect(panel.locator(`[data-source-text="${firstEvidencePath}"]`)).toContainText(firstEvidencePath, { timeout: 15_000 });
+    const sourcePre = panel.locator(`[data-source-text="${firstEvidencePath}"]`);
+    await expect(sourcePre).toContainText(`${firstEvidencePath} at ${master.brief!.revision.slice(0, 12)}`, { timeout: 15_000 });
+    await expect(sourcePre).toHaveAttribute('data-source-revision', master.brief!.revision);
+    await noLabelOverlap(page, 'src district at 1280');
     await shot('src-master-brief-1280');
     await noSideScroll(page, 'src/master brief panel at 1280');
 
     await page.setViewportSize({ width: 390, height: 844 });
     await noSideScroll(page, 'src/master brief panel at 390');
+    await noLabelOverlap(page, 'src district at 390');
     await shot('src-master-brief-390');
   } finally {
     await plane.close();

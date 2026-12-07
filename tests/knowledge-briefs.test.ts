@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
-import { MapView, type ArchitectureReply } from '../web/pages/map.js';
+import { MapView, wrapBuildingLabel, type ArchitectureReply } from '../web/pages/map.js';
 import { extractArchitecture, type ArchitectureDocument } from '../src/architecture/extract.js';
 import { knowledgeAt } from '../src/architecture/knowledge.js';
 import type { AskView } from '../src/architecture/rulings.js';
@@ -156,15 +156,15 @@ test('unit:knowledge-brief-asks-policy — AC-2: unchanged fingerprints file zer
     await runPump();
     assert.equal((await briefs()).length, 4, 'all 4 components now have briefs');
 
-    // Third pass at a new revision with body-only edit (unchanged fingerprints): files 0 asks.
+    // Advance 25 hours so the 24 h cooldown has expired, then run a pass at a new revision with body-only edit (unchanged fingerprints): files 0 asks (isolating the fingerprint rule from cooldown).
+    nowMs += 25 * 60 * 60 * 1000;
     const revUnchanged = commit(repo.root, {
       'src/alpha/index.ts': 'export function alphaOne() { return 1 + 0; }\n',
     }, 'body-only edit');
     await runLoopPass(revUnchanged);
-    assert.equal(briefCalls.at(-1)!.asks.length, 0, 'pass with unchanged fingerprints files zero asks');
+    assert.equal(briefCalls.at(-1)!.asks.length, 0, 'pass with unchanged fingerprints files zero asks even after 24 h');
 
-    // Advance 25 hours so cooldown has expired, then add one export to one component (src/alpha): files exactly 1 ask.
-    nowMs += 25 * 60 * 60 * 1000;
+    // Now add one export to one component (src/alpha): files exactly 1 ask.
     const revExportAdded = commit(repo.root, {
       'src/alpha/index.ts': 'export function alphaOne() { return 1; }\nexport function alphaTwo() { return 2; }\n',
     }, 'add export to alpha');
@@ -279,10 +279,15 @@ test('unit:knowledge-stale-brief — AC-4: a component whose fingerprint moved a
     const pureAlpha = pure.components.find(c => c.id === alpha1.id)!;
     assert.equal(pureAlpha.brief?.label, `describes ${rev1.slice(0, 7)}, 2 merges ago`);
 
-    // The Map panel renders the stale label for the component.
+    // The Map panel renders the stale label, caps brief lists at 5 with "Show N more", and labels opened evidence with the brief's revision (not reply.shown).
     const noop = () => {};
+    const richReply = structuredClone(reply3) as ArchitectureReply;
+    const richAlpha = richReply.knowledge!.components.find(c => c.id === alpha1.id)!;
+    richAlpha.responsibilities = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6'];
+    richAlpha.gotchas = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7'];
+    richAlpha.brief!.evidence = ['a.ts:1', 'b.ts:2', 'c.ts:3', 'd.ts:4', 'e.ts:5', 'f.ts:6', 'g.ts:7', 'h.ts:8'];
     const html = renderToStaticMarkup(createElement(MapView, {
-      reply: reply3 as ArchitectureReply,
+      reply: richReply,
       error: '',
       overlays: null,
       zoom: { kind: 'district', id: pureAlpha.district },
@@ -291,7 +296,7 @@ test('unit:knowledge-stale-brief — AC-4: a component whose fingerprint moved a
       live: null,
       observedAt: Date.now(),
       canInvestigate: false,
-      source: null,
+      source: { path: 'src/alpha/index.ts', revision: rev1, text: 'export function alphaOne() { return 1; }' },
       openAsk: null,
       investigating: null,
       investigateError: '',
@@ -301,6 +306,23 @@ test('unit:knowledge-stale-brief — AC-4: a component whose fingerprint moved a
       onAsk: noop,
     }));
     assert.ok(html.includes(`data-brief-stale="true">describes ${rev1.slice(0, 7)}, 2 merges ago<`), 'Map panel displays stale brief label');
+    assert.ok(html.includes('Show 1 more'), 'Responsibilities list over 5 rows shows 5 and a count that expands');
+    assert.ok(html.includes('Show 2 more'), 'Gotchas list over 5 rows shows 5 and a count that expands');
+    assert.ok(html.includes('Show 3 more'), 'Evidence list over 5 rows shows 5 and a count that expands');
+    assert.ok(!html.includes('>R6<'), '6th responsibility is collapsed until expanded');
+    assert.ok(!html.includes('>G6<'), '6th gotcha is collapsed until expanded');
+    assert.ok(!html.includes('data-brief-evidence-ref="f.ts:6"'), '6th evidence row is collapsed until expanded');
+    assert.ok(html.includes(`<strong>src/alpha/index.ts at ${rev1.slice(0, 12)}</strong>`), 'opened evidence file header prints the brief revision it was read from');
+    assert.ok(!html.includes(`<strong>src/alpha/index.ts at ${rev3.slice(0, 12)}</strong>`), 'opened evidence file header does not print the newer shown revision');
+
+    // District map building labels wrap to fit within one slot so briefed names do not collide with neighbours.
+    assert.deepEqual(wrapBuildingLabel('Master Orchestrator'), ['Master', 'Orchestrator']);
+    assert.deepEqual(wrapBuildingLabel('src (root modules)'), ['src (root', 'modules)']);
+    assert.deepEqual(wrapBuildingLabel('model-boundaries'), ['model-', 'boundaries']);
+    assert.deepEqual(wrapBuildingLabel('merge-writer'), ['merge-writer']);
+    const longWrapped = wrapBuildingLabel('Autonomous Worker Dispatch Service');
+    assert.equal(longWrapped.length, 2);
+    assert.ok(longWrapped.every(line => line.length <= 13), `wrapped lines fit slot width: ${JSON.stringify(longWrapped)}`);
   } finally {
     await plane.close();
     restoreRoot();

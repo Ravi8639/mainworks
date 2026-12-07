@@ -461,7 +461,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
           <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => onPreference({ theme, view: '2d' })}>2D</button>
           <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!webgl} title={webgl ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => onPreference({ theme, view: '3d' })}>3D</button>
         </div>
-        <button type="button" data-map-pause aria-pressed={!motion} disabled={reduced} title={reduced ? 'Nothing moves: this device asks for reduced motion' : undefined} onClick={onPause}>{motion ? 'Pause motion' : 'Resume motion'}</button>
+        <button type="button" data-map-pause aria-pressed={!motion} disabled={reduced} title={reduced ? 'Nothing moves: this device asks for reduced motion' : undefined} onClick={onPause}>{reduced ? 'Motion off' : motion ? 'Pause motion' : 'Resume motion'}</button>
         <button type="button" data-map-trace-button disabled={!traced} title={traced ? undefined : 'Nothing has merged yet'} onClick={() => { void stepTrace(); }}>
           {!trace ? 'Trace an item' : trace.index === trace.steps.length - 1 ? 'Finish trace' : 'Next step'}</button>
         <button type="button" onClick={() => onNavigate({ kind: 'campus' }, selection)}>Whole base</button>

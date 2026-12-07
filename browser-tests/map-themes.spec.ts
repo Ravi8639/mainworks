@@ -415,6 +415,8 @@ test.describe('motion', () => {
       await expect(scene).toHaveAttribute('data-motion', 'off');
       await expect(pause).toHaveAttribute('aria-pressed', 'true');
       await expect(pause).toBeDisabled();
+      // A device that asks for reduced motion is offered no Resume: the button states what holds.
+      await expect(pause).toHaveText('Motion off');
       await expect(pause).toHaveAttribute('title', /reduced motion/i);
       // The address still names the building, so the Map opened on it: back to the whole base before a selection is shown to jump.
       await wholeBase(page);

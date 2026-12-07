@@ -36,25 +36,30 @@ async function aboveFold(locator: Locator, height: number, label: string) {
   expect(box.y, `${label} starts on screen`).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height, `${label} above the fold`).toBeLessThanOrEqual(height);
 }
-/** AC-1 (GY-5175): at 390 px every card showing in the feed shows its whole text, and the line under the
- *  composer sits whole above the version label and the bottom navigation. */
-async function phoneBoxes(page: Page, footer: Locator, label: string) {
+/** GY-5240: every card showing in the feed is whole — its text and its buttons — with nothing above clipping it. */
+async function wholeCards(page: Page, label: string) {
   const feed = page.locator('.lead-feed');
-  await expect(page.locator('.version-label'), `${label}: version label`).toBeVisible(settled);
-  await expect(footer, `${label}: footer`).toBeVisible(settled);
   await page.waitForTimeout(500);
-  const [header, list, version, nav, note] = await Promise.all([page.locator('header.main-top-bar'), feed, page.locator('.version-label'), page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
+  const [header, list] = await Promise.all([page.locator('header.main-top-bar'), feed].map(async box => (await box.boundingBox())!));
   expect(list.y, `${label}: the feed starts below the header`).toBeGreaterThanOrEqual(header.y + header.height);
   let showing = 0;
   for (const card of await feed.locator('.lead-card').all()) {
     const box = (await card.boundingBox())!;
     if (box.y + box.height <= list.y || box.y >= list.y + list.height) continue;
     showing++;
-    const text = (await card.locator('.lead-what').boundingBox())!;
-    expect(text.y, `${label}: a showing card's text is not cut off at the top`).toBeGreaterThanOrEqual(list.y);
-    expect(text.y + text.height, `${label}: a showing card's text is not cut off at the bottom`).toBeLessThanOrEqual(list.y + list.height);
+    // 1 px for the feed's whole-pixel scroll offset; the cut this catches is a card's height.
+    expect(box.y, `${label}: a showing card is not cut off at the top`).toBeGreaterThanOrEqual(list.y - 1);
+    expect(box.y + box.height, `${label}: a showing card is not cut off at the bottom`).toBeLessThanOrEqual(list.y + list.height + 1);
   }
   expect(showing, `${label}: a card shows`).toBeGreaterThan(0);
+}
+/** AC-1 (GY-5175): at 390 px every card showing in the feed shows its whole text, and the line under the
+ *  composer sits whole above the version label and the bottom navigation. */
+async function phoneBoxes(page: Page, footer: Locator, label: string) {
+  await expect(page.locator('.version-label'), `${label}: version label`).toBeVisible(settled);
+  await expect(footer, `${label}: footer`).toBeVisible(settled);
+  await wholeCards(page, label);
+  const [version, nav, note] = await Promise.all([page.locator('.version-label'), page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
   expect(await footer.evaluate(element => element.scrollHeight - element.clientHeight), `${label}: footer clipped`).toBeLessThanOrEqual(0);
   const clip = await footer.evaluate(element => element.closest('.lead-conversation')!.getBoundingClientRect().bottom);
   expect(note.y + note.height, `${label}: footer cut off by the conversation`).toBeLessThanOrEqual(clip);
@@ -400,6 +405,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await aboveFold(update, viewport.height, 'the latest update');
       await aboveFold(page.locator('#lead-message'), viewport.height, 'the composer');
       await aboveFold(page.getByRole('button', { name: 'Send', exact: true }), viewport.height, 'Send');
+      // GY-5240: at 1280 px too, the top card under 'Latest update' shows its whole text and its buttons.
+      if (viewport.width === 1280) {
+        await wholeCards(page, '1280');
+        await painted(update.getByRole('button', { name: 'Ask why' }), 'Ask why');
+        await painted(update.getByRole('button', { name: 'Do it differently' }), 'Do it differently');
+      }
       if (viewport.width === 390) {
         await expect(conversation).toContainText('Messages you send are queued in this browser', { timeout: 30_000 });
         await phoneBoxes(page, conversation.locator('.lead-box-note').last(), 'operator');

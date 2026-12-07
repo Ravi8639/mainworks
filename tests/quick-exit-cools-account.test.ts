@@ -17,6 +17,7 @@ import { loadMasterConfig } from '../src/master/config.js';
 import { workerRunHandle } from '../src/master/dispatch.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { earlyExitKey, itemFailures } from '../src/daemon/repeated-failure.js';
+import { dispatchKey } from '../src/daemon/reconcile.js';
 import { masterCauses } from '../src/daemon/master-stalled-delivery.js';
 import { liveRun } from '../src/runner/registry.js';
 import { coordinationSnapshot, type CoordinationRounds } from '../src/server/work-view.js';
@@ -256,4 +257,45 @@ test('unit:quick-exit-cools-account — the CLI-call mark is where Git ignores s
     await writeFile(join(second, other, 'cli-called-2'), '');
     assert.equal(git(second, 'status', '--porcelain'), `?? ${other}/`, `${name}: a mark under ${other} would be untracked`);
   }
+});
+
+test('unit:quick-exit-cools-account — when a cooled account is excluded and every other worker account is only waiting for capacity, dispatch waits for a slot with no back-off or wake; a logged-out account still fails', { timeout: 300_000 }, async () => {
+  const { workers, config, state } = await fixture('capacity-wait', [
+    { name: 'cooled', kind: 'codex', afterWait: `console.error('panic: runtime failed to start its model client'); process.exit(1);` },
+    { name: 'busy', kind: 'cursor' },
+  ]);
+  try {
+    // Cap `busy` at 1 live session and occupy it so the only non-cooled account is at its session limit.
+    const doc = await workers.registry.document(coordinator);
+    await workers.registry.mutate(coordinator, 'apply', {
+      runtimes: doc.runtimes, models: doc.models, roles: doc.roles, reason: 'cap busy at 1 session',
+      accounts: doc.accounts.map(({ quota: _q, smoke: _s, ...account }) => account.name === 'busy' ? { ...account, maxSessions: 1 } : account),
+    }, crypto.randomUUID());
+    const held = await workers.registry.select(coordinator, { role: 'worker', host: workers.hostId, work: 'GY-9999', group: null, principal: 'worker-a', exclude: ['cooled'], observations: [] }, crypto.randomUUID());
+    assert.equal(held.selected, true, JSON.stringify(held));
+    assert.equal(held.account?.name, 'busy');
+
+    const work = await createItem(workers, 'Wait while other account is busy');
+    // First cycle launches on `cooled`, which exits at once and cools down on this host.
+    await cycle(workers, config, state, work.id, { startup: startupOn(), accounts: ['cooled'] });
+    assert.ok(state.launchCooldowns[`cooled@${workers.hostId}`], 'cooled account is in launchCooldowns');
+
+    // Next cycle excludes `cooled`; `busy` is at its session limit -> must wait for a worker slot, not fail or back off.
+    await cycle(workers, config, state, work.id, { startup: startupOn() });
+    const latest = await workers.stored(work.id);
+    const dispatch = state.actions[dispatchKey(latest)]!;
+    assert.equal(dispatch.state, 'waiting', `expected slot wait, got ${dispatch.state}: ${dispatch.detail}`);
+    assert.match(dispatch.detail, /^Dispatch of \S+ waits for a worker slot \(free when a live session ends\)/);
+    assert.deepEqual(state.launchBackoff, {}, 'waiting on a cooled + busy pool must not back off the item');
+    assert.deepEqual(masterCauses([latest], state.actions, state.failureRuns, Date.now()), [], 'nothing wakes the Lead');
+
+    // Inverse: when the non-cooled account is logged out (not a capacity wait), the same cooled exclusion still fails.
+    await workers.registry.endSession(coordinator, held.session!.id, { reason: 'fixture done' }, crypto.randomUUID());
+    const busyBin = doc.runtimes.find(runtime => runtime.name === 'busy')!.launch.environment!.PATH!.split(':')[0]!;
+    await writeFile(join(busyBin, 'cursor-agent'), '#!/bin/sh\necho "Not logged in" >&2\nexit 1\n', { mode: 0o755 });
+    await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: 'busy', quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: 'Not logged in' } }] }, crypto.randomUUID());
+    await cycle(workers, config, state, work.id, { startup: startupOn() });
+    assert.equal(state.actions[dispatchKey(latest)]?.state, 'failed', `logged-out sibling must still fail: ${state.actions[dispatchKey(latest)]?.detail}`);
+    assert.match(state.actions[dispatchKey(latest)]?.detail ?? '', /busy is not logged in/);
+  } finally { await workers.stop(); }
 });

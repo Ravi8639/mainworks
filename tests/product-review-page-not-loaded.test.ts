@@ -4,11 +4,18 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import type { Work } from '../src/model.js';
+import type { ChildRun } from '../src/child-runner.js';
 import { launchReview } from '../src/reviewer.js';
-import { pageShotNames } from '../src/review-page-shots.js';
+import { pageShotNames, type PageShots } from '../src/review-page-shots.js';
+import { referenceCheckFor, referenceRefusal, referenceShotTool } from '../src/review-reference.js';
+import { loadMasterConfig } from '../src/master/config.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { HeadlessExec } from '../src/headless-session.js';
-import { now, useProductReviewFixture } from './helpers/product-review-fixture.js';
+import { apiOk } from './helpers/api.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { now, productReviewCoordinatorToken, useProductReviewFixture } from './helpers/product-review-fixture.js';
 
 // GY-5244: a product review's page screenshots record a page that did not load in time as a finding
 // with its screenshot, instead of failing the whole review. The fixture repository's build writes a
@@ -17,7 +24,10 @@ import { now, useProductReviewFixture } from './helpers/product-review-fixture.j
 // not on a loaded control plane. The review launcher builds the base tip's and the head's, captures
 // every page the diff touches in a real browser (scripts/product-review-pages.mjs, as the launch runs
 // it), and the reviewer session's request names the page that did not load beside every screenshot.
+// The goal's reference check then leaves that page out: a screenshot of a page still reading is no
+// comparison with the approved design.
 
+const goal = 'Work page';
 const snapshot = `fetch('/api/work-snapshot').then(response => response.json())`;
 /** The head's Work page at 1280 px: its work snapshot never answers; every other page reads it as the base tip's does. */
 const held = `() => location.hash === '#work' && innerWidth === 1280 ? new Promise(() => {}) : ${snapshot}`;
@@ -45,12 +55,14 @@ const fx = useProductReviewFixture('product-review-page-not-loaded', {
     'README.md': 'Named spec file.\n',
     'package.json': JSON.stringify({ name: 'fixture-dashboard', private: true, type: 'module', scripts: { build: 'node build.mjs' } }, null, 2),
     'build.mjs': build(`() => ${snapshot}`),
+    'docs/references/work-page.html': '<!doctype html><html lang="en"><body><h1>Work page as the owner wants it</h1></body></html>\n',
   },
   runtimes: ['claude'],
   proof: 'e2e:review-screenshots-shared-dir',
   criterionText: 'The Work page shows its items',
   file: 'web/pages/home.tsx',
   fileStatus: 'added',
+  worktreeRoot: 'graphyard',
   async setup({ root, commit }) {
     // The head changes two dashboard pages' own files and the build their screenshots are captured from.
     await mkdir(join(root, 'web/pages'), { recursive: true });
@@ -97,4 +109,37 @@ test('e2e:review-screenshots-shared-dir — a page whose work snapshot never ans
   assert.match(await text('after-work-390.txt'), /Loaded work at 390 px/, 'the same page at the next width loaded');
   assert.match(await text('after-home-390.txt'), /Loaded home at 390 px/, 'the page after the one that did not load is captured');
   assert.match(await text('before-work-1280.txt'), /Loaded work at 1280 px/, 'the base tip\'s page loaded');
+});
+
+/** An 8-bit RGB PNG of one colour, the kind a browser screenshot writes and decodePng reads. */
+function solid(width: number, height: number, [r, g, b]: [number, number, number]): Buffer {
+  const crc32 = (bytes: Buffer) => { let crc = 0xffffffff; for (const byte of bytes) { crc ^= byte; for (let k = 0; k < 8; k++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0); } return (crc ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => { const length = Buffer.alloc(4), crc = Buffer.alloc(4), typed = Buffer.concat([Buffer.from(type, 'ascii'), data]); length.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(typed)); return Buffer.concat([length, typed, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const row = Buffer.alloc(1 + width * 3); for (let x = 0; x < width; x++) { row[1 + x * 3] = r; row[2 + x * 3] = g; row[3 + x * 3] = b; }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('unit:product-review-page-not-loaded — the goal\'s reference check leaves out a page that did not load: a width where it loaded still decides, and with none loaded there is no reference verdict', async () => {
+  // The control plane reads the reference from the checkout the fixture keeps at the base tip.
+  fx.engine.gitRunner = gitRunnerFor(fx.root);
+  assert.equal((await apiOk(fx.url, productReviewCoordinatorToken, 'goal-references', { body: { goal, decision: 'approved', note: 'The Work page as the owner wants it' } })).state, 'approved');
+  const config = await loadMasterConfig(fx.root);
+  // The change's Work page is black at both widths; the approved design renders white at each (the capture tool is stood in for).
+  const directory = await temporaryDirectory('reference-not-loaded');
+  for (const width of [1280, 390]) await writeFile(join(directory, `after-work-${width}.png`), solid(width, 800, [0, 0, 0]));
+  const render: ChildRun = async (command, args, options) => {
+    if (command !== process.execPath || args[0] !== referenceShotTool) return runBuild(command, args, options);
+    const out = args[args.indexOf('--out') + 1]!;
+    for (const width of [1280, 390]) await writeFile(join(out, `reference-${width}.png`), solid(width, 800, [255, 255, 255]));
+    return JSON.stringify({ shots: ['reference-1280.png', 'reference-390.png'] });
+  };
+  const pages = (notLoaded: string[]): PageShots => ({ directory, pages: ['work'], widths: [1280, 390], names: ['after-work-1280.png', 'after-work-390.png'], sideways: [], notLoaded, head: fx.commits.head });
+  const check = (notLoaded: string[]) => referenceCheckFor({ config, goal, run: render, cwd: fx.root, sha: fx.base, out: join(directory, `reference-${notLoaded.length}`), pages: pages(notLoaded) });
+  const one = await check(['after-work at 1280 px did not load its work snapshot within 30 s']);
+  assert.deepEqual(one?.widths.map(width => width.width), [390], 'the width whose page did not load is not compared; the other is');
+  assert.equal(one?.alike, false, 'the page that loaded at 390 px is clearly not the reference');
+  assert.match(referenceRefusal(one!), /at 390 px the closest page, work, differs in 100% of the reference/, 'the refusal names what was compared');
+  assert.doesNotMatch(referenceRefusal(one!), /at 1280 px/, 'and not the width that did not load');
+  assert.equal(await check(['after-work at 1280 px did not load its work snapshot within 30 s', 'after-work at 390 px did not load its work snapshot within 30 s']), null, 'with no page loaded there is no reference verdict: the review runs on the capture\'s findings');
 });

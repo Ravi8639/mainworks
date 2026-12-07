@@ -2,6 +2,7 @@
 .map-page{display:flex;flex-direction:column;gap:10px;min-width:0;max-width:100%}
 .map-stage{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;min-width:0}
 .map-stage.has-panel{grid-template-columns:minmax(0,1fr) minmax(220px,320px)}
+.map-canvas-shell{position:relative;min-width:0;max-width:100%}
 .map-canvas-wrap{min-width:0;max-width:100%;overflow-x:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px}
 .map-canvas{display:block;width:100%;height:auto;max-height:min(520px,58vh);min-width:0}
 .map-panel{min-width:0;max-height:min(520px,58vh);overflow:auto}
@@ -44,3 +45,12 @@
 .map-progress{display:block;width:min(320px,100%);height:8px;margin-top:8px;accent-color:var(--accent)}
 .map-error-banner{grid-column:1/-1;display:flex;flex-direction:column;gap:4px}
 .map-error-banner p{margin:0}
+/* GY-5112: building hover card — floats inside the canvas shell, never intercepts pointer events. */
+.map-hover-card{position:absolute;z-index:20;pointer-events:none;box-sizing:border-box;padding:10px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:4px;font-size:var(--type-small);line-height:1.35}
+.map-hover-name{font-size:var(--type-body);font-weight:600;overflow-wrap:anywhere}
+.map-hover-purpose,.map-hover-links{margin:0;overflow-wrap:anywhere}
+.map-hover-links{color:var(--text-2)}
+.map-hover-section{margin-top:4px;padding-top:4px;border-top:1px solid var(--border)}
+.map-hover-label{font-weight:600;color:var(--text-2);margin-bottom:2px}
+.map-hover-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.map-hover-list li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

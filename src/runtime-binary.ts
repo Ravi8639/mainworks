@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, readdirSync, realpathSync } from 'node:fs';
+import { accessSync, constants, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 
-const executable = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
+/** A regular file this process may execute: a folder passes X_OK but cannot be run (GY-5245). */
+const executable = (path: string) => { try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; } };
 
 /** Where `program` resolves on `path`, as the shell would find it; null when it is not there. */
 export function onSearchPath(program: string, path = process.env.PATH ?? '') {
@@ -32,11 +33,12 @@ export function realRuntimeBinary(program: string, environment: NodeJS.ProcessEn
     if (which && !isMiseShim(which) && executable(which)) return which;
   } catch { /* no configured version here: read the installs directory */ }
   const data = basename(dirname(found)) === 'shims' ? dirname(dirname(found)) : environment.MISE_DATA_DIR ?? join(environment.XDG_DATA_HOME ?? join(environment.HOME ?? '', '.local/share'), 'mise');
-  const installs = join(data, 'installs'), candidates: string[] = [];
+  const installs = join(data, 'installs');
   const list = (directory: string) => { try { return readdirSync(directory); } catch { return []; } };
+  const candidates: { version: string; path: string }[] = [];
   for (const tool of list(installs)) for (const version of list(join(installs, tool))) {
-    for (const path of [join(installs, tool, version, 'bin', program), join(installs, tool, version, program)]) if (executable(path)) candidates.push(path);
+    // pi 1.8.0 installs as <version>/pi/pi (GY-5245).
+    for (const path of [join(installs, tool, version, 'bin', program), join(installs, tool, version, program), join(installs, tool, version, program, program)]) if (executable(path)) candidates.push({ version, path });
   }
-  const version = (path: string) => basename(dirname(path)) === 'bin' ? basename(dirname(dirname(path))) : basename(dirname(path));
-  return candidates.sort((a, b) => version(a).localeCompare(version(b), undefined, { numeric: true })).at(-1) ?? program;
+  return candidates.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).at(-1)?.path ?? program;
 }

@@ -311,8 +311,8 @@ export async function saveProducerProfile(root: string, profileInput: unknown, v
  * identity paths, the environment inventory — is onboarding's or the operator's: no CLI path
  * writes it, and the master's harness grants no direct edit of master.json, so re-pointing a credential can never be a routine master action.
  */
-export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'gateSmoke', 'plannerWipCap', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules'] as const;
-const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerWipCap', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules'] as const;
+export const masterOwnedRunFields = ['intervalSeconds', 'proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'producerTimeoutMinutes', 'acknowledgementSeconds', 'inactivityMinutes', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'gateSmoke', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules'] as const;
+const masterClearableRunFields = ['proofWorkflow', 'smokeWorkflow', 'productionEnvironment', 'reviewerProfile', 'quotaCeilingPercent', 'masterSessionMinutes', 'masterHeartbeatMinutes', 'trialCap', 'launchHotCelsius', 'planner', 'plannerDraftBuffer', 'githubCallSharePercent', 'leadSandbox', 'schedules'] as const;
 /** GY-3446: the temporary limits, each set with `until=TIME`; `hostHeavyJobs` is the host-wide strict cap every install here shares. */
 const temporaryFields = ['trialCap', 'launchHotCelsius', 'hostHeavyJobs'] as const;
 type TemporaryLimit = { value: number; until: string } | null;
@@ -327,7 +327,6 @@ export interface MasterOwnedSettings {
   trialCap?: TemporaryLimit; launchHotCelsius?: TemporaryLimit; hostHeavyJobs?: TemporaryLimit | 'auto';
   planner?: PlannerSetting;
   gateSmoke?: GateSmokeSetting;
-  plannerWipCap?: number | null;
   plannerDraftBuffer?: number | null;
   githubCallSharePercent?: number | null;
   leadSandbox?: 'off' | null;

@@ -57,6 +57,7 @@ export async function main(argv = process.argv.slice(2)) {
   // A subcommand's help flag is answered by the launcher before any command runs, so
   // `mainworks login --help` prints login's help instead of minting a sign-in link (GY-3172).
   if (selected && [id, ...args].some(word => word === '--help' || word === '-h')) { console.log(selected.help.join('\n')); return; }
+  await (await import('../install/old-name-migration.js')).migrateBeforeCommand(command);
   const { createContext, resolveWork } = await import('./context.js');
   const context = await createContext(command, id, args, selected?.readsConnection?.(id) ?? true);
   if (selected && selected.scope !== 'work') return selected.run(context, undefined);

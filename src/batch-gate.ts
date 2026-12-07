@@ -594,7 +594,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       record.held = { tip: error.latest, reason, at: at() };
       return { outcome: 'held', tip: error.latest, reason };
     }
-    if (error instanceof TrialHeatError && error.files.length) {
+    // GY-5284: a run on a kept culprit ran no batch of its own, so it keeps none to adopt: the next run starts with the revert again.
+    if (error instanceof TrialHeatError && error.files.length && !named) {
       const rerunChecks = [...new Set(error.files.map(file => `test:${file}`))];
       record.inFlight = { tip, startedAt: at(), files, ...(smokeOff ? { smokeOff: true } : {}), ...(mainKey in finished ? { checks, results: finished } : { checks: rerunChecks, results: {} }) };
       keepInFlight();

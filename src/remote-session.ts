@@ -12,7 +12,7 @@ import { cleanupSshSession, coolSessionHost, hostBench, probeHost, readHosts, se
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
 import { trialHotCelsius } from './merge-writer/trial-load.js';
-import { borrowedEnvironment, conversationPaths, conversationSkippedLine, injectMemoryHomeIntoBwrap, lendWhole, LoginUnavailableError, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
+import { borrowedEnvironment, conversationPaths, conversationSkippedLine, injectMemoryHomeIntoBwrap, lendWhole, LoginUnavailableError, tokenFiles, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
 import { noSessionSlotExit } from './host-shim.js';
@@ -50,6 +50,35 @@ for path, (size, digest) in handover.get('whole', {}).items():
     if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
         sys.stderr.write('mainworks: ${lentIncomplete} %s (%d of %d bytes) before the agent started\n' % (path, len(data), size))
         sys.exit(1)
+# GY-5114: the token files this session was lent, as last written here or handed back, so each refresh is sent once.
+login_lock = threading.Lock()
+checkpoint = {path: files[path] for path in handover.get('tokens', [])}
+def install(path, data):
+    open(path + '.mainworks-part', 'wb').write(data)
+    os.replace(path + '.mainworks-part', path)
+def given(files_in):
+    # The login home sends a login this session's lease holder refreshed.
+    with login_lock:
+        for path, data in files_in.items():
+            if path in handover['back']:
+                raw = base64.b64decode(data)
+                install(path, raw)
+                files[path] = raw
+                checkpoint[path] = raw
+def refreshed():
+    # A login this session's own runtime refreshed goes back to the login home while it runs.
+    with login_lock:
+        changed = {}
+        for path in handover.get('tokens', []):
+            try: now = open(path, 'rb').read()
+            except OSError: continue
+            if now == checkpoint.get(path): continue
+            # A token file its runtime is still writing is not whole JSON yet: it waits for the next tick.
+            try: json.loads(now)
+            except ValueError: continue
+            checkpoint[path] = now
+            changed[path] = base64.b64encode(now).decode()
+        if changed: say('refresh', json.dumps(changed))
 os.makedirs(os.environ['HOME'], mode=0o700, exist_ok=True)
 os.makedirs(session, mode=0o700, exist_ok=True)
 git = lambda *words, env=None: subprocess.run(['git'] + list(words), capture_output=True, env=env)
@@ -118,6 +147,9 @@ def calls():
 def answers():
     while (text := line()) is not None:
         reply = json.loads(text)
+        if reply.get('refresh'):
+            given(reply['refresh'])
+            continue
         if reply.get('commits'):
             with state:
                 tips = unbundle('answer.bundle', reply['commits'])
@@ -138,6 +170,7 @@ def watch():
     while True:
         time.sleep(handover.get('syncSeconds', ${syncSeconds}))
         if not pending: sync()
+        refreshed()
 runtime = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
 say('started', '{}')
 errors = threading.Thread(target=said, daemon=True)
@@ -262,7 +295,9 @@ async function runOnHost(input: RemoteSession): Promise<number> {
   const shards = remoteShardSession({ root, sha, ...(baseTip ? { baseTip } : {}), image: input.image ?? trialImage(), run, deadline: Date.now() + 24 * 3600_000, transport });
   const scratch = await mkdtemp(join(tmpdir(), 'mainworks-session-'));
   let borrowed: Awaited<ReturnType<LoginHomeClient['lend']>> | null = null, borrowedReturned = false;
-  let leaseRenewTimer: ReturnType<typeof setInterval> | null = null;
+  // GY-5114: this session holds the refresh lease while it has one and hands each refresh straight back; without one it borrows again for the holder's.
+  let leaseId: string | null = null, given: Record<string, string> = {}, tokens: [string, string][] = [];
+  let loginTimer: ReturnType<typeof setInterval> | null = null, send: ((text: string) => void) | null = null, ended = false;
   try {
     // Sending a new test image takes minutes and prints nothing; this line keeps the Lead's 5-minute silent-launch stop from ending the attempt mid-send.
     errors.write(`Preparing ${input.target}: sending this commit and any test image it lacks\n`);
@@ -272,18 +307,16 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     let login: string[] = [], whole: Record<string, [number, string]> = {}, loginEntries: [string, string][] = [], containerHomes: string[] = [], containerHome = '', sessionEnv = input.env;
     if (input.loginHome) {
       const lh = input.loginHome;
-      borrowed = await lendWhole(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, ...(lh.factory ? { factory: lh.factory } : {}) });
+      borrowed = await lendWhole(lh.client, { account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, conversation: lh.conversation, remote: true, ...(lh.factory ? { factory: lh.factory } : {}) });
       if (!Object.keys(borrowed.files).length) {
         throw new LoginUnavailableError(`no usable login files for ${lh.account} from login home ${lh.client.host}`);
       }
       if (borrowed.conversationSkipped) errors.write(conversationSkippedLine(lh.account, borrowed.conversationSkipped));
-      if (borrowed.canRefresh && borrowed.leaseId) {
-        const leaseId = borrowed.leaseId;
-        leaseRenewTimer = setInterval(() => { void lh.client.renew({ account: lh.account, leaseId }).catch(() => {}); }, 20_000);
-        leaseRenewTimer.unref();
-      }
       ({ entries: loginEntries, home: containerHome, env: sessionEnv } = borrowedSessionHome(lh.home, borrowed, input.env));
       login = loginEntries.map(([path]) => path);
+      leaseId = borrowed.canRefresh ? borrowed.leaseId : null;
+      tokens = loginEntries.filter(([path]) => tokenFiles.includes(path.slice(containerHome.length + 1)));
+      given = Object.fromEntries(tokens);
       loginEntries.push(...Object.entries(borrowed.conversationFiles ?? {}).map(([name, data]): [string, string] => [join(containerHome, name), data]));
       whole = Object.fromEntries(Object.entries(borrowed.conversationDigests ?? {}).map(([name, digest]) => [join(containerHome, name), [digest.size, digest.sha256]]));
       containerHomes = [containerHome];
@@ -375,26 +408,58 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
     const keepsConversation = Boolean(input.loginHome?.conversation && !borrowed?.conversationSkipped);
-    const handover = { files, whole, back: login, conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
+    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
+    // GY-5114: each tick renews the lease this session holds; without one, it borrows again and the container is sent any token the holder refreshed.
+    const homePath = (path: string) => input.loginHome!.home + path.slice(containerHome.length);
+    const follow = async () => {
+      const lh = input.loginHome;
+      if (!borrowed || !lh) return;
+      if (leaseId) {
+        await lh.client.renew({ account: lh.account, leaseId }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
+        return;
+      }
+      // Nothing reaches the container before its own first line says the pipe to it is open.
+      if (!send) return;
+      const again = await lh.client.lend({ account: lh.account, home: lh.home, sessionId: lh.sessionId, holder: lh.holder, remote: true, tokens: true, ...(lh.factory ? { factory: lh.factory } : {}) });
+      // A borrow that answered after the session ended hands its lease straight back.
+      if (ended) { if (again.canRefresh && again.leaseId) await lh.client.release({ account: lh.account, leaseId: again.leaseId }).catch(() => {}); return; }
+      const fresh = Object.fromEntries(tokens.filter(([path]) => again.files[homePath(path)] !== undefined && again.files[homePath(path)] !== given[path]).map(([path]) => [path, again.files[homePath(path)]!]));
+      if (again.canRefresh && again.leaseId) leaseId = again.leaseId;
+      if (Object.keys(fresh).length) { send(`${JSON.stringify({ refresh: fresh })}\n`); given = { ...given, ...fresh }; }
+    };
+    let following = false;
+    // As often as the session syncs its work, and at least every 20 seconds, so the renewal keeps the 60-second lease.
+    loginTimer = setInterval(() => { if (following) return; following = true; void follow().catch(() => {}).finally(() => { following = false; }); }, Math.min(20_000, Math.max(100, syncInterval * 1000)));
+    loginTimer.unref();
     let agentStarted = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
       stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`, signal: startup.signal,
       onStdout: chunk => { startup.clear(); printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); said = (said + chunk.toString('utf8')).slice(0, 4001); output.write(chunk); },
       onStderrLine: (line, write) => {
+        send = write;
         if (!line.startsWith(marker)) { startup.clear(); printed = true; preparationError = (preparationError + line + '\n').slice(-500); said = (said + line + '\n').slice(0, 4001); errors.write(`${line}\n`); return; }
         const space = line.indexOf(' '), kind = line.slice(marker.length, space), body = line.slice(space + 1);
         queue = queue.then(async () => {
           if (kind === 'started') { startup.clear(); agentStarted = true; if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: true }, input.hostsFile).catch(() => {}); }
           else if (kind === 'call') await relayCall(body, write);
           else if (kind === 'work') await mirror(body);
+          // GY-5114: a login the lease holder's runtime refreshed goes back to the login home while the session runs.
+          else if (kind === 'refresh') {
+            const back = JSON.parse(body) as Record<string, string>, lh = input.loginHome;
+            if (lh && leaseId) {
+              const answer = await lh.client.returnFiles({ account: lh.account, home: lh.home, leaseId, files: Object.fromEntries(Object.entries(back).filter(([p]) => login.includes(p)).map(([p, d]) => [homePath(p), d])), keep: true });
+              if (answer.accepted) given = { ...given, ...back };
+              else leaseId = null;
+            }
+          }
           else if (kind === 'login') {
             const back = JSON.parse(body) as Record<string, string>;
             if (input.loginHome && borrowed) {
               const lh = input.loginHome;
               if (Object.keys(back).length || lh.conversation) {
                 const conversationFiles = keepsConversation ? Object.fromEntries(Object.entries(back).filter(([p]) => !login.includes(p) && p.startsWith(`${containerHome}/`)).map(([p, d]) => [p.slice(containerHome.length + 1), d])) : undefined;
-                borrowedReturned = (await lh.client.returnFiles({ account: lh.account, home: lh.home, leaseId: borrowed.leaseId ?? '', files: borrowed.canRefresh ? Object.fromEntries(Object.entries(back).filter(([p]) => login.includes(p)).map(([p, d]) => [lh.home + p.slice(containerHome.length), d])) : {}, conversation: lh.conversation, conversationFiles })).accepted;
+                borrowedReturned = (await lh.client.returnFiles({ account: lh.account, home: lh.home, leaseId: leaseId ?? '', files: leaseId ? Object.fromEntries(Object.entries(back).filter(([p]) => login.includes(p)).map(([p, d]) => [homePath(p), d])) : {}, conversation: lh.conversation, conversationFiles })).accepted;
               }
             }
           }
@@ -416,11 +481,12 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     if (code === droppedExit) errors.write(`The session on ${input.target} ended: the host dropped, so the attempt ends and the item returns to the queue\n`);
     return code;
   } finally {
+    ended = true;
     await cleanupSshSession({
-      timer: leaseRenewTimer,
+      timer: loginTimer,
       tasks: [
-        ...(input.loginHome && borrowed?.canRefresh && borrowed.leaseId && !borrowedReturned
-          ? [() => input.loginHome!.client.release({ account: input.loginHome!.account, leaseId: borrowed!.leaseId! })] : []),
+        ...(input.loginHome && leaseId && !borrowedReturned
+          ? [() => input.loginHome!.client.release({ account: input.loginHome!.account, leaseId: leaseId! })] : []),
         () => shards.close(),
       ],
       scratch,

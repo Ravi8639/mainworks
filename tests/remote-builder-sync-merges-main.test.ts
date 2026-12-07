@@ -151,8 +151,11 @@ rl.on('line', line => {
     const handover = JSON.parse(lines[1]);
     const coordCli = ${JSON.stringify(cli)};
     const remCli = ${JSON.stringify(remoteCli)};
+    const sessionDir = ${JSON.stringify(join(dir, 'session'))};
+    // Each container has its own /tmp: the boot's session folder and its relay's are this test's, never a live session's.
+    req.argv = req.argv.map(word => word.replace('/tmp/mainworks-session', sessionDir));
     if (handover.files && coordCli in handover.files) {
-      handover.files[remCli] = handover.files[coordCli];
+      handover.files[remCli] = Buffer.from(Buffer.from(handover.files[coordCli], 'base64').toString().replaceAll('/tmp/mainworks-session', sessionDir)).toString('base64');
       delete handover.files[coordCli];
     }
     const env = { ...process.env, ...req.env, HOME: ${JSON.stringify(remoteHome)}, GRAPHYARD_CLI: remCli };

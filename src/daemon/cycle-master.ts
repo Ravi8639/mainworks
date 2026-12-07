@@ -1,4 +1,4 @@
-// Concern: the loop's Lead session — launched when absent, adopted when visible, failed over on a limit notice or exit, woken on changed causes or its heartbeat.
+// Concern: the loop's Lead session — launched when absent, adopted when visible, failed over on a limit notice, an expired login or exit, rotated on its interval, woken on changed causes or its heartbeat.
 import { endedRuntimeStates } from '../model/sessions.js';
 import type { FleetAccount } from '../model/registry.js';
 import type { MasterConfig } from '../master/profiles.js';

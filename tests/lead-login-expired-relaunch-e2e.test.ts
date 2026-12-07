@@ -92,7 +92,7 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   let now = Date.now();
   const state = emptyDaemonState(config);
   // The Lead the loop launched an hour ago on claude-lead-a, last woken an hour ago, so its heartbeat is due.
-  const first = await launch();
+  const first = await launch('Handover from the loop');
   state.master = { ...state.master, ...first, startedAt: new Date(now - hour).toISOString(), lastWake: { at: new Date(now - hour).toISOString(), causes: [], heartbeat: true } };
   assert.equal(first.account, 'claude-lead-a');
 

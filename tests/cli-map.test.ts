@@ -147,4 +147,6 @@ test('unit:cli-map-digest-size — mainworks map prints one line per internal co
   const estimatedTokens = Math.ceil(stdout.length / 4);
   assert.ok(estimatedTokens < 4000, `the digest is about ${estimatedTokens} tokens (${stdout.length} characters); it must stay under 4000`);
   assert.equal(JSON.parse((await runMap(['--json'])).stdout).digest, stdout.trimEnd(), '--json carries the same digest');
+  // The control plane's own operator-agent identity reads the slice it already reads whole at /api/architecture.
+  assert.equal((await apiOk(url, token(loop), 'architecture/card')).digest, stdout.trimEnd(), 'an operator agent reads the same digest');
 });

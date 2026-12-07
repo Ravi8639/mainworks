@@ -268,11 +268,13 @@ export function detectShellFailure(output: string): string | null {
   return line ? line.replace(/^[-*•\s]+/u, '').slice(0, 300) : null;
 }
 const parsedRow = (text: string): any => { try { return JSON.parse(text); } catch { return null; } };
-/** The lines a JSON stream row holds as the runtime's own error: OpenCode's failed tool, Claude's error tool result, any error event. */
+/** The lines a JSON stream row holds as the runtime's own error: OpenCode's failed tool, Codex's failed command, Claude's error tool result, any error event. */
 function runtimeErrors(row: any): string[] {
   const texts = [
     /error/i.test(String(row?.type)) ? row.error?.message ?? row.error ?? row.message : null,
     row?.item?.type === 'error' ? row.item.message : null,
+    // Codex's failed command: only its first line, where a shell that never started prints its error before any command output.
+    row?.item?.type === 'command_execution' && row.item.status === 'failed' ? String(row.item.aggregated_output ?? '').trim().split('\n')[0] : null,
     row?.part?.state?.status === 'error' ? row.part.state.error : null,
     ...(Array.isArray(row?.message?.content) ? row.message.content : []).filter((part: any) => part?.type === 'tool_result' && part.is_error)
       .flatMap((part: any) => Array.isArray(part.content) ? part.content.map((entry: any) => entry?.text) : [part.content]),

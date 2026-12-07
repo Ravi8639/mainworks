@@ -220,7 +220,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     const layout = layoutArchitecture(knowledge, null, { seed: repository });
     return { town: buildTown(knowledge, layout), layout };
   }, [fingerprint, repository]);
-  const figures = useMemo(() => overlays?.figures ?? [], [overlays?.figures.map(figure => `${figure.key} ${figure.role} ${figure.at} ${figure.previous ?? ''} ${figure.contested.join(',')}`).join('\n')]);
+  const figures = useMemo(() => overlays?.figures ?? [], [(overlays?.figures ?? []).map(figure => `${figure.key} ${figure.role} ${figure.at} ${figure.previous ?? ''} ${figure.contested.join(',')}`).join('\n')]);
   const sizeClasses = useMemo<Record<string, string>>(() => Object.fromEntries(layout?.placements.map(entry => [entry.id, entry.size_class]) ?? []), [layout]);
 
   // A building opened from a link (Work's Map row, a shared address) arrives with the whole base in view: the view flies to its district
@@ -543,15 +543,24 @@ export default function MapPage(dashboard: Dashboard) {
         setReply(body);
         setError('');
       }, (err: Error) => { if (active) setError(`The map could not be read (${err.message}); it retries every 5 seconds.`); });
-      void api('architecture/overlays').then((body: Overlays) => { if (active) setOverlays(body); }, () => {});
-      // The dashboard's snapshot holds open items; the week's deliveries are read beside it, as the Work page reads the day's, so a merge and the factory's Gate and Live counts show here.
-      void api(`work-snapshot?view=closed&after=${encodeURIComponent(new Date(Date.now() - 7 * 24 * 3_600_000).toISOString())}`).then((body: { work?: Work[] }) => { if (active) setClosed(Array.isArray(body?.work) ? body.work : []); }, () => {});
+      void api('architecture/overlays').then((body: Overlays) => { if (active && body && Array.isArray(body.figures) && Array.isArray(body.lobby)) setOverlays(body); }, () => {});
       void api('not-moving').then((body: { notMoving?: { key: string; ageMs: number }[] }) => { if (active) setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : []); }, () => {});
     };
     load();
     const timer = setInterval(load, 5000);
     return () => { active = false; clearInterval(timer); };
   }, [api]);
+
+  // The dashboard's snapshot holds open items; the week's deliveries are read beside it whenever the delivered count moves, so a merge and the factory's Gate and Live counts show here without polling closed work when nothing has merged.
+  useEffect(() => {
+    if (dashboard.counts?.delivered === 0) { setClosed([]); return; }
+    let active = true;
+    void api(`work-snapshot?view=closed&after=${encodeURIComponent(new Date(Date.now() - 7 * 24 * 3_600_000).toISOString())}`).then(
+      (body: { work?: Work[] }) => { if (active) setClosed(Array.isArray(body?.work) ? body.work : []); },
+      (err: Error & { status?: number }) => { if (active && err.status === 403) dashboard.setError(err.message); },
+    );
+    return () => { active = false; };
+  }, [api, dashboard.counts?.delivered]);
 
   // Deep links from Work's Map row (and browser back) update zoom/selection without wiping state on poll.
   useEffect(() => {

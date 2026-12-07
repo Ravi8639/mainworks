@@ -55,13 +55,15 @@ function taskStages(item: Work, timings: TaskTimings | null, now: number): { sta
   return { stages, totalMs: instants.released === null ? null : Math.max(0, (instants.merged ?? now) - instants.released), merged };
 }
 
-/** The pipeline row: each stage with this task's time in it, and the total beside the median. */
+/** The pipeline row: each stage with this task's time in it, the total beside the median, and the merge stage's run counts and slowest file — so far while it runs. */
 export function PipelineRow({ item, timings, median, now }: { item: Work; timings: TaskTimings | null; median: number | null; now: number }) {
-  const { stages, totalMs, merged } = taskStages(item, timings, now);
+  const { stages, totalMs, merged } = taskStages(item, timings, now), head = item.candidate?.sha, trial = head && timings?.trial?.head === head ? timings.trial : null;
+  const counts = [...(trial?.groups ?? []).map(group => `${group.name} ${group.passed}/${group.total}`), ...(trial?.slowest ? [`slowest: ${trial.slowest.file} ${shortDuration(trial.slowest.durationMs)}`] : [])];
   return <section className="task-pipeline" aria-label="Pipeline">
     {totalMs !== null && <p className="muted" data-pipeline-total>This task {plainDuration(totalMs / 60_000)}{merged ? '' : ' so far'}{median === null ? '' : ` · median ${plainDuration(median)}`}</p>}
     <ol>{stages.map(stage => <li key={stage.id} className={`stage-${stage.state}`} data-stage={stage.id} data-state={stage.state}>
       <strong>{stage.label}</strong>{stage.ms !== null && <span className="stage-time">{plainDuration(stage.ms / 60_000)}</span>}
+      {stage.id === 'merge' && trial && counts.length > 0 && <span className="stage-note">{trial.soFar ? 'So far: ' : ''}{counts.join(' · ')}</span>}
     </li>)}</ol>
   </section>;
 }

@@ -1,0 +1,16 @@
+{
+  "id": "confined-runtime-through-symlink",
+  "title": "A runtime behind mise's latest symlink runs confined, and one the confinement cannot start fails over without charging the item",
+  "description": "GY-5260: a confined headless reviewer whose runtime binary is reached through mise's installs/<tool>/latest symlink into another directory launches by its real folder inside the confinement and posts its verdict. With that target unreadable inside the confinement, the launch is recorded as a launch failure of that runtime on the host, another reviewer account is launched in the same dispatch cycle and answers, and the item is not charged an attempt.",
+  "tags": ["runtime", "review", "confinement"],
+  "target": "any",
+  "required": true,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "confined runtime through a latest symlink",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/confined-runtime-through-symlink.test.ts",
+      "timeoutSeconds": 300
+    }
+  ]
+}

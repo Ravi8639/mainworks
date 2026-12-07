@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { withAutonomyContract } from './autonomy.js';
 import { assertLaunchable, launchRecipe, type RegisteredLaunch } from './harness.js';
 import { sessionConfinement } from './master/launch.js';
+import { confinedExecFailure } from './master/socket-confinement.js';
 import { detectHeadlessExhaustion } from './master/runtime-prompt.js';
 import { runtimeAdapter } from './master/runtimes.js';
 import { detectLoggedOut } from './master/logged-out.js';
@@ -150,7 +151,7 @@ export interface HeadlessSession<T> {
   root: string; route: HeadlessRoute; context: Record<string, string>;
   exec: HeadlessExec;
   holdAccount?: (notice: ExhaustionSignal) => Promise<{ until?: string; reason?: string; resetsAt?: string | null } | void>;
-  moveAccount?: (reason: string, cause?: 'login' | 'limit' | 'configuration') => Promise<HeadlessAccountLaunch>;
+  moveAccount?: (reason: string, cause?: 'login' | 'limit' | 'configuration' | 'runtime') => Promise<HeadlessAccountLaunch>;
   onRun?: (run: { id: string; kind: string; reason?: string }) => Promise<void>;
   remote?: { host: string; cli: string; prefix?: string[]; onLocalFallback?: () => Promise<string | void> };
   startupMs?: number | ((run: { account: string | null; kind: string }) => number | Promise<void>);
@@ -294,6 +295,9 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
         }
         const loggedOut = output === null && input.moveAccount && !controller.signal.aborted ? detectLoggedOut(printed) : null;
         if (loggedOut) { launch = await prepareAccount(await input.moveAccount!(loggedOut, 'login')); attempt = 0; continue; }
+        // GY-5260: the runtime binary never started: a launch failure of that runtime on this host, so the run moves to another account at once.
+        const unlaunched = output === null && input.moveAccount && !controller.signal.aborted ? confinedExecFailure(raw) : null;
+        if (unlaunched) { launch = await prepareAccount(await input.moveAccount!(unlaunched, 'runtime')); attempt = 0; continue; }
         if (controller.signal.aborted || attempt >= headlessAttempts) throw withContained(new Error(`no answer accepted after ${attempt} run${attempt === 1 ? '' : 's'}: ${refused}`));
       }
     }

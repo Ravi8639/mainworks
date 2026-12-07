@@ -41,6 +41,8 @@ function ShortList({ items, label, render }: { items: string[]; label: string; r
 export default function GoalsPage(dashboard: Dashboard) {
   const { work, counts, status, setDelegating, historyLoaded } = dashboard;
   const [open, setOpen] = useState<string | null>(null);
+  // GY-5243: a goal opens from its top, however far down the list its row was; so does the list it returns to.
+  useEffect(() => { window.scrollTo?.(0, 0); }, [open]);
   const release = releaseView(status);
   const tally = (goal: string) => {
     const all = work.filter(w => w.goal && goalName(w.goal) === goal && !isClosed(w));

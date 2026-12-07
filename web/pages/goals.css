@@ -28,5 +28,9 @@
 .goal-shortfalls{list-style:none;margin:0 0 var(--space-3);padding:0;display:grid;gap:var(--space-3)}.goal-shortfalls li{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}.goal-shortfalls .text-button{text-align:left}
 .goal-review .product-screenshots img{max-width:100%;height:auto}
 .goal-review figure{margin:0}
-/* GY-5168: on a phone the fixed tab bar and the version label above it hold the bottom 76 px of the screen (the room web/style.css keeps at a page's end), so the goal's items start that far lower: their first card is not behind them where the panel opens at the screen's bottom. */
-@media (max-width:575px){.goal-rows[aria-label="Goal items"]{margin-top:76px}}
+/* GY-5168: on a phone, keep the navigation bar and version label in normal flow on the Goals page so they never cut across or obscure any Goals card at any scroll position. */
+@media (max-width:575px){
+  .shell-body:has(.nav-link[data-nav="goals"].active)>.main-nav{position:static;border-top:0;border-bottom:1px solid var(--border)}
+  .shell-body:has(.nav-link[data-nav="goals"].active) .version-label{position:static;align-self:flex-start;padding:0;background:transparent}
+  .shell-body:has(.nav-link[data-nav="goals"].active)>.main{padding-bottom:var(--space-5)}
+}

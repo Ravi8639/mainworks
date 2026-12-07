@@ -34,15 +34,37 @@ type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box | null, b: Box | null) => !!a && !!b && a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
 /**
- * GY-5168: as the goal opens at the top of the page, no part of the fixed navigation — the phone's tab bar
- * and the version label above it — covers the first card.
+ * GY-5168: no part of the main navigation bar or the version label overlaps any Goals card —
+ * checked at the top of the page and with the first card scrolled into view so a card is never
+ * merely pushed off the bottom of the viewport.
  */
-async function clearOfNavigation(page: Page, card: Locator, label: string) {
-  await page.evaluate(() => window.scrollTo(0, 0));
-  const [box, bar, tag] = await Promise.all([card.boundingBox(), page.getByRole('navigation', { name: 'Main' }).boundingBox(), page.locator('.version-label').boundingBox()]);
-  expect(box, `${label}: the first card shows`).not.toBeNull();
+async function clearOfNavigation(page: Page, cards: Locator, label: string) {
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const tag = page.locator('.version-label');
+  await expect(nav, `${label}: main navigation shows`).toBeVisible();
+  await expect(tag, `${label}: version label shows`).toBeVisible();
+  const allCards = await cards.all();
+  expect(allCards.length, `${label}: at least one Goals card shows`).toBeGreaterThan(0);
   const span = (rect: Box | null) => rect ? `y ${Math.round(rect.y)}–${Math.round(rect.y + rect.height)}` : 'none';
-  expect(overlaps(box, bar) || overlaps(box, tag), `${label}: the first card sits under the navigation (card ${span(box)}, tab bar ${span(bar)}, version label ${span(tag)})`).toBe(false);
+  const checkAt = async (where: string) => {
+    const [bar, version] = await Promise.all([nav.boundingBox(), tag.boundingBox()]);
+    expect(bar, `${label} (${where}): main navigation has a box`).not.toBeNull();
+    expect(version, `${label} (${where}): version label has a box`).not.toBeNull();
+    for (let i = 0; i < allCards.length; i++) {
+      const box = await allCards[i].boundingBox();
+      expect(box, `${label} (${where}): card #${i + 1} has a box`).not.toBeNull();
+      expect(overlaps(box, bar) || overlaps(box, version), `${label} (${where}): card #${i + 1} sits under the navigation (card ${span(box)}, nav ${span(bar)}, version label ${span(version)})`).toBe(false);
+    }
+  };
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await checkAt('top');
+  await cards.first().scrollIntoViewIfNeeded();
+  await checkAt('first card in view');
+  const first = (await cards.first().boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(first.y, `${label}: first card sits inside the viewport`).toBeGreaterThanOrEqual(0);
+  expect(first.y + first.height, `${label}: first card fits inside the viewport`).toBeLessThanOrEqual(viewport.height);
+  await page.evaluate(() => window.scrollTo(0, 0));
 }
 
 const outcome = 'Owners find the bottleneck fast';
@@ -283,7 +305,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(rows).toHaveCount(5, { timeout: 15_000 });
       for (const text of await rows.allTextContents()) expect(text, 'a goal row is a name and a count').toMatch(/^[^.]+\d+\/\d+ verified live ›$/);
       await check('Goals');
-      await clearOfNavigation(page, rows.first(), 'Goals');
+      await clearOfNavigation(page, main.locator('.goal-row'), 'Goals');
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
@@ -314,7 +336,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       for (const text of await items.allTextContents()) expect(text, 'an item row is a title, a short status and an age').toMatch(/(Not started|Waiting|Building|Testing|In review|Merging|Merged, not live yet|Live|Live and verified|Done) · \d+ ?[a-z]+/);
       await expect(page.locator('.more-details')).not.toHaveAttribute('open', '');
       await check('Factory clarity');
-      await clearOfNavigation(page, items.first(), 'Factory clarity');
+      await clearOfNavigation(page, items, 'Factory clarity');
       const box = (await facts.boundingBox())!;
       expect(box.y, 'the goal facts start above the fold').toBeLessThan(viewport.height);
       await page.screenshot({ path: `${shots}/goal-delivered-${viewport.width}.png`, fullPage: true });
@@ -332,8 +354,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(review.locator('img[alt="Goal review screenshot goal-review-map-1280.png"]')).toBeVisible();
       await expect(review.locator('img')).toHaveCount(2);
       await check('Readable map');
-      // GY-5168: the review panel above the items brings the first item card down to the screen's bottom, where the tab bar and version label sit.
-      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row').first(), 'Readable map');
+      // GY-5168: the review panel above the items puts the first item card near the bottom of the screen, where the tab bar and version label sit.
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Readable map');
       await page.screenshot({ path: `${shots}/goal-review-${viewport.width}.png`, fullPage: true });
       await review.locator('[data-item="GY-502"]').click();
       await expect(main).toContainText('Goal review: The Map is an unreadable 270 px column at 1280 px.');
@@ -347,7 +369,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 14 changes');
       await check('Faster trials');
-      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row').first(), 'Faster trials');
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Faster trials');
       await page.screenshot({ path: `${shots}/goal-failing-${viewport.width}.png`, fullPage: true });
     } finally {
       await page.close();

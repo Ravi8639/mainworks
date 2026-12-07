@@ -10,6 +10,7 @@ import { detectPaneLoggedOut, detectRuntimeExhaustion } from '../master/runtime-
 import { capacityRefusal } from '../fleet.js';
 import { masterCauses, masterCausePrompt, messageCauses, notMovingWakeRepeatMs, unclaimedAttention, type MasterCause } from './master-stalled-delivery.js';
 import { trustedSender } from '../trusted-sender.js';
+import { planReviewCauses, recordPlanReview } from './plan-review.js';
 import { normalizeFailureReason } from './repeated-failure.js';
 import { captureConversation } from '../master/conversation.js';
 import { masterHandover } from '../master/master-session.js';
@@ -71,7 +72,9 @@ async function collectMasterCauses(cycle: Cycle, open: Work[], sessions: NonNull
   const notMoving = flow?.notMoving ?? [];
   const checks = cycle.snapshot.workerVerifications?.filter(job => job.state === 'queued' && job.host === config.hostId).map(job => job.key);
   // GY-4779: a base failure the merge writer's own revert answered or is answering is no cause: the hold lifts by itself.
-  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }, quietedBaseFailures(state.mergeWriter), flow?.bottleneck), ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
+  // GY-5233: a goal done, a goal stalled 30 minutes, or reactive fixes spiking asks the Lead to review the plan.
+  const review = config.forPerson ? [] : planReviewCauses(cycle.snapshot.work, state.master, cycle.now(), item => canMoveForHeartbeat(item, cycle.snapshot.work, cycle.now()));
+  return [...masterCauses(open, state.actions, state.failureRuns, cycle.now(), notMoving, { heavy: !!readHeavyDrain(heavyJobsDirectory()), builders: cycle.buildersPaused, checks }, quietedBaseFailures(state.mergeWriter), flow?.bottleneck), ...review, ...extra, ...(await sessions.pendingCauses?.(open) ?? [])];
 }
 
 /** The loop's master: launched when absent, adopted when visible, failed over on limit/exit (GY-2949), woken on changed causes. */
@@ -194,6 +197,7 @@ export async function masterSession(cycle: Cycle, open: Work[]) {
       const at = iso(cycle.now());
       for (const cause of changed) { state.master.subjects[cause.key] = cause.digest; if (cause.repeatMs) state.master.subjectWakes[cause.key] = at; }
       state.master.lastWake = { at, causes: changed.map(cause => cause.key).slice(0, 20), heartbeat };
+      recordPlanReview(state.master, changed, at);
       state.master.heartbeatStreak = heartbeat ? state.master.heartbeatStreak + 1 : 0;
       state.master.heldIds = unmovableIds;
       sink.push(await recordAction(cycle, key, 'wake', null, 'done', prompt, { attempts: 1 }));
@@ -247,7 +251,9 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
             ...Object.fromEntries(causes.filter(cause => cause.repeatMs).map(cause => [cause.key, at])),
           },
           lastWake: causes.length ? { at, causes: causes.map(cause => cause.key).slice(0, 20), heartbeat: false } : null,
-          heartbeatStreak: 0, heldIds: open.filter(item => !canMoveForHeartbeat(item, open, cycle.now())).map(item => item.id) };
+          heartbeatStreak: 0, heldIds: open.filter(item => !canMoveForHeartbeat(item, open, cycle.now())).map(item => item.id),
+          lastReview: state.master.lastReview, planStalls: state.master.planStalls };
+        recordPlanReview(state.master, causes.filter(cause => !cause.quiet), at);
         await flushFailover();
         sink.push(await recordAction(cycle, launchKey, 'session', null, 'done', `Launched the master session ${launched.agentName} in pane ${launched.pane}`, { attempts: 1 }));
         return;

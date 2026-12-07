@@ -7,8 +7,8 @@ import type { Work } from '../model/work.js';
 import { alreadyFixedClosure } from '../model/closure.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { settledPurpose } from '../model/session-state.js';
-import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs } from '../model/attempt-bound.js';
-import { attemptBoundMs, attemptCeilingMs, boundMinutes } from '../master/attempt-bound.js';
+import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs, noFileChangeEnding } from '../model/attempt-bound.js';
+import { attemptCeilingMs, boundMinutes } from '../master/attempt-bound.js';
 import { liveSessions } from '../model/registry-sessions.js';
 import { reworkWorktreePath } from '../cli/workspace-worktree.js';
 import { skipHostHelperUpdate } from '../hosts.js';
@@ -110,16 +110,17 @@ export async function closeStep(cycle: Cycle) {
     if (!claimedAt || !Number.isFinite(Date.parse(claimedAt))) return;
     const space = item.workspaces?.find(entry => entry.epoch === epoch && entry.host === config.hostId);
     const reading = space ? await Promise.resolve(effects.worktreeState?.(space)).catch(() => null) ?? null : null;
-    const changed = !!reading && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty);
-    if (reading && changed && !planeUnreachable) try {
-      await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { ...reading, at: iso(clock) } }));
+    const baseline = !session.workTree && !!reading && !reading.dirty && (!session.initialHead || reading.head === session.initialHead);
+    const changed = !!reading && !baseline && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty);
+    if (reading && (changed || baseline) && !planeUnreachable) try {
+      await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { ...reading, at: baseline ? claimedAt : iso(clock) } }));
       session.updatedAt = iso(clock);
     } catch { /* the reading stands for the next cycle */ }
-    const age = clock - Date.parse(claimedAt), bound = attemptBoundMs(config.run), ceiling = attemptCeilingMs(config.run);
-    if (age < bound || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock)))) return;
+    const age = clock - Date.parse(claimedAt), ceiling = attemptCeilingMs(config.run);
+    if (age < attemptProgressWindowMs || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock)))) return;
     const why = age >= ceiling
       ? `it ran past the ${boundMinutes(ceiling)} ceiling with no submission, however steadily it progressed`
-      : `it made no commit and no file change for ${boundMinutes(attemptProgressWindowMs)} past the ${boundMinutes(bound)} bound`;
+      : noFileChangeEnding;
     // GY-5203: the stop commits the attempt's uncommitted work and writes the capacity record, which on a loaded host outlasts the step; it runs beside the cycle.
     cycle.launcher.submit(key, [], async sink => {
       try {

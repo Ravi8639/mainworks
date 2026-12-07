@@ -418,6 +418,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       buffer: { count: plannerBuffer.count, min: plannerBuffer.min },
       ...(state?.planner ? { lastRun: state.planner } : {}),
     },
+    // GY-5233: the last plan review the Lead was woken for, and its cause.
+    ...(state?.master.lastReview ? { lastReview: state.master.lastReview } : {}),
     // GY-4302: every remaining owner ask in one line with the reason it needs a person.
     ownerAsks: ownerAskLines({
       openHumanRequests: openHumanRequests(open, now),

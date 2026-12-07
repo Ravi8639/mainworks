@@ -142,8 +142,10 @@ export async function masterSession(cycle: Cycle, open: Work[]) {
     let notice: ExhaustionSignal | null = login ?? (screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null);
     const bare = handle.agent === null && !exited;
     liveMaster.misses = bare ? liveMaster.misses + 1 : 0;
-    if (notice || exited || (bare && liveMaster.misses >= 2)) {
-      let reason = login ? `its sign-in expired: ${login.reason}` : notice ? `its pane showed its provider's limit notice: ${notice.reason}` : bare ? 'its pane held a bare shell with no agent on two consecutive cycles, so the session is gone' : `its pane's runtime reports ${handle.agent_status}, so the session is gone`;
+    // GY-5304: a Lead older than its rotation interval (run.masterSessionMinutes, when set) is rotated onto a fresh session.
+    const minutes = config.run.masterSessionMinutes, aged = !!minutes && Date.parse(liveMaster.startedAt ?? '') + minutes * 60_000 <= clock;
+    if (notice || exited || (bare && liveMaster.misses >= 2) || aged) {
+      let reason = login ? `its sign-in expired: ${login.reason}` : notice ? `its pane showed its provider's limit notice: ${notice.reason}` : bare ? 'its pane held a bare shell with no agent on two consecutive cycles, so the session is gone' : exited ? `its pane's runtime reports ${handle.agent_status}, so the session is gone` : `it ran past its rotation interval of ${minutes} minutes`;
       let falseAlarm = false;
       const key = masterKey(config, masterFailoverKey);
       try {
@@ -160,8 +162,9 @@ export async function masterSession(cycle: Cycle, open: Work[]) {
         if (!falseAlarm) {
           await closePane(effects, handle.pane_id);
           state.master = { ...liveMaster, agentName: null, pane: null, runtime: null, adopted: false, rotations: liveMaster.rotations + 1, misses: 0,
-            lastEnd: { cause: notice && !login ? 'exhausted' : 'exited', at: iso(clock), detail: reason.slice(0, 500) }, limitedUntil: notice?.resetsAt ?? null };
-          await note(cycle, key, 'failover', null, 'done', `The master session ${liveMaster.agentName} is treated as absent (${reason}); ${login ? 'the account is signed out until its login works' : 'the account it spent is held until its reset'}, and the master launches on the role's next account`);
+            lastEnd: { cause: notice && !login ? 'exhausted' : notice || exited || bare ? 'exited' : 'budget', at: iso(clock), detail: reason.slice(0, 500) }, limitedUntil: notice?.resetsAt ?? null };
+          const hold = login ? 'the account is signed out until its login works, and ' : notice ? 'the account it spent is held until its reset, and ' : '';
+          await note(cycle, key, 'failover', null, 'done', `The master session ${liveMaster.agentName} is treated as absent (${reason}); ${hold}the master launches on the role's next account`);
           submitMasterLaunch(cycle, open, undefined, pane);
           return;
         }

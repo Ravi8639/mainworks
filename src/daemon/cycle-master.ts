@@ -1,4 +1,6 @@
 // Concern: the loop's Lead session — launched when absent, adopted when visible, failed over on a limit notice or exit, woken on changed causes or its heartbeat.
+import { statSync } from 'node:fs';
+import { PRODUCT_NAME } from '../model/product.js';
 import { endedRuntimeStates } from '../model/sessions.js';
 import type { MasterConfig } from '../master/profiles.js';
 import type { Work } from '../model/work.js';
@@ -37,6 +39,13 @@ const masterAccountHoldMs = 3_600_000;
 const masterKey = (config: Pick<MasterConfig, 'forPerson'>, base: string) => config.forPerson ? `${base}:${config.forPerson}` : base;
 const masterLaunchFailureReason = (error: unknown) =>
   normalizeFailureReason(message(error).replace(/\bin pane\s+\S+/g, 'in pane'));
+/** GY-5246: a settings file's identity for the trust hold — its size and mtime — or null once it is gone. */
+const settingsStamp = (file: string) => { try { const entry = statSync(file); return `${entry.size}:${entry.mtimeMs}`; } catch { return null; } };
+/** GY-5246: the one attention line for a Lead launch held on its folder-trust prompt, and what the owner can do. */
+export const trustHoldLine = (file: string) => `The Lead does not start: Claude Code asks to trust its folder, which would load ${file}, and ${PRODUCT_NAME} never accepts that.`;
+export const trustHoldNext = (file: string, leadRules: boolean) => leadRules
+  ? `Trust the folder once in the Lead's Claude Code, then touch ${file}; the Lead launches again when the file changes. Removing it does not last: the Lead's own rules are written back into it at each launch`
+  : `Remove ${file} from the Lead's checkout, or trust the folder once in the Lead's Claude Code and then touch it; the Lead launches again when the file changes`;
 const activeUnusableAccounts = (master: DaemonState['master'], now: number) =>
   Object.fromEntries(Object.entries(master.unusableAccounts ?? {}).filter(([, entry]) => Date.parse(entry.until) > now));
 
@@ -209,6 +218,10 @@ export async function masterSession(cycle: Cycle, open: Work[]) {
 function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, closedPane: string | null = null) {
   const { config, state, effects, launcher } = cycle, sessions = effects.masterSession!;
   const launchKey = masterKey(config, masterLaunchKey), standing = state.actions[launchKey];
+  const hold = state.master.trustHold;
+  // GY-5246: a launch held on the folder-trust prompt for a settings file launches again once the file changes or is gone.
+  if (hold && settingsStamp(hold.file) === hold.stamp) return;
+  state.master.trustHold = null;
   if (cycle.checkoutTrustRefused?.has('master') || launcher.busy(launchKey)
     || (standing?.state === 'failed' && standing.attempts >= masterLaunchBackoffAfter && cycle.now() - Date.parse(standing.at) < masterLaunchRetryMs(standing.attempts))) return;
   const failoverKey = masterKey(config, masterFailoverKey);
@@ -258,6 +271,16 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
         sink.push(await recordAction(cycle, launchKey, 'session', null, 'done', `Launched the master session ${launched.agentName} in pane ${launched.pane}`, { attempts: 1 }));
         return;
       } catch (error) {
+        // GY-5246: a folder-trust prompt that would load a settings file fails the same way on every
+        // account and is never answered: one standing line, and no launch until the file changes.
+        const settingsFile = (error as { settingsFile?: unknown })?.settingsFile;
+        if (typeof settingsFile === 'string' && settingsFile) {
+          await flushFailover();
+          const stamp = settingsStamp(settingsFile);
+          state.master.trustHold = stamp ? { file: settingsFile.slice(0, 1000), stamp, leadRules: (error as { leadRules?: unknown })?.leadRules === true } : null;
+          sink.push(await recordAction(cycle, launchKey, 'session', null, 'failed', trustHoldLine(settingsFile).slice(0, actionDetailMax), { attempts: 1 }));
+          return;
+        }
         const login = (error as { signedOutAccount?: string })?.signedOutAccount;
         if (login && !signedOut.has(login)) { signedOut.add(login); continue; }
         const exhausted = exclude.length > 0 && (error as { accountsExhausted?: unknown })?.accountsExhausted === true && !capacityRefusal(error);

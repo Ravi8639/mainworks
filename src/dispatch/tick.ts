@@ -102,12 +102,13 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
   })();
   if (herdr && registry) await sweepRegistrySessions(config.hostId, cursor, effects, registry, herdr, [...reviews, ...producers], clock, snapshot.work, tick);
   // An unreadable inventory cannot confirm whether a launch name is already running.
-  // A released pane is matched by its (pane, name) pair, as the reconcile pass matched it, in the
+  // A released session is matched by its (pane, name) pair, as the reconcile pass matched it, in the
   // inventory and in the recorded handles alike (GY-1075): `observeSessions` above read the
   // inventory before the close, so a running handle on that pane still says running until a later
   // tick's report closes it, and a profile of one session could not take the freed name this tick.
-  const releasedPanes = new Set((released ?? []).map(entry => `${entry.pane}\0${entry.agentName}`));
-  const isReleased = (pane: string | null | undefined, name: string | null | undefined) => !!pane && !!name && releasedPanes.has(`${pane}\0${name}`);
+  // A headless session has no pane (GY-5262): its name alone is the pair.
+  const releasedPanes = new Set((released ?? []).map(entry => `${entry.pane ?? ''}\0${entry.agentName}`));
+  const isReleased = (pane: string | null | undefined, name: string | null | undefined) => !!name && releasedPanes.has(`${pane ?? ''}\0${name}`);
   const agents = (herdr ?? []).filter(agent => !isReleased(agent.pane_id, agent.name));
   const credentials = await effects.credentials(config.producers);
   // The sessions this tick has started join the inventory at once, so two requests in one tick

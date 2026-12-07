@@ -232,6 +232,8 @@ export const standingLimit = (limit: { value: number; until: string } | undefine
 /** GY-4960: one change of the gate's smoke setting (`lead config gateSmoke=off|on`), and how many earlier changes the setting keeps. */
 const gateSmokeChange = z.object({ enabled: z.boolean(), by: z.string().trim().min(1).max(200), at: z.string().datetime() }).strict();
 export const gateSmokeHistory = 20;
+/** GY-5165: whether the install's scheduled full run and planner are paused at `now`. */
+export const schedulesPaused = (run: { schedules?: { until?: string } }, now: number) => !!run.schedules && !(Date.parse(run.schedules.until ?? '') <= now);
 
 // Durable-loop settings. The daemon adds no credential of its own: a proof or smoke workflow is
 // requested from the provider, which holds the trusted producer secret, and a deployment probe only reads.
@@ -312,6 +314,8 @@ export const masterRunSchema = z.object({
   gateSmoke: gateSmokeChange.extend({ history: z.array(gateSmokeChange).max(gateSmokeHistory).optional() }).strict().optional(),
   // GY-4899: `off` launches the Lead session without the bwrap or Seatbelt wrapper, for hosts that are already a sandbox; absent, it is confined. Every other session stays confined.
   leadSandbox: z.literal('off').optional(),
+  // GY-5165: `lead config schedules=paused [until=TIME]` pauses the daily full run and the planner while the project is frozen; absent, or past `until`, they run.
+  schedules: z.object({ paused: z.literal(true), by: z.string().trim().min(1).max(200), at: z.string().datetime(), until: z.string().datetime().optional() }).strict().optional(),
   // GY-4916: maximum total open items before the planner skips filing new drafts (default 25).
   plannerWipCap: z.number().int().min(1).max(1000).optional(),
   // GY-5043: minimum waiting planner drafts plus ready items before the planner drafts again (default 4).

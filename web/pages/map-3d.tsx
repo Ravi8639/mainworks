@@ -149,9 +149,10 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     const lotOf = new Map(town.districts.map(lot => [lot.id, lot]));
     const reachable = new Map(things.map(thing => [thing.id, thing]));
 
-    // Light, ground and trees.
-    scene.add(new THREE.HemisphereLight(theme.light.hemisphere.sky, theme.light.hemisphere.ground, theme.light.hemisphere.intensity));
-    const sun = new THREE.DirectionalLight(theme.light.sun.colour, theme.light.sun.intensity);
+    // Light, ground and trees. three's lights are physical since r155: the design's intensities were written for the legacy units, π times brighter, so they are scaled to light the base as design/map renders it.
+    const LIGHT_UNITS = Math.PI;
+    scene.add(new THREE.HemisphereLight(theme.light.hemisphere.sky, theme.light.hemisphere.ground, theme.light.hemisphere.intensity * LIGHT_UNITS));
+    const sun = new THREE.DirectionalLight(theme.light.sun.colour, theme.light.sun.intensity * LIGHT_UNITS);
     sun.position.set(...theme.light.sun.position).multiplyScalar(span / 150);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);

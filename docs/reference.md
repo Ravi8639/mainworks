@@ -136,6 +136,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 - `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and `knowledge`. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
 - `knowledge` is the knowledge base at the shown revision, the one read the Map and agents share: the document's components, each with its `district` and `purpose`, and its links with the rulings applied (`ruled_out` holds the denied ones).
 - The Map draws `knowledge` as a town (`web/pages/map-town.ts`): one building per component on the layout engine's lots, sized by its lines and shaped by its role (tanks, tower, office, plant, then hut or warehouse by size, else office); the 24 largest of a district stand on their own and the rest share one labelled block; one road per linked pair. Three.js draws it in 3D (`map-3d.tsx`, a chunk of the dashboard bundle), and a browser without WebGL gets the same town from above in SVG (`map-2d.tsx`).
+- The Map's themes (Frontier, Highlands, Colony) and its motion live in `web/pages/map-themes.ts` and `map-3d.tsx`; `GET`/`POST /api/map-preferences` keep each signed-in viewer's `{ theme, view }`. Pause or prefers-reduced-motion stills the base.
 - Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
 
 ```json

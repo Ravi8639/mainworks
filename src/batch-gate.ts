@@ -105,7 +105,7 @@ export interface GateRecord {
   results: Record<string, Record<string, boolean>>;
   merges: GateMerge[];
   reverts?: { item: string; at: string }[];
-  /** GY-5284: the culprit whose revert was running when the run timed out, by its merge sha and the check it failed; the next run on a tip that still holds that merge starts with the revert, and any other outcome ends it. */
+  /** GY-5284: the culprit whose revert was running when the run timed out, by its merge sha and the check it failed; the next run on a tip that still holds that merge and still gates that check starts with the revert, and a reverted, held or verified outcome ends it. */
   culprit?: { sha: string; check: string };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
@@ -302,10 +302,10 @@ function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fa
 /** Runs one gate from the last verified commit to main's tip (or adopts an in-flight batch), updating `record` in place. */
 export async function runGate(ports: GatePorts, record: GateRecord): Promise<GateOutcome> {
   let keepInFlight = false;
-  // GY-5284: only a timeout keeps a named culprit for the next run; every other outcome ends that verdict.
+  // GY-5284: the culprit a timed-out revert kept ends with the outcome that acted on it (reverted, held or verified); a run that failed or waits to retry leaves it for the next.
   const settle = (tip: string | null, outcome: GateLastOutcome['outcome'], reason: string | null, cases = gatedCases(record.inFlight)) => {
     record.lastOutcome = { tip, outcome, reason, finishedAt: iso(ports.now()), ...(cases ? { cases } : {}) };
-    if (outcome !== 'timeout') delete record.culprit;
+    if (outcome === 'reverted' || outcome === 'held' || outcome === 'verified') delete record.culprit;
   };
   try {
     const outcome = await gateFlight(ports, record, () => { keepInFlight = true; });

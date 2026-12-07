@@ -188,7 +188,7 @@ test('integration:gate-timeout-keeps-culprit — a kept revert that fails or wai
     }
     return passingTrial;
   });
-  const verdict = { sha: yard.culpritSha, check }, [moved, under] = tips;
+  const verdict = { sha: yard.culpritSha, check };
 
   await yard.gate();
   const first = timedOutRun(yard.calls);
@@ -199,6 +199,7 @@ test('integration:gate-timeout-keeps-culprit — a kept revert that fails or wai
 
   await yard.gate();
   record = readGateRecord(yard.file)!;
+  const [moved, under] = tips;
   assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.reason, record.lastOutcome?.tip, record.culprit, gatePushHold(yard.state)],
     ['retry', 'the leased push of the revert of GY-2\'s merge was rejected; the base moved', moved, verdict, null], 'the refused push left the verdict on the record');
 

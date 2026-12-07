@@ -10,7 +10,6 @@ import { layoutArchitecture, spiralCoord, type ArchitectureLayout } from '../../
  */
 
 export type Shape = 'tower' | 'warehouse' | 'tanks' | 'plant' | 'depot' | 'office' | 'hut';
-export const shapes: readonly Shape[] = ['tower', 'warehouse', 'tanks', 'plant', 'depot', 'office', 'hut'];
 
 /** World units between two slots of the layout engine's spiral (90 of its own units): the widest building is 10. */
 export const SLOT = 15;
@@ -287,6 +286,21 @@ export type MapSelection = { kind: 'building'; id: string } | { kind: 'block'; i
 
 /** The label width a text of `text.length` characters takes at the Map's label size, before anything is measured. */
 export const labelWidth = (text: string) => 18 + text.length * 7.1;
+
+/** Whether `id` (a building, `block:<district>`, the factory or the yard) is what the Map has selected. */
+export function isSelected(selection: MapSelection, id: string): boolean {
+  return (selection?.kind === 'building' && selection.id === id) || (selection?.kind === 'block' && `block:${selection.id}` === id)
+    || (selection?.kind === 'factory' && id === FACTORY_ID) || (selection?.kind === 'yard' && id === 'yard');
+}
+
+/** Where reaching `id` takes the Map: a building's card in its district, a district's lot for its block or its sign, the factory or the yard on the whole base. */
+export function navigationFor(town: Pick<Town, 'buildings'>, id: string): { zoom: MapZoom; selection: MapSelection } {
+  const building = town.buildings.find(entry => entry.id === id);
+  if (building) return { zoom: { kind: 'district', id: building.district }, selection: { kind: 'building', id } };
+  if (id.startsWith('block:')) return { zoom: { kind: 'district', id: id.slice('block:'.length) }, selection: { kind: 'block', id: id.slice('block:'.length) } };
+  if (id.startsWith('district:')) return { zoom: { kind: 'district', id: id.slice('district:'.length) }, selection: null };
+  return { zoom: { kind: 'campus' }, selection: id === 'yard' ? { kind: 'yard' } : { kind: 'factory' } };
+}
 export const LABEL_HEIGHT = 20;
 /** How long a click waits for a second click, which would make it a double-click that flies instead. */
 export const DOUBLE_CLICK_MS = 220;

@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
 import { extractArchitecture, type Component, type Edge } from '../src/architecture/extract.js';
 import { spiralCoord } from '../src/architecture/layout.js';
-import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, shapes, type TagLabel } from '../web/pages/map-town.js';
+import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, type Shape, type TagLabel } from '../web/pages/map-town.js';
+
+/** The shapes design/map/README.md gives the roles. */
+const shapes: readonly Shape[] = ['tower', 'warehouse', 'tanks', 'plant', 'depot', 'office', 'hut'];
 
 // GY-5117 AC-1, AC-2 and AC-4: the town the 3D Map and its 2D twin draw is a pure function of the
 // knowledge base at the shown revision. One building per component, in the district the layout engine

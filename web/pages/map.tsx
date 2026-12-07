@@ -15,7 +15,7 @@ import {
 import MapScene2D from './map-2d';
 
 export { lineStations };
-export type { LineStation, MapSelection as Selection, MapZoom as Zoom };
+export type { LineStation };
 
 type Scene3DProps = SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void };
 

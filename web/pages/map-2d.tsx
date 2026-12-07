@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SVGProps } from 'react';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, LINE_STATIONS, fitBounds, hoverCard, labelWidth, placeLabels,
-  type LineStation, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
+  DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, LINE_STATIONS, fitBounds, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels,
+  type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
 
 /**
@@ -121,8 +121,7 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
   }, [view, cameraMark]);
   const screen = (x: number, z: number) => ({ x: (x - view.x) / view.w * size.width, y: (z - view.y) / view.h * size.height });
   const selectedId = selection?.kind === 'building' ? selection.id : null;
-  const isSelected = (id: string) => (selection?.kind === 'building' && selection.id === id) || (selection?.kind === 'block' && `block:${selection.id}` === id)
-    || (selection?.kind === 'factory' && id === FACTORY_ID) || (selection?.kind === 'yard' && id === 'yard');
+  const isSelected = (id: string) => selected(selection, id);
   /** The factory's board, on its roof: two rows of stations, where it always stands. */
   const board = { left: screen(town.factory.x - town.factory.width / 2, 0).x + 6, top: screen(0, town.factory.z - town.factory.depth / 2 - RISE * town.factory.height).y + 2, width: town.factory.width * scale - 12, height: 30 };
 
@@ -152,13 +151,7 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
     setLabels(placeLabels(candidates, size, [board]));
   }, [town, view, size, near, hovered, selectedId, scale, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pick = (id: string) => {
-    const building = town.buildings.find(entry => entry.id === id);
-    if (building) return onNavigate({ kind: 'district', id: building.district }, { kind: 'building', id });
-    if (town.blocks.some(entry => `block:${entry.district}` === id)) return onNavigate({ kind: 'district', id: id.slice('block:'.length) }, { kind: 'block', id: id.slice('block:'.length) });
-    if (id.startsWith('district:')) return onNavigate({ kind: 'district', id: id.slice('district:'.length) }, null);
-    onNavigate({ kind: 'campus' }, id === 'yard' ? { kind: 'yard' } : { kind: 'factory' });
-  };
+  const pick = (id: string) => { const next = navigationFor(town, id); onNavigate(next.zoom, next.selection); };
   // A click selects after a moment in case a second click follows: a double-click flies there instead, once.
   const clickTimer = useRef<{ timer: number; id: string } | null>(null);
   useEffect(() => () => clearTimeout(clickTimer.current?.timer ?? 0), []);
@@ -314,6 +307,3 @@ function Glyph({ shape, x, y, w, d }: { shape: TownBuilding['shape']; x: number;
     default: return <g className="map-glyph map-glyph-office">{[-0.15, 0.15].map(a => <rect key={a} x={x + a * w - w * 0.1} y={y - d * 0.1} width={w * 0.2} height={d * 0.2} fill="none" strokeWidth={1.2}/>)}<circle cx={x + w * 0.28} cy={y - d * 0.22} r={w * 0.08} fill="none" strokeWidth={1.2}/></g>;
   }
 }
-
-export { LINE_STATIONS };
-export type { LineStation };

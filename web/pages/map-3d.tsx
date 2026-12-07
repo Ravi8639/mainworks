@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, LINE_STATIONS, hoverCard, labelWidth, placeLabels, shapeTop,
+  DOUBLE_CLICK_MS, FACTORY_ID, LINE_STATIONS, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, shapeTop,
   type HoverCard, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 
@@ -88,25 +88,19 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
   /** Every label's size on the page, read once while it shows. */
   const sizes = useRef(new Map<string, { width: number; height: number }>());
 
-  const isSelected = (id: string) => (selection?.kind === 'building' && selection.id === id) || (selection?.kind === 'block' && `block:${selection.id}` === id)
-    || (selection?.kind === 'factory' && id === FACTORY_ID) || (selection?.kind === 'yard' && id === 'yard');
-  const pick = (id: string) => {
-    const building = town.buildings.find(entry => entry.id === id);
-    if (building) return onNavigate({ kind: 'district', id: building.district }, { kind: 'building', id });
-    if (id.startsWith('block:')) return onNavigate({ kind: 'district', id: id.slice('block:'.length) }, { kind: 'block', id: id.slice('block:'.length) });
-    if (id.startsWith('district:')) return onNavigate({ kind: 'district', id: id.slice('district:'.length) }, null);
-    onNavigate({ kind: 'campus' }, id === 'yard' ? { kind: 'yard' } : { kind: 'factory' });
-  };
-  /** Everything a pointer can reach: the buildings, the blocks, the factory and the yard. */
-  const things: Thing[] = [
+  const isSelected = (id: string) => selected(selection, id);
+  const pick = (id: string) => { const next = navigationFor(town, id); onNavigate(next.zoom, next.selection); };
+  /** Everything a pointer can reach, in the town's units: the buildings (as high as their role raises them), the blocks, the factory and the yard. */
+  const things = useMemo<Thing[]>(() => [
     ...town.buildings.map(entry => ({ id: entry.id, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, top: PAD_TOP + shapeTop(entry.shape, entry.size) })),
     ...town.blocks.map(entry => ({ id: `block:${entry.district}`, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, top: entry.size.height * 1.5 + 1.5 })),
     { id: FACTORY_ID, x: town.factory.x, z: town.factory.z, width: town.factory.width, depth: town.factory.depth, top: town.factory.height + 5.6 },
     { id: 'yard', x: town.yard.x, z: town.yard.z, width: town.yard.width, depth: town.yard.depth, top: 2.5 },
-  ];
+  ], [town]);
+  const thingOf = (id: string) => things.find(entry => entry.id === id);
   /** What the scene's own handlers need from the latest render. */
-  const latest = useRef({ selection, hovered, insetRight, shift, waiting, pick, isSelected, zoom, onNavigate, cameraMark });
-  latest.current = { selection, hovered, insetRight, shift, waiting, pick, isSelected, zoom, onNavigate, cameraMark };
+  const latest = useRef({ selection, hovered, insetRight, shift, waiting, pick, cameraMark });
+  latest.current = { selection, hovered, insetRight, shift, waiting, pick, cameraMark };
 
   const ref = (map: Map<string, HTMLElement>, id: string) => (element: HTMLElement | null) => { if (element) map.set(id, element); else map.delete(id); };
   const pinRef = (id: string) => ref(pins.current, id);
@@ -150,12 +144,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     controls.minDistance = 8;
     const bounds = town.bounds, span = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
     const lotOf = new Map(town.districts.map(lot => [lot.id, lot]));
-    // Everything a pointer can reach, in the town's units, by the id the page knows it by.
-    const reachable = new Map<string, Thing>();
-    for (const entry of town.buildings) reachable.set(entry.id, { id: entry.id, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, top: PAD_TOP + shapeTop(entry.shape, entry.size) });
-    for (const entry of town.blocks) reachable.set(`block:${entry.district}`, { id: `block:${entry.district}`, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, top: entry.size.height * 1.5 + 1.5 });
-    reachable.set(FACTORY_ID, { id: FACTORY_ID, x: town.factory.x, z: town.factory.z, width: town.factory.width, depth: town.factory.depth, top: town.factory.height + 1.3 });
-    reachable.set('yard', { id: 'yard', x: town.yard.x, z: town.yard.z, width: town.yard.width, depth: town.yard.depth, top: 2.5 });
+    const reachable = new Map(things.map(thing => [thing.id, thing]));
 
     // Light, ground and trees.
     scene.add(new THREE.HemisphereLight('#ffe6c2', '#6b4a2a', 0.62));
@@ -681,7 +670,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
   useEffect(() => {
     const scene = world.current;
     if (!scene) return;
-    const thing = selection?.kind === 'building' || selection?.kind === 'block' ? things.find(entry => entry.id === (selection.kind === 'block' ? `block:${selection.id}` : selection.id)) : undefined;
+    const thing = selection?.kind === 'building' ? thingOf(selection.id) : selection?.kind === 'block' ? thingOf(`block:${selection.id}`) : undefined;
     if (zoom.kind === 'campus') return scene.fly(null);
     if (thing) return scene.fly({ x: thing.x, z: thing.z, top: thing.top, size: Math.max(thing.width, thing.depth) });
     const lot = town.districts.find(entry => entry.id === zoom.id);

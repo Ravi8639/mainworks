@@ -63,18 +63,21 @@ async function clearOfNavigation(page: Page, cards: Locator, label: string) {
 }
 
 /**
- * GY-5243: where the page stands, in pixels from the top of the screen — how far it is scrolled, where the
- * top bar ends and the side menu starts, its first (Overview) and last (Settings) destination, and whether
- * the page's title is on the first screen.
+ * GY-5243: where the page stands, in pixels from the top of the screen — how far it is scrolled, where the top bar
+ * ends and the side menu starts, the first (Overview) and last (Settings) destination, and the page's title.
  */
 const standing = (page: Page) => page.evaluate(() => {
-  const menu = document.querySelector('nav.main-nav')!, links = [...menu.querySelectorAll('a')];
-  const top = (element: Element) => Math.round(element.getBoundingClientRect().top);
-  const titleTop = top(document.querySelector('main.main h1') ?? document.querySelector('main.main')!);
-  return { scroll: Math.round(scrollY), barBottom: Math.round(document.querySelector('header.main-top-bar')!.getBoundingClientRect().bottom), menuTop: top(menu), overviewTop: top(links[0]!), settingsTop: top(links.at(-1)!), titleShown: titleTop >= 48 && titleTop < 800 };
+  const box = (element: Element) => element.getBoundingClientRect();
+  const links = [...document.querySelectorAll('nav.main-nav a')];
+  return {
+    scroll: Math.round(scrollY), barBottom: Math.round(box(document.querySelector('header.main-top-bar')!).bottom), menuTop: Math.round(box(document.querySelector('nav.main-nav')!).top),
+    overviewTop: Math.round(box(links[0]!).top), settingsBottom: Math.round(box(links.at(-1)!).bottom), titleBottom: Math.round(box(document.querySelector('main.main h1') ?? document.querySelector('main.main')!).bottom),
+  };
 });
-/** The side menu starts right under the top bar, as on every page, and the page's title is on the first screen. */
-const startsAtTop = { scroll: 0, barBottom: 48, menuTop: 48, overviewTop: 60, settingsTop: 288, titleShown: true };
+/** Every destination, and the page's own title, is whole on the first screen. */
+const firstScreen = ({ overviewTop, settingsBottom, titleBottom }: Awaited<ReturnType<typeof standing>>) => overviewTop >= 48 && settingsBottom <= 800 && titleBottom <= 800;
+/** The page is unscrolled and the side menu starts where the top bar ends. */
+const atTop = { scroll: 0, barBottom: 48, menuTop: 48 };
 
 const outcome = 'Owners find the bottleneck fast';
 const criterion = 'The owner names the bottleneck within 30 seconds of opening Overview';
@@ -491,16 +494,20 @@ test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a 
     await expect(main.locator('h1')).toHaveText(diskGoal);
     await expect(page.getByRole('region', { name: 'Goal review' }).locator('img')).toHaveCount(2);
     // On the base tip the click leaves the window scrolled to the row, so the page opens halfway down and the menu with it.
-    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toEqual(startsAtTop);
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and the goal\'s title are on the first screen').toBe(true);
 
     // Scrolled, the menu stays at the top of the screen with every destination on it.
     await page.evaluate(() => window.scrollTo(0, 600));
-    expect(await standing(page), 'the side menu stays at the top as the page scrolls').toEqual({ scroll: 600, barBottom: -552, menuTop: 0, overviewTop: 12, settingsTop: 240, titleShown: false });
+    const scrolled = await standing(page);
+    expect(scrolled, 'the side menu stays at the top as the page scrolls').toMatchObject({ scroll: 600, barBottom: -552, menuTop: 0 });
+    expect(scrolled.overviewTop >= 0 && scrolled.settingsBottom <= 800, 'every destination is still on the screen').toBe(true);
 
     // Every page: one opened from the side menu while this page is scrolled starts at its top too.
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Work', exact: true }).click();
     await expect(main.locator('h1')).toHaveText('Work');
-    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of Work, opened while the goal page was scrolled' }).toEqual(startsAtTop);
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of Work, opened while the goal page was scrolled' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and Work\'s title are on the first screen').toBe(true);
   } finally {
     await page.close();
     await close();

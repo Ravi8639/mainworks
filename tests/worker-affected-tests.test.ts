@@ -47,7 +47,7 @@ test('unit:worker-affected-tests — selects the tests reached by committed, unc
   assert.deepEqual(full.files, ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts', 'tests/proof.test.ts']);
 });
 
-test('unit:worker-affected-tests — a change selecting more than 60 test files runs only the tests importing a changed file directly plus the named test files, and says how many it left to the batch gate (GY-5258)', async () => {
+test('integration:worker-affected-tests — a change selecting more than 60 test files runs only the tests importing a changed file directly plus the named test files, and says how many it left to the batch gate (GY-5258)', async () => {
   const many = Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`tests/via-mid-${i}.test.ts`, "import { mid } from '../src/mid.js';\nvoid mid;\n"]));
   const { root, git } = await gitRepo({ label: 'worker-affected-cap', files: {
     'package.json': '{}',

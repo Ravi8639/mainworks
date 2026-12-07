@@ -69,8 +69,10 @@ try {
           const tab = demo ? await demoPage(browser, root, { width, height }, { signedIn: true }) : await servedPage(browser, { width, height });
           const snapshot = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok(), { timeout: snapshotWaitMs });
           await tab.goto(`${origin}/#${page}`);
+          const response = await snapshot.then(answer => answer, () => null);
           // GY-5244: a page whose snapshot does not answer in time is captured as it stands and listed, and the rest go on.
-          if (!await snapshot.then(() => true, () => false)) notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
+          if (response) await response.finished();
+          else notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
           await settle(tab);
           const over = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           if (over > 0) sideways.push(`${side}-${page} at ${width} px scrolls ${over} px sideways`);

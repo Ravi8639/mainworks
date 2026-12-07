@@ -28,7 +28,7 @@ import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessi
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
 import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
-import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
+import { coolSessionHost, errorHeadAndTail, remoteLaunchCooldownMs } from '../hosts.js';
 import { runtimeSessionId } from '../model/token-costs.js';
 import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
@@ -522,7 +522,7 @@ export function classifyRemoteLaunchFault(output: string): RemoteLaunchFault | n
   }
   if (!step) return null;
   const stepLabel = remoteLaunchStepLabels[step];
-  const detail = cleaned.replace(/\s+/g, ' ').slice(-300);
+  const detail = errorHeadAndTail(cleaned, 300).replace(/\s+/g, ' ');
   return { step, stepLabel, detail, cooldownReason: `${stepLabel} failed: ${detail}` };
 }
 export function autonomousSession(outcome: string, blocker: string, failureException = '') {

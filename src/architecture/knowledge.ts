@@ -1,6 +1,5 @@
-import type { ArchitectureDocument, Component, Edge, KeyFile, RecentItem } from './extract.js';
+import type { ArchitectureDocument, Component, Edge } from './extract.js';
 import { districtOf } from './layout.js';
-export type { KeyFile, RecentItem };
 import { evidenceFingerprint, isOpen, sameKey, type AskView, type Ruling } from './rulings.js';
 
 /**

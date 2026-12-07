@@ -30,13 +30,17 @@ const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push 
 
 type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string } | null };
 
-export function overviewBottleneck(status: Status, work: readonly Work[], now: number): Bottleneck | null {
+/**
+ * `deployWait` (GY-5148) is the verified deploy the deploy watch holds just now, as one line naming the wait and its holder,
+ * or null: a release delayed on that wait names it, never a fix for the release check that verified the tip.
+ */
+export function overviewBottleneck(status: Status, work: readonly Work[], now: number, deployWait: string | null = null): Bottleneck | null {
   const list = [...work], open = list.filter(item => item.stage !== 'done' && !isClosed(item));
   const live = (item: Work | undefined) => item?.lease && Date.parse(item.lease.expiresAt) > now ? item.lease.owner : null;
   const subject = (item: Work | undefined) => item ? { id: item.id, key: item.key, title: item.title } : null;
   const incident = incidentsFromStatus(status, list, now)[0];
   if (incident?.kind === 'release-check' && status.releaseCheck?.since)
-    return { title: 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: 'Fix the release check on main so finished work can go live' };
+    return { title: 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: deployWait ?? 'Fix the release check on main so finished work can go live' };
   // A Lead's hold is deliberate: only a real blocker on an unheld item raises the banner, aged by the oldest one.
   const groups = classify(list, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));

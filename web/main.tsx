@@ -6,12 +6,12 @@ import { isBoard, type Board } from './groups';
 import './style.css';
 import type { IntegrationJob } from '../src/coordination';
 import type { Dashboard } from './pages/dashboard';
-import { allRouteIds, oldRouteRedirects, redirects, resolveViewId, route, viewFor } from './pages';
+import { MainPage, allRouteIds, oldRouteRedirects, redirects, resolveViewId, route } from './pages';
 import type { WorkFilter } from './pages/work';
 import PageHeader, { MainNav, MainTopBar } from './components/top-bar';
 import { useFeatures } from './features';
 import LoginPage, { HUMAN_SESSION_KEY, RECONNECTING, SESSION_ENDED, SIGN_IN_NEEDED, endedSession, pageTitle, readInstall, storedToken, wantsSignIn } from './pages/login';
-import WorkDetails, { useOpenedWork } from './pages/work-details';
+import { useOpenedWork } from './pages/work-details';
 import DelegateGoal from './pages/delegate-goal';
 import CreateWork from './pages/create-work';
 import { initialView } from './pages/setup';
@@ -233,7 +233,7 @@ function App() {
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
     <div className="shell-body"><MainNav {...dashboard}/>
     <main className="main">{error && error !== RECONNECTING && <div role="alert" className="notice danger">{error}{error === SIGN_IN_NEEDED && <> <button type="button" onClick={signOut}>Sign in</button></>}</div>}
-      <PageHeader {...dashboard}/>{/* Keyed by item: a task opened from another open task starts on its own first tab, never on the last task's open diffs. */item ? <WorkDetails key={item.id} {...dashboard} item={item}/> : viewFor(view).render(dashboard)}</main></div>
+      <PageHeader {...dashboard}/><MainPage dashboard={dashboard} item={item}/></main></div>
     {creating && <CreateWork {...dashboard}/>}
     {delegating && <DelegateGoal {...dashboard}/>}
     {shipped && <ShippedToast key={shipped.item.id} item={shipped.item} goal={shipped.goal} onClose={() => setShipped(null)}/>}

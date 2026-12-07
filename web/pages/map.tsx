@@ -506,6 +506,8 @@ export default function MapPage(dashboard: Dashboard) {
   const [preference, setPreference] = useState<MapPreference | null>(null);
   const [saveError, setSaveError] = useState('');
   const [paused, setPaused] = useState(false);
+  // GY-5118: each save waits for the one before it, so two quick choices are kept in the order made and the last one is what survives.
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const reduced = useMemo(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches, []);
 
   // The choice is read once per sign-in, never on the poll, so a slow answer can never undo a choice just made.
@@ -523,7 +525,9 @@ export default function MapPage(dashboard: Dashboard) {
     setSaveError('');
     // The local viewer only reads: their look lasts this visit.
     if (!token) return;
-    void api('map-preferences', next).catch(() => setSaveError('Your choice could not be saved, so it lasts this visit only. Choose it again to retry.'));
+    const save = saving.current.then(() => api('map-preferences', next));
+    // A save that lands clears an earlier one's notice; the last choice's own answer is the one left showing.
+    saving.current = save.then(() => setSaveError(''), () => setSaveError('Your choice could not be saved, so it lasts this visit only. Choose it again to retry.'));
   };
 
   useEffect(() => {

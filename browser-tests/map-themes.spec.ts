@@ -215,8 +215,8 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     await viewButton(page, '2d').click();
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
     await expectHudIn(page, 'colony');
-    expect(await read(mateToken)).toEqual({ theme: 'colony', view: '2d' });
-    expect(await read(operatorToken), 'the first viewer keeps their own choice').toEqual({ theme: 'highlands', view: '2d' });
+    await expect.poll(() => read(mateToken), 'two quick choices are kept in the order made').toEqual({ theme: 'colony', view: '2d' });
+    await expect.poll(() => read(operatorToken), 'the first viewer keeps their own choice').toEqual({ theme: 'highlands', view: '2d' });
     await signOut(page);
     await openMap(page, plane.url);
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '2d');
@@ -241,7 +241,7 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     await page.unroute('**/api/map-preferences');
     await themeButton(page, 'highlands').click();
     await expect(notice).toHaveCount(0);
-    expect(await read(operatorToken), 'the choice again saved it').toEqual({ theme: 'highlands', view: '2d' });
+    await expect.poll(() => read(operatorToken), 'the choice again saved it').toEqual({ theme: 'highlands', view: '2d' });
 
     // A read that cannot be answered opens the default look and says so.
     await page.route('**/api/map-preferences', route => route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'The preferences are away' } }) : route.fallback());
@@ -265,6 +265,23 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     await viewButton(olderPage, '2d').click();
     await expect.poll(() => read(operatorToken), 'choosing from above saves that choice').toEqual({ theme: 'highlands', view: '2d' });
     await older.close();
+
+    // The viewer at the computer itself, not signed in: the default look, a choice that lasts the visit, and nothing sent to be kept.
+    const own = await browser.newContext({ baseURL: baseURL! });
+    proxyApi(own, plane.url);
+    const sent: string[] = [];
+    own.on('request', request => { if (request.url().endsWith('/api/map-preferences') && request.method() === 'POST') sent.push(request.postData() ?? ''); });
+    const ownPage = await own.newPage();
+    await ownPage.goto('/#map');
+    await expect(ownPage.locator('[data-map-page]')).toHaveAttribute('data-theme', 'frontier', { timeout: VERIFY_TIMEOUT_MS });
+    await expectHudIn(ownPage, 'frontier');
+    await themeButton(ownPage, 'colony').click();
+    await expectHudIn(ownPage, 'colony');
+    await expect(ownPage.locator('[data-map-save-error]')).toHaveCount(0);
+    expect(sent, 'nothing is sent to be kept').toEqual([]);
+    await ownPage.reload();
+    await expect(ownPage.locator('[data-map-page]')).toHaveAttribute('data-theme', 'frontier', { timeout: VERIFY_TIMEOUT_MS });
+    await own.close();
   } finally {
     await plane.close();
     restoreRoot();

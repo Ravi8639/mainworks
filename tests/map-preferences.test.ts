@@ -81,7 +81,7 @@ test('integration:map-preferences — a viewer reads the default until they save
     assert.deepEqual((await get(token(mate))).body, DEFAULT_MAP_PREFERENCE, "one viewer's choice is not another's");
     assert.deepEqual((await get(await session(mate))).body, DEFAULT_MAP_PREFERENCE);
     assert.equal((await post('map-preferences', { theme: 'colony', view: '3d' }, token(mate))).status, 200);
-  const mateSession = await session(mate);
+    const mateSession = await session(mate);
     assert.deepEqual((await get(mateSession)).body, { theme: 'colony', view: '3d' });
     assert.equal((await post('map-preferences', { theme: 'frontier', view: '2d' }, token(watcher))).status, 200, 'a reader may choose their own look');
     assert.deepEqual((await get(token(watcher))).body, { theme: 'frontier', view: '2d' });
@@ -98,6 +98,18 @@ test('integration:map-preferences — a viewer reads the default until they save
     }
     assert.deepEqual((await get(first)).body, { theme: 'colony', view: '2d' }, 'a refused save changes nothing');
     assert.deepEqual((await database.store.pool.query('SELECT count(*)::int AS n FROM viewer_preferences')).rows[0].n, 3, 'one row per viewer who chose');
+
+    // A stored choice the Map no longer knows — a theme since retired, or a shape it never wrote — reads as no choice: the default, and no error.
+    for (const data of ['{"theme":"desert","view":"3d"}', '{"theme":"colony"}', '[]']) {
+      await database.store.pool.query('UPDATE viewer_preferences SET data = $2::jsonb WHERE principal = $1', ['mate', data]);
+      const read = await get(token(mate));
+      assert.equal(read.status, 200, JSON.stringify(read.body));
+      assert.deepEqual(read.body, DEFAULT_MAP_PREFERENCE, `${data} reads as the default`);
+    }
+    // The viewer then chooses over it: the old row is replaced.
+    assert.equal((await post('map-preferences', { theme: 'frontier', view: '3d' }, token(mate))).status, 200);
+    assert.deepEqual((await get(token(mate))).body, { theme: 'frontier', view: '3d' });
+    assert.deepEqual((await database.store.pool.query('SELECT count(*)::int AS n FROM viewer_preferences')).rows[0].n, 3, 'still one row per viewer');
   } finally {
     await close();
     await database.close();

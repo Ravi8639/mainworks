@@ -82,26 +82,28 @@ function goalOpen(work: Work[], goal: string, now: number): boolean {
 const namedChecks = 3;
 
 /**
- * The outcome check: the goal's criteria that state its success criterion. Met once every item carrying
- * one is delivered, failing when a trusted check of one failed on the current head, else pending; a
- * goal no item carries it for is read by its items' delivery (`deliveryCheck`). Verified live is the
- * separate delivery fact.
+ * The outcome check of a goal whose target names no flow number. While an item stating the target as
+ * one of its criteria is still open, that criterion decides: failing when a trusted check of it failed
+ * on the current head, else pending. Every other goal is read by its items' delivery (`deliveryCheck`),
+ * so Met means the same for each: every item is live and each post-deploy check passed. Verified live is
+ * the separate delivery fact.
  */
 export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView = noRelease): string {
   const wanted = target?.trim().toLowerCase();
   const carrying = wanted ? items.filter(w => w.criteria.some(ac => ac.text.trim().toLowerCase() === wanted)) : [];
-  if (!carrying.length) return deliveryCheck(items, release);
-  if (carrying.every(w => w.stage === 'done')) return 'Met';
-  const failing = carrying.some(w => w.criteria.filter(ac => ac.text.trim().toLowerCase() === wanted).some(ac => ac.proofs.some(proof =>
-    w.evidence?.findLast(e => e.proof === proof && e.trusted && e.sha === w.candidate?.sha)?.result === 'fail')));
-  return failing ? 'Failing' : 'Pending';
+  if (carrying.some(w => w.stage !== 'done')) {
+    const failing = carrying.some(w => w.criteria.filter(ac => ac.text.trim().toLowerCase() === wanted).some(ac => ac.proofs.some(proof =>
+      w.evidence?.findLast(e => e.proof === proof && e.trusted && e.sha === w.candidate?.sha)?.result === 'fail')));
+    return failing ? 'Failing' : 'Pending';
+  }
+  return deliveryCheck(items, release);
 }
 
 /**
- * GY-5220: a goal no item states the target of is read by its items' delivery: Met once every item is
- * live and each post-deploy check passed, else how many items are live and which checks are failing or
- * pending. The newest trusted record of a check on its item decides; a declared check with none stands
- * pending. Not measured only while the goal has no item.
+ * GY-5220: a goal is read by its items' delivery: Met once every item is live and each post-deploy check
+ * passed, else how many items are live and which checks are failing or pending. The newest trusted record
+ * of a check on its item decides; a declared check with none stands pending. Not measured only while the
+ * goal has no item.
  */
 export function deliveryCheck(items: Work[], release: ReleaseView): string {
   if (!items.length) return 'Not measured';

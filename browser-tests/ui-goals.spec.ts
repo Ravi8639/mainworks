@@ -510,9 +510,10 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
   });
   const read = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id = $1', [id])).rows[0].document as Work;
   // Each item files through the work route as the operator; a post-deploy check is a criterion declared with its manual:post-deploy/ proof.
-  const file = async (title: string, goal: string, why: string, checks: string[] = []) => {
+  // An item that states the goal's target as a criterion (the Lead's own wording, GY-4956) carries it as AC-1.
+  const file = async (title: string, goal: string, why: string, checks: string[] = [], states?: string) => {
     const response = await call('test-human-operator', 'work', { title, goal, why, simplest: 'Show it on the goal page', dependencies: [], policy: { review: true, checks: ['test'] },
-      criteria: [{ id: 'AC-1', text: 'A browser test covers it', proofs: ['e2e:ui-goals'] }, ...checks.map((check, n) => ({ id: `AC-${n + 2}`, text: `After deploy, the live install shows ${check}`, proofs: [`manual:post-deploy/${check}`] }))] });
+      criteria: [{ id: 'AC-1', text: states ?? 'A browser test covers it', proofs: ['e2e:ui-goals'] }, ...checks.map((check, n) => ({ id: `AC-${n + 2}`, text: `After deploy, the live install shows ${check}`, proofs: [`manual:post-deploy/${check}`] }))] });
     expect(response.status, await response.clone().text()).toBe(200);
     return await response.json() as { id: string; key: string };
   };
@@ -540,12 +541,12 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
     writeFileSync(target, JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
   };
   const hour = 3_600_000, ago = new Date(Date.now() - hour).toISOString(), earlier = new Date(Date.now() - 2 * hour).toISOString();
-  // A goal no item states the target of: one item declares a post-deploy check that passed.
-  const fault = await file(upstream, upstream, upstreamTarget, ['upstream-holds-fault']);
+  // Fully delivered once served: its first item states the target as a criterion and declares a post-deploy check that passed.
+  const fault = await file(upstream, upstream, upstreamTarget, ['upstream-holds-fault'], upstreamTarget);
   const peer = await file('Show the upstream peer on Lead', upstream, upstreamTarget);
-  // A second whose check was withdrawn (so it is pending) and whose other item fails its check and is not live.
+  // Partly delivered: one item's check was withdrawn (so it is pending) and the other, which states the target, fails its check and is not live.
   const backlog = await file(clean, clean, cleanTarget, ['backlog-clean']);
-  const row = await file('Clear the fault row', clean, cleanTarget, ['fault-row-clears']);
+  const row = await file('Clear the fault row', clean, cleanTarget, ['fault-row-clears'], cleanTarget);
   await record(fault, 'upstream-holds-fault', 'pass');
   await record(backlog, 'backlog-clean', 'pass');
   await revoke(backlog, 'backlog-clean');
@@ -574,6 +575,11 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
     await expect(facts).toContainText(cleanTarget);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes');
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    // The long line wraps on a phone; nothing scrolls sideways.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    await noSideScroll(page, 'partly delivered goal at 390px');
+    await page.setViewportSize({ width: 1280, height: 800 });
     // The release before the second merge leaves that item not live, and the serving release back makes the goal Met again.
     writeDeploy(first);
     await reload();

@@ -34,7 +34,7 @@ async function createItem(workers: HeadlessWorkers, title: string) {
 
 /** Dispatch the item on ACCOUNT, let its run go on past startup, and wait until it submits or its attempt ends. */
 async function run(workers: HeadlessWorkers, work: Work, account: string) {
-  const launched = await workers.dispatch(work, startupOn(name => name === account ? join(workers.homes.get(account)!, 'started.json') : null), { accounts: [account] });
+  const launched = await workers.dispatch(work, startupOn(name => name === account ? join(workers.homes.get(account)!, 'started.json') : null), { accounts: [account], agentName: `ending-cause-${account}` });
   assert.equal(launched.account?.environment, account);
   await writeFile(join(workers.homes.get(account)!, 'release'), '');
   let stored = await workers.stored(work.id);
@@ -55,8 +55,10 @@ test(`${proof} — the two top code-1 causes no longer end an attempt, a run tha
     allowedHomes: defaultLoginHomeDirs(loginUser).filter(dir => !dir.endsWith('antigravity-cli')) });
   // The runtime starts through the real `host login-home run` wrapper, as a Builder under the login home does: it prints the refusal and exits 1 when the home is refused.
   const borrow = (home: string) => `try { execFileSync(process.execPath, [${JSON.stringify(launcher)}, 'host', 'login-home', 'run', '--url', ${JSON.stringify(loginHome.url)}, '--host', 'lead', '--account', 'agy', '--home', ${JSON.stringify(home)}, '--token-file', ${JSON.stringify(tokenFile)}, '--', 'true'], { stdio: ['ignore', 'inherit', 'inherit'] }); } catch { process.exit(1); }`;
-  // Claude reports an expired sign-in as an error result and exits 1; ONCE fails only its first start.
-  const signIn = (once: boolean) => `if (${once ? "fs.readFileSync(home + '/starts', 'utf8').length === 1" : 'true'}) { console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: ${JSON.stringify(expired)}, session_id: 'fixture' })); process.exit(1); }`;
+  // Claude reports an expired sign-in as an error result and exits 1, its first start after working 11 s (mid-run, as on 12-06); ONCE fails only that start.
+  const signIn = (once: boolean) => `const first = fs.readFileSync(home + '/starts', 'utf8').length === 1;
+  if (first) await new Promise(resolve => setTimeout(resolve, 11_000));
+  if (${once ? 'first' : 'true'}) { console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: ${JSON.stringify(expired)}, session_id: 'fixture' })); process.exit(1); }`;
   try {
     await workers.configure([
       { name: 'agy-standard', kind: 'agy', wait: true, afterWait: borrow(agyHome) },

@@ -495,7 +495,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
         let fresh = options.log ? freshCommand(options.log) : null, reborrowed = false;
         const launch = (file: string, words: string[]) => {
           const started = file === containment?.command ? [file, ...words] : [...reservedCpuPrefix(), ...(platform === 'linux' ? ['nice', '-n', String(sessionNice)] : []), file, ...words];
-          const logStart = scanned = options.log ? fileSize(options.log) : 0;
+          const logStart = scanned = options.log ? fileSize(options.log) : 0, launchedAt = Date.now();
           child = spawn(started[0]!, started.slice(1), { stdio: options.log ? ['inherit', 'pipe', 'pipe'] : 'inherit', detached, env });
           if (options.log) for (const stream of ['stdout', 'stderr'] as const) runLogLines(child[stream]!, stream, options.log);
           child.on('error', error => { console.error(error.message); stop(1); });
@@ -519,7 +519,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
             const why = code && options.log && !stopping && !spent ? exitCause(options.log, logStart) : null;
             // GY-5232: a sign-in that expired mid-run (Claude's borrowed OAuth token) is started once more under the same
             // lease; the start borrows the login afresh, with the refresh the lease holder handed back, and the work goes on.
-            if (why?.signedOut && !reborrowed) {
+            // One refused within its first seconds is a launch failure that dispatch moves to another account (GY-5072).
+            if (why?.signedOut && !reborrowed && Date.now() - launchedAt >= midRunMs) {
               reborrowed = true;
               appendRunLogLine(options.log!, 'stderr', `mainworks: ${why.line}; starting the session again so it borrows the login afresh`);
               launch(file, words);
@@ -576,6 +577,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
   });
 }
 
+/** GY-5232: how long a run works before a sign-in failure counts as mid-run rather than at launch. */
+const midRunMs = 10_000;
 const resumeFailure = /thread\/resume failed|no rollout found for thread id|no conversation found/i;
 const unresumable = (output: string) => resumeFailure.test(output);
 /**

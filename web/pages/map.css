@@ -12,8 +12,8 @@
 .map-note{margin:0;font-size:var(--type-small)}
 .map-stage{position:relative;min-width:0;border-radius:var(--radius-lg);overflow:hidden;background:var(--map-sky)}
 .map-scene{position:relative;height:clamp(440px,calc(100vh - 230px),820px);min-width:0}
-/* The HUD's glass panels: the theme's glass and edge, with its accent as a line along the top (design/map's .glass). */
-.map-board::before,.map-tip::before,.map-minimap::before,.map-panel::before{content:'';position:absolute;left:10px;right:10px;top:0;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--map-accent),transparent);opacity:.7;pointer-events:none}
+/* The HUD's glass panels: the theme's glass and edge, with its accent as a line along the top (design/map's .glass). The Overview's brief (GY-5120) is one of them wherever it floats over the scene. */
+.map-board::before,.map-tip::before,.map-minimap::before,.map-panel::before,.map-brief::before{content:'';position:absolute;left:10px;right:10px;top:0;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--map-accent),transparent);opacity:.7;pointer-events:none}
 .map-canvas{position:absolute;inset:0;min-width:0;overflow:hidden}
 .map-gl{position:absolute;inset:0}
 .map-gl canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
@@ -108,7 +108,7 @@
   .map-stage{display:flex;flex-direction:column;gap:12px;overflow:visible;background:none}
   .map-scene{height:56vh;min-height:380px;border-radius:var(--radius-lg);overflow:hidden}
   .map-panel{position:static;width:auto;max-height:none;background:var(--surface);backdrop-filter:none}
-  .map-panel::before{content:none}
+  .map-panel::before,.map-brief::before{content:none}
   .map-minimap{width:170px}
 }
 /* GY-5112: the hover card also says what a building depends on and who is changing it and what changed lately; it shares the scene's dark card. */
@@ -123,7 +123,7 @@
 .map-brief-link{align-self:flex-start;font-size:var(--type-small);font-weight:600}
 @media(min-width:900px){
   .map-scene~.map-brief{position:absolute;top:12px;left:12px;width:min(360px,calc(100% - 24px - 356px));max-height:calc(100% - 24px - 190px);overflow:auto;
-    background:color-mix(in srgb,var(--surface) 78%,transparent);backdrop-filter:blur(14px) saturate(1.2);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+    border-color:var(--map-edge);background:color-mix(in srgb,var(--surface) 78%,transparent);backdrop-filter:blur(14px) saturate(1.2);box-shadow:0 10px 30px rgba(0,0,0,.35)}
   /* Under the gate alarm, which sits where the panel does while main is red. */
   .map-scene[data-storm=true]~.map-brief{top:52px}
 }

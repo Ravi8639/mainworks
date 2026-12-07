@@ -9,6 +9,12 @@ import {
 import { FactoryBoard, Hover } from './map-parts';
 import { sceneColours, type MapThemeTokens } from './map-themes';
 
+// GY-5118: the theme's tokens are read as design/map's own renderer reads them (three r128, which has no
+// colour management): a material's or a light's colour is used as written, and only a texture marked sRGB is
+// decoded, as both mark theirs. Left on, three decodes every colour as well, a warm light on a warm ground
+// compounds, and each theme renders a third darker and more saturated than its PNG.
+THREE.ColorManagement.enabled = false;
+
 /**
  * GY-5117: the Map's 3D scene — the town the knowledge base gives, drawn with Three.js (a pinned
  * dependency the dashboard bundle carries, so nothing is asked of any other host). District lots on

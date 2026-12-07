@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { apiOk } from '../tests/helpers/api';
 import { servingFixture } from '../tests/helpers/architecture-serve';
@@ -71,7 +71,27 @@ const openGround: Region = { x: 0, y: 0.3, width: 0.08, height: 0.5 };
 
 /** The scene itself — in 3D its WebGL canvas, in 2D its SVG — without the labels, minimap or cards over it. */
 const sceneShot = (page: Page) => page.locator('[data-map-canvas] canvas, [data-map-canvas] svg').screenshot();
+/** The scene's own paint for a colour measurement: the HUD glass over the scene's left side (the Overview's brief and the minimap, wherever their content puts them) is hidden for the shot and shown again after. Their own colours are read from the page by {@link expectHudIn}. */
+async function paintShot(page: Page): Promise<Buffer> {
+  const hidden = await page.addStyleTag({ content: '[data-map-brief],[data-map-minimap]{visibility:hidden}' });
+  const png = await sceneShot(page);
+  await hidden.evaluate(node => node.remove());
+  return png;
+}
 const frames = (page: Page, count: number) => page.evaluate(async n => { for (let index = 0; index < n; index++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); }, count);
+/** The scene does not change over `count` frames. Should the two shots differ, both are kept under test-results/map-themes, so a failure shows what moved. */
+async function expectStill(page: Page, what: string, count = 30): Promise<void> {
+  const before = await sceneShot(page);
+  await frames(page, count);
+  const after = await sceneShot(page);
+  if (!before.equals(after)) {
+    const kept = 'test-results/map-themes';
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, `${what.replaceAll(' ', '-').replace(/[^a-z0-9-]/g, '')}-before.png`), before);
+    writeFileSync(join(kept, `${what.replaceAll(' ', '-').replace(/[^a-z0-9-]/g, '')}-after.png`), after);
+  }
+  expect(after.equals(before), what).toBe(true);
+}
 
 /** The Map as a signed-in viewer opens it. A sign-in link differs from the page before it only by its address, so the page is left first: the dashboard would otherwise take it as a hash change and never redeem the link. */
 async function openMap(page: Page, url: string, token = operatorToken) {
@@ -131,6 +151,7 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     expect(await read(operatorToken)).toEqual({ theme: 'frontier', view: '3d' });
 
     // Each theme in 3D: its HUD, and an open ground nearest its own design's ground — nearer than either other theme's design — as bright, in order, as the designs' own grounds.
+    // The ground is read from the scene's paint alone; the page's own screenshot below keeps the HUD in place for review against the PNG.
     const open: [string, number][] = [];
     const designLight = MAP_THEMES.map(key => channels(designs[key]!.ground).reduce((sum, value) => sum + value, 0));
     for (let index = 1; index < designLight.length; index++) expect(designLight[index]!).toBeLessThan(designLight[index - 1]!);
@@ -139,7 +160,9 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
       await expectHudIn(page, key);
       await expectSky(page, key);
       await frames(page, 8);
-      const painted = await average(page, await sceneShot(page), openGround), ground = chromaticity(painted);
+      const painted = await average(page, await paintShot(page), openGround), ground = chromaticity(painted);
+      const nearest = MAP_THEMES.map(other => [other, distance(ground, designs[other]!.groundHue)] as const).sort((a, b) => a[1] - b[1])[0]![0];
+      console.log(`[e2e:map-themes] ${key}: the 3D scene's open ground is rgb(${painted.join(', ')}); of the three designs' grounds it is nearest ${nearest}'s`);
       for (const other of MAP_THEMES) {
         const own = distance(ground, designs[key]!.groundHue), theirs = distance(ground, designs[other]!.groundHue);
         if (other === key) expect(own, `${key}: the 3D scene's open ground is its design's (${own.toFixed(3)})`).toBeLessThan(0.1);
@@ -367,10 +390,9 @@ test.describe('motion', () => {
       await expect(scene).toHaveAttribute('data-motion', 'off');
       // The frame that holds the pose lands; from here on nothing more is painted.
       await frames(page, 6);
-      const held = await clock(), still = await sceneShot(page);
-      await frames(page, 30);
+      const held = await clock();
+      await expectStill(page, 'nothing more is painted while paused');
       expect(await clock(), 'the clock stands still').toBe(held);
-      expect((await sceneShot(page)).equals(still), 'nothing more is painted').toBe(true);
       // The train that was running stands at the depot, and a merge while paused plays no run.
       await expect(running.train).toHaveAttribute('data-arrived', 'true');
       const paused = await merge('Merged while the base is paused');
@@ -387,9 +409,7 @@ test.describe('motion', () => {
       await expect(scene).toHaveAttribute('data-view', '2d');
       await expect(scene).toHaveAttribute('data-motion', 'off');
       expect(await computed(page.locator('[data-map-canvas] .map-roof').first(), 'transitionDuration'), 'no roof fades while paused').toBe('0s');
-      const flat = await sceneShot(page);
-      await frames(page, 30);
-      expect((await sceneShot(page)).equals(flat), 'the 2D view stands still').toBe(true);
+      await expectStill(page, 'the 2D view stands still');
       const flatJump = path('[data-map-canvas] svg', 'viewBox', null);
       await clickBuilding(page, api.id);
       const flatPath = await flatJump;
@@ -437,10 +457,9 @@ test.describe('motion', () => {
       await expect(pause).toHaveAttribute('title', /reduced motion/i);
       // The address still names the building, so the Map opened on it: back to the whole base before a selection is shown to jump.
       await wholeBase(page);
-      const quiet = await clock(), rest = await sceneShot(page);
-      await frames(page, 30);
+      const quiet = await clock();
+      await expectStill(page, 'nothing is painted under reduced motion');
       expect(await clock(), 'the clock never starts').toBe(quiet);
-      expect((await sceneShot(page)).equals(rest), 'nothing is painted').toBe(true);
       const reducedJump = cameraPath(`${target.x.toFixed(1)},${target.z.toFixed(1)}`);
       await clickBuilding(page, api.id);
       expect(await reducedJump, 'the camera jumps under reduced motion').toHaveLength(2);

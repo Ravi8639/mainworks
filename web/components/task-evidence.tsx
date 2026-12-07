@@ -44,8 +44,8 @@ function taskStages(item: Work, timings: TaskTimings | null, now: number): { sta
   const failed = !!trialFailedGround(item) || !!trial?.steps.some(step => step.result === 'failed');
   const instants: Record<Instant, number | null> = { released: time(timings?.releasedAt) ?? time(item.pipeline?.attempts[0]?.claimedAt), submitted, approved,
     intent: time(trial?.startedAt ?? ledger?.intentAt), merged: time(item.delivery?.mergedAt ?? item.observation?.mergedAt) };
-  // The stage the change is in: the last one whose first instant is recorded.
-  const current = timed.findLastIndex(stage => instants[stage.from] !== null);
+  // The stage the change is in: the one the latest recorded instant opens; past the last stage once that stage's end is recorded (merged).
+  const current = [timed[0]!.from, ...timed.map(stage => stage.to)].findLastIndex(instant => instants[instant] !== null);
   const stages = timed.map((stage, index): Stage => {
     const from = instants[stage.from], to = instants[stage.to];
     const ms = stage.id === 'merge' && trial && (failed || to !== null) ? trial.durationMs : from === null ? null : to !== null ? to - from : index === current ? now - from : null;

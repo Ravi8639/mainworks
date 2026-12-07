@@ -251,7 +251,16 @@ export const statusRoutes = defineRoutes('status', [
         demand(dayStart === null || Number.isFinite(Number(dayStart)), 'dayStart must be a timestamp', 400);
         const after = url.searchParams.get('after');
         demand(after === null || Number.isFinite(Date.parse(after)), 'after must be an ISO timestamp', 400);
-        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', sessions: url.searchParams.get('sessions') === 'recent', after, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() } });
+        const liveFor = actor.role === 'operator-agent' ? undefined : async (done: readonly Work[]) => {
+          const { servingRoot, read } = servingCheckout(services.engine);
+          if (!read) return null;
+          const serving = await servingReport(servingRoot, services.repository ?? '', services.engine.baseBranch, async args => (await read(args)).trim());
+          const watched = services.production?.status();
+          const live = await liveRelease(servingRoot, serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null), serving.main, done, read);
+          if (!live) return null;
+          return { commit: live.commit, waiting: new Set(live.waiting), observedAt: serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null) };
+        };
+        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', sessions: url.searchParams.get('sessions') === 'recent', after, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
       }
       // Paging (GY-864): a reader that must still walk every document — an export, a migration —
       // asks for `cursor` (the number of the work item it last saw, the suffix of its key) and

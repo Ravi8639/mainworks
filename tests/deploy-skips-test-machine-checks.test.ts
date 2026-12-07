@@ -1,14 +1,15 @@
 // GY-5148: under steady load some Builder trial check is always running on a test machine, so on 12-06
 // every verified deploy could wait its full 30 minutes (9d6a7a7 did, 21:19-21:49Z) for a check that records
 // no proof and whose Builder asks again after a restart. A gate-verified tip now deploys at once past a
-// Builder trial check on a test machine, and still waits for work the restart ends on this machine: a product
-// review's build, or a Builder trial check's local part, which nothing adopts after a loop restart.
+// Builder trial check on a test machine, and past a worker's own check the loop drives there (GY-5147), and
+// still waits for work the restart ends on this machine: a product review's build, or a check's part here,
+// which nothing adopts after a loop restart.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { controlPlaneRecordPath, deployOnce, deployRecordPath, readControlPlaneRecord } from '../src/deploy-watch.js';
 import { restartWouldKill } from '../src/cli/upgrade.js';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
-import { heldSlots, projectVariable, takeIdleSlot, writeMachines } from '../src/master/verification-slots.js';
+import { acquireVerificationSlot, heldSlots, projectVariable, takeIdleSlot, tryTakeHostTrialSlot, writeMachines } from '../src/master/verification-slots.js';
 import { runBuilderTrial } from '../src/merge-writer/worker-check.js';
 import type { runMergeTrial } from '../src/merge-writer/executor.js';
 import { updateReviewLedger, type ReviewRecord } from '../src/reviewer.js';
@@ -77,6 +78,16 @@ test('integration:deploy-skips-test-machine-checks — a gate-verified tip deplo
       assert.deepEqual(restarts, [b]);
       assert.match(waiting() ?? '', /^update to c{12} waits up to 30 minutes: builder trial check GY-5105 is running$/);
     } finally { local.release(); }
+
+    // A worker's own check (GY-5147) runs whole on the test machine while this machine is at its cores: the loop drives it the same way, so it holds no deploy either; its part on this machine does.
+    const verification = 'worker verification GY-5106: check test';
+    const remote = await tryTakeHostTrialSlot(slots, verification, setting(projectVariable));
+    try {
+      assert.equal(remote?.host, build, 'the check took the test machine\'s trial slot');
+      assert.equal(await settling(), null, 'a worker verification check on a test machine holds no deploy');
+      const here = await acquireVerificationSlot({ directory: slots, label: verification, project: setting(projectVariable), step: 'tests' });
+      try { assert.equal(await settling(), `${verification} is running`, 'its part on this machine still holds the deploy'); } finally { here.release(); }
+    } finally { remote?.release(); }
 
     // With the local part gone and only the test machine's check left, the tip deploys at once.
     assert.equal(await pass(), 'deployed');

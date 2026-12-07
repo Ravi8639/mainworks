@@ -19,7 +19,7 @@ import { noSideScroll } from './map-scene';
 
 // e2e:home-is-map — GY-5120 AC-1. A real control plane maps this repository's own checkout (the loop's
 // architecture pass, then the real serve pass). A worker blocks one item (the bottleneck) and parks
-// another on a decision only the owner can make. Signing in by a link that names no page, reopening the
+// four on decisions only the owner can make (none at first). Signing in by a link that names no page, reopening the
 // address, or signing out and back in with a token lands on the Map, with the bottleneck line, its next
 // action and the owner's decision on a glass panel over the scene; the decision opens its item, and the
 // Overview is one click away with every fact it showed. No sideways scroll at 1280x800 or 390x844;
@@ -52,7 +52,16 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
   const call = <T>(token: string, path: string, body?: unknown) => apiOk(plane.url, token, path, { method: body === undefined ? 'GET' : 'POST', body }) as Promise<T>;
   let restoreRoot = () => {};
   try {
-    // A worker blocks one item and parks another on the owner's decision, through the API, under this checkout's own policy.
+    // Before anything is mapped or needs the owner: sign-in lands on the Map, which says so, with nothing to decide.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInWithLink(page, plane.url, '');
+    await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.getByText('No map yet')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await expect(brief(page)).toContainText('Nothing needs you.');
+    await expect(brief(page).locator('[data-map-bottleneck], [data-map-decision]')).toHaveCount(0);
+    await noSideScroll(page, 'the empty Map');
+
+    // A worker blocks one item and parks four on the owner's decisions, through the API, under this checkout's own policy.
     const criteria = [{ id: 'AC-1', text: 'Works', proofs: ['e2e:home-is-map'] }];
     const claimed = async (title: string) => {
       const filed = await call<Work>(adminToken, 'work', { type: 'chore', title, why: 'The export fails', simplest: 'Fix the export', criteria, policy: { checks: ['test'], review: true } });
@@ -61,9 +70,12 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
     };
     const stuck = await claimed('Export the monthly report');
     await call(workerToken, `work/${stuck.id}/blocked`, { epoch: stuck.epoch, reason: 'The export helper throws on empty months' });
-    const asking = await claimed('Live-install proofs');
-    const parked = await call<Work>(workerToken, `work/${asking.id}/park`, { epoch: asking.epoch, kind: 'money-or-accounts', needed: 'A provider account for the live-install proofs', reason: 'The proof needs a paid account', recommendation: 'Approve', why: 'Nothing else unblocks the item.' });
-    const decision = humanAsk(parked.humanRequest!);
+    const decisions: string[] = [];
+    for (const n of [1, 2, 3, 4]) {
+      const asking = await claimed(`Live-install proofs ${n}`);
+      const parked = await call<Work>(workerToken, `work/${asking.id}/park`, { epoch: asking.epoch, kind: 'money-or-accounts', needed: `Provider account ${n} for the live-install proofs`, reason: 'The proof needs a paid account', recommendation: 'Approve', why: 'Nothing else unblocks the item.' });
+      decisions.push(humanAsk(parked.humanRequest!));
+    }
 
     restoreRoot = pointRepositoryRoot(clone);
     // The loop maps this checkout's HEAD and the serve pass serves it.
@@ -90,7 +102,9 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
       await expect(page.locator('[data-map-canvas]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await expect(brief(page).locator('[data-map-bottleneck]')).toContainText('Work blocked', { timeout: VERIFY_TIMEOUT_MS });
       await expect(brief(page)).toContainText(status.bottleneck.next);
-      await expect(brief(page).locator('[data-map-decision]')).toHaveText([new RegExp(decision.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))]);
+      // The three longest waiting, and the way to all four.
+      await expect(brief(page).locator('[data-map-decision] > span:first-child')).toHaveText(decisions.slice(0, 3));
+      await expect(brief(page).getByRole('button', { name: 'Open all decisions (4)', exact: true })).toBeVisible();
       const [stage, panel] = await Promise.all([page.locator('[data-map-scene]').boundingBox(), brief(page).boundingBox()]);
       if (width >= 900) {
         // Over the scene: the panel lies inside it, as glass.
@@ -106,17 +120,20 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
       await noSideScroll(page, `the Map at ${width}`);
       await page.screenshot({ path: `${shots}/map-${width}.png`, fullPage: true });
 
-      // The decision opens its item.
-      await brief(page).locator('[data-map-decision]').click();
-      await expect(page.getByRole('heading', { name: 'Live-install proofs', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      // A decision opens its item; Open all decisions opens every one.
+      await brief(page).locator('[data-map-decision]').first().click();
+      await expect(page.getByRole('heading', { name: 'Live-install proofs 1', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await page.getByRole('button', { name: '← Back' }).first().click();
+      await brief(page).getByRole('button', { name: 'Open all decisions (4)', exact: true }).click();
+      for (const decision of decisions) await expect(page.getByText(decision, { exact: true }).first()).toBeVisible();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Map', exact: true }).click();
 
       // The Overview, with every fact it shows, is one click away.
       await brief(page).getByRole('link', { name: /Overview/ }).click();
       await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
       await expect(page.locator('[data-overview-alert]')).toContainText('Work blocked');
       await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible();
-      await expect(page.getByRole('region', { name: 'Human decisions' })).toContainText(decision);
+      await expect(page.getByRole('region', { name: 'Human decisions' })).toContainText(decisions[0]!);
       await expect(page.getByRole('region', { name: 'Active goals' })).toBeVisible();
       await noSideScroll(page, `the Overview at ${width}`);
       await page.screenshot({ path: `${shots}/overview-${width}.png`, fullPage: true });

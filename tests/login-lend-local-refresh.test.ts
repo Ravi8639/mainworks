@@ -120,7 +120,7 @@ else {
 
 /** The shim's container, without isolation: the session boot runs with the handover's argv, environment and working directory. */
 const sshStandIn = `#!/usr/bin/python3
-import json, os, sys
+import json, os, sys, tempfile
 args = sys.argv[1:]
 verb = args[-1] if args else ''
 if not verb.startswith('run-session'):
@@ -135,6 +135,9 @@ while not line.endswith(b'\\n'):
 request = json.loads(line)
 # As the image does, the session's PATH holds its runtimes; the Lead forwards none.
 request['env'].setdefault('PATH', os.environ.get('PATH', '/usr/bin:/bin'))
+# Each container has its own /tmp: the boot's session folder is this run's, never a live session's.
+session = tempfile.mkdtemp(prefix='login-lend-session-')
+request['argv'] = [word.replace('/tmp/mainworks-session', session) for word in request['argv']]
 if request['env'].get('SESSION_LOG'): open(request['env']['SESSION_LOG'], 'a').write(request['argv'][4] + '\\n')
 os.chdir(request['cwd'])
 os.execvpe(request['argv'][0], request['argv'], request['env'])

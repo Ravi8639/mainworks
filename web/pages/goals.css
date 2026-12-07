@@ -28,3 +28,5 @@
 .goal-shortfalls{list-style:none;margin:0 0 var(--space-3);padding:0;display:grid;gap:var(--space-3)}.goal-shortfalls li{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}.goal-shortfalls .text-button{text-align:left}
 .goal-review .product-screenshots img{max-width:100%;height:auto}
 .goal-review figure{margin:0}
+/* GY-5168: on a phone the fixed tab bar and the version label above it hold the bottom 76 px of the screen (the room web/style.css keeps at a page's end), so the goal's items start that far lower: their first card is not behind them where the panel opens at the screen's bottom. */
+@media (max-width:575px){.goal-rows[aria-label="Goal items"]{margin-top:76px}}

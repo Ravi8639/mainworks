@@ -66,7 +66,8 @@ test('unit:map-themes — the Map\'s three themes are design/map/reference.html\
 
 test('unit:map-themes — every theme answers each variable the Map\'s stylesheet draws with, and the scene\'s shared colours are complete', () => {
   const sheet = readFileSync(new URL('../web/pages/map.css', import.meta.url), 'utf8');
-  const used = [...new Set([...sheet.matchAll(/var\((--map-[a-z-]+)/g)].map(match => match[1]!))].sort();
+  // --map-inset is the side card's width, which the live layer sets itself (GY-5119); every other variable is the theme's.
+  const used = [...new Set([...sheet.matchAll(/var\((--map-[a-z-]+)/g)].map(match => match[1]!))].filter(name => name !== '--map-inset').sort();
   assert.ok(used.includes('--map-accent') && used.includes('--map-sky'), 'the sheet reads the theme\'s variables');
   for (const key of MAP_THEMES) {
     const style = mapThemeStyle(key) as Record<string, string>;

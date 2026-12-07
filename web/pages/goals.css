@@ -25,6 +25,6 @@
 /* GY-5104: the goal review — verdict, shortfalls with their items, the live screenshots. */
 .goal-heading{margin:var(--space-4) 0 var(--space-2);font-size:var(--type-small);color:var(--text-2);font-weight:600}
 .goal-review h2{margin:0 0 var(--space-2);font-size:16px}.goal-review p{margin:0 0 var(--space-3);overflow-wrap:anywhere}
-.goal-shortfalls{list-style:none;margin:0 0 var(--space-3);padding:0;display:grid;gap:var(--space-3)}.goal-shortfalls li{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.goal-shortfalls{list-style:none;margin:0 0 var(--space-3);padding:0;display:grid;gap:var(--space-3)}.goal-shortfalls li{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}.goal-shortfalls .text-button{text-align:left}
 .goal-review .product-screenshots img{max-width:100%;height:auto}
 .goal-review figure{margin:0}

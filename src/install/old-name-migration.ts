@@ -10,7 +10,7 @@
 //   renamed, enabled and started under the new name, the old one stopped; every unit's text is
 //   rewritten to the new paths, the mainworks command and MAINWORKS_ variables. units.json follows.
 // - Shims and scripts that invoke the old command (~/.local/bin/graphyard, cli-path, the cliPath of
-//   connection.json and master.json): rewritten to the mainworks command.
+//   connection.json and master.json): rewritten to the mainworks command; the old shim becomes a link to it.
 // - Images: each graphyard-* image is tagged mainworks-*; the trial image also gets the new trial
 //   paths (/etc/mainworks-trial, /opt/mainworks-*) as links to the old ones it holds.
 // - The loaded AppArmor trial profile: written and loaded under the new name beside the old one.
@@ -50,7 +50,8 @@ async function moveDirectory(from: string, to: string, changes: string[]) {
   else {
     for (const entry of await readdir(from)) if (!await present(join(to, entry))) await rename(join(from, entry), join(to, entry));
     const left = await readdir(from);
-    if (left.length) { changes.push(`kept ${from}: ${left.join(', ')} exist under ${to} too`); return; }
+    // Entries held under both names stay where they are; the old directory then keeps its name.
+    if (left.length) return;
     await rmdir(from);
   }
   await symlink(basename(to), from);
@@ -208,8 +209,11 @@ export async function migrateOldNames(options: OldNameMigrationOptions = {}): Pr
   }
   const shim = join(home, '.local', 'bin', OLD), launcher = join(home, '.local', 'bin', NEW);
   if ((await lstat(shim).catch(() => null))?.isFile()) {
-    if (await present(launcher)) { await unlink(shim); changes.push(`removed ${shim}: ${launcher} runs the same CLI`); }
-    else { await rename(shim, launcher); await access(launcher, constants.X_OK).catch(() => chmod(launcher, 0o755)); changes.push(`moved ${shim} to ${launcher}`); }
+    if (await present(launcher)) await unlink(shim);
+    else { await rename(shim, launcher); await access(launcher, constants.X_OK).catch(() => chmod(launcher, 0o755)); }
+    // The old command stays a link to the new launcher, so a script or habit that types it still works.
+    await symlink(NEW, shim);
+    changes.push(`moved ${shim} to ${launcher}`);
   }
   await migrateUnits(root, home, userUnitDirectory({ ...env, HOME: home }), transport, changes);
   const scripts = [launcher, ...installs.map(install => join(install, 'cli-path')), ...checkouts.flatMap(checkout => ['connection.json', 'master.json'].map(file => join(checkout, `.${NEW}`, file)))];

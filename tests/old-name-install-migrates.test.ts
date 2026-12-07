@@ -158,8 +158,8 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.deepEqual(stand.units['mainworks-deploy-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units[loop], { enabled: false, active: false });
     assert.ok(existsSync(join(units, 'graphyard-herdr.service')), 'a unit whose name the code still derives keeps it');
-    // Shim: the old command's shim became the mainworks launcher.
-    assert.ok(!existsSync(join(home, '.local', 'bin', 'graphyard')));
+    // Shim: the old command's shim became the mainworks launcher, the old name a link to it.
+    assert.equal(readlinkSync(join(home, '.local', 'bin', 'graphyard')), 'mainworks');
     assert.match(await readFile(join(home, '.local', 'bin', 'mainworks'), 'utf8'), /bin\/mainworks\.mjs "\$@"/);
     // AppArmor: the trial profile is loaded under the new name too; the old stays for running containers.
     assert.match(await readFile(join(apparmor, 'mainworks-trial'), 'utf8'), /^profile mainworks-trial flags=\(unconfined\) \{$/m);

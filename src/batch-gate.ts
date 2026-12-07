@@ -328,13 +328,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   if (!adopted && gateFailedNamingNoTest(record, tip) && ports.now() - Date.parse(record.lastOutcome!.finishedAt) < gateNoTestRetryMs) return { outcome: 'idle' };
   const at = () => iso(ports.now());
   const landings = await ports.landings(verified, tip), files = adopted?.files?.length ? adopted.files : await ports.files(verified, tip);
-  // GY-5284: a revert that timed out keeps its verdict — a run on a tip that still holds the culprit's merge starts with that revert.
-  const timedOut = record.culprit;
-  const named = timedOut && landings.some(landing => landing.sha === timedOut.sha && !!landing.item && !revertedShas(record).has(landing.sha)) ? timedOut : null;
   let reverting: NonNullable<GateRecord['culprit']> | null = null;
   const cut = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings);
   // GY-4960: with the owner's gateSmoke=off, the shared smoke is left out of the batch's checks, and the outcome says so; a batch adopted after a restart keeps the list it was cut with.
   const smokeOff = adopted ? !!adopted.smokeOff : ports.runsSmoke?.() === false && cut.includes(smokeProof), checks = smokeOff && !adopted ? cut.filter(id => id !== smokeProof) : cut;
+  // GY-5284: a revert that timed out keeps its verdict — a run on a tip that still holds the culprit's merge starts with that revert.
+  const timedOut = record.culprit;
+  const named = timedOut && checks.includes(timedOut.check) && landings.some(landing => landing.sha === timedOut.sha && !!landing.item && !revertedShas(record).has(landing.sha)) ? timedOut : null;
   const finished: Record<string, string[]> = adopted?.results ?? {};
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
   record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };

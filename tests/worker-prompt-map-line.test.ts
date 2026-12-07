@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { extractArchitecture } from '../src/architecture/extract.js';
 import { knowledgeAt } from '../src/architecture/knowledge.js';
@@ -81,7 +82,7 @@ test(`${proof} — the Lead reads the knowledge base with the Builder's credenti
   assert.deepEqual([card.revision, card.components.find((component: { name: string }) => component.name === 'src/alpha')?.purpose], [head, alpha.purpose]);
 
   const config = await loadMasterConfig(root);
-  const worker = dispatchWorkerProfile('w1', { principal: 'worker-1', agentName: 'agent-worker-prompt-map-line', kind: 'codex', credentialFile: workerCredential });
+  let worker = dispatchWorkerProfile('w1', { principal: 'worker-1', agentName: 'agent-worker-prompt-map-line', kind: 'codex', credentialFile: workerCredential });
   const { probe } = registryFixture(config.hostId!, ['codex']);
   await withEnv({ MAINWORKS_CLUSTER_HOME: clusterHome }, async () => {
     const launched = async (plannedFiles?: string[]) => {
@@ -100,5 +101,13 @@ test(`${proof} — the Lead reads the knowledge base with the Builder's credenti
     assert.equal(plain.includes('Planned components:'), false, 'nothing planned, nothing named');
     const planned = await launched(['README.md', 'src/alpha/core.ts']);
     assert.ok(planned.includes(`Planned components: src/alpha: ${alpha.purpose} `), `the launched request names the planned component's purpose:\n${planned}`);
+
+    // A control plane that refuses the Builder's credential adds nothing: the brief is the one without planned components.
+    const refused = join(credentials, 'refused.token');
+    await writeFile(refused, `refused-${'r'.repeat(32)}`, { mode: 0o600 });
+    worker = dispatchWorkerProfile('w2', { principal: 'worker-2', agentName: 'agent-worker-prompt-map-refused', kind: 'codex', credentialFile: refused });
+    const unplanned = await launched(['src/alpha/core.ts']);
+    assert.equal(unplanned.includes('Planned components:'), false, `a refused read names no component:\n${unplanned}`);
+    assert.ok(unplanned.includes(`node ${cliPath} map PATH`), 'the map instruction stands');
   });
 });

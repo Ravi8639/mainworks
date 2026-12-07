@@ -81,7 +81,7 @@ export default function GuidePage({ setView }: { setView(view: string): void }) 
   return <article className="guide">
     <PageHeader title={`How ${PRODUCT_NAME} works`} fact={`${PRODUCT_NAME} is a coding factory. You state goals; agents build, check, merge and ship them.`}
       actions={<button type="button" onClick={showAgain}>Show the first-time checklist</button>}>
-      New to running a factory? <a href={MANAGER_GUIDE} target="_blank" rel="noopener noreferrer">Read the factory manager guide</a>
+      New to running a factory? Read <a href={MANAGER_GUIDE} target="_blank" rel="noopener noreferrer">How Mainworks works</a>
     </PageHeader>
     <nav className="guide-contents" aria-label="On this page">
       {link('docs-overview', 'Who decides what')}{link('docs-first-item', 'Your first item')}{link('docs-flow', 'How a change ships')}{link('docs-where', 'Where things run')}{link('docs-faq', 'FAQ')}{link('docs-reference', 'Reference')}

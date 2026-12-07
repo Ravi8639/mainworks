@@ -455,7 +455,7 @@ function reviewedProject() {
   return { open: [filed, ...earlier], delivered: [anchor, merged] };
 }
 
-test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a goal page with review screenshots, stays there as the page scrolls, and starts at the top of the page opened from it', async ({ page, context }) => {
+test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a goal page with review screenshots and of every page opened from the side menu, and stays there as the page scrolls', async ({ page, context }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   const { open, delivered } = reviewedProject();

@@ -76,12 +76,12 @@ interface World {
   fly(thing: { x: number; z: number; top: number; size: number } | null): void;
   layout(): void;
   highlight(selection: MapSelection): void;
-  drawPeople(people: readonly Figure[], waiting: number): void;
+  drawPeople(people: readonly Figure[], waiting: number, stuck: Readonly<Record<string, string>>): void;
   /** The side card opened, closed or the window changed shape: keep the base clear of the card. */
   reframe(): void;
 }
 
-export default function MapScene3D({ town, knowledge, figures, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, seed = '', insetRight = 0, onUnavailable }: SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void }) {
+export default function MapScene3D({ town, knowledge, figures, stuck, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, seed = '', insetRight = 0, onUnavailable }: SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void }) {
   const host = useRef<HTMLDivElement>(null);
   const gl = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
@@ -337,7 +337,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
 
     // Roads: one strip per linked pair, as wide as it carries links, lighter where a link is only inferred.
     const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: '#ffffff', roughness: 0.85 }), Math.max(1, town.roads.length));
-    const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), position = new THREE.Vector3(), scale = new THREE.Vector3(), colour = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+    const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), position = new THREE.Vector3(), scale = new THREE.Vector3(), colour = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), tiltAxis = new THREE.Vector3(0, 0, 1);
     town.roads.forEach((road, index) => {
       const dx = road.x.to - road.x.from, dz = road.z.to - road.z.from, length = Math.hypot(dx, dz) || 1;
       // The strip lies along its own z, so it turns about y until that points from one end to the other.
@@ -361,8 +361,8 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       if ([...lotOf.values()].some(lot => overlaps(x, z, { x: lot.x, z: lot.z, width: lot.half * 2, depth: lot.halfDepth * 2 }, 6)) || overlaps(x, z, { x: factory.x, z: factory.z, width: factory.width, depth: factory.depth }, 14) || overlaps(x, z, { x: yard.x, z: yard.z, width: yard.width, depth: yard.depth }, 10)) continue;
       spots.push([x, z, 0.75 + random() * 0.9, random() < 0.45]);
     }
-    const place = (mesh: THREE.InstancedMesh, x: number, y: number, z: number, size: number, index: number, tint?: string) => {
-      position.set(x, y, z); scale.set(size, size, size); quaternion.identity();
+    const place = (mesh: THREE.InstancedMesh, x: number, y: number, z: number, size: number, index: number, tint?: string, tilt = 0) => {
+      position.set(x, y, z); scale.set(size, size, size); quaternion.setFromAxisAngle(tiltAxis, tilt);
       matrix.compose(position, quaternion, scale);
       mesh.setMatrixAt(index, matrix);
       if (tint) mesh.setColorAt(index, colour.set(tint));
@@ -394,14 +394,16 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     // A frame is drawn only when something changed: the camera, the people, a ring or a highlight.
     let dirty = true;
     const requestRender = () => { dirty = true; };
-    const drawPeople = (people: readonly Figure[], waitingCount: number) => {
+    // A stuck bot tilts and dims, as design/map draws it.
+    const drawPeople = (people: readonly Figure[], waitingCount: number, stuckKeys: Readonly<Record<string, string>>) => {
       const shown = people.flatMap(figure => { const building = town.buildings.find(entry => entry.id === figure.at); return building ? [{ figure, building }] : []; }).slice(0, BOT_CAPACITY);
       shown.forEach(({ figure, building }, index) => {
         const at = reachable.get(building.id)!;
-        const tint = THEME.bots[[...figure.name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % THEME.bots.length];
+        const held = !!stuckKeys[figure.key];
+        const tint = held ? '#6b6f72' : THEME.bots[[...figure.name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % THEME.bots.length];
         const x = building.x + building.size.width / 2 + 1.6, y = PAD_TOP + Math.min(at.top * 0.7 + 2, 16) + (index % 2) * 1.9, z = building.z + ((index % 3) - 1) * 2.2;
-        place(botBody, x, y, z, 1.25, index, tint);
-        place(botHead, x, y + 0.9, z, 1.25, index);
+        place(botBody, x, y, z, 1.25, index, tint, held ? 0.35 : 0);
+        place(botHead, x + (held ? -0.3 : 0), y + 0.9, z, 1.25, index, undefined, held ? 0.35 : 0);
       });
       botBody.count = botHead.count = shown.length;
       for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
@@ -678,7 +680,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       const moved = controls.update();
       if (dirty || moved) { dirty = false; renderer.render(scene, camera); layout(); }
     };
-    drawPeople(figures, waiting);
+    drawPeople(figures, waiting, stuck);
     highlight(latest.current.selection);
     tick();
 
@@ -700,7 +702,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
   }, [town, seed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bots and crates follow who is working and what waits, without rebuilding the town.
-  useEffect(() => { world.current?.drawPeople(figures, waiting); }, [figures, waiting, town]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { world.current?.drawPeople(figures, waiting, stuck); }, [figures, waiting, stuck, town]); // eslint-disable-line react-hooks/exhaustive-deps
   // A selection's ring and roads.
   useEffect(() => { world.current?.highlight(selection); }, [selection, town]); // eslint-disable-line react-hooks/exhaustive-deps
   // The side card covers the scene's right side on a wide screen: the base is kept clear of it.
@@ -726,6 +728,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
         onFocus={() => setHovered(entry.id)} onBlur={() => setHovered(null)} onClick={() => pick(entry.id)}>
         <span className="map-sr">{entry.name}</span>
         {figures.filter(figure => figure.at === entry.id).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-figure={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
+        {figures.filter(figure => figure.at === entry.id && stuck[figure.key]).map(figure => <span key={`stuck-${figure.key}-${figure.role}`} className="map-stuck map-stuck-pin" data-stuck={figure.key}>{figure.key} · {stuck[figure.key]}</span>)}
         {figures.filter(figure => figure.at !== entry.id && figure.counts.some(count => count.building === entry.id)).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-marker={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
       </button>)}
       {town.blocks.map(entry => <button key={entry.district} type="button" className="map-pin" ref={pinRef(`block:${entry.district}`)} data-block={entry.district} data-count={entry.count} data-x={entry.x} data-z={entry.z}

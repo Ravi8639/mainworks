@@ -414,6 +414,8 @@ export interface SceneProps {
   /** The knowledge base the town was built from: what each building is for and what it links to. */
   knowledge: Pick<Knowledge, 'components' | 'edges'>;
   figures: readonly Figure[];
+  /** GY-5119: "stuck 42m" for each item the stall detector names, by key: its bot tilts and dims under a red tag. */
+  stuck: Readonly<Record<string, string>>;
   zoom: MapZoom;
   selection: MapSelection;
   /** Items waiting in the yard: released or claimed with no files yet. */

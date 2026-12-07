@@ -27,7 +27,7 @@ type Handlers = Record<'onPointerEnter' | 'onPointerLeave' | 'onClick' | 'onDoub
 /** The district's colour, for the stylesheet: every part of what stands in the lot is tinted from it. */
 const style = (colour: string): CSSProperties => ({ '--lot': colour } as CSSProperties);
 
-export default function MapScene2D({ town, knowledge, figures, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, insetRight = 0 }: SceneProps & { insetRight?: number }) {
+export default function MapScene2D({ town, knowledge, figures, stuck, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, insetRight = 0 }: SceneProps & { insetRight?: number }) {
   const host = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const board = useRef<HTMLButtonElement>(null);
@@ -251,7 +251,7 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
         <rect className="map-yard-body" x={-town.yard.width / 2} y={-town.yard.depth / 2} width={town.yard.width} height={town.yard.depth} rx={0.8}/>
         {Array.from({ length: Math.min(12, waiting) }, (_, index) => <rect key={index} className="map-crate" x={-town.yard.width / 2 + 0.8 + (index % 6) * 1.7} y={-town.yard.depth / 2 + 0.8 + Math.floor(index / 6) * 1.9} width={1.3} height={1.3} rx={0.2}/>)}
       </g>
-      {painted.map(building => <FlatBuilding key={building.id} building={building} colour={lots.get(building.district)!.colour} figures={figures} scale={scale}
+      {painted.map(building => <FlatBuilding key={building.id} building={building} colour={lots.get(building.district)!.colour} figures={figures} stuck={stuck} scale={scale}
         selected={isSelected(building.id)} hovered={hovered === building.id} sizeClass={sizeClasses[building.id]} {...handlers(building.id)}/>)}
       <g className="map-labels">
         {town.districts.map(lot => sign(`district:${lot.id}`, lot.label, lot.colour, 'district', { 'data-district': lot.id, 'data-tag-id': lot.id }))}
@@ -276,12 +276,12 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
 }
 
 /** One building from above: its footprint, its walls and its roof rising up-left with its role's mark, and under it who is changing it. */
-function FlatBuilding({ building, colour, figures, scale, selected, hovered, sizeClass, ...events }: { building: TownBuilding; colour: string; figures: readonly Figure[]; scale: number; selected: boolean; hovered: boolean; sizeClass?: string } & Handlers) {
+function FlatBuilding({ building, colour, figures, stuck, scale, selected, hovered, sizeClass, ...events }: { building: TownBuilding; colour: string; figures: readonly Figure[]; stuck: Readonly<Record<string, string>>; scale: number; selected: boolean; hovered: boolean; sizeClass?: string } & Handlers) {
   const { width: w, depth: d, height: h } = building.size;
   const rise = RISE * h;
   const here = figures.filter(figure => figure.at === building.id);
   const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
-  const lines = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
+  const lines = here.reduce((sum, figure) => sum + 1 + (stuck[figure.key] ? 1 : 0) + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
   return <g data-building={building.id} data-name={building.name} data-district={building.district} data-shape={building.shape} data-lines={building.lines}
     data-width={w} data-depth={d} data-height={h} data-x={building.x} data-z={building.z} data-size-class={sizeClass}
     className={selected ? 'map-building selected' : hovered ? 'map-building hovered' : 'map-building'} style={style(colour)} transform={`translate(${building.x},${building.z})`}
@@ -293,7 +293,8 @@ function FlatBuilding({ building, colour, figures, scale, selected, hovered, siz
     <Glyph shape={building.shape} x={-rise} y={-rise} w={w} d={d}/>
     {lines > 0 && <foreignObject className="map-figure-box" x={-FIGURE_BOX / 2} y={d / 2 + 2} width={FIGURE_BOX} height={lines * 11 / scale}>
       <div className="map-figures" style={{ fontSize: `${9 / scale}px`, lineHeight: `${11 / scale}px` }}>
-        {here.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
+        {here.map(figure => <div key={`${figure.key}-${figure.role}`} className={stuck[figure.key] ? 'map-figure stuck' : 'map-figure'} data-figure={figure.key}>
+          {stuck[figure.key] && <div className="map-stuck" data-stuck={figure.key}>{figure.key} · {stuck[figure.key]}</div>}
           <div className="map-figure-line" title={`${figure.role} ${figure.name}`}>{figure.role} {figure.name}</div>
           {figure.previous && <div className="map-figure-line map-figure-note" title={`previously ${figure.previous}`}>previously {figure.previous}</div>}
           {figure.contested.length > 0 && <div className="map-figure-line map-figure-note contested" title={`Shared file: ${figure.contested.join(', ')}`}>Shared file: {figure.contested.join(', ')}</div>}

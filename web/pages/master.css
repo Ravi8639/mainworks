@@ -59,7 +59,9 @@
 .lead-box-note{margin:0;padding-top:6px}
 @media(max-width:1000px){.lead-card{max-width:92%}.lead-message{max-width:88%}}
 @media(max-width:1000px){.main:has(.master-tabs){padding:var(--space-3) var(--space-5) 24px}}
-@media(max-width:650px){.shell:has(.master-tabs){display:flex;flex-direction:column;height:100dvh;overflow:hidden}.main:has(.master-tabs){flex:1;height:auto;min-height:0;padding:12px var(--space-4) 68px;gap:var(--space-2)}.lead-conversation>.lead-summary,.lead-conversation>[data-sre-actions]{max-height:22dvh}}
+/* GY-5175: on a phone the newest card opens at the top of the feed with its whole text, and the line under the
+   composer ends above the version label (bottom 57px, 14px tall) and the bottom navigation. */
+@media(max-width:650px){.shell:has(.master-tabs){display:flex;flex-direction:column;height:100dvh;overflow:hidden}.main:has(.master-tabs){flex:1;height:auto;min-height:0;padding:12px var(--space-4) 80px;gap:var(--space-2)}.lead-conversation>.lead-summary,.lead-conversation>[data-sre-actions]{max-height:22dvh}.lead-feed>.lead-entry:last-child{min-height:100%;align-items:flex-start}}
 /* GY-3345: threads with other installs' Masters, in the Messages tab; long words wrap, never widen the page. */
 .stall-alarm{margin:0 0 var(--space-2);padding:var(--space-2) var(--space-3);border-left:3px solid var(--blocked);border-radius:var(--radius);background:var(--raised);color:var(--text);overflow-wrap:anywhere}
 .master-messages{min-width:0;margin-top:8px}

@@ -1,92 +1,276 @@
 // GY-5264: the one realistic seed every reviewer screenshot renders against, so bugs that need real
-// volumes show before the owner sees them: 5,000 closed items, 40 open items, 5 Caretaker faults,
-// and titles at the 200-character limit. It is built once into its own template cluster beside the
-// migrated one (src/e2e/warm-postgres.ts) and restored with `CREATE DATABASE ... TEMPLATE`, a file
-// copy that takes well under a second.
+// volumes show before the owner sees them. Its shape is measured from the live install — counts and
+// string lengths only (e2e/realistic-seed-profile.json, by scripts/realistic-seed-profile.mjs) — and
+// never falls below what e2e/cases/realistic-seed.json names: 5,000 closed items, 40 open items, 5
+// Caretaker faults and titles at the 200-character limit. It is built once into its own template
+// cluster beside the migrated one (src/e2e/warm-postgres.ts) and restored with `CREATE DATABASE …
+// TEMPLATE`, a file copy that takes well under a second.
 //
-// The items are filed and closed through the real HTTP API; the 5,000 closed items are copies of
-// one item the API closed, written in one statement (the API would take minutes for 5,000).
+// One delivered item, one closed item and every open item are written by the engine's own commands —
+// create, ready, hold, claim, workspace, submit, blocked, evidence, close and the merge writer's
+// ledger — as the routes call them. The other closed items are copies of those two, each with its
+// own key, title, goal, type and times over the install's span, written in batches: the commands
+// would take minutes for 5,000. No real title, name or text is in the seed: its words are a made-up
+// shop's, laid out to the measured lengths.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, chmod, cp, mkdtemp, rename, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { Engine } from '../engine.js';
+import { closeWork } from '../server/close.js';
+import { recordMergeEvent } from '../server/merge-record.js';
 import { server } from '../server/index.js';
-import { Store } from '../store.js';
+import { coordinationViewHeader } from '../server/work-view.js';
+import type { Services } from '../server/routes.js';
 import { sreFaultItem } from '../daemon/control-plane.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../model-boundary/repository-policy.js';
+import { encodeLoopHosts, loopHostsHeader, loopPresenceHeader, type LoopHost } from '../model/loop-presence.js';
+import type { Observation, Principal, Work } from '../model.js';
 import { reserveTestPorts } from '../cli/test-isolation.js';
 import { postgresBinaries, startCluster, type LocalPaths } from '../install/local-runtime.js';
+import { Store } from '../store.js';
 import { templateCluster, templateDatabase, warmPassword, warmUser } from './warm-postgres.js';
 
-/** The seeded database each seeded cluster holds, for `CREATE DATABASE ... TEMPLATE`. */
+/** The seeded database each seeded cluster holds, for `CREATE DATABASE … TEMPLATE`. */
 export const seedDatabase = 'graphyard_realistic_seed';
-export const seedCounts = { closed: 5_000, open: 40, faults: 5 } as const;
 
-/** A title at the 200-character limit, as long ones are written: the point first, then detail. */
-export const longTitle = (n: number) => `Item ${n}: the Work list keeps a very long title readable on a phone and a laptop, with the item's goal, the page it changes and the reason it matters, so the row wraps instead of spilling sideways`.padEnd(200, '.').slice(0, 200);
+type Lengths = { p50: number; p90: number; p99: number };
+/** The seed's shape as scripts/realistic-seed-profile.mjs measured it from a live install. */
+export interface SeedProfile {
+  measuredOn: string;
+  done: { delivered: number; obsolete: number; duplicate: number; superseded: number };
+  open: { backlog: number; ready: number; build: number; review: number };
+  types: { bug: number; chore: number; feature: number };
+  faults: { open: number; caretaker: number };
+  goals: { all: number; open: number; withGoal: { done: number; open: number } };
+  pace: { spanDays: number; lastWeekPerDay: number };
+  lengths: { title: Lengths; openTitle: Lengths; why: Lengths; description: Lengths; name: Lengths };
+}
+const profileText = readFileSync(new URL('../../e2e/realistic-seed-profile.json', import.meta.url), 'utf8');
+const profile = JSON.parse(profileText) as SeedProfile;
+
+const sum = (counts: Record<string, number>) => Object.values(counts).reduce((total, n) => total + n, 0);
+/** `counts` in the profile's proportions, totalling at least `floor`: the shortfall goes to the largest. */
+function atLeast(counts: Record<string, number>, floor: number): Record<string, number> {
+  const factor = Math.max(1, floor / sum(counts));
+  const scaled = Object.fromEntries(Object.entries(counts).map(([kind, n]) => [kind, Math.round(n! * factor)])) as Record<string, number>;
+  const largest = Object.keys(counts).sort((a, b) => counts[b]! - counts[a]!)[0]!;
+  scaled[largest] = scaled[largest]! + Math.max(0, floor - sum(scaled));
+  return scaled;
+}
+const openFactor = Math.max(1, 40 / sum(profile.open));
+/** What the seed holds: the profile's counts, never fewer than the case names. Faults are open items in the backlog. */
+export const seedCounts = {
+  done: atLeast(profile.done, 5_000) as SeedProfile['done'],
+  open: atLeast(profile.open, 40) as SeedProfile['open'],
+  caretakerFaults: Math.max(5, Math.round(profile.faults.caretaker * openFactor)),
+  otherFaults: Math.max(0, Math.round(profile.faults.open * openFactor) - Math.max(5, Math.round(profile.faults.caretaker * openFactor))),
+};
+seedCounts.open.backlog = Math.max(seedCounts.open.backlog!, seedCounts.caretakerFaults + seedCounts.otherFaults);
+
+// The made-up shop the seed's words come from. No real install's text is here.
+const subjects = ['orders', 'search', 'the cart', 'checkout', 'product pages', 'the mobile app', 'email receipts', 'stock counts', 'delivery slots', 'saved cards', 'gift cards', 'reviews', 'the help centre', 'the store finder', 'price labels', 'returns', 'wish lists', 'notifications'];
+const verbs = ['Keep', 'Show', 'Name', 'Sort', 'Group', 'Trim', 'Speed up', 'Shorten', 'Explain', 'Count', 'Remember', 'Hide', 'Join', 'Check', 'Refresh', 'Summarise'];
+const places = ['on a phone', 'at a glance', 'in plain words', 'without a reload', 'for a first-time shopper', 'when the list is long', 'after a slow evening', 'with one hand', 'on a small screen', 'under load', 'for every store', 'before the weekend', 'when two people edit', 'for night shifts'];
+const adjectives = ['Fast', 'Clear', 'Calm', 'Plain', 'Steady', 'Quick', 'Tidy', 'Honest', 'Simple', 'Reliable', 'Light', 'Sorted'];
+const one = (seed: number, salt: number, list: readonly string[]) => list[(seed * 31 + salt * 17) % list.length]!;
+const phrase = (seed: number, salt: number) => `${one(seed, salt, verbs)} ${one(seed, salt + 1, subjects)} ${one(seed, salt + 2, places)}`;
+
+/** A length at `share` of a measured distribution: spread evenly between its percentiles, up to the form's `limit`. */
+function lengthAt(share: number, { p50, p90, p99 }: Lengths, limit: number): number {
+  const [low, high, at] = share < 0.5 ? [24, p50, share / 0.5] : share < 0.9 ? [p50, p90, (share - 0.5) / 0.4] : share < 0.99 ? [p90, p99, (share - 0.9) / 0.09] : [p99, limit, (share - 0.99) / 0.01];
+  return Math.round(low + (high - low) * at);
+}
+/** About `length` characters of the shop's phrases; past the length it is cut as the form's limit cuts a longer one, at a word before that. */
+function text(seed: number, salt: number, length: number, sentence = false): string {
+  const parts: string[] = [];
+  while (parts.join(sentence ? ' ' : ', ').length < length && parts.length < 5000) parts.push(sentence ? `${phrase(seed + parts.length, salt)}.` : phrase(seed + parts.length, salt));
+  const whole = parts.join(sentence ? ' ' : ', ');
+  return whole.length <= length ? whole : length >= 190 ? whole.slice(0, length) : whole.slice(0, length).replace(/[, ]+[^, ]*$/, '');
+}
+/** Goal names for the seed: the shop's adjectives over its subjects, as many as the install has goals. */
+const goalNames = adjectives.flatMap(adjective => subjects.map(subject => `${adjective} ${subject.replace(/^the /, '')}`)).slice(0, profile.goals.all);
+
+/** One item's own words and kind, laid out to the measured lengths at its `share` of its population. */
+interface Seeded { title: string; why: string; description: string; goal: string | null; type: 'bug' | 'chore' | 'feature'; priority: number }
+function seeded(share: number, n: number, titles: Lengths, goal: string | null): Seeded {
+  const typeShare = share * sum(profile.types), types = Object.entries(profile.types) as [Seeded['type'], number][];
+  let seen = 0;
+  const type = types.find(([, count]) => (seen += count) > typeShare)?.[0] ?? 'bug';
+  // Priority as the install's open items carry it: mostly 1, then 2, then 0, rarely 3.
+  const priority = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 0, 0, 3][(n * 7) % 20]!;
+  return { title: text(n, 0, lengthAt(share, titles, 200)), why: text(n, 3, lengthAt(share, profile.lengths.why, 300), true), description: text(n, 6, lengthAt(share, profile.lengths.description, 20_000), true), goal, type, priority };
+}
+
+/** A title at the 200-character limit, as the case names it. */
+export const longTitle = (n: number) => text(n, 0, 200);
+/** Agent account names as long as the install's. */
+export const agentName = (role: 'builder' | 'reviewer', n: number) => `shopfloor-${role}-${one(n, 9, ['claude', 'codex', 'opencode', 'pi'])}-${n}`.padEnd(lengthAt(((n * 13) % 50) / 50, profile.lengths.name, 32), n % 2 ? 'x' : 'y');
+
+const hour = 3_600_000, day = 24 * hour;
+const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
+const iso = (at: number) => new Date(at).toISOString();
 
 /** Fill the migrated database at `url` with the seed. */
 async function seed(url: string) {
   const store = new Store(url);
   await store.init();
-  const engine = new Engine(store, 120, 'owner/project');
+  // Leases outlive the screenshots: a seeded builder is still building whenever the seed is read.
+  const engine = new Engine(store, 365 * day / 1000, 'owner/project');
   engine.gitRunner = null;
-  // Every item carries an e2e proof, which the create route accepts only from a repository that declares how to serve a head:
+  // Every item carries an e2e proof, which create accepts only from a repository that declares how to serve a head:
   // the seed is the same whichever checkout builds it.
   const policy = repositoryPolicy();
   setRepositoryPolicy({ ...policy, e2e: { ...policy.e2e, serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
-  const token = randomUUID();
-  const http = server(engine, [{ id: 'seed-operator', role: 'admin', sessionKind: 'human', token }]);
-  await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
-  const origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  const post = async (path: string, body: unknown) => {
-    const response = await fetch(`${origin}${path}`, { method: 'POST', body: JSON.stringify(body), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() } });
-    if (!response.ok) throw new Error(`seed ${path}: ${response.status} ${await response.text()}`);
-    return response.json() as Promise<{ id: string; key: string }>;
-  };
-  const item = (title: string, n: number) => ({
-    title, why: 'The owner sees the dashboard as it looks with real volumes.', simplest: 'One realistic seed every screenshot uses.',
-    goal: ['Statuses tell the truth', 'Ship faster', 'Owner sees every station'][n % 3], type: (['feature', 'bug', 'chore'] as const)[n % 3], priority: n % 5,
-    description: `Seeded item ${n}.`, criteria: [{ id: 'AC-1', text: `Item ${n} works end to end`, proofs: ['e2e:realistic-seed'] }],
-  });
+  const operator: Principal = { id: 'seed-operator', role: 'admin', sessionKind: 'human' };
+  const step = (actor: Principal, command: Parameters<Engine['execute']>[1], id: string | null, body: unknown = {}) => engine.execute(actor, command, id, body, randomUUID());
+  const criteria = (n: number) => [{ id: 'AC-1', text: `Change ${n} works end to end`, proofs: ['e2e:realistic-seed'] }];
+  const filed = { why: 'The owner sees the dashboard as it looks with real volumes.', simplest: 'One realistic seed every screenshot uses.' };
+  const create = (actor: Principal, words: Seeded, n: number, extra: Record<string, unknown> = {}) =>
+    step(actor, 'create', null, { ...filed, ...words, goal: words.goal ?? undefined, criteria: criteria(n), ...extra }) as Promise<Work>;
+  const read = async (id: string) => (await store.workItem(id))!;
   try {
-    for (let n = 1; n <= seedCounts.open; n++) {
-      const created = await post('/api/work', item(n % 2 ? longTitle(n) : `Open item ${n} with a short title`, n));
-      if (n % 4) await post(`/api/work/${created.id}/ready`, { reason: 'Seeded' });
+    const now = Date.now();
+    // ── The two items every closed item is a copy of. ──
+    const builder: Principal = { id: agentName('builder', 1), role: 'worker' }, reviewer = agentName('reviewer', 1);
+    const producer: Principal = { id: `${agentName('reviewer', 2)}-producer`, role: 'producer', proofs: ['e2e:realistic-seed'] };
+    const head = sha('seed-head'), base = sha('seed-base'), merge = sha('seed-merge');
+    let delivered = await create(operator, seeded(0.5, 2, profile.lengths.title, null), 1);
+    delivered = await step(operator, 'ready', delivered.id);
+    delivered = await step(builder, 'claim', delivered.id);
+    delivered = await step(builder, 'workspace', delivered.id, { epoch: delivered.epoch, host: 'build-1', path: `/seed/${delivered.id}`, branch: `graphyard/gy-1-${delivered.epoch}` });
+    delivered = await step(builder, 'submit', delivered.id, { epoch: delivered.epoch, pr: 1 });
+    const observation: Observation = {
+      candidate: { sha: head, baseSha: base, pr: 1, branch: `graphyard/gy-1-${delivered.epoch}`, author: builder.id, createdAt: iso(now - 3 * hour) },
+      checks: ['test', 'typecheck'].map(name => ({ name, result: 'success', appId: 1 })), reviews: [{ reviewer, sha: head, state: 'APPROVED', submittedAt: iso(now - 2 * hour) }],
+      merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/app.ts'], scopeFiles: [], at: iso(now - 2 * hour), prState: 'open', draft: false,
+      baseTip: base, baseTree: sha('seed-tree'), baseTipContained: true, clockOffset: { min: 0, max: 0 },
+    } as Observation;
+    delivered = await engine.observe(delivered.id, delivered.revision, observation);
+    delivered = await step(producer, 'evidence', delivered.id, { proof: 'e2e:realistic-seed', sha: head, baseSha: base, policyRevision: delivered.policyRevision, result: 'pass', executed: 12, skipped: 0, exercise: { behaviour: 'the change under test', result: 'fail', executed: 1 } });
+    delivered = await engine.observe(delivered.id, (await read(delivered.id)).revision, { ...observation, at: iso(now - hour) });
+    // The merge writer's ledger delivers it, as production does (tests/helpers/ledger-delivery.ts): main holds the merge commit.
+    const services = { engine } as unknown as Services, writer: Principal = { id: 'seed-merge-writer', role: 'coordinator' };
+    engine.gitRunner = (async () => ({ status: 0, stdout: '', stderr: '' })) as unknown as Engine['gitRunner'];
+    try {
+      await recordMergeEvent(services, writer, delivered.id, { kind: 'intent', head, baseTip: base, mergeSha: merge, risk: 'normal', at: iso(now - hour) }, randomUUID());
+      await recordMergeEvent(services, writer, delivered.id, { kind: 'pushed', mergeSha: merge, pushedAt: iso(now - hour) }, randomUUID());
+      await recordMergeEvent(services, writer, delivered.id, { kind: 'reconciled', mergeSha: merge, observedTip: merge }, randomUUID());
+    } finally { engine.gitRunner = null; }
+    delivered = await read(delivered.id);
+    let closed = await create(operator, seeded(0.25, 3, profile.lengths.title, null), 2);
+    closed = await step(operator, 'ready', closed.id);
+    closed = await closeWork(services, operator, closed.id, { kind: 'obsolete', reason: 'Seeded as closed' }, randomUUID());
+
+    // ── Every other closed item: copies of those two over the install's span, the latest week at its measured pace. ──
+    const done = seedCounts.done, total = sum(done);
+    const recent = Math.min(total, Math.round(profile.pace.lastWeekPerDay * 7)), earlier = total - recent;
+    const pacePerItem = earlier > 0 ? (profile.pace.spanDays - 7) / earlier : 0;
+    const deliveredTemplate = delivered, closedTemplate = closed;
+    const template = { head, base, merge, tree: sha('seed-tree') };
+    const clone = (words: Seeded, settled: number, number: number, kind: keyof SeedProfile['done']) => {
+      const own = { head: sha(`seed-head-${number}`), base: sha(`seed-base-${number}`), merge: sha(`seed-merge-${number}`), tree: sha(`seed-tree-${number}`) };
+      const source = kind === 'delivered' ? deliveredTemplate : closedTemplate;
+      const work = JSON.parse(JSON.stringify(source).replaceAll(template.head, own.head).replaceAll(template.base, own.base).replaceAll(template.merge, own.merge).replaceAll(template.tree, own.tree)) as Work;
+      const createdAt = iso(settled - 3 * hour), submittedAt = iso(settled - hour);
+      const { goal, ...words2 } = words;
+      const cloneId = randomUUID();
+      const clone: Work = {
+        ...work, ...words2, ...(goal ? { goal } : {}), id: cloneId, key: `GY-${number}`, createdAt, updatedAt: iso(settled), stageEnteredAt: iso(settled), blocker: null,
+        gates: work.gates.map(gate => 'verdict' in gate && gate.verdict ? { ...gate, verdict: { ...gate.verdict, inputs: { ...gate.verdict.inputs, key: `GY-${number}` } } } : gate) as Work['gates'],
+        submission: work.submission ? { ...work.submission, pr: number } : work.submission,
+        pipeline: work.pipeline ? { ...work.pipeline, submittedAt, resubmittedAt: null, attempts: work.pipeline.attempts.map(attempt => ({ ...attempt, claimedAt: createdAt, endedAt: submittedAt })) } : work.pipeline,
+        workspaces: work.workspaces.map(workspace => ({ ...workspace, path: `/seed/${number}`, branch: `graphyard/gy-${number}-${workspace.epoch}` })),
+        actionQueue: work.actionQueue ? { actions: work.actionQueue.actions.map(action => ({ ...action, key: `GY-${number}`, work: cloneId })), history: work.actionQueue.history.map(entry => ({ ...entry, key: `GY-${number}`, work: cloneId })) } : work.actionQueue,
+        ...(work.candidate ? { candidate: { ...work.candidate, pr: number, sha: own.head, baseSha: own.base, createdAt, branch: `graphyard/gy-${number}-${work.epoch}` } } : {}),
+        ...(work.observation ? { observation: { ...work.observation, candidate: { ...work.observation.candidate!, pr: number, sha: own.head, baseSha: own.base, createdAt, branch: `graphyard/gy-${number}-${work.epoch}` }, at: submittedAt } } : {}),
+        ...(work.delivery ? { delivery: { ...work.delivery, mergedAt: iso(settled) } } : {}),
+        ...(work.evidence?.length ? { evidence: work.evidence.map(entry => ({ ...entry, at: submittedAt })) } : {}),
+        ...(work.lastAssignment ? { lastAssignment: { ...work.lastAssignment, claimedAt: createdAt } } : {}),
+        ...(kind === 'delivered' ? {} : { closure: { ...(work.closure!), kind, at: iso(settled), ref: kind === 'duplicate' ? `GY-${Math.max(3, number - 1)}` : kind === 'superseded' ? own.head : null } }),
+      };
+      return { number, work: clone };
+    };
+    // Number 3 onward, oldest first; the kind follows the profile's order.
+    const numbers = (await store.pool.query(`SELECT nextval(pg_get_serial_sequence('work_items', 'number')) AS n FROM generate_series(1, $1::int)`, [total - 2])).rows.map(row => Number(row.n));
+    // Delivered and closed items lie interleaved through the ledger, each kind at its own share of it.
+    const kinds = (Object.keys(done) as (keyof SeedProfile['done'])[]).flatMap(kind => Array(done[kind]! - (kind === 'delivered' || kind === 'obsolete' ? 1 : 0)).fill(kind).map((_, at, all) => ({ kind, at: (at + 0.5) / all.length }))).sort((a, b) => a.at - b.at).map(entry => entry.kind);
+    const createEvent = (await store.pool.query(`SELECT actor, payload->'details' AS details FROM events WHERE work_id = $1 AND kind = 'create'`, [deliveredTemplate.id])).rows[0] as { actor: string; details: Record<string, unknown> };
+    const goalEvery = Math.max(1, Math.round(total / profile.goals.withGoal.done));
+    const clones = kinds.map((kind, index) => {
+      const number = numbers[index]!;
+      // Settled between spanDays ago and now: the earlier ones pace the whole span, the latest week its own measured pace.
+      const ago = index >= kinds.length - recent ? (kinds.length - index) / recent * 7 * day : (kinds.length - index - recent) * pacePerItem * day;
+      const goal = index % goalEvery === 0 ? goalNames[Math.floor(index / goalEvery) % goalNames.length]! : null;
+      return clone(seeded((number % 997) / 997, number, profile.lengths.title, goal), now - ago, number, kind);
+    });
+    for (let at = 0; at < clones.length; at += 1000) {
+      // Each copy's create event, as a command's save writes it: the document and the input it was filed with.
+      const batch = clones.slice(at, at + 1000).map(({ number, work }) => ({ number, work, details: { ...createEvent.details, ...Object.fromEntries(['title', 'why', 'description', 'type', 'priority'].map(field => [field, work[field as keyof Work]])), ...(work.goal ? { goal: work.goal } : {}) } }));
+      await store.pool.query(`WITH seeded AS (
+          INSERT INTO work_items(id, number, document) SELECT (d->'work'->>'id')::uuid, (d->>'number')::bigint, d->'work' FROM jsonb_array_elements($1::jsonb) d RETURNING id, document)
+        INSERT INTO events(work_id, actor, kind, payload)
+        SELECT s.id, $2, 'create', jsonb_build_object('work', s.document, 'details', d->'details')
+        FROM seeded s JOIN jsonb_array_elements($1::jsonb) d ON (d->'work'->>'id')::uuid = s.id`, [JSON.stringify(batch), createEvent.actor]);
     }
-    for (let n = 1; n <= seedCounts.faults; n++)
-      await post('/api/work', sreFaultItem({ title: `Caretaker fault ${n}: the loop on host-${n} stopped reading its pane and restarted ${n} times in the last hour`, description: `Seen by the caretaker on host-${n}.`, faultKey: `caretaker-fault:seed-${n}`, reason: 'Filed by the caretaker' }));
-    const closed = await post('/api/work', item(longTitle(0), 0));
-    await post(`/api/work/${closed.id}/close`, { kind: 'obsolete', reason: 'Seeded as closed' });
+
+    // ── Every open item: the faults first, then one per stage of the board; one is held and one is blocked. ──
+    const fault = (n: number, caretaker: boolean) => sreFaultItem({
+      title: caretaker ? `Caretaker fault ${n}: the loop on build-${n} stopped reading its pane and restarted ${n} times in the last hour` : `Diagnostic ${n}: ${text(n, 5, 96)}`,
+      description: caretaker ? `Seen by the caretaker on build-${n}.` : `Seen by the loop's ${one(n, 11, subjects)} check on build-${n}.`,
+      faultKey: caretaker ? `caretaker-fault:${createHash('sha256').update(`seed-${n}`).digest('hex').slice(0, 16)}` : undefined,
+      reason: caretaker ? 'Filed by the caretaker' : 'Filed by the loop from a failed diagnostic',
+    });
+    for (let n = 1; n <= seedCounts.caretakerFaults; n++) await step(operator, 'create', null, fault(n, true));
+    for (let n = 1; n <= seedCounts.otherFaults; n++) await step(operator, 'create', null, fault(n, false));
+    const stages = (['backlog', 'ready', 'build', 'review'] as const).flatMap(stage => Array(Math.max(0, seedCounts.open[stage]! - (stage === 'backlog' ? seedCounts.caretakerFaults + seedCounts.otherFaults : 0))).fill(stage));
+    const openGoals = Math.min(stages.length, Math.round(profile.goals.withGoal.open * openFactor));
+    // The blocked item waits for its cause back among the ready ones; the held one is kept in the backlog.
+    const claimed = stages.filter(stage => stage !== 'backlog' && stage !== 'review');
+    const plan = [...claimed, 'blocked', ...stages.filter(stage => stage === 'review'), ...stages.filter(stage => stage === 'backlog')];
+    let held = false;
+    for (const [index, stage] of plan.entries()) {
+      const n = 100 + index, words = seeded((index + 0.5) / plan.length, n, profile.lengths.openTitle, index < openGoals ? goalNames[(n * 5) % profile.goals.open]! : null);
+      let item = await create(operator, words, n);
+      if (stage === 'backlog') {
+        // A held release: released, then held, so it waits in the backlog as the loop keeps it.
+        if (!held) { item = await step(operator, 'ready', item.id); item = await step(operator, 'hold', item.id, { reason: 'Waits for the pricing service to be declared' }); held = true; }
+        continue;
+      }
+      item = await step(operator, 'ready', item.id);
+      if (stage === 'ready') continue;
+      const agent: Principal = { id: agentName('builder', n), role: 'worker' };
+      item = await step(agent, 'claim', item.id);
+      item = await step(agent, 'workspace', item.id, { epoch: item.epoch, host: `build-${1 + index % 3}`, path: `/seed/${item.key.toLowerCase()}`, branch: `graphyard/${item.key.toLowerCase()}-${item.epoch}` });
+      if (stage === 'blocked') {
+        // Its builder reported what stops it, which ends the attempt and keeps the blocker.
+        item = await step(agent, 'blocked', item.id, { epoch: item.epoch, reason: 'The pricing service answers 503 on the staging host' });
+      } else if (stage === 'review') {
+        // Submitted and seen by the control plane with its checks passing, waiting for its review.
+        item = await step(agent, 'submit', item.id, { epoch: item.epoch, pr: 900_000 + n });
+        item = await engine.observe(item.id, item.revision, { ...observation, candidate: { ...observation.candidate, pr: 900_000 + n, branch: `graphyard/${item.key.toLowerCase()}-${item.epoch}` }, reviews: [], at: iso(now) } as Observation);
+      }
+    }
   } finally {
     setRepositoryPolicy(policy);
-    await new Promise(done => http.close(done));
-    http.closeAllConnections();
+    await store.close();
   }
-  // The other closed items: copies of the one the API closed, each with its own id, key and title, closed over the past year.
-  await store.pool.query(`
-    WITH source AS (SELECT document FROM work_items WHERE document->>'stage' = 'done' LIMIT 1),
-    copies AS (SELECT gen_random_uuid() AS id, nextval(pg_get_serial_sequence('work_items', 'number')) AS number, n FROM generate_series(1, $1::int) n)
-    INSERT INTO work_items(id, number, document)
-    SELECT c.id, c.number, s.document || jsonb_build_object('id', c.id, 'key', 'GY-' || c.number,
-      'title', CASE WHEN c.n % 10 = 0 THEN rpad('Closed item ' || c.n || ': a long title that names the page, the cause and the fix so the row has to wrap on every width ', 200, '.') ELSE 'Closed item ' || c.n || ' ' || md5(c.n::text) END,
-      'closure', (s.document->'closure') || jsonb_build_object('at', to_char((now() - c.n * interval '105 minutes') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
-    FROM copies c, source s`, [seedCounts.closed - 1]);
-  await store.close();
 }
 
-/** The source of this file: a change to the seed is a new seeded template. */
+/** The sources of the seed: a change to either is a new template. */
 const seedSource = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+/** The template is rebuilt every six hours, so its latest week stays the latest: a screenshot the day after shows the same pace. */
+const bucket = Math.floor(Date.now() / (6 * 3_600_000));
+const seedDigest = createHash('sha256').update(`${seedSource}\n${profileText}\n${bucket}`).digest('hex').slice(0, 12);
 
 /** The seeded template cluster beside the migrated one: built on first use with Postgres on `port`, which the caller holds. */
 export async function seedCluster(port: number): Promise<string> {
   const template = await templateCluster(port);
-  const directory = `${template}-seed-${createHash('sha256').update(seedSource).digest('hex').slice(0, 12)}`;
+  const directory = `${template}-seed-${seedDigest}`;
   if (existsSync(join(directory, 'PG_VERSION'))) return directory;
   const staging = await mkdtemp(`${directory}.`);
   try {
@@ -130,28 +314,44 @@ export async function startSeededPostgres() {
   } catch (error) { await rm(parent, { recursive: true, force: true }); reservation.release(); throw error; }
 }
 
+/** The build machines the seeded plane's loop reports, as a real loop's poll does: this one, a second one at work and one away. */
+const seedHosts: LoopHost[] = [{ host: hostname(), local: true, away: false, cores: 12, celsius: 46, steal: 0.3, runs: 2 }, { host: 'build-2', away: false, cores: 16, celsius: 58, steal: 1.1, runs: 3 }, { host: 'build-3', away: true, reason: 'ssh: connect to host build-3 port 22: No route to host', since: iso(Date.now() - 3 * hour), cores: 16, celsius: null, steal: null, runs: null }];
+
 /**
- * The real control plane serving the built dashboard in `dist` on a fresh copy of the seed, on a
+ * The real control plane serving the built dashboard in `dist` over the seeded database `url`, on a
  * loopback port: what a reviewer's screenshots of a dashboard change are taken from. `dist` is a
- * directory named dist; the process moves into its parent.
+ * directory named dist; the process moves into its parent, where the server serves it from.
+ */
+export async function serveSeeded(url: string, dist: string) {
+  const store = new Store(url);
+  await store.init();
+  const engine = new Engine(store, 365 * day / 1000, 'owner/project');
+  engine.gitRunner = null;
+  const token = randomUUID();
+  const http = server(engine, [{ id: 'seed-loop', role: 'coordinator', sessionKind: 'ai', token }]);
+  // The server serves the dashboard from ./dist, as an install serves it.
+  process.chdir(dirname(dist));
+  await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
+  const origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+  // The loop's own poll reports its build machines, so the Workers page shows the fleet.
+  await fetch(`${origin}/api/work-snapshot`, { headers: { Authorization: `Bearer ${token}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '30', [loopHostsHeader]: encodeLoopHosts(seedHosts) } }).then(response => response.arrayBuffer());
+  return {
+    url: origin,
+    close: async () => {
+      await new Promise(done => { http.close(done); http.closeAllConnections(); });
+      await store.close();
+    },
+  };
+}
+
+/**
+ * The real control plane serving the built dashboard in `dist` on a fresh copy of the seed: what a
+ * reviewer's screenshots of a dashboard change are taken from.
  */
 export async function serveSeed(dist: string) {
   const postgres = await startSeededPostgres();
   try {
-    const store = new Store(await postgres.restore(`seed_${randomUUID().replaceAll('-', '')}`));
-    await store.init();
-    const engine = new Engine(store, 120, 'owner/project');
-    engine.gitRunner = null;
-    // The server serves the dashboard from ./dist, as an install serves it.
-    process.chdir(dirname(dist));
-    const http = server(engine, []);
-    await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
-    return {
-      url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
-      close: async () => {
-        await new Promise(done => { http.close(done); http.closeAllConnections(); });
-        try { await store.close(); } finally { await postgres.stop(); }
-      },
-    };
+    const plane = await serveSeeded(await postgres.restore(`seed_${randomUUID().replaceAll('-', '')}`), dist);
+    return { url: plane.url, close: async () => { try { await plane.close(); } finally { await postgres.stop(); } } };
   } catch (error) { await postgres.stop(); throw error; }
 }

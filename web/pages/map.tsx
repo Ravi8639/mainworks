@@ -9,11 +9,13 @@ import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
-  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, webglAvailable,
+  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, webglAvailable,
   type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
 } from './map-town';
 import MapScene2D from './map-2d';
 import OverviewBrief from '../components/overview-brief';
+import { LiveLayer } from './map-parts';
+import { gateAlarm, isNight, mergeArrival, stuckTags, traceItem, traceLine, traceSteps, type GateCheck, type MergeTrain, type TraceStep } from './map-live';
 
 export { lineStations };
 export type { LineStation };
@@ -176,6 +178,15 @@ export interface MapViewProps {
   work: Work[];
   live: { commit?: unknown; waiting?: unknown } | null | undefined;
   observedAt: number;
+  /** GY-5119: the items the stall detector names (GET /api/not-moving), each with how long it has not moved. */
+  notMoving?: readonly { key: string; ageMs: number }[];
+  /** Whether `work` holds the line's deliveries yet: until it does, no merge is new. */
+  mergesKnown?: boolean;
+  /** The batch gate's check on main, and the merges it judged, from GET /api/status. */
+  gate?: GateCheck | null;
+  gateMerges?: readonly { sha: string; item: string; reverted: boolean }[];
+  /** For Trace: the item whole, with its histories (the snapshot keeps a summary of a settled one), and when it was released (GET /api/work/:id, /timings). */
+  readTraced?(id: string): Promise<{ item: Work; releasedAt: string | null }>;
   /** Whether this actor may file an investigation; a viewer reads rulings. */
   canInvestigate: boolean;
   /** The open panel's state: a source file shown, an investigation starting and its error, and the ask whose detail is open. */
@@ -200,7 +211,7 @@ export const CARD_WIDTH = 356;
  * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
  * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
  */
-export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief }: MapViewProps) {
+export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
@@ -247,6 +258,37 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   }, []);
 
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
+  // GY-5119: the base reacts to the line. Stuck tags from the stall detector; a merge recorded since the last refresh plays the train with a banner; main red brings the storm and the gate alarm; night follows the clock.
+  const stuck = useMemo(() => stuckTags(notMoving), [notMoving.map(row => `${row.key} ${row.ageMs}`).join(',')]);
+  const seen = useRef<Set<string> | null>(null);
+  const [train, setTrain] = useState<MergeTrain | null>(null);
+  useEffect(() => {
+    if (!mergesKnown) return;
+    const next = mergeArrival(seen.current, work);
+    seen.current = next.seen;
+    if (next.train) setTrain(next.train);
+  }, [work, mergesKnown]);
+  useEffect(() => {
+    if (!train) return;
+    const timer = setTimeout(() => setTrain(null), 20_000);
+    return () => clearTimeout(timer);
+  }, [train]);
+  const alarm = gateAlarm(gate);
+  const night = isNight(new Date(now));
+  // Trace an item: the newest merged item's recorded stations, one step a press, the view flying to the building that did each.
+  const [trace, setTrace] = useState<{ item: Work; steps: TraceStep[]; index: number } | null>(null);
+  const traced = traceItem(work);
+  const stepTrace = async () => {
+    if (!town || !knowledge || !traced) return;
+    if (trace && trace.index === trace.steps.length - 1) { setTrace(null); return; }
+    const read = trace ? null : await readTraced?.(traced.id).catch(() => null);
+    const item = read?.item ?? traced;
+    const current = trace ?? { item, steps: traceSteps(item, { releasedAt: read?.releasedAt ?? null, gateMerges, live }, knowledge, town), index: -1 };
+    const index = current.index + 1;
+    setTrace({ ...current, index });
+    const next = navigationFor(town, current.steps[index]!.place);
+    onNavigate(next.zoom, next.selection);
+  };
   const line = useMemo(() => lineCounts(work, live, now), [work, live, now]);
   const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, 0);
   const stations = useMemo(() => Object.fromEntries(lineStations.map(station => [station, line[station].length])) as Record<LineStation, number>, [line]);
@@ -384,13 +426,14 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     </aside>;
   })();
 
-  const scene = town && knowledge && layout && <div className="map-scene" data-map-scene>
+  const scene = town && knowledge && layout && <div className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
     {view === '3d' && Scene3D
-      ? <Scene3D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
+      ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
         onUnavailable={() => { setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
-      : <MapScene2D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
+      : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}/>}
+    <LiveLayer train={train} alarm={alarm} night={night} insetRight={wide && panel ? CARD_WIDTH : 0}/>
     <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
@@ -401,8 +444,12 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
           <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => setView('2d')}>2D</button>
           <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!webgl} title={webgl ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => setView('3d')}>3D</button>
         </div>
+        <button type="button" data-map-trace-button disabled={!traced} title={traced ? undefined : 'Nothing has merged yet'} onClick={() => { void stepTrace(); }}>
+          {!trace ? 'Trace an item' : trace.index === trace.steps.length - 1 ? 'Finish trace' : 'Next step'}</button>
         <button type="button" onClick={() => onNavigate({ kind: 'campus' }, selection)}>Whole base</button>
       </>}/>
+    {trace && <p className="map-trace" data-map-trace={trace.item.key} data-trace-station={trace.steps[trace.index]!.station} data-trace-place={trace.steps[trace.index]!.place}
+      data-trace-reached={trace.steps[trace.index]!.reached ? 'true' : 'false'}>{traceLine(trace.item, trace.steps, trace.index)}</p>}
     {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
     <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
       {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
@@ -481,6 +528,9 @@ export default function MapPage(dashboard: Dashboard) {
   const [source, setSource] = useState<{ path: string; revision: string; text: string } | null>(null);
   // GY-4979: who is changing which building, read on the same poll; it never touches the layout, zoom or selection.
   const [overlays, setOverlays] = useState<Overlays | null>(null);
+  const [notMoving, setNotMoving] = useState<{ key: string; ageMs: number }[]>([]);
+  const [closed, setClosed] = useState<Work[] | null>(null);
+  const line = useMemo(() => closed && [...work, ...closed.filter(item => !work.some(open => open.id === item.id))], [work, closed]);
   const [openAsk, setOpenAsk] = useState<AskView | null>(null);
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [investigateError, setInvestigateError] = useState('');
@@ -494,6 +544,9 @@ export default function MapPage(dashboard: Dashboard) {
         setError('');
       }, (err: Error) => { if (active) setError(`The map could not be read (${err.message}); it retries every 5 seconds.`); });
       void api('architecture/overlays').then((body: Overlays) => { if (active) setOverlays(body); }, () => {});
+      // The dashboard's snapshot holds open items; the week's deliveries are read beside it, as the Work page reads the day's, so a merge and the factory's Gate and Live counts show here.
+      void api(`work-snapshot?view=closed&after=${encodeURIComponent(new Date(Date.now() - 7 * 24 * 3_600_000).toISOString())}`).then((body: { work?: Work[] }) => { if (active) setClosed(Array.isArray(body?.work) ? body.work : []); }, () => {});
+      void api('not-moving').then((body: { notMoving?: { key: string; ageMs: number }[] }) => { if (active) setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : []); }, () => {});
     };
     load();
     const timer = setInterval(load, 5000);
@@ -547,9 +600,15 @@ export default function MapPage(dashboard: Dashboard) {
     overlays={overlays}
     zoom={zoom}
     selection={selection}
-    work={work}
+    work={line ?? work}
+    mergesKnown={!!line}
     live={status?.live}
     observedAt={observedAt}
+    notMoving={notMoving}
+    gate={status?.deliveryStatus?.check ?? null}
+    gateMerges={status?.gateMerges ?? []}
+    readTraced={id => Promise.all([api(`work/${encodeURIComponent(id)}`), api(`work/${encodeURIComponent(id)}/timings`)])
+      .then(([item, timings]: [Work, { releasedAt?: string | null }]) => ({ item, releasedAt: timings?.releasedAt ?? null }))}
     canInvestigate={status?.actor?.role !== 'reader' && status?.actor?.role !== 'reporter'}
     source={source}
     openAsk={openAsk}

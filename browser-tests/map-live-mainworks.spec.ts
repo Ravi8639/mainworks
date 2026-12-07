@@ -76,7 +76,7 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     postOverlays: async body => { overlayPosts.push(structuredClone(body)); await apiOk(plane.url, coordinatorToken, 'architecture/overlays', { body }); },
   };
   const snapshot = async () => { const body = await apiOk(plane.url, coordinatorToken, 'work-snapshot?view=coordination'); return { work: body.work, now: body.now ?? new Date().toISOString() }; };
-  const file = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: title, proofs: ['e2e:fixture'] }] });
+  const file = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: title, proofs: ['e2e:map-live-mainworks'] }] });
 
   try {
     // Three Builders change real attempt worktrees: two items in src/merge-writer, one in src/store.

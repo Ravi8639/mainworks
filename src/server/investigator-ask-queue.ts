@@ -9,8 +9,6 @@ import { workIdByRef } from '../store/locked-read.js';
 import type { InvestigatorCandidate, InvestigatorNote } from '../investigator.js';
 import { recordInvestigatorNote } from './investigator-note.js';
 import { releaseRunningAsks, settleAsk, takeOpenAsks } from './architecture-rulings.js';
-import { knowledgeDigest as digestOf } from '../architecture/knowledge.js';
-import { shownKnowledge } from './routes/architecture.js';
 import type { AskView } from '../architecture/rulings.js';
 import type { Services } from './routes.js';
 
@@ -87,10 +85,9 @@ const architectureJob = (ask: AskView, host: string, candidates: InvestigatorAsk
 
 /**
  * Delegate an investigator ask to an active unconfined host coordinator when one is polling; else return `{ delegated: false }` so standalone callers fall back locally.
- * Either road carries the repository digest the request starts with (GY-5113) — the one `mainworks map` prints, read from the knowledge base the Map shows;
- * an ask needs no knowledge base, so a failed read adds nothing.
+ * Either road carries `knowledgeDigest` — the digest `mainworks map` prints, read by the route from the knowledge base the Map shows (GY-5113); an ask needs no knowledge base, so null adds nothing.
  */
-export async function dispatchInvestigatorAsk(services: Services, actor: Principal, id: string, body: unknown) {
+export async function dispatchInvestigatorAsk(services: Services, actor: Principal, id: string, body: unknown, knowledgeDigest: string | null = null) {
   demand(!['reader', 'reporter'].includes(actor.role), 'A viewer reads items; ask a worker or the master to ask', 403);
   const input = askSchema.parse(body);
   const work = (await services.engine.store.pool.query(
@@ -99,9 +96,6 @@ export async function dispatchInvestigatorAsk(services: Services, actor: Princip
   )).rows[0] as { id: string; key: string; title: string } | undefined;
   demand(work, 'Work item not found', 404);
 
-  const knowledgeDigest = await shownKnowledge(services, services.repository)
-    .then(shown => shown.knowledge ? digestOf(shown.knowledge) || null : null)
-    .catch(() => null);
   const state = stateFor(services);
   const targetHost = activeHost(state, input.host);
   if (!targetHost) return { delegated: false as const, knowledgeDigest };

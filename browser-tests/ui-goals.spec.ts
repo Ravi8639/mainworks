@@ -1,12 +1,14 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { deployRecordPath } from '../src/deploy-watch';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { boardFromStatus } from '../src/model/board';
+import type { Work } from '../src/model';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { gitRepo } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
@@ -60,6 +62,23 @@ async function clearOfNavigation(page: Page, cards: Locator, label: string) {
   await clear(allCards[allCards.length - 1], 'end of page');
   await page.evaluate(() => window.scrollTo(0, 0));
 }
+
+/**
+ * GY-5243: where the page stands, in pixels from the top of the screen — how far it is scrolled, where the top bar
+ * ends and the side menu starts, the first (Overview) and last (Settings) destination, and the page's title.
+ */
+const standing = (page: Page) => page.evaluate(() => {
+  const box = (element: Element) => element.getBoundingClientRect();
+  const links = [...document.querySelectorAll('nav.main-nav a')];
+  return {
+    scroll: Math.round(scrollY), barBottom: Math.round(box(document.querySelector('header.main-top-bar')!).bottom), menuTop: Math.round(box(document.querySelector('nav.main-nav')!).top),
+    overviewTop: Math.round(box(links[0]!).top), settingsBottom: Math.round(box(links.at(-1)!).bottom), titleBottom: Math.round(box(document.querySelector('main.main h1') ?? document.querySelector('main.main')!).bottom),
+  };
+});
+/** Every destination, and the page's own title, is whole on the first screen. */
+const firstScreen = ({ overviewTop, settingsBottom, titleBottom }: Awaited<ReturnType<typeof standing>>) => overviewTop >= 48 && settingsBottom <= 800 && titleBottom <= 800;
+/** The page is unscrolled and the side menu starts where the top bar ends. */
+const atTop = { scroll: 0, barBottom: 48, menuTop: 48 };
 
 const outcome = 'Owners find the bottleneck fast';
 const criterion = 'The owner names the bottleneck within 30 seconds of opening Overview';
@@ -135,7 +154,8 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     const facts = page.getByRole('region', { name: 'Goal', exact: true });
     await expect(facts).toContainText(criterion);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 1 changes');
-    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not measured');
+    // GY-5220: no item states the target yet, so the check reads the items' delivery: none live.
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('0 of 1 live');
     const itemRow = page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${item!.key}"]`);
     await expect(itemRow).toContainText(/Not started · \d/);
 
@@ -347,7 +367,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.locator('.goal-row[data-goal="Factory clarity"]').click();
       const facts = page.getByRole('region', { name: 'Goal', exact: true });
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('1000 of 4014 changes');
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not measured');
+      // GY-5220: no item states the target, so the check counts the items live instead of reading not measured.
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1000 of 4014 live');
       const goalItems = page.getByRole('region', { name: 'Goal items' });
       const items = goalItems.locator('.goal-row');
       await expect(items).toHaveCount(5);
@@ -412,6 +433,90 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
   });
 }
 
+// ── GY-5243: the side menu starts at the top of every page ──
+/** A real PNG of one flat colour, `width` by `height`: a kept review screenshot has a screenshot's shape, so its thumbnail does too. */
+function screenshot(width: number, height: number, [r, g, b]: [number, number, number]) {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (buffer: Buffer) => { let c = 0xffffffff; for (const byte of buffer) c = table[(c ^ byte) & 0xff]! ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4); length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3).map((_, i) => [r, g, b][i % 3]!)]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const diskGoal = 'The host stays above the disk floor', diskShot = 'goal-review-goals-1280.png';
+/** A goal reviewed on the live install with two screenshots and a shortfall filed, behind thirty goals that sort before it. */
+function reviewedProject() {
+  const anchor = item(700, diskGoal, { goal: diskGoal, stage: 'done', why: 'The host never fills its disk', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('5'), authorizationRevision: 1 },
+    goalReview: { goal: diskGoal, state: 'shortfalls', at: at(-hour), items: ['GY-700', 'GY-701'], screenshots: [diskShot, 'goal-review-goals-390.png'], shortfalls: [{ text: 'The side menu starts halfway down the goal page.', screenshot: diskShot, key: 'GY-702' }] } });
+  const merged = item(701, 'Keep the disk above the floor', { goal: diskGoal, stage: 'done', delivery: { mergedAt: at(-90 * minute), mergeSha: sha('6'), authorizationRevision: 1 } });
+  const filed = item(702, 'Goal review: The side menu starts halfway down the goal page.', { goal: diskGoal, stage: 'ready' });
+  // Once the list is expanded, the goal's row sits below the first screen, as a goal far down a long list does.
+  const earlier = Array.from({ length: 30 }, (_, n) => item(710 + n, `A goal ${n + 1}`, { goal: `A goal ${n + 1}`, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour) }));
+  return { open: [filed, ...earlier], delivered: [anchor, merged] };
+}
+
+test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a goal page with review screenshots and of every page opened from the side menu, and stays there as the page scrolls', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { open, delivered } = reviewedProject();
+  const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
+  const kept = { [diskShot]: screenshot(320, 400, [74, 111, 165]), 'goal-review-goals-390.png': screenshot(98, 450, [165, 74, 111]) };
+  const { url, close } = await openLivePlane(context, `ui_goals_menu_${Date.now()}`, { principals: principals as never });
+  await serveXterm(context);
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await page.route('**/api/**', async route => {
+    const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
+    if (path === 'work-snapshot') {
+      const closed = request.searchParams.get('view') === 'closed';
+      if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
+      return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
+    }
+    if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
+    if (path === 'work/GY-700') return route.fulfill({ json: delivered[0] });
+    if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: kept[path.split('/').pop() as keyof typeof kept] });
+    return route.fallback();
+  });
+  try {
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    const main = page.locator('main.main');
+    // As the goal review opens it: every list expanded, then the goal's row.
+    const list = page.getByRole('region', { name: 'Open goals' });
+    await expect(list.locator('.goal-row')).toHaveCount(5, { timeout: 15_000 });
+    await list.getByRole('button', { name: 'Show 26 more', exact: true }).click();
+    await expect(list.locator('.goal-row')).toHaveCount(31);
+    const row = list.locator(`.goal-row[data-goal="${diskGoal}"]`);
+    expect((await row.boundingBox())!.y, 'the goal sorts below the first screen').toBeGreaterThan(800);
+    await row.click();
+    await expect(main.locator('h1')).toHaveText(diskGoal);
+    await expect(page.getByRole('region', { name: 'Goal review' }).locator('img')).toHaveCount(2);
+    // On the base tip the click leaves the window scrolled to the row, so the page opens halfway down and the menu with it.
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and the goal\'s title are on the first screen').toBe(true);
+
+    // Scrolled, the menu stays at the top of the screen with every destination on it.
+    await page.evaluate(() => window.scrollTo(0, 600));
+    const scrolled = await standing(page);
+    expect(scrolled, 'the side menu stays at the top as the page scrolls').toMatchObject({ scroll: 600, barBottom: -552, menuTop: 0 });
+    expect(scrolled.overviewTop >= 0 && scrolled.settingsBottom <= 800, 'every destination is still on the screen').toBe(true);
+
+    // Every page: one opened from the side menu while this page is scrolled starts at its top too.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(main.locator('h1')).toHaveText('Work');
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of Work, opened while the goal page was scrolled' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and Work\'s title are on the first screen').toBe(true);
+  } finally {
+    await page.close();
+    await close();
+  }
+});
+
 test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor of the serving release shows Live and counts in Verified live', async ({ page, context }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -475,6 +580,124 @@ test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor 
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
     await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
     await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Live · \d/);
+  } finally {
+    await page.close();
+    await close();
+    restore();
+  }
+});
+
+// ── GY-5220: a goal whose target names no flow number is read by its items' delivery ──
+const upstream = 'Faults reach upstream', clean = 'Backlog stays clean';
+const upstreamTarget = 'Host faults of a managed project reach upstream Mainworks';
+const cleanTarget = "A managed project's backlog holds no Mainworks fault";
+
+test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads Met once every item is live and its post-deploy checks passed, else how many are live and which checks are failing or pending', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const repo = await gitRepo({ label: 'ui-goals-delivery', files: { 'README.md': 'base\n' } });
+  const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+  const first = commit('Merge GY-1: the fault is filed upstream');
+  const serving = commit('Merge the release serving GY-1 and GY-2');
+  const later = commit('Merge GY-3: not deployed yet');
+  const { url, store, close } = await openLivePlane(context, `ui_goals_delivery_${Date.now()}`, {
+    repository: 'fixture/shop', gitRunner: gitRunnerFor(repo.root),
+    principals: [...principals, { id: 'checker', displayName: 'Remy', role: 'producer', sessionKind: 'ai', token: 'test-checker', proofs: ['manual:post-deploy/*'] }] as never,
+  });
+  await serveXterm(context);
+  const call = (token: string, path: string, body?: unknown) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `ui-goals-delivery-${path}-${Math.random()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const read = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id = $1', [id])).rows[0].document as Work;
+  // Each item files through the work route as the operator; a post-deploy check is a criterion declared with its manual:post-deploy/ proof.
+  // An item that states the goal's target as a criterion (the Lead's own wording, GY-4956) carries it as AC-1.
+  const file = async (title: string, goal: string, why: string, checks: string[] = [], states?: string) => {
+    const response = await call('test-human-operator', 'work', { title, goal, why, simplest: 'Show it on the goal page', dependencies: [], policy: { review: true, checks: ['test'] },
+      criteria: [{ id: 'AC-1', text: states ?? 'A browser test covers it', proofs: ['e2e:ui-goals'] }, ...checks.map((check, n) => ({ id: `AC-${n + 2}`, text: `After deploy, the live install shows ${check}`, proofs: [`manual:post-deploy/${check}`] }))] });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as { id: string; key: string };
+  };
+  // The producer granted post-deploy proofs records a check; a pass is trusted beside the run that failed with the behaviour removed.
+  const record = async (item: { id: string }, check: string, result: 'pass' | 'fail') => {
+    const response = await call('test-checker', `work/${item.id}/evidence`, { proof: `manual:post-deploy/${check}`, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: (await read(item.id)).policyRevision, result, executed: 1, skipped: 0,
+      ...(result === 'pass' ? { exercise: { result: 'fail' as const, executed: 1, behaviour: 'the fault filed upstream' } } : {}) });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await read(item.id)).evidence.at(-1)).toMatchObject({ proof: `manual:post-deploy/${check}`, result, trusted: true });
+  };
+  // The operator withdraws a check's record, as they can a pass taken on the wrong release.
+  const revoke = async (item: { id: string }, check: string) => {
+    const document = await read(item.id), last = document.evidence.findLast(entry => entry.proof === `manual:post-deploy/${check}`)!;
+    const response = await call('test-human-operator', `work/${item.id}/revoke`, { proof: last.proof, sha: last.sha, baseSha: last.baseSha, policyRevision: document.policyRevision, reason: 'The check ran against the wrong release' });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await read(item.id)).evidence.findLast(entry => entry.proof === last.proof)?.revocation).toBeTruthy();
+  };
+  const deliver = async (item: { id: string }, mergeSha: string, mergedAt: string) => {
+    const merged = { ...await read(item.id), stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
+    await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [item.id, JSON.stringify(merged)]);
+  };
+  const writeDeploy = (tip: string) => {
+    const target = deployRecordPath(repo.root);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
+  };
+  const hour = 3_600_000, ago = new Date(Date.now() - hour).toISOString(), earlier = new Date(Date.now() - 2 * hour).toISOString();
+  // Fully delivered once served: its first item states the target as a criterion and declares a post-deploy check that passed.
+  const fault = await file(upstream, upstream, upstreamTarget, ['upstream-holds-fault'], upstreamTarget);
+  const peer = await file('Show the upstream peer on Lead', upstream, upstreamTarget);
+  // Partly delivered: one item's check was withdrawn (so it is pending) and the other, which states the target, fails its check and is not live.
+  const backlog = await file(clean, clean, cleanTarget, ['backlog-clean']);
+  const row = await file('Clear the fault row', clean, cleanTarget, ['fault-row-clears'], cleanTarget);
+  await record(fault, 'upstream-holds-fault', 'pass');
+  await record(backlog, 'backlog-clean', 'pass');
+  await revoke(backlog, 'backlog-clean');
+  await record(row, 'fault-row-clears', 'fail');
+  await deliver(fault, first, earlier);
+  await deliver(peer, serving, ago);
+  await deliver(backlog, serving, ago);
+  await deliver(row, later, ago);
+
+  writeDeploy(serving);
+  const restore = pointRepositoryRoot(repo.root);
+  try {
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    const open = async (goal: string) => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
+    const reload = async () => { await page.reload(); await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS }); await goalsNav(page).click(); };
+    // Fully delivered: every item live and its post-deploy check passed.
+    await open(upstream);
+    await expect(facts).toContainText(upstreamTarget);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
+    // Partly delivered: the count live, the failing check and the pending one, by name.
+    await page.getByRole('button', { name: '← All goals' }).click();
+    await open(clean);
+    await expect(facts).toContainText(cleanTarget);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes');
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    // The long line wraps on a phone; nothing scrolls sideways.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    await noSideScroll(page, 'partly delivered goal at 390px');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // The release before the second merge leaves that item not live, and the serving release back makes the goal Met again.
+    writeDeploy(first);
+    await reload();
+    await open(upstream);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live');
+    writeDeploy(serving);
+    await reload();
+    await open(upstream);
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met', { timeout: 15_000 });
+    // The later release makes the failing item live; its failed check keeps the goal from Met.
+    writeDeploy(later);
+    await reload();
+    await open(clean);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('2 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
   } finally {
     await page.close();
     await close();

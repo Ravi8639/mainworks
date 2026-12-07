@@ -146,6 +146,8 @@ function App() {
   const project = typeof status?.repository === 'string' && status.repository ? status.repository : install;
   useEffect(() => { document.title = pageTitle(project); }, [project]);
   useEffect(() => { setEvents([]); setEditingRequirements(false); window.scrollTo?.(0, 0); }, [selected, token]);
+  // GY-5243: every page opens from its top, however far down the last one was scrolled, so the side menu starts at the top bar.
+  useEffect(() => { window.scrollTo?.(0, 0); }, [view]);
   // A read answered while the same item is still open is kept even when a work poll re-ran the effect meanwhile, so a later failed read never leaves history empty.
   const selectedRef = useRef(selected); selectedRef.current = selected;
   useEffect(() => { const epoch = sessionEpoch.current, current = () => selectedRef.current === selected && epoch === sessionEpoch.current; if (selected) void api(`events?work=${selected}&payload=details`).then((rows: any[]) => { if (current()) setEvents(rows.map(row => 'details' in row ? (({ details, ...rest }) => ({ ...rest, payload: { details } }))(row) : row)); }).catch(e => { if (current()) setError(e.message); }); }, [selected, work]);

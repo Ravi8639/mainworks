@@ -22,6 +22,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { foreignUnitText, userUnitDirectory } from './units.js';
 import { localTransport, type Transport } from './transport.js';
+import { setting } from '../setting.js';
 import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
 
 const OLD = 'graphyard', NEW = 'mainworks';
@@ -33,7 +34,7 @@ export interface OldNameMigrationOptions {
   root?: string | null;
   env?: NodeJS.ProcessEnv;
   transport?: Transport;
-  /** Where the host keeps AppArmor profiles it loads at boot. */
+  /** Where the host keeps AppArmor profiles it loads at boot (MAINWORKS_APPARMOR_DIRECTORY stands in for /etc/apparmor.d). */
   appArmorDirectory?: string;
 }
 
@@ -58,8 +59,13 @@ async function moveDirectory(from: string, to: string, changes: string[]) {
 async function rewritePaths(text: string) {
   let result = text;
   for (const path of new Set(text.match(/\/[^\s"'=:;,]*graphyard[^\s"'=:;,]*/g) ?? [])) {
-    const renamed = path.split('/').map(part => part === `.${OLD}` ? `.${NEW}` : part === OLD ? NEW : part === `${OLD}.mjs` ? `${NEW}.mjs` : part).join('/');
-    if (renamed !== path && await present(renamed)) result = result.split(path).join(renamed);
+    // Segment by segment, each old name takes its new one only where that exists: a checkout itself named graphyard keeps its name.
+    let renamed = '';
+    for (const part of path.split('/').slice(1)) {
+      const next = part === `.${OLD}` ? `.${NEW}` : part === OLD ? NEW : part === `${OLD}.mjs` ? `${NEW}.mjs` : part;
+      renamed += `/${next !== part && await present(`${renamed}/${next}`) ? next : part}`;
+    }
+    if (renamed !== path) result = result.split(path).join(renamed);
   }
   return result;
 }
@@ -226,7 +232,7 @@ export async function migrateBeforeCommand(command: string | undefined, cwd = pr
   if (underTestRunner() && !temporaryDirectories().some(directory => `${canonical(home)}/`.startsWith(`${directory}/`))) return;
   const top = await localTransport().exec('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { allowFailure: true });
   try {
-    for (const line of await migrateOldNames({ home, env, root: top.code === 0 ? top.stdout.trim() : null })) console.error(`[mainworks] ${line}`);
+    for (const line of await migrateOldNames({ home, env, root: top.code === 0 ? top.stdout.trim() : null, appArmorDirectory: setting('APPARMOR_DIRECTORY', env) })) console.error(`[mainworks] ${line}`);
   } catch (error) {
     console.error(`[mainworks] Moving this install to the Mainworks names stopped (${error instanceof Error ? error.message : String(error)}); it resumes on the next start.`);
   }

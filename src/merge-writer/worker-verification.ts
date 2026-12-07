@@ -83,7 +83,7 @@ export async function runWorkerVerification(root: string, work: Work, input: Wor
 const remoteBaseScript = `
 base="$1"; shift
 count="$1"; shift
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "$PWD/.verify-base.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 git archive --format=tar "$base" | tar -x -C "$tmp"
 i=0

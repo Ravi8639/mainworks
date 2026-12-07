@@ -55,9 +55,12 @@ test('e2e:create-work-item — lead status workerVerifications names the machine
   const head = git(repository, 'rev-parse', 'HEAD');
   work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'vishrog', path: repository, branch }, randomUUID()) as Work;
 
-  let releaseTrial: (() => void) | null = null;
-  t.after(() => { releaseTrial?.(); });
-  const trialGate = () => new Promise<void>(resolve => { releaseTrial = resolve; });
+  // A release that comes before the run reaches its gate is kept, so no request waits out the queue.
+  let opened = 0;
+  const waiting: (() => void)[] = [];
+  const releaseTrial = () => { const next = waiting.shift(); if (next) next(); else opened++; };
+  t.after(() => { while (waiting.length) waiting.shift()!(); });
+  const trialGate = () => opened ? (opened--, Promise.resolve()) : new Promise<void>(resolve => { waiting.push(resolve); });
   const mutate = (path: string, data: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body: data });
   const pending = async () => (await apiOk(url, 'host-test-token', 'work-snapshot')).workerVerifications as { key: string; host: string; state: string }[];
 
@@ -90,7 +93,7 @@ test('e2e:create-work-item — lead status workerVerifications names the machine
   const [remoteRow] = await pending();
   assert.equal(remoteRow!.state, 'running');
   assert.equal(remoteRow!.host, 'omarchypc-compute');
-  releaseTrial!();
+  releaseTrial();
   await remoteReq;
 
   // 2. Lead below cores (4/24): workerVerifications.host names vishrog (this machine).
@@ -102,7 +105,7 @@ test('e2e:create-work-item — lead status workerVerifications names the machine
   await until(async () => (await pending())[0]?.state === 'running', 'local check running', 2_000, 10);
   const [localRow] = await pending();
   assert.equal(localRow!.host, 'vishrog');
-  releaseTrial!();
+  releaseTrial();
   await localReq;
 
   // 3. Verify mode above cores (64/24): workerVerifications.host names omarchypc-compute too.
@@ -115,6 +118,6 @@ test('e2e:create-work-item — lead status workerVerifications names the machine
   const [verifyRow] = await pending();
   assert.equal(verifyRow!.state, 'running');
   assert.equal(verifyRow!.host, 'omarchypc-compute');
-  releaseTrial!();
+  releaseTrial();
   await verifyReq.catch(() => {});
 });

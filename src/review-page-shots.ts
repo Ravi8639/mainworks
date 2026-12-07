@@ -10,7 +10,7 @@ import type { ChildRun } from './child-runner.js';
  */
 export const dashboardPages = ['home', 'work', 'needs-you', 'goals', 'releases', 'tests', 'scenarios', 'map', 'lead', 'product', 'settings'] as const;
 /** The widths each page is captured at, full page; the viewport is 800 px high. */
-export const pageShotWidths = [1280, 390] as const;
+export const pageShotWidths = [1280, 1140, 390] as const;
 
 /**
  * The dashboard pages a head's changed paths touch: a change to a page's own file
@@ -35,10 +35,13 @@ export const pageShotNames = (pages: readonly string[], widths: readonly number[
 export const servedPageShotNames = (pages: readonly string[], widths: readonly number[] = pageShotWidths) =>
   pages.flatMap(page => widths.map(width => pageShotName('after', page, width)));
 
-/** What a product review request is told about its whole-page screenshots: `baseTip` and `head` are the commits the before and after shots were built from; `served` names the live control plane the after shots were read from instead of the fixture — the head on the install's own repository and a snapshot of its database taken at `snapshotAt`, with no before pair. `sideways` and `notLoaded` are the capture's findings, one line each (GY-5244: a page whose work snapshot did not answer in time is captured as it stood and named). */
+/** What a product review request is told about its whole-page screenshots: `baseTip` and `head` are the commits the before and after shots were built from; `served` names the live control plane the after shots were read from instead of the seed — the head on the install's own repository and a snapshot of its database taken at `snapshotAt`, with no before pair. `sideways` and `notLoaded` are the capture's findings, one line each (GY-5244: a page whose work snapshot did not answer in time is captured as it stood and named). */
 export interface PageShots { directory: string; pages: string[]; widths: number[]; names: string[]; sideways: string[]; notLoaded: string[]; baseTip?: string; head: string; served?: { url: string; snapshotAt: string } }
 
-/** The capture tool, beside this code: scripts/product-review-pages.mjs. */
+/**
+ * The capture tool, beside this code: scripts/product-review-pages.mjs. With `--guard` the same
+ * walk is the layout guard (GY-5264): every page at every width, measured and not shot.
+ */
 export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pages.mjs', import.meta.url));
 
 /** One run of the tool: the shots it names are all there, or the capture failed — the reviewer's environment's fault, never the head's. */
@@ -54,9 +57,9 @@ async function capture(input: { run: ChildRun; cwd: string; pages: readonly stri
 
 /**
  * Captures `pages` from the base tip's built dashboard (`before`) and the head's (`after`), full
- * page at each width, into `out`, on the large fixture, and answers what the request names. The
- * tool runs in this code's own tree, so its fixture and browser come from there; the two dist
- * directories come from the review's checkouts.
+ * page at each width, into `out`, on a fresh copy of the realistic seed (src/e2e/realistic-seed.ts),
+ * and answers what the request names. The tool runs in this code's own tree, so its seed and
+ * browser come from there; the two dist directories come from the review's checkouts.
  */
 export async function pageShotsFor(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; before: string; after: string; baseTip: string; head: string; widths?: readonly number[] }): Promise<PageShots> {
   return capture(input, ['--before', input.before, '--after', input.after]);
@@ -66,7 +69,7 @@ export async function pageShotsFor(input: { run: ChildRun; cwd: string; pages: r
  * GY-5103: captures `pages` from the head as its own e2e.serve command serves it at `url` — the
  * install's own repository checkout and a snapshot of its database taken at `snapshotAt` — full
  * page at each width, into `out`, as the local viewer sees them. After only: nothing is compared
- * with a fixture.
+ * with the seed.
  */
 export async function servedPageShotsFor(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; url: string; head: string; snapshotAt: string; widths?: readonly number[] }): Promise<PageShots> {
   return capture({ ...input, served: { url: input.url, snapshotAt: input.snapshotAt } }, ['--after-url', input.url]);

@@ -63,7 +63,7 @@ body{padding-bottom:56px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
 <body>
-<div class="ver" id="page-version" title="Each published change to this page raises the version">Version 4 · updated 7 Dec 2026</div>
+<div class="ver" id="page-version" title="Each published change to this page raises the version">Version 6 · updated 7 Dec 2026</div>
 
 <section class="band"><div class="wrap">
   <h1>Mainworks is a team of AI helpers that builds your software, and checks its own work before your users see it.</h1>
@@ -91,7 +91,8 @@ body{padding-bottom:56px}
   <p class="intro">Only one of these is a person: you.</p>
   <div class="grid">
     <div class="you"><h3>You, the owner</h3><p>You decide three things: what to work on and in what order, anything that costs money or needs a new account, and passwords or access for people. Everything else is decided for you and written down, and you can undo any of it.</p></div>
-    <div><h3>The Lead</h3><p>An AI agent that acts like a project manager. It turns your goals into small pieces of work, decides what comes first, and sorts out anything that gets stuck.</p></div>
+    <div><h3>The Lead</h3><p>An AI agent that acts like a project manager. It turns your goals into small pieces of work, writes how each one will be tested, decides what comes first, and sorts out anything that gets stuck.</p></div>
+    <div><h3>The planner</h3><p>An AI agent that suggests what to do next. When the builders are about to run out of work, it reads your goals, what shipped recently and what keeps going wrong, and drafts a few new pieces of work. The Lead decides which drafts to keep.</p></div>
     <div><h3>Builders</h3><p>AI agents that write the code. Each takes one piece of work at a time, works on its own copy of the code so it cannot disturb anyone else, tests what it made, and hands in one change.</p></div>
     <div><h3>Checkers</h3><p>Other AI agents, never the one that built the change. They read the change against the piece of work's rules, and when users will see it they try it in a real web browser.</p></div>
     <div><h3>The conveyor</h3><p>Ordinary software, not AI, that moves work along every 30 seconds: hands out work, adds approved changes to main, runs the tests and records what happened. It follows its rules exactly and cannot be talked out of them.</p></div>
@@ -173,7 +174,7 @@ body{padding-bottom:56px}
 <script>{
 const S=[
  {n:"Idea",who:"You",what:"You describe a result you want, how you will know it worked, and how much it matters. One sentence is enough to start.",stop:"Nothing stops here. Ideas are yours.",see:"Goals"},
- {n:"Plan",who:"The Lead",what:"Splits your goal into small pieces of work. Each one says why it helps, the simplest way to do it, and how it will be tested. Pieces that depend on each other are put in order.",stop:"A piece without its tests waits until the Lead writes them.",see:"Work and Goals"},
+ {n:"Plan",who:"The Lead and the planner",what:"The Lead splits your goal into small pieces of work. Each one says why it helps, the simplest way to do it, and how it will be tested. Pieces that depend on each other are put in order. When work runs low, the planner also drafts new pieces from your goals and recent results; the Lead adds their tests or turns them down.",stop:"A draft waits until the Lead writes its tests. The planner waits while builders still have plenty of ready work.",see:"Work and Goals"},
  {n:"Ready",who:"The conveyor",what:"Hands out pieces of work as builders become free: the most important first, then the oldest. A piece that depends on another waits until that one is finished.",stop:"Work marked for later, or put on hold, waits here.",see:"Work"},
  {n:"Build",who:"A builder agent",what:"Takes one piece of work, writes the code on its own copy, runs the tests, and hands in one change.",stop:"If the builder stops or its account runs out, another builder carries on from the saved work.",see:"The work's own page, where you can watch the builder live"},
  {n:"Check",who:"A checker agent",what:"Reads the change against every rule of the piece of work. If users will see it, the checker also tries it in a real web browser.",stop:"If it finds a problem, the work goes back to Build with the reason.",see:"The work's own page"},

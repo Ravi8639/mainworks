@@ -127,6 +127,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:d0dea2c0078ea019746f736c986997873de996fc13969c4b41eb81cf4300abef',
   // GY-5234: the work index carries a goal's seam spec, with a partial index on the items that hold one.
   'sha256:7888bd5cf2a8319b09943f3fd559b561eb9ca1bc609cae9afe9dc77bbba91b86',
+  // GY-5118: each signed-in viewer's own Map theme and view (viewer_preferences).
+  'sha256:ca5a12e7badb08a8ac2c23763d7072445002422917a8e90b7f69bc418acd32e3',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { Browser } from '@playwright/test';
 import { useTestStore } from './helpers/test-store.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { goalReviewViewports } from '../src/model/goal-review.js';
@@ -58,7 +60,20 @@ test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lea
       assert.match(await text('settings', width), /\d+ settings in 5 tabs/, `Settings renders at ${width} px`);
       assert.match(await text('sre', width), /Allow SRE actions/, `Settings › More shows the SRE switch at ${width} px`);
     }
-    // Eight pages, each signing in afresh: every one is past sign-in well inside 10 s.
     assert.ok(Date.now() - started < pages.length * goalReviewViewports.length * 20_000, 'each page signs in and settles within its bound');
+    // The dashboard itself: a signed-in viewer opening each page is past "Verifying connection…" within 10 s.
+    const { launchBrowser } = await import(pathToFileURL(join(process.cwd(), 'scripts/demo-server.mjs')).href) as { launchBrowser(): Promise<Browser> };
+    const browser = await launchBrowser();
+    try {
+      for (const { width, height } of goalReviewViewports) for (const page of ['settings', 'lead', 'map']) {
+        const context = await browser.newContext({ viewport: { width, height } }), tab = await context.newPage();
+        await tab.addInitScript(value => localStorage.setItem('graphyard-token', value), token);
+        const opened = Date.now();
+        await tab.goto(`http://127.0.0.1:${address.port}/#${page}`);
+        await tab.locator('.shell').waitFor({ timeout: 10_000 });
+        assert.ok(Date.now() - opened < 10_000, `${page} at ${width} px is past sign-in within 10 s`);
+        await context.close();
+      }
+    } finally { await browser.close(); }
   } finally { proxy.close(); }
 });

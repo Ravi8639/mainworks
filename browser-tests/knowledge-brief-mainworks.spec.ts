@@ -194,6 +194,11 @@ test('e2e:knowledge-brief-mainworks — loop passes brief src/master with real e
     await expect(panel.locator('[data-building-name]')).toHaveText(master.name);
     await expect(panel.locator('[data-responsibility]')).toHaveText(master.purpose);
     await expect(panel.locator('[data-responsibility]')).not.toHaveText(masterDoc.responsibility.text);
+    const firstEvidence = panel.locator('[data-brief-evidence-ref]').first();
+    await expect(firstEvidence).toBeVisible();
+    await firstEvidence.click();
+    const firstEvidencePath = master.brief!.evidence[0]!.replace(/:\d+(?:-\d+)?$/, '');
+    await expect(panel.locator(`[data-source-text="${firstEvidencePath}"]`)).toContainText(firstEvidencePath, { timeout: 15_000 });
     await shot('src-master-brief-1280');
     await noSideScroll(page, 'src/master brief panel at 1280');
 

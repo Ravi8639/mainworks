@@ -136,6 +136,8 @@ export const architectureRoutes = defineRoutes('architecture', [
         if (latest && latest.revision !== graph.revision) staleRevisions.add(latest.revision);
       }
       for (const revision of staleRevisions) {
+        const isAncestor = await read(['merge-base', '--is-ancestor', revision, graph.revision]).then(() => true, () => false);
+        if (!isAncestor) continue;
         const count = await read(['rev-list', '--first-parent', '--count', `${revision}..${graph.revision}`]).then(out => Number.parseInt(out.trim(), 10), () => Number.NaN);
         if (Number.isFinite(count) && count >= 0) mergesBehind.set(revision, count);
       }

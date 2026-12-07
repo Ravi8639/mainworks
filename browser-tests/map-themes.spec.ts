@@ -78,7 +78,7 @@ async function signOut(page: Page) {
 }
 const themeButton = (page: Page, key: string) => page.locator(`[data-map-page] button[data-map-theme="${key}"]`);
 const viewButton = (page: Page, view: string) => page.locator(`[data-map-page] button[data-map-view="${view}"]`);
-const computed = (locator: ReturnType<Page['locator']>, property: string) => locator.evaluate((node, name) => getComputedStyle(node)[name], property);
+const computed = (locator: ReturnType<Page['locator']>, property: string) => locator.evaluate((node, name) => (getComputedStyle(node) as unknown as Record<string, string>)[name]!, property);
 
 /** The theme's switches and HUD as the page reads: the pressed switch is the design's accent, the factory's board and the minimap are edged in its edge colour, and the stage behind the scene is its sky. */
 async function expectHudIn(page: Page, key: string) {
@@ -103,7 +103,7 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   mkdirSync(shots, { recursive: true });
-  const { repo, document } = await knowledgeOf(storeRepository(), 'map-themes');
+  const { repo, document: architecture } = await knowledgeOf(storeRepository(), 'map-themes');
   const restoreRoot = pointRepositoryRoot(repo.root);
   // Two people who may sign in — the operator and a second owner — so a choice is shown to be each viewer's own.
   const plane = await openLivePlane(context, `map_themes_${Date.now()}`, { repository, gitRunner: 'default', principals: [
@@ -114,9 +114,9 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
   const read = async (token: string) => (await fetch(`${plane.url}/api/map-preferences`, { headers: { Authorization: `Bearer ${token}` } })).json();
   const save = (body: unknown) => fetch(`${plane.url}/api/map-preferences`, { method: 'POST', headers: { Authorization: `Bearer ${operatorToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
-    await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document } as never });
+    await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document: architecture } as never });
     await servingFixture(repo.root)(repo.head);
-    const knowledge: Knowledge = knowledgeAt(document, [], []);
+    const knowledge: Knowledge = knowledgeAt(architecture, [], []);
     expect(knowledge.components.length).toBeGreaterThan(5);
     // What the three designs look like, so a scene can be shown to be nearest its own.
     const compositions = Object.fromEntries(await Promise.all(MAP_THEMES.map(async key => [key, chromaticity(await average(page, designs[key]!.png, designScene))]))) as Record<string, [number, number]>;
@@ -221,16 +221,16 @@ test.describe('motion', () => {
   test('e2e:map-themes — nothing moves under prefers-reduced-motion, and Pause stops all motion at any time', async ({ page, context }) => {
     test.setTimeout(240_000);
     await page.setViewportSize({ width: 1280, height: 800 });
-    const { repo, document } = await knowledgeOf(storeRepository(), 'map-themes-motion');
+    const { repo, document: architecture } = await knowledgeOf(storeRepository(), 'map-themes-motion');
     const restoreRoot = pointRepositoryRoot(repo.root);
     const plane = await openLivePlane(context, `map_themes_motion_${Date.now()}`, { repository, gitRunner: 'default', principals: [
       { id: 'operator', role: 'admin', sessionKind: 'human', token: operatorToken },
       { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     ] });
     try {
-      await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document } as never });
+      await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body: { repository, revision: repo.head, document: architecture } as never });
       await servingFixture(repo.root)(repo.head);
-      const api = knowledgeAt(document, [], []).components.find(component => component.name === 'api/app')!;
+      const api = knowledgeAt(architecture, [], []).components.find(component => component.name === 'api/app')!;
 
       const scene = page.locator('[data-map-canvas]');
       const pause = page.locator('[data-map-page] [data-map-pause]');

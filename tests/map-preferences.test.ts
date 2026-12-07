@@ -42,7 +42,7 @@ test('integration:map-preferences — a viewer reads the default until they save
   const engine = new Engine(database.store, 120, 'owner/project');
   engine.gitRunner = null;
   const { url, close } = await listen(server(engine, [operator, mate, watcher].map(actor => ({ ...actor, token: token(actor) }))));
-  const auth = (bearer?: string) => bearer ? { Authorization: `Bearer ${bearer}` } : {};
+  const auth = (bearer?: string): Record<string, string> => bearer ? { Authorization: `Bearer ${bearer}` } : {};
   const get = (bearer?: string) => localRequest(url, '/api/map-preferences', { headers: auth(bearer) });
   const post = (path: string, body: unknown, bearer?: string) => localRequest(url, `/api/${path}`, { method: 'POST', body, headers: { 'Idempotency-Key': randomUUID(), ...auth(bearer) } });
   /** A new sign-in link redeemed: a fresh session for the actor. */

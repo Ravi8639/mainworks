@@ -14,7 +14,7 @@ const reference = readFileSync(new URL('../design/map/reference.html', import.me
 function designOf(key: string) {
   const line = reference.split('\n').find(entry => entry.includes(`${key}:{name:`))!;
   const text = (name: string) => line.match(new RegExp(`\\b${name}:'([^']*)'`))![1]!;
-  const list = (name: string) => line.match(new RegExp(`\\b${name}:\\[([^\\]]*)\\]`))![1]!.split(',').map(value => value.replace(/'/g, '').trim());
+  const list = (name: string) => line.match(new RegExp(`\\b${name}:\\[([^\\]]*)\\]`))![1]!.match(/'[^']*'/g)!.map(value => value.replace(/'/g, ''));
   const number = (name: string) => Number(line.match(new RegExp(`\\b${name}:([\\d.]+)`))![1]);
   return {
     name: text('name'), sky: text('sky'), sunFrom: line.match(/\bsp:\[([^\]]+)\]/)![1]!.split(',').map(Number),
@@ -35,10 +35,10 @@ test('unit:map-themes — the Map\'s three themes are design/map/reference.html\
     const theme = mapTheme(key), design = designOf(key);
     assert.equal(theme.name, design.name, `${key}: its name`);
     for (const field of ['sky', 'ground', 'windowFrame', 'windowGlass', 'windowTop', 'pad', 'spur', 'road'] as const) assert.equal(theme[field], design[field], `${key}: ${field}`);
-    // The light is the reference's, and the sun stands in the reference's direction, raised for the product's larger base.
-    assert.deepEqual({ ...theme.light, sun: { ...theme.light.sun, position: design.sunFrom } }, design.light, `${key}: the light`);
-    assert.deepEqual([Math.sign(theme.light.sun.position[0]), Math.sign(theme.light.sun.position[2])], [Math.sign(design.sunFrom[0]!), Math.sign(design.sunFrom[2]!)], `${key}: the sun's direction`);
-    assert.ok(theme.light.sun.position[1] > 0);
+    // The light is the reference's, and the sun stands in the reference's corner of the sky, raised for the product's larger base.
+    assert.deepEqual({ hemisphere: theme.light.hemisphere, sun: { colour: theme.light.sun.colour, intensity: theme.light.sun.intensity } }, design.light, `${key}: the light`);
+    assert.deepEqual([Math.sign(theme.light.sun.position[0]), Math.sign(theme.light.sun.position[2])], [Math.sign(design.sunFrom[0]!), Math.sign(design.sunFrom[2]!)], `${key}: the sun's corner of the sky`);
+    assert.ok(theme.light.sun.position[1] > design.sunFrom[1]!, `${key}: the sun is raised for the larger base`);
     assert.deepEqual([theme.groundBlotches, theme.groundSpecks, theme.groundDots], [design.groundBlotches, design.groundSpecks, design.groundDots], `${key}: the ground's own texture`);
     assert.deepEqual(theme.walls, design.walls.slice(0, 2), `${key}: two wall tones from the reference's`);
     assert.deepEqual([theme.trees.round, theme.trees.pine, theme.trees.bush], [design.roundTrees, design.pine, design.bush], `${key}: the trees`);
@@ -56,8 +56,10 @@ test('unit:map-themes — the Map\'s three themes are design/map/reference.html\
   for (const field of ['sky', 'ground', 'pad'] as const) for (const [a, b] of [['frontier', 'highlands'], ['frontier', 'colony'], ['highlands', 'colony']] as const) {
     assert.ok(apart(rgb(mapTheme(a)[field]), rgb(mapTheme(b)[field])) > 40, `${a} and ${b} differ in ${field}`);
   }
-  for (const [a, b] of [['frontier', 'highlands'], ['frontier', 'colony'], ['highlands', 'colony']] as const) assert.ok(apart(rgb(mapTheme(a).hud.accent), rgb(mapTheme(b).hud.accent)) > 20, `${a} and ${b} differ in accent`);
-  assert.ok(apart(rgb(mapTheme('highlands').hud.edge), rgb(mapTheme('frontier').hud.edge)) > 40 && apart(rgb(mapTheme('colony').hud.edge), rgb(mapTheme('frontier').hud.edge)) > 40, 'each HUD is edged in its own colour');
+  // Each HUD is edged and lit in its own colours: Frontier and Highlands share the design's amber family and differ in their edge; Colony is cyan.
+  for (const [a, b] of [['frontier', 'highlands'], ['frontier', 'colony'], ['highlands', 'colony']] as const) assert.notEqual(mapTheme(a).hud.accent, mapTheme(b).hud.accent, `${a} and ${b} differ in accent`);
+  for (const key of ['frontier', 'highlands'] as const) assert.ok(apart(rgb(mapTheme(key).hud.accent), rgb(mapTheme('colony').hud.accent)) > 100, `${key} and colony differ in accent`);
+  for (const [a, b] of [['frontier', 'highlands'], ['frontier', 'colony'], ['highlands', 'colony']] as const) assert.ok(apart(rgb(mapTheme(a).hud.edge), rgb(mapTheme(b).hud.edge)) > 40, `${a} and ${b} edge their HUD in different colours`);
   // Highlands is the meadow with round trees; the other two keep pointed ones.
   assert.deepEqual(MAP_THEMES.map(key => mapTheme(key).trees.round), [false, true, false]);
 });

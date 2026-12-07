@@ -6,18 +6,20 @@ import { layoutArchitecture, type ArchitectureLayout } from '../../src/architect
 import type { Work } from '../../src/model';
 import type { Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
+import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, mapPreferenceSchema, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
   FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, webglAvailable,
   type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
 } from './map-town';
+import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
 import MapScene2D from './map-2d';
 
 export { lineStations };
 export type { LineStation };
 
-type Scene3DProps = SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void };
+type Scene3DProps = SceneProps & { seed?: string; insetRight?: number; theme: MapThemeTokens; onUnavailable?(): void };
 
 /** Build progress while the loop is reading a repository's blobs across passes. */
 export type ArchitectureProgress = {
@@ -186,6 +188,17 @@ export interface MapViewProps {
   onSource(path: string, revision?: string): void;
   onInvestigate(edge: RuledEdge): void;
   onAsk(ask: AskView): void;
+  /** GY-5118: the viewer's theme, and the view they chose (drawn from above while the browser cannot draw 3D); the default look unless given. */
+  theme?: MapTheme;
+  view?: MapView;
+  /** Whether anything may move: never under prefers-reduced-motion, not while the viewer paused it. Off unless given. */
+  motion?: boolean;
+  /** The device asks for reduced motion: nothing moves, and Resume is not offered. */
+  reduced?: boolean;
+  /** Why the choice could not be kept for the viewer, in one line; empty while it could. */
+  saveError?: string;
+  onPreference(preference: MapPreference): void;
+  onPause(): void;
 }
 
 /** The side card's width on a wide screen, which the scene keeps the base clear of. */
@@ -196,16 +209,19 @@ export const CARD_WIDTH = 356;
  * base at the shown revision (`reply.knowledge`): every district, building, name, text and link; who
  * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
  * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
+ * GY-5118: the top bar switches the theme and the view and pauses the base; the page carries the
+ * theme's colours as CSS variables for the HUD and the 2D view, and the town carries its roofs.
  */
-export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
+export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, theme = DEFAULT_MAP_PREFERENCE.theme, view: chosen = '3d', motion = false, reduced = false, saveError = '', onPreference, onPause }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
+  const tokens = mapTheme(theme);
   const { town, layout } = useMemo<{ town: Town | null; layout: ArchitectureLayout | null }>(() => {
     if (!knowledge) return { town: null, layout: null };
     const layout = layoutArchitecture(knowledge, null, { seed: repository });
-    return { town: buildTown(knowledge, layout), layout };
-  }, [fingerprint, repository]);
+    return { town: buildTown(knowledge, layout, tokens), layout };
+  }, [fingerprint, repository, tokens]);
   const figures = useMemo(() => overlays?.figures ?? [], [overlays?.figures.map(figure => `${figure.key} ${figure.role} ${figure.at} ${figure.previous ?? ''} ${figure.contested.join(',')}`).join('\n')]);
   const sizeClasses = useMemo<Record<string, string>>(() => Object.fromEntries(layout?.placements.map(entry => [entry.id, entry.size_class]) ?? []), [layout]);
 
@@ -219,8 +235,9 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
   useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
 
-  const [webgl] = useState(webglAvailable);
-  const [view, setView] = useState<'3d' | '2d'>(webgl ? '3d' : '2d');
+  const [webgl, setWebgl] = useState(webglAvailable);
+  // The view as this browser can draw it: without WebGL every choice is seen from above.
+  const view: MapView = webgl && chosen === '3d' ? '3d' : '2d';
   const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
   const [note, setNote] = useState('');
   const [wide, setWide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
@@ -234,7 +251,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     let alive = true;
     import('./map-3d').then(
       module => { if (alive) setScene3D(() => module.default); },
-      () => { if (alive) { setView('2d'); setNote('The 3D view could not load, so the map is shown from above. Reload the page to try again.'); } });
+      () => { if (alive) { setWebgl(false); setNote('The 3D view could not load, so the map is shown from above. Reload the page to try again.'); } });
     return () => { alive = false; };
   }, [webgl]);
   useEffect(() => {
@@ -385,21 +402,26 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
-        onUnavailable={() => { setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
+        theme={tokens} motion={motion} onUnavailable={() => { setWebgl(false); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
-        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}/>}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go} motion={motion}/>}
     <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
-  return <div className="map-page" data-map-page>
+  return <div className="map-page" data-map-page data-theme={theme} data-motion={motion ? 'on' : 'off'} style={mapThemeStyle(theme)}>
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
       actions={town && <>
-        <div className="map-views" role="group" aria-label="View">
-          <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => setView('2d')}>2D</button>
-          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!webgl} title={webgl ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => setView('3d')}>3D</button>
+        <div className="map-switch" role="group" aria-label="Theme">
+          {MAP_THEMES.map(key => <button key={key} type="button" data-map-theme={key} aria-pressed={theme === key} onClick={() => onPreference({ theme: key, view: chosen })}>{mapTheme(key).name}</button>)}
         </div>
+        <div className="map-switch" role="group" aria-label="View">
+          <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => onPreference({ theme, view: '2d' })}>2D</button>
+          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!webgl} title={webgl ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => onPreference({ theme, view: '3d' })}>3D</button>
+        </div>
+        <button type="button" data-map-pause aria-pressed={!motion} disabled={reduced} title={reduced ? 'Nothing moves: this device asks for reduced motion' : undefined} onClick={onPause}>{motion ? 'Pause motion' : 'Resume motion'}</button>
         <button type="button" onClick={() => onNavigate({ kind: 'campus' }, selection)}>Whole base</button>
       </>}/>
+    {saveError && <p className="map-note error" role="alert" data-map-save-error>{saveError}</p>}
     {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
     <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
       {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
@@ -460,15 +482,15 @@ function Minimap({ town, selection, cameraMark, minimap, onPick }: { town: Town;
       fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}
     {town.blocks.map(entry => <rect key={entry.district} data-minimap-building={`block:${entry.district}`} className={`map-mini-building${`block:${entry.district}` === selected ? ' selected' : ''}`}
       fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}
-    <rect data-minimap-factory="true" className={FACTORY_ID === selected ? 'map-mini-building selected' : 'map-mini-building'} fill="#d4874a" x={town.factory.x - town.factory.width / 2} y={town.factory.z - town.factory.depth / 2} width={town.factory.width} height={town.factory.depth}/>
-    <rect data-minimap-yard="true" className={'yard' === selected ? 'map-mini-building selected' : 'map-mini-building'} fill="#d4874a" x={town.yard.x - town.yard.width / 2} y={town.yard.z - town.yard.depth / 2} width={town.yard.width} height={town.yard.depth}/>
+    <rect data-minimap-factory="true" className={FACTORY_ID === selected ? 'map-mini-building selected' : 'map-mini-building'} fill={town.line} x={town.factory.x - town.factory.width / 2} y={town.factory.z - town.factory.depth / 2} width={town.factory.width} height={town.factory.depth}/>
+    <rect data-minimap-yard="true" className={'yard' === selected ? 'map-mini-building selected' : 'map-mini-building'} fill={town.line} x={town.yard.x - town.yard.width / 2} y={town.yard.z - town.yard.depth / 2} width={town.yard.width} height={town.yard.depth}/>
     <g ref={cameraMark} className="map-mini-camera"><circle r={Math.max(2, width / 60)} className="map-mini-dot"/><circle r={Math.max(5, width / 16)} className="map-mini-ring"/></g>
   </svg>;
 }
 
-/** The Map page: it reads the knowledge base every 5 seconds and draws it through {@link MapView}; nothing else reaches the drawing. */
+/** The Map page: it reads the knowledge base every 5 seconds and draws it through {@link MapView}; nothing else reaches the drawing. GY-5118: the top bar switches the theme and the view (kept for the viewer by the control plane) and pauses the base. */
 export default function MapPage(dashboard: Dashboard) {
-  const { api, work, status, observedAt } = dashboard;
+  const { api, token, work, status, observedAt } = dashboard;
   const [reply, setReply] = useState<ArchitectureReply | null>(null);
   const [error, setError] = useState('');
   const initial = mapFocus();
@@ -480,6 +502,29 @@ export default function MapPage(dashboard: Dashboard) {
   const [openAsk, setOpenAsk] = useState<AskView | null>(null);
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [investigateError, setInvestigateError] = useState('');
+  // GY-5118: the viewer's theme and view. Null until the control plane answers, so the scene is built once, in the right look.
+  const [preference, setPreference] = useState<MapPreference | null>(null);
+  const [saveError, setSaveError] = useState('');
+  const [paused, setPaused] = useState(false);
+  const reduced = useMemo(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+
+  // The choice is read once per sign-in, never on the poll, so a slow answer can never undo a choice just made.
+  useEffect(() => {
+    let active = true;
+    void api('map-preferences').then(
+      (body: unknown) => { if (active) setPreference(mapPreferenceSchema.safeParse(body).data ?? { ...DEFAULT_MAP_PREFERENCE }); },
+      () => { if (active) setPreference({ ...DEFAULT_MAP_PREFERENCE }); });
+    return () => { active = false; };
+  }, [api]);
+
+  /** Show the choice at once and keep it for the viewer; one line says so when it could not be kept. */
+  const choose = (next: MapPreference) => {
+    setPreference(next);
+    setSaveError('');
+    // The local viewer only reads: their look lasts this visit.
+    if (!token) return;
+    void api('map-preferences', next).catch(() => setSaveError('Your choice could not be saved, so it lasts this visit only. Choose it again to retry.'));
+  };
 
   useEffect(() => {
     let active = true;
@@ -537,6 +582,10 @@ export default function MapPage(dashboard: Dashboard) {
     }, (err: Error) => setInvestigateError(err.message)).finally(() => setInvestigating(null));
   };
 
+  // Until the viewer's choice is known there is nothing to draw in it: the page says it is reading.
+  if (!preference) return <div className="map-page" data-map-page aria-busy="true"><PageHeader title="Map" fact="Reading the map…"/></div>;
+  const { theme, view } = preference;
+
   return <MapView
     reply={reply}
     error={error}
@@ -551,6 +600,13 @@ export default function MapPage(dashboard: Dashboard) {
     openAsk={openAsk}
     investigating={investigating}
     investigateError={investigateError}
+    theme={theme}
+    view={view}
+    motion={!reduced && !paused}
+    reduced={reduced}
+    saveError={saveError}
+    onPreference={choose}
+    onPause={() => setPaused(current => !current)}
     onNavigate={go}
     onSource={openSource}
     onInvestigate={investigate}

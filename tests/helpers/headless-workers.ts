@@ -17,7 +17,7 @@ import { workFixture } from './work-fixture.js';
 import { AgentRegistry } from '../../src/agent-registry.js';
 import { Engine } from '../../src/engine.js';
 import { loadMasterConfig, saveWorkerProfile, setupMaster } from '../../src/master/config.js';
-import { dispatchWork, prepareWorkerLaunch, releaseWorkerLaunch, workerCommand, workerRunHandle } from '../../src/master/dispatch.js';
+import { dispatchWork, prepareWorkerLaunch, releaseWorkerLaunch, workerCommand, workerRunHandle, type DispatchOptions } from '../../src/master/dispatch.js';
 import { runtimeKinds, type RuntimeKind } from '../../src/master/runtimes.js';
 import { gitRunnerFor } from '../../src/merge-writer/local-observation.js';
 import { bridgeTerminals } from '../../src/master/terminal-bridge.js';
@@ -59,8 +59,8 @@ export interface HeadlessWorkers {
   readyItem: (key: string) => Promise<Work>;
   /** One registry account per entry, each with a stub model executable for its runtime kind. */
   configure: (entries: { name: string; kind: string; failure?: string; result?: string; printed?: string; exit?: number; smokePass?: boolean; wait?: boolean; afterWait?: string }[]) => Promise<void>;
-  /** One host dispatch invocation: the real launcher, its origin fetch answered from the local base; `startupMs` is how long its start is watched. */
-  dispatch: (work: Work, startupMs?: HeadlessWorker['startupMs'], overrides?: { agentName?: string; accounts?: string[]; watchLeaseSeconds?: number }) => Promise<Awaited<ReturnType<typeof dispatchWork>>>;
+  /** One host dispatch invocation: the real launcher, its origin fetch answered from the local base; `startupMs` is how long its start is watched, `exclude` the accounts the registry must pass over. */
+  dispatch: (work: Work, startupMs?: HeadlessWorker['startupMs'], overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number }) => Promise<Awaited<ReturnType<typeof dispatchWork>>>;
   submitted: (id: string, epoch: number, liveAgentName?: string) => Promise<Work>;
   started: (name: string) => Promise<{ args: string[]; cwd: string; tty: boolean }>;
   runLog: (work: Work, run: string) => Promise<{ status: number; body: any }>;
@@ -113,7 +113,8 @@ export async function headlessWorkers(label: string, leaseSeconds = 120, agentNa
     herdrCalls = sharedHerdrCalls ??= join(scratch, 'herdr-calls');
     credentialFile = join(credentials, 'worker-a.token');
     const [{ git, head }, initializedStore] = await Promise.all([
-      gitRepo({ root, files: { 'README.md': 'Fixture.\n' } }),
+      // The checkout ignores the layout's state directory, as every install's does (src/onboarding.ts localDirectory).
+      gitRepo({ root, files: { 'README.md': 'Fixture.\n', '.gitignore': '.graphyard/\n' } }),
       storePromise,
       writeFile(join(bin, 'herdr'), `#!/bin/sh\necho "$@" >> ${herdrCalls}\nexit 1\n`, { mode: 0o755 }),
       writeFile(credentialFile, token(worker), { mode: 0o600 }),
@@ -230,10 +231,10 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
       roles: [{ name: 'worker', accounts: entries.map(entry => entry.name), concurrency: Math.max(4, entries.length) }], reason: 'fixture runtime matrix' }, randomUUID());
     await registry.observe(coordinator, { host: hostId, observations: entries.map(entry => ({ account: entry.name, quota: { loggedIn: true, state: 'available' }, smoke: { result: 'pass', reason: null } })) }, randomUUID());
   }
-  async function dispatch(work: Work, startupMs: HeadlessWorker['startupMs'] = 5000, overrides?: { agentName?: string; accounts?: string[]; watchLeaseSeconds?: number }) {
+  async function dispatch(work: Work, startupMs: HeadlessWorker['startupMs'] = 5000, overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number }) {
     const config = await loadMasterConfig(root);
     const profile = { ...config.workers[0]!, ...(overrides?.agentName ? { agentName: overrides.agentName } : {}), ...(overrides?.accounts ? { accounts: overrides.accounts } : {}) };
-    const exclude = overrides?.accounts ? [...homes.keys()].filter(name => !overrides.accounts!.includes(name)) : undefined;
+    const exclude = overrides?.exclude ?? (overrides?.accounts ? [...homes.keys()].filter(name => !overrides.accounts!.includes(name)) : undefined);
     // Claim, unclaim and worktree talk to the real control plane with the worker's own token
     // and run the real createWorktree() implementation in-process, avoiding extra Node+CLI
     // startups per dispatch while keeping the real `watch` supervisor process end-to-end.
@@ -265,7 +266,7 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
     };
     // GY-3715: a short startup observation. Every fixture run that ends at once (a limit exit) has
     // ended well inside it, and a live successor no longer holds each dispatch for the full ten seconds.
-    return dispatchWork(root, work, profile, { allWork: [work], observedAt: now(), headless: spawnHeadless, startupMs, exclude, remoteHost: async () => null, verificationMaps: async () => [],
+    return dispatchWork(root, work, profile, { allWork: [work], observedAt: now(), headless: spawnHeadless, startupMs, exclude, remoteHost: async () => null, verificationMaps: async () => [], onRuntime: overrides?.onRuntime,
       prepare: async (at, key, profileName, _run, claimBy, keep, cycle) => {
         const prepared = await prepareWorkerLaunch(at, key, profileName, inProcessWorkerCommand, claimBy, keep, cycle);
         if (overrides?.watchLeaseSeconds !== undefined) engine.leaseSeconds = overrides.watchLeaseSeconds;

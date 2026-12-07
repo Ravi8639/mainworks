@@ -322,6 +322,14 @@ export const headlessRunsDirectory = (root: string) => resolve(stateDirectory(ro
 export const workerRunsDirectory = (root: string) => resolve(stateDirectory(root), 'worker-runs');
 const sessionFile = 'session.json';
 const runLogName = 'log.jsonl';
+/**
+ * GY-5069: the file a worker session's first Mainworks CLI request writes, so a quick exit with no call is told
+ * apart. It sits in the session's own worktree, under the directory its install's layout ignores (`.graphyard` or
+ * `.mainworks`): the one place a confined session can write, since its confinement binds the worktree writable and the
+ * install's state directory read-only, and where Git never shows it, a worker's `git add -A` never stages it and a build
+ * machine's mirror clean never removes it.
+ */
+export const cliCallMark = (worktree: string, coordinatorRoot: string, epoch: number) => join(worktree, basename(stateDirectory(coordinatorRoot)), `cli-called-${epoch}`);
 export type HeadlessRoute = 'review';
 const headlessReviewRetention = 50;
 const sessionRecordSchema = z.object({ id: z.string().optional(), name: z.string().min(1).max(200), work: z.string().min(1).max(200), subject: z.string().min(1).max(200), kind: z.string().min(1).max(40),
@@ -409,7 +417,8 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
   const launch = await prepareHeadlessRun({ ...input, ...(input.loginHome && persistConversation ? { loginHome: { ...input.loginHome, conversation: `${input.loginHome.factory ?? input.loginHome.holder}:${input.work}` } } : {}) }, input.prompt, input.directory, input.coordinatorRoot, false, input.cores);
   const id = randomUUID(), directory = resolve(workerRunsDirectory(input.root), id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const env = runEnvironment(process.env, { ...launch.environment, GRAPHYARD_RUN_LOG: join(directory, runLogName), GRAPHYARD_E2E_SERVE_PORT: String(await freePort()) });
+  // GY-5069: the mark rides to the supervisor, which hands it to the agent alone; its own startup calls carry none.
+  const env = runEnvironment(process.env, { ...launch.environment, GRAPHYARD_RUN_LOG: join(directory, runLogName), GRAPHYARD_AGENT_CLI_MARK: cliCallMark(input.directory, input.root, input.epoch), GRAPHYARD_E2E_SERVE_PORT: String(await freePort()) });
   const request = input.session ? input.prompt : launch.request;
   const { stdin, promptFile } = promptDelivery(launch, request, directory);
   const remoteBase = input.remote && stdin === undefined && !promptFile

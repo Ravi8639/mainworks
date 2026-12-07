@@ -16,6 +16,8 @@ import { humanAsk } from '../src/model/human-ask';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { noSideScroll } from './map-scene';
+import { encodeLoopCheckoutTrust, loopPresenceHeader, loopStallAlarmHeader } from '../src/model/loop-presence';
+import { coordinationViewHeader } from '../src/server/work-view';
 
 // e2e:home-is-map — GY-5120 AC-1. A real control plane maps this repository's own checkout (the loop's
 // architecture pass, then the real serve pass). A worker blocks one item (the bottleneck) and parks
@@ -23,7 +25,8 @@ import { noSideScroll } from './map-scene';
 // address, or signing out and back in with a token lands on the Map, with the bottleneck line, its next
 // action and the owner's decision on a glass panel over the scene; the decision opens its item, and the
 // Overview is one click away with every fact it showed. No sideways scroll at 1280x800 or 390x844;
-// screenshots kept for review.
+// screenshots kept for review. A bottleneck with no item (a stall the loop reports) stays at full
+// strength and opens the Lead.
 
 const repository = 'mainworks/home-is-map';
 const adminToken = 'test-human-operator';
@@ -148,6 +151,29 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
     await page.getByRole('button', { name: 'Open control plane' }).click();
     await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await expect(brief(page).locator('[data-map-bottleneck]')).toContainText('Work blocked', { timeout: VERIFY_TIMEOUT_MS });
+
+    // A bottleneck with no item: the owner holds the blocked item and the loop reports a stall. The line
+    // stays at full strength and opens the Lead, who recovers it.
+    const current = await call<Work>(adminToken, `work/${stuck.id}`);
+    await call(adminToken, `work/${stuck.id}/hold`, { reason: 'Waits for the export rewrite', expectedRevision: current.revision });
+    const stall = 'No merge in 2 hours with 5 items ready';
+    const read = await fetch(`${plane.url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${coordinatorToken}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '900', [loopStallAlarmHeader]: encodeLoopCheckoutTrust(stall) } });
+    expect(read.status).toBe(200);
+    expect((await call<{ bottleneck: { title: string; item: unknown } }>(adminToken, 'status')).bottleneck).toMatchObject({ title: 'Work stalled', item: null });
+    for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/');
+      await expect(page.locator('[data-map-canvas]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      const line = brief(page).locator('[data-map-bottleneck]');
+      await expect(line).toContainText('Work stalled', { timeout: VERIFY_TIMEOUT_MS });
+      await expect(brief(page)).toContainText(stall);
+      await expect(line).toBeEnabled();
+      expect(await line.evaluate(node => getComputedStyle(node).opacity)).toBe('1');
+      await noSideScroll(page, `the Map with a stall at ${width}`);
+      await page.screenshot({ path: `${shots}/map-stalled-${width}.png`, fullPage: true });
+      await line.click();
+      await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    }
   } finally {
     await plane.close();
     restoreRoot();

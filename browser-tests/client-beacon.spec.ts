@@ -16,8 +16,8 @@ test('e2e:client-beacon — a read that never answers and a script error each po
   test.setTimeout(120_000);
   const database = await signInDatabase();
   // The control plane reports the commit it runs, which the page sends beside each fault.
-  const priorBuild = process.env.GRAPHYARD_BUILD_SHA;
-  process.env.GRAPHYARD_BUILD_SHA = version;
+  const priorBuild = process.env.MAINWORKS_BUILD_SHA;
+  process.env.MAINWORKS_BUILD_SHA = version;
   const http = await signInProcess(database.url);
   const posted: Fault[] = [];
   let held = 0;
@@ -26,7 +26,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     // A change under a goal, so Overview's Active goals opens a detail that reads the settled work.
     const filed = await json('work', { method: 'POST', body: JSON.stringify({ title: 'A change under a goal', why: 'It proves the goal detail.', simplest: 'One filed change.', type: 'chore', goal: 'Beacon goal', criteria: [{ id: 'AC-1', text: 'Filed', proofs: ['e2e:client-beacon'] }] }) }) as { key: string };
     expect(filed, 'the change files').toMatchObject({ key: expect.stringMatching(/^GY-\d+$/) });
-    const faults = async (): Promise<Fault[]> => (await json('status')).caretaker?.faults ?? [];
+    const faults = async (): Promise<Fault[]> => (await json('status')).dashboardFaults ?? [];
     const lines = async () => (await faults()).map(fault => `${fault.route} ${fault.kind} ${fault.detail}`);
     // The goal detail's read of the settled work never answers; every other request reaches the control plane.
     await page.route('**/*', async route => {
@@ -84,7 +84,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     await expect(page).toHaveURL(/#overview$/);
     await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
   } finally {
-    if (priorBuild === undefined) delete process.env.GRAPHYARD_BUILD_SHA; else process.env.GRAPHYARD_BUILD_SHA = priorBuild;
+    if (priorBuild === undefined) delete process.env.MAINWORKS_BUILD_SHA; else process.env.MAINWORKS_BUILD_SHA = priorBuild;
     await http.close(); await database.close();
   }
 });

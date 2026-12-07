@@ -18,7 +18,7 @@ let url = '', store: Store;
 useTestStore('client-faults', { leaseSeconds: 7200, repository: 'owner/project', credentials, storeOptions: { migrated: true } }, ctx => { url = ctx.url; store = ctx.store; });
 
 const stuck = { route: 'home', kind: 'stuck_loading', detail: 'Loading work…', version: 'c'.repeat(40) };
-const faults = async () => ((await apiOk(url, token(owner), 'status')).caretaker.faults) as CaretakerFault[];
+const faults = async () => ((await apiOk(url, token(owner), 'status')).dashboardFaults) as CaretakerFault[];
 
 test('integration:client-faults — each report is stored as a caretaker fault keyed by page and kind, listed once by status for a day, and refused without a session, by the caretaker, or malformed', async () => {
   // Nothing is listed before a report.

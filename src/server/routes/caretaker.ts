@@ -66,7 +66,7 @@ const faultSummary = (fault: Pick<CaretakerFault, 'kind' | 'detail'>) => ({
 
 /**
  * Each dashboard fault seen in the last day, one per page and kind — its newest report's words, and how many
- * sessions reported it — newest first, for the Caretaker list on every page.
+ * sessions reported it — newest first: `/api/status` carries it as `dashboardFaults`, for the Caretaker list.
  */
 export async function caretakerFaults(db: { query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> }, now = Date.now()): Promise<CaretakerFault[]> {
   const rows = (await db.query(`SELECT payload, created_at FROM events WHERE kind = $1 AND created_at > $2 ORDER BY created_at DESC, seq DESC LIMIT 1000`, [caretakerFaultKind, new Date(now - caretakerFaultWindowMs)])).rows;

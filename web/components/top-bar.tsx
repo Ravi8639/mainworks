@@ -162,18 +162,23 @@ const meaning = (label: string): GlossaryTerm | null => {
 export interface CaretakerFault { summary: string; view: string }
 
 /**
- * GY-3598, GY-5269: what the Caretaker pill reports: the faults the control plane stored (`status.caretaker.faults`,
- * the dashboard's own, each once per page and kind) beside the ones read here from master status attention and the
- * stall alarm. The two lists are joined, since the control plane stores none of the second.
+ * GY-3598: what the Caretaker pill reports. Once GY-3593 reports `status.caretaker`, it reads that;
+ * until then, it reads the faults the dashboard itself reported (GY-5269), master status attention and the stall alarm.
  */
 function caretakerSummary(status: Dashboard['status'], work: Work[], now: number): { faults: CaretakerFault[]; minutesAgo: number } {
   const reported = status?.caretaker as { faults?: { summary?: string; view?: string }[]; checkedAt?: string } | null | undefined;
   const checkedAtMs = typeof reported?.checkedAt === 'string' ? Date.parse(reported.checkedAt)
     : typeof status?.now === 'string' ? Date.parse(status.now) : now;
   const minutesAgo = Number.isFinite(checkedAtMs) ? Math.max(0, Math.floor((now - checkedAtMs) / 60_000)) : 0;
-  const faults: CaretakerFault[] = Array.isArray(reported?.faults)
-    ? reported.faults.map(f => ({ summary: String(f.summary ?? 'Fault'), view: resolveViewId(typeof f.view === 'string' ? f.view : 'lead') }))
-    : [];
+  if (reported && Array.isArray(reported.faults)) {
+    return {
+      faults: reported.faults.map(f => ({ summary: String(f.summary ?? 'Fault'), view: typeof f.view === 'string' ? f.view : 'lead' })),
+      minutesAgo,
+    };
+  }
+  // GY-5269: each fault the control plane stored for the dashboard, once per page and kind, as a link to the page that saw it.
+  const faults: CaretakerFault[] = (Array.isArray(status?.dashboardFaults) ? status.dashboardFaults as { summary?: string; view?: string }[] : [])
+    .map(f => ({ summary: String(f.summary ?? 'Fault'), view: resolveViewId(typeof f.view === 'string' ? f.view : 'lead') }));
   if (typeof status?.setup?.stallAlarm === 'string' && status.setup.stallAlarm.trim()) {
     faults.push({ summary: status.setup.stallAlarm, view: 'lead' });
   }

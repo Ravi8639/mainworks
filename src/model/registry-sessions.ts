@@ -220,7 +220,7 @@ export function endRegistrySession(registry: AgentRegistry, session: FleetSessio
   return true;
 }
 /** GY-4785: the fields of a machine login a report is compared by, in one order whatever the store gave them in. */
-const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason', 'provider'];
+const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason', 'provider', 'ownSignIn'];
 /**
  * Fold what an executor observed about the accounts on its own host into the registry: each quota,
  * and each smoke test it ran. Returns whether anything an eligibility decision reads has changed.
@@ -427,6 +427,8 @@ export interface FleetAccountView {
   factories?: string[];
   /** GY-4086: where sessions using this account can run (e.g. build machines vs Lead machine only). */
   runsOn?: string;
+  /** GY-5296: a person's own session on its host reads its login home directly, so builders share that sign-in. */
+  ownSignIn?: boolean;
   /** Its last smoke test (GY-446); null until an executor has run one since the account last changed. */
   smoke: AccountSmoke | null;
   /** The roles it is held from after runs that ended without a result, and why. */
@@ -483,11 +485,14 @@ export function fleetView(registry: AgentRegistry, now: number, host: string | n
     const planInfo = deriveAccountPlan(account, registry.accounts);
     // An account is reported exhausted only on evidence that still holds, and the report names it (GY-3094).
     const evidence = exhaustionEvidence(account.quota, now);
+    const ownSignIn = (registry.machineLogins ?? []).some(report => report.host === account.credential.host && Date.parse(report.at) > now - machineLoginsStaleMs
+      && report.logins.some(login => login.ownSignIn && login.home === account.credential.home));
     return { name: account.name, runtime: account.runtime, model: account.model, modelId: model?.id ?? null, cost: model?.cost ?? null, capability: model?.capability ?? null,
       host: account.credential.host, home: account.credential.home, enabled: account.enabled, maxSessions: account.maxSessions, note: account.note ?? null,
       ...(isLoginHome ? { loginHome: true } : {}),
       ...(factories ? { factories } : {}),
       runsOn,
+      ...(ownSignIn ? { ownSignIn } : {}),
       plan: account.plan ?? planInfo.planName,
       roles: registry.roles.filter(role => role.accounts.includes(account.name)).map(role => ({ role: role.name, preference: role.accounts.indexOf(account.name) + 1, of: role.accounts.length })),
       liveSessions: live.filter(session => session.account === account.name).map(session => ({ id: session.id, role: session.role, work: session.work, host: session.host, since: session.selectedAt })),

@@ -21,7 +21,7 @@ import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
 import type { SmokeResult } from './runner/pi.js';
 import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
 import { hostAccountCheck, hostAccountUsage, readMachineLogins, recordHostAccountCheck, recordHostAccountUsage, withHostAccountUsageLock, clearEndedHostAccountSessions, clearHostAccountSession, hostAccountSessions, registerHostAccountSession } from './host-accounts.js';
-import { defaultLoginHomeTokenFile, defaultLoginHomeUrl, LoginUnavailableError, probeLoginHome, type LoginHomeReachability } from './login-home.js';
+import { defaultLoginHomeTokenFile, defaultLoginHomeUrl, LoginUnavailableError, probeLoginHome, sessionsOutsideLease, type LoginHomeReachability } from './login-home.js';
 import { setting } from './setting.js';
 
 /** Executor-side agent registry client (GY-91): reads the registry, probes local logins, and asks the control plane to select a session. */
@@ -390,11 +390,14 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   return { account, health: observations.find(entry => entry.account === chosen.account!.name)?.health ?? null, skipped, selection: chosen, release: (reason: string, outcome?: RunOutcome) => { record?.clear(); return client.end(chosen.session!.id, reason, outcome).then(() => true, () => false); } };
 }
 
+/** GY-5296: a login a person's own session reads directly (such as ~/.claude linked to it) is shared with that person's sign-in. */
+const withOwnSignIn = <T extends { home: string }>(logins: T[] | null) => logins?.map(login => sessionsOutsideLease(login.home).length ? { ...login, ownSignIn: true as const } : login) ?? null;
+
 /** Refresh due account checks before judging capacity. No session is created by this read. */
 export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, probe: FleetProbe = {}) {
   let fleet: FleetRead;
   try { fleet = await readFleet(config, role, probe); } catch (error) { return { available: false, reason: error instanceof Error ? error.message : 'The agent registry is unreachable', accounts: [], running: null, failover: null }; }
-  const host = config.hostId ?? null, now = probe.now?.() ?? Date.now(), logins = host ? await readMachineLogins(probe, () => discoverHostLogins()) : null;
+  const host = config.hostId ?? null, now = probe.now?.() ?? Date.now(), logins = host ? withOwnSignIn(await readMachineLogins(probe, () => discoverHostLogins())) : null;
   // GY-4785: a fresh install reports its machine's logins too; the report is best effort, so a refusal never fails account health.
   if (!fleet.managed) { if (logins && host && fleet.client?.observe) await fleet.client.observe({ host, observations: [], logins }).catch(() => undefined); return null; }
   const definition = fleet.registry.roles.find(entry => entry.name === role)!;

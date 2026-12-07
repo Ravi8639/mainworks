@@ -196,11 +196,13 @@ export function sessionsOutsideLease(home: string): number[] {
       const variable = runtimeAdapter(kind)!.home!.variable, named = value(variable);
       // A session borrowing through the lease reads the in-memory copy the login home lent it, never the home itself.
       if (named?.includes('/mainworks-login-')) continue;
-      // A session names the home it reads, or reads its runtime's default under its own user.
+      // A session names the home it reads, or reads its runtime's default under its own user. GY-5296: that default may
+      // be a link to the home (~/.claude linked to a fleet account), so the folder it reads is compared, not its name.
       const fallback = runtimeDefaultHome(kind), userHome = value('HOME');
-      if (!words.some(word => word.slice(word.indexOf('=') + 1) === home) && !(named === undefined && fallback && userHome && expandLoginHome(fallback, userHome) === home)) continue;
+      const reads = words.some(word => word.slice(word.indexOf('=') + 1) === home) ? home : named ?? (fallback && userHome ? expandLoginHome(fallback, userHome) : null);
+      if (!reads) continue;
       // The same folder as this machine sees it: a sandbox's or container's folder of that name is its own copy.
-      const seen = statSync(`/proc/${entry}/root${home}`);
+      const seen = statSync(`/proc/${entry}/root${reads}`);
       if (seen.dev === own.dev && seen.ino === own.ino) pids.push(Number(entry));
     } catch { /* gone, or another user's process */ }
   }

@@ -1,0 +1,226 @@
+// GY-5296: the owner shares their own Claude login with the builders on purpose. On the owner's machine ~/.claude is a
+// link to a fleet account's login home, and the owner's own Claude Code reads it there, outside the login-home lease.
+// Over a simulated day with builders borrowing the account and access tokens expiring every hour, only the owner's
+// session refreshes: no lent copy carries a refresh token, so the owner's session is never signed out by a spent one,
+// and each builder borrows again as the owner's session keeps the home fresh. Settings › Agents shows the account once,
+// as shared with your own sign-in.
+import { before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
+import { discoverHostLogins, fleetRoleHealth, proposeFleet } from '../src/fleet.js';
+import { hostAccountsVariable } from '../src/host-accounts.js';
+import type { FleetView } from '../src/model/registry.js';
+import { FleetOverview } from '../web/pages/fleet.js';
+import { api } from './helpers/api.js';
+import { patchEnv } from './helpers/env.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { useTestStore } from './helpers/test-store.js';
+
+const proof = 'e2e:login-home-personal-shared';
+const MACHINE = 'lead-a', ACCOUNT = 'claude-a';
+const realCli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const minute = 60_000, hour = 60 * minute, day = 24 * hour, start = Date.parse('2026-12-07T00:00:00Z');
+const adminToken = `owner-${'t'.repeat(40)}`, loopToken = `loop-${'t'.repeat(40)}`;
+let url = '', dir: string, bin: string, personHome: string, accountHome: string;
+useTestStore('gy-5296-login-home-personal-shared', { credentials: [
+  { id: 'owner', role: 'admin', token: adminToken }, { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: loopToken },
+] }, ctx => { url = ctx.url; });
+
+/**
+ * A Claude Code stand-in reading its login where Claude Code does ($CLAUDE_CONFIG_DIR, else ~/.claude). The person's
+ * session keeps its login in memory, refreshes it 20 minutes before it expires and writes the home; a builder rereads
+ * its borrowed copy and, holding a refresh token, refreshes it 25 minutes before it expires. Every step each calls the API.
+ */
+const claudeRuntime = `#!/usr/bin/env node
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+// A session that only holds its login open, as an idle Claude Code does.
+if (process.env.TAG === 'hold') await new Promise(() => setInterval(() => {}, 1000));
+const server = process.env.TOKEN_SERVER_URL, name = process.env.SESSION_NAME, person = process.env.TAG === 'person';
+const credPath = join(process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME, '.claude'), '.credentials.json');
+const post = async (path, body = {}, headers = {}) => {
+  const res = await fetch(server + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ name, ...body }) });
+  return { status: res.status, body: await res.json() };
+};
+const read = () => { try { return JSON.parse(readFileSync(credPath, 'utf8')).claudeAiOauth; } catch { return null; } };
+const write = login => { const staged = credPath + '.' + process.pid; writeFileSync(staged, JSON.stringify({ claudeAiOauth: login }), { mode: 0o600 }); renameSync(staged, credPath); };
+let held = person ? read() : null, until = null;
+for (;;) {
+  const { body: clock } = await post('/clock');
+  until ??= clock.now + Number(process.env.DURATION_MS ?? Infinity);
+  if (clock.stop || clock.now >= until) break;
+  const login = person ? held : read();
+  if (login) {
+    if (!person && login.refreshToken) await post('/report', { event: 'refresh-token' });
+    if (login.refreshToken && login.expiresAt - clock.now < (person ? 20 : 25) * 60000) {
+      const answer = await post('/refresh', { refreshToken: login.refreshToken });
+      if (answer.status === 200) { write(answer.body); if (person) held = answer.body; }
+    }
+    const current = person ? held : read() ?? login;
+    await post('/api', { at: clock.now }, { Authorization: 'Bearer ' + current.accessToken });
+  }
+  await post('/seen', { now: clock.now });
+  await new Promise(resolve => setTimeout(resolve, 10));
+}
+await post('/bye');
+`;
+
+/** OAuth stand-in on a simulated clock: access tokens last an hour, and each refresh token is single use (a reused one answers invalid_grant). */
+async function startTokenServer(initial: { accessToken: string; refreshToken: string; expiresAt: number }) {
+  let now = start, stop = false, version = 1, current = initial.refreshToken;
+  const expires = new Map([[initial.accessToken, initial.expiresAt]]), live = new Set<string>(), seen = new Map<string, number>();
+  const sessions = new Map<string, { apiOk: number; apiFailed: string[]; invalidGrant: number; refreshes: number; refreshToken: boolean }>();
+  const of = (name: string) => sessions.get(name) ?? sessions.set(name, { apiOk: 0, apiFailed: [], invalidGrant: 0, refreshes: 0, refreshToken: false }).get(name)!;
+  const srv = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'), session = of(String(body.name));
+    const send = (status: number, payload: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(payload)); };
+    if (req.url === '/clock') { live.add(body.name); return send(200, { now, stop }); }
+    if (req.url === '/seen') { seen.set(body.name, body.now); return send(200, {}); }
+    if (req.url === '/bye') { live.delete(body.name); return send(200, {}); }
+    if (req.url === '/report') { session.refreshToken = true; return send(200, {}); }
+    if (req.url === '/api') {
+      const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '', expiresAt = expires.get(token);
+      if (expiresAt !== undefined && expiresAt > body.at) { session.apiOk++; return send(200, {}); }
+      session.apiFailed.push(`${new Date(body.at).toISOString()} ${token} ${expiresAt === undefined ? 'unknown' : 'expired'}`);
+      return send(401, { error: 'invalid access token' });
+    }
+    if (body.refreshToken !== current) { session.invalidGrant++; return send(400, { error: 'invalid_grant' }); }
+    version++; current = `refresh-${version}`; session.refreshes++;
+    const next = { accessToken: `access-${version}`, refreshToken: current, expiresAt: now + hour };
+    expires.set(next.accessToken, next.expiresAt);
+    return send(200, next);
+  });
+  srv.listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  return {
+    url: `http://127.0.0.1:${(srv.address() as { port: number }).port}`, sessions, current: () => current,
+    /** Move the clock on once every running session has acted at the current time. */
+    advance: async (by: number) => {
+      const end = Date.now() + 30_000;
+      while ([...live].some(name => seen.get(name) !== now)) { if (Date.now() > end) throw new Error(`sessions stalled at ${new Date(now).toISOString()}`); await new Promise(resolve => setTimeout(resolve, 5)); }
+      now += by;
+    },
+    now: () => now, end: () => { stop = true; },
+    close: () => new Promise<void>(done => { srv.closeAllConnections?.(); srv.close(() => done()); }),
+  };
+}
+
+before(async () => {
+  process.env[hostAccountsVariable] ??= await temporaryDirectory('gy-5296-host-accounts');
+  dir = await temporaryDirectory('gy-5296-login-home-personal-shared');
+  bin = join(dir, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'package.json'), JSON.stringify({ type: 'module' }));
+  await writeFile(join(bin, 'claude'), claudeRuntime);
+  await chmod(join(bin, 'claude'), 0o755);
+  // The person's own home: ~/.claude is a link to the fleet account's login home.
+  personHome = join(dir, 'home');
+  accountHome = join(personHome, '.coding_agents', ACCOUNT);
+  await mkdir(accountHome, { recursive: true, mode: 0o700 });
+  await symlink(accountHome, join(personHome, '.claude'));
+});
+
+/** The environment a session on this machine starts with: the person's home, naming no Claude login of its own. */
+const sessionEnv = (extra: Record<string, string>) => {
+  const env: Record<string, string | undefined> = { ...process.env, HOME: personHome, XDG_DATA_HOME: join(personHome, '.local', 'share'), ...extra };
+  delete env.CLAUDE_CONFIG_DIR;
+  return env as NodeJS.ProcessEnv;
+};
+const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null ? Promise.resolve(child.exitCode) : once(child, 'exit').then(([code]) => code as number | null);
+
+test(`${proof} — over a simulated day of builders borrowing the account the person's own Claude Code reads through ~/.claude, only it refreshes, it never gets invalid_grant, no lent copy holds a refresh token and every builder keeps a valid access token`, { timeout: 300_000 }, async () => {
+  const initial = { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: start + hour };
+  await writeFile(join(accountHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: initial }), { mode: 0o600 });
+  const tokens = await startTokenServer(initial);
+  const tokenFile = join(dir, 'login-home.token'), { token } = ensureLoginHomeTokenFile(tokenFile);
+  const loginHome = await startLoginHomeServer({ host: MACHINE, token, allowedHomes: [accountHome], home: personHome, leaseTtlMs: 60_000 });
+  const children: ChildProcess[] = [];
+  const output = new Map<string, string>();
+  const collect = (name: string, child: ChildProcess) => {
+    output.set(name, '');
+    for (const stream of [child.stdout, child.stderr]) stream?.on('data', chunk => output.set(name, output.get(name)! + String(chunk)));
+    children.push(child);
+    return child;
+  };
+  try {
+    // The person's own Claude Code, reading ~/.claude directly.
+    const person = collect('person', spawn(process.execPath, [join(bin, 'claude')], { env: sessionEnv({ TAG: 'person', SESSION_NAME: 'person', TOKEN_SERVER_URL: tokens.url }), stdio: ['ignore', 'pipe', 'pipe'] }));
+    // Three builders at a time, each borrowing the account for six hours through the real `host login-home run`, staggered two hours apart.
+    const schedule = [0, 1, 2].flatMap(slot => [0, 1, 2, 3].map(round => ({ name: `builder-${slot}-${round}`, at: start + slot * 2 * hour + round * 6 * hour }))).filter(entry => entry.at < start + day).sort((a, b) => a.at - b.at);
+    const builders: { name: string; exit: Promise<number | null> }[] = [];
+    const launch = (name: string) => {
+      const child = collect(name, spawn(process.execPath, [realCli, 'host', 'login-home', 'run', '--url', loginHome.url, '--host', MACHINE, '--account', ACCOUNT, '--home', accountHome,
+        '--token-file', tokenFile, '--session-id', name, '--holder', MACHINE, '--home-var', 'CLAUDE_CONFIG_DIR', '--', process.execPath, join(bin, 'claude')],
+      { cwd: dir, env: sessionEnv({ TAG: 'builder', SESSION_NAME: name, TOKEN_SERVER_URL: tokens.url, DURATION_MS: String(6 * hour), MAINWORKS_SESSION_SYNC_SECONDS: '0.05' }), stdio: ['ignore', 'pipe', 'pipe'] }));
+      builders.push({ name, exit: ended(child) });
+    };
+    await tokens.advance(0);
+    while (tokens.now() < start + day) {
+      while (schedule[0] && schedule[0].at <= tokens.now()) launch(schedule.shift()!.name);
+      await tokens.advance(2 * minute);
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    tokens.end();
+    const codes = await Promise.all(builders.map(async builder => [builder.name, await builder.exit] as const));
+    await ended(person);
+
+    const personRun = tokens.sessions.get('person')!;
+    assert.equal(personRun.invalidGrant, 0, `the person's session never receives invalid_grant: ${JSON.stringify(personRun)}`);
+    assert.deepEqual(personRun.apiFailed, [], 'the person\'s session stays signed in all day');
+    assert.ok(personRun.refreshes >= 23, `the person's session refreshed each hour: ${personRun.refreshes}`);
+    assert.equal(builders.length, 12, 'twelve builder sessions borrowed the account over the day');
+    for (const [name, code] of codes) {
+      const run = tokens.sessions.get(name);
+      assert.equal(code, 0, `${name} ended cleanly: ${output.get(name)?.slice(-1500)}`);
+      assert.ok(run && run.apiOk > 0, `${name} used the account: ${output.get(name)?.slice(-1500)}`);
+      assert.equal(run.refreshToken, false, `no copy lent to ${name} contains a refresh token`);
+      assert.equal(run.refreshes + run.invalidGrant, 0, `${name} never refreshed the account`);
+      assert.deepEqual(run.apiFailed, [], `${name} kept a valid access token`);
+    }
+    const home = JSON.parse(await readFile(join(accountHome, '.credentials.json'), 'utf8')).claudeAiOauth;
+    assert.equal(home.refreshToken, tokens.current(), 'the login home holds the newest login, written by the person\'s session');
+    assert.equal(loginHome.activeLease(ACCOUNT), null, 'no builder held the refresh lease');
+  } finally {
+    tokens.end();
+    for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await Promise.all(children.map(ended));
+    await loginHome.close(); await tokens.close();
+  }
+});
+
+test(`${proof} — Settings › Agents shows the account once, as shared with your own sign-in, while the person's own Claude Code reads it through ~/.claude`, { timeout: 120_000 }, async t => {
+  await writeFile(join(accountHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'access-ui', refreshToken: 'refresh-ui', expiresAt: Date.now() + hour } }), { mode: 0o600 });
+  patchEnv({ HOME: personHome, XDG_DATA_HOME: join(personHome, '.local', 'share') }, t);
+  const credentialFile = join(dir, 'loop.token');
+  await writeFile(credentialFile, `${loopToken}\n`, { mode: 0o600 });
+  const executor = { url, credentialFile, hostId: MACHINE, repository: 'owner/project' };
+  const logins = () => discoverHostLogins({ directory: join(personHome, '.coding_agents'), home: personHome, executables: () => false });
+  const view = async () => (await api(url, adminToken, 'agent-registry')).body as FleetView;
+  const person = spawn(process.execPath, [join(bin, 'claude')], { env: sessionEnv({ TAG: 'hold' }), stdio: 'ignore' });
+  try {
+    // The machine's executor reports what it holds, the way the loop reports its host, and the owner registers the login.
+    await fleetRoleHealth(executor, 'worker', { logins, cacheMs: 0 });
+    const setup = await api(url, adminToken, 'agent-registry/apply', { body: { ...proposeFleet((await logins()).filter(entry => entry.name === ACCOUNT), MACHINE), reason: 'Setup proposal' } });
+    assert.equal(setup.status, 200, JSON.stringify(setup.body));
+    const current = await view();
+    assert.deepEqual(current.accounts.map(account => [account.name, account.home, account.ownSignIn]), [[ACCOUNT, accountHome, true]], 'the account is shared with the person\'s own sign-in');
+    assert.equal(current.available, undefined, 'the login is not offered again');
+    const page = renderToStaticMarkup(createElement(FleetOverview, { fleet: current }));
+    assert.equal(page.split(`data-account-row="${ACCOUNT}"`).length - 1, 1, 'the account appears once');
+    assert.equal(page.split('Shared with your own sign-in').length - 1, 1, 'the page says once that it is shared with your own sign-in');
+  } finally {
+    person.kill('SIGTERM');
+    await ended(person);
+  }
+});

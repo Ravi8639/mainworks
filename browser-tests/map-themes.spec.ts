@@ -17,9 +17,11 @@ import { proxyApi } from './architecture-world';
 // Each theme is the one design/map/reference.html states (its PNGs are renders of these tokens): its
 // sky, ground, lot, roads, district roofs and HUD accent and edge are that theme's own on the page,
 // and the 3D scene's open ground is nearest its own design's ground. A viewer's choice survives a
-// reload and a new sign-in for the same viewer, and another viewer starts from the default. With
-// motion allowed the base moves; Pause stops all of it at any time; under prefers-reduced-motion
-// nothing moves.
+// reload and a new sign-in for the same viewer, another viewer starts from the default with a choice
+// of their own, and the viewer at the computer itself keeps a choice for the visit only. A choice that
+// cannot be saved, a saved look that cannot be read and a browser without WebGL each say so in one
+// line. With motion allowed the base moves; Pause stops all of it at any time; under
+// prefers-reduced-motion nothing moves.
 
 const repository = 'fixture/python';
 const coordinatorToken = `map-themes-coordinator-${'x'.repeat(32)}`;

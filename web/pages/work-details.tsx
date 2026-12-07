@@ -312,7 +312,8 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const inState = closed ? null : trialFailed ? statusDuration(trial?.finishedAt ?? item.stageEnteredAt, now)
     : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
-  const stepText = trialFailed ? 'Checks failed' : stageLabel(item, now, release, serve);
+  // No per-head test stage exists to fail (193de141b6e6): what failed is the merge writer's attempt to land this head, in the strip's merge stage.
+  const stepText = trialFailed ? 'Could not merge' : stageLabel(item, now, release, serve);
   // GY-5163: the batch gate's verdict on this item — it verified a commit containing its merge, or reverted it and the item is being rebuilt.
   const gateMerges: { sha: string; item: string; reverted: boolean }[] = status?.gateMerges ?? [];
   const gateVerdict = { verified: !!item.delivery && gateMerges.some(entry => entry.sha === item.delivery!.mergeSha && !entry.reverted),

@@ -60,9 +60,9 @@ test('unit:tests/where-things-run-docs.test.ts — the diagram SVG exists, names
   for (const fact of ['graphyard-master-OWNER-NAME.service', 'graphyard-deploy-OWNER-NAME.service', 'graphyard-OWNER-NAME-server-1', 'graphyard-OWNER-NAME-db-1', 'mainworks-trial-', '4310', 'YOUR HOST', 'DOCKER', 'GitHub', 'Agent providers', 'npm + GHCR', 'Your browser', 'Herdr'])
     assert.ok(svg.includes(fact), `the diagram names ${fact}`);
   // GY-3295: the Guide shows where things run as HTML panels, readable at any width, naming the same parts
-  // (check runs in plain words, not by their container name, GY-3714).
+  // (batch gate trials in plain words, not by their container name, GY-3714; GY-5169: the words `guide infra` uses since the per-head trial went).
   const guidePage = read('web/pages/guide.tsx');
-  for (const fact of ['graphyard-master-OWNER-NAME.service', 'graphyard-deploy-OWNER-NAME.service', 'graphyard-OWNER-NAME-server-1', 'graphyard-OWNER-NAME-db-1', 'Check runs', '4310', 'Your Linux host', 'GitHub', 'Agent providers', 'npm and GHCR', 'Your browser'])
+  for (const fact of ['graphyard-master-OWNER-NAME.service', 'graphyard-deploy-OWNER-NAME.service', 'graphyard-OWNER-NAME-server-1', 'graphyard-OWNER-NAME-db-1', 'Batch gate trials', '4310', 'Your Linux host', 'GitHub', 'Agent providers', 'npm and GHCR', 'Your browser'])
     assert.ok(guidePage.includes(fact), `the Guide's Where things run panels name ${fact}`);
 });
 

@@ -15,7 +15,7 @@ import type { Work } from '../src/model';
 // writer with no per-item trial, verified in batches by the batch gate on main, then served.
 const operator = 'test-human-operator', loop = 'master-' + 'm'.repeat(32);
 
-test('e2e:item-stage-strip — Built, Reviewed, Merged, then Verified by the batch gate, then Shipped once served; a batch-gate revert shows Verified failed; no Test merge anywhere', async ({ page, context }) => {
+test('e2e:item-stage-strip — Built, Reviewed, Queued, Merged, then Verified by the batch gate, then Shipped once served; a batch-gate revert shows Verified failed; no Test merge anywhere', async ({ page, context }) => {
   test.setTimeout(180_000); page.setDefaultTimeout(15_000);
   const repo = await gitRepo({ label: 'item-stage-strip', origin: true, files: { 'check.mjs': 'process.exit(0);\n' } });
   const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); repo.git('push', '-q', 'origin', 'main'); return repo.git('rev-parse', 'HEAD'); };
@@ -55,27 +55,27 @@ test('e2e:item-stage-strip — Built, Reviewed, Merged, then Verified by the bat
     };
     const states = async (key: string, expected: string[]) => {
       const stages = await strip(key);
-      await expect(stages).toHaveText([/^Built/, /^Reviewed/, /^Merged/, /^Verified/, /^Shipped/]);
+      await expect(stages).toHaveText([/^Built/, /^Reviewed/, /^Queued/, /^Merged/, /^Verified/, /^Shipped/]);
       await expect.poll(async () => await stages.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-state'))), { timeout: 20_000 }).toEqual(expected);
     };
     const noTestMerge = async () => { await expect(page.locator('body')).not.toContainText(/test merge/i); };
 
     // Merged, not yet verified: the batch gate has not run on a commit containing it.
     await signInWithLink(page, plane.url, kept.key);
-    await states(kept.key, ['done', 'done', 'done', 'current', 'pending']);
+    await states(kept.key, ['done', 'done', 'done', 'done', 'current', 'pending']);
     await noTestMerge();
 
     // The batch gate verifies main's tip, which contains it: Verified done, Shipped next.
     expect((await gate(null, async () => { throw new Error('nothing to revert'); })).outcome).toBe('verified');
     await page.reload();
-    await states(kept.key, ['done', 'done', 'done', 'done', 'current']);
+    await states(kept.key, ['done', 'done', 'done', 'done', 'done', 'current']);
 
     // Main serves the verified commit: Shipped.
     const served = repo.git('rev-parse', 'HEAD'), deploy = deployRecordPath(repo.root);
     mkdirSync(dirname(deploy), { recursive: true });
     writeFileSync(deploy, JSON.stringify({ tip: served, failed: null, reason: null, at: new Date().toISOString(), repository: 'owner/project' }));
     await page.reload();
-    await states(kept.key, ['done', 'done', 'done', 'done', 'done']);
+    await states(kept.key, ['done', 'done', 'done', 'done', 'done', 'done']);
     await noTestMerge();
 
     // A second item fails the batch gate: the gate reverts it on main and the loop reopens it, as the merge writer's rework does.
@@ -89,7 +89,7 @@ test('e2e:item-stage-strip — Built, Reviewed, Merged, then Verified by the bat
     expect(outcome.outcome).toBe('reverted');
     expect((await work(culprit.id)).delivery).toBeUndefined();
     await page.reload();
-    await states(culprit.key, ['done', 'done', 'done', 'failed', 'pending']);
+    await states(culprit.key, ['done', 'done', 'done', 'done', 'failed', 'pending']);
     await noTestMerge();
     // The strip fits a phone and a laptop with no side scroll.
     for (const width of [390, 1280]) {

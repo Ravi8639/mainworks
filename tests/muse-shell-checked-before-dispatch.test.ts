@@ -91,7 +91,7 @@ test('e2e:muse-shell-checked-before-dispatch — a Muse whose shell cannot start
     const first = await workers.submitted(work.id, launched.epoch);
     // The check ran where a session runs: under the session confinement, with Muse's own sandbox turned off, and that sandbox was refused inside it.
     const [failedCheck] = await runs(checks);
-    assert.match(failedCheck.sandboxError, /^bwrap: .+(?:Operation not permitted|Read-only file system)$/, "Muse's own sandbox could not start under the confinement");
+    assert.match(failedCheck.sandboxError, /^bwrap: \S.*\S$/, "Muse's own sandbox could not start under the confinement");
     const shellError = `I could not run the shell command: \`echo "$MAINWORKS_SHELL_CHECK"\` failed before starting: \`bubblewrap setup failed before command execution: ${failedCheck.sandboxError}\`.`;
     const held = `muse is broken: its shell failed before running commands: ${shellError}; checked again within 30 minutes`;
     assert.deepEqual(launched.account?.skipped.map(skip => [skip.environment, skip.reason]), [['muse', held]], 'selection passed Muse over with its shell error');

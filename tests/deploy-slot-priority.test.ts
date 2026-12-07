@@ -88,17 +88,19 @@ test('e2e:deploy-takes-next-heavy-job-slot-ahead-of-merge-trials — a batch gat
     taken.catch(() => {});
     return taken;
   };
-  // Every slot held: the reserved one by an earlier gate, both ordinary ones by merge trials.
-  const holder = await acquireVerificationSlot({ directory: slots, label: 'test merge batch-gate', project: repository, reserved: true, pollMs: 10 });
+  // Every slot held: the reserved one by an earlier gate (named apart from the waiting one, so the seam can tell which holds it), both ordinary ones by merge trials.
+  const holder = await acquireVerificationSlot({ directory: slots, label: 'earlier batch gate', project: repository, reserved: true, pollMs: 10 });
   const trial1 = await acquireVerificationSlot({ directory: slots, label: 'test merge GY-1', project: repository, pollMs: 10 });
   const trial2 = await acquireVerificationSlot({ directory: slots, label: 'test merge GY-2', project: repository, pollMs: 10 });
   let deploying: Promise<string> | undefined, markMidTake!: () => void, firstRead = true;
   const deploy = () => deploying ??= startDeploy(slots, 'd'.repeat(40), order);
   const midTake = new Promise<void>(resolve => { markMidTake = resolve; });
-  // A take that re-reads queue/ does so while it holds the reserved slot: the deploy's ticket is in queue/ before that read.
+  // The seam runs before the take's second read of queue/: the gate holds the reserved slot by then, and the deploy's ticket is in queue/ before that read.
   const gate = waiter('test merge batch-gate', true, async () => {
     if (!firstRead) return; // a later read, once the deploy has run
     firstRead = false;
+    assert.equal(heldSlots(slots).find(entry => entry.slot === gateSlot)?.owner?.label, 'test merge batch-gate',
+      'the take reads queue/ a second time only once it holds the reserved slot');
     deploy();
     await until(deployTicket, 'the deploy queues while the gate holds the reserved slot');
     markMidTake();
@@ -106,10 +108,12 @@ test('e2e:deploy-takes-next-heavy-job-slot-ahead-of-merge-trials — a batch gat
   const trial3 = waiter('test merge GY-3');
   // The gate's take of the reserved slot shows in the directory as its staging entry or as the slot itself.
   const taking = () => readdirSync(slots).some(name => name === `slot-${gateSlot}` || name.startsWith(`.taking-${gateSlot}-`));
+  // A wait that ends at the gate's own error when its acquire throws; a gate that settles ends it too, and the check after reads which way.
+  const untilGate = (condition: () => unknown, what: string, pollMs?: number) => Promise.race([until(condition, what, 10_000, pollMs).then(() => {}), gate.then(() => {})]);
   try {
-    await until(() => queued() === 2, 'the batch gate and the merge trial queue');
+    await untilGate(() => queued() === 2, 'the batch gate and the merge trial queue');
     holder.release();
-    await until(taking, 'the gate takes the reserved slot', 10_000, 1);
+    await untilGate(taking, 'the gate takes the reserved slot', 1);
     deploy(); // during the take: after its read of queue/ and before it is settled
     const kept = 'the gate kept the reserved slot'; // a gate that throws fails the test with its own error
     const first = await Promise.race([midTake.then(() => 'the deploy queued during the take'), gate.then(() => kept)]);

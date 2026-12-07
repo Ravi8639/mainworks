@@ -96,6 +96,11 @@ def say(kind, text):
     with lock:
         write((b'\n' if unfinished else b'') + ('\x1emainworks-' + kind + ' ' + text + '\n').encode())
         unfinished = False
+def notice(text):
+    global unfinished
+    with lock:
+        write((b'\n' if unfinished else b'') + (text + '\n').encode())
+        unfinished = False
 def unbundle(name, data):
     path = os.path.join(session, name)
     open(path, 'wb').write(base64.b64decode(data))
@@ -149,11 +154,11 @@ def send():
                             if head_size <= max_bundle:
                                 bundle = base64.b64encode(open(path, 'rb').read()).decode()
                             else:
-                                write(('mainworks: skipped oversized work bundle (%d bytes)\n' % head_size).encode())
+                                notice('mainworks: skipped oversized work bundle (%d bytes)' % head_size)
                                 sent.update(state=(head, tree, merge_head, tuple(unmerged)))
                                 return
                 else:
-                    write(('mainworks: skipped oversized work bundle (%d bytes)\n' % size).encode())
+                    notice('mainworks: skipped oversized work bundle (%d bytes)' % size)
                     sent.update(state=(head, tree, merge_head, tuple(unmerged)))
                     return
         payload = {'head': head, 'work': work, 'bundle': bundle, **({'mergeHead': merge_head, 'unmerged': unmerged, 'mergeMsg': merge_msg} if merge_head else {})}

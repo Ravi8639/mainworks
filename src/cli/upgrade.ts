@@ -1,6 +1,7 @@
 // `mainworks upgrade` (GY-1962): one command moves the CLI checkout, the server, the loop and
 // executors, and the managed repository's generated files to one dated release, in order.
 import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';
+import { warmImagesInUse } from '../merge-writer/remote-shards.js';
 import { createRequire } from 'node:module';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { writeBackupFile } from '../backup.js';
+import { rotateBackups, writeBackupFile } from '../backup.js';
 import { Store } from '../store.js';
 import { checkoutRelease, compareDateVersions, datedVersionPattern, graphyardBaseBranch, mainworksUpstreamUrl, mainworksVerifiedRef, imageRepository, installationRoot, recordCommit, recordedCommit, type Release } from '../release.js';
 import { repositoryFromRemote } from '../onboarding.js';
@@ -272,6 +273,7 @@ export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHeal
           execFile(process.execPath, argv, { cwd: installationRoot, encoding: 'utf8', maxBuffer: 64_000_000, env: { ...process.env, DATABASE_URL: databaseUrl } },
             (error, stdout, stderr) => done({ status: error ? (typeof error.code === 'number' ? error.code : 1) : 0, signal: (error as NodeJS.ErrnoException & { signal?: NodeJS.Signals } | null)?.signal ?? null, stdout: String(stdout), stderr: String(stderr) })));
         if (run.status !== 0) throw new Error((run.stderr || run.stdout).trim().split('\n').at(-1) || `the backup exited ${run.status ?? run.signal}`);
+        await rotateBackups(inputs.backupFile);
       } else if (step.id === 'health') {
         if (!inputs.url) throw new Error('Set GRAPHYARD_URL so the upgrade can read /healthz');
         await healthVerdict(await fetchHealthFn(`${inputs.url}/healthz?strict`), inputs.target.version, await loopUnitCliCommit(inputs.repoRoot, options.host));
@@ -410,8 +412,38 @@ export const servedRepository = (cliRoot: string): string | null => {
   try { return repositoryFromRemote(git(cliRoot, 'config', '--get', 'remote.origin.url')); } catch { return null; }
 };
 
-/** Removes unused per-commit `mainworks-local:<sha12>` images under the host's image lock. */
-export function pruneImages(run: ChildRun, keep: string[], log: (line: string) => void = line => console.error(line)) {
+/**
+ * Removes unused per-commit `mainworks-local:<sha12>` images under the host's image lock. With the repository `root`,
+ * GY-5162: also stopped trial containers, leftover warm-check images and warm images of commits older than the served
+ * one (`keep[0]`); a running trial's warm image, the served commit's, newer ones and other repositories' stay.
+ */
+export async function pruneImages(run: ChildRun, keep: string[], log: (line: string) => void = line => console.error(line), root?: string) {
+  await pruneLocalImages(run, keep, log);
+  if (root && keep[0]) await pruneSupersededWarmImages(run, root, keep[0], log);
+}
+
+function pruneSupersededWarmImages(run: ChildRun, root: string, served: string, log: (line: string) => void) {
+  // Without `beside`: no warm image send runs while its image may go; a warm build holds this lock, so no warm-check is in flight.
+  return withHostLock(imageLock, async () => {
+    const failed = (what: string) => (error: unknown) => { log(`[mainworks-deploy] ${what}: ${error instanceof Error ? error.message : String(error)}`); return ''; };
+    const lines = async (args: string[]) => String(await Promise.resolve(run('docker', args, { timeoutMs: 60_000 })).catch(failed(`docker ${args.slice(0, 3).join(' ')} failed`))).split('\n').map(line => line.trim()).filter(Boolean);
+    for (const name of await lines(['ps', '--all', '--filter', 'name=^mainworks-trial-', '--filter', 'status=exited', '--filter', 'status=dead', '--format', '{{.Names}}'])) {
+      await Promise.resolve(run('docker', ['rm', '--volumes', name], { timeoutMs: 60_000 })).catch(failed(`could not remove container ${name}`));
+    }
+    for (const tag of await lines(['image', 'ls', 'graphyard-warm-check', '--format', '{{.Tag}}'])) {
+      if (tag !== '<none>') await Promise.resolve(run('docker', ['image', 'rm', `graphyard-warm-check:${tag}`], { timeoutMs: 60_000 })).catch(failed(`could not remove graphyard-warm-check:${tag}`));
+    }
+    const inUse = await warmImagesInUse();
+    for (const tag of await lines(['image', 'ls', 'graphyard-warm', '--format', '{{.Tag}}'])) {
+      const commit = /^[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-([0-9a-f]{12})$/.exec(tag)?.[1];
+      if (!commit || served.startsWith(commit) || inUse.has(`graphyard-warm:${tag}`)) continue;
+      const older = await Promise.resolve(run('git', ['-C', root, 'merge-base', '--is-ancestor', commit, served], { timeoutMs: 20_000 })).then(() => true, () => false);
+      if (older) await Promise.resolve(run('docker', ['image', 'rm', `graphyard-warm:${tag}`], { timeoutMs: 60_000 })).catch(failed(`could not remove graphyard-warm:${tag}`));
+    }
+  }, { holder: 'the post-deploy warm image cleanup', onWait: holder => log(`[mainworks-deploy] waiting for image lock${holder ? ` (${holder})` : ''}`) });
+}
+
+function pruneLocalImages(run: ChildRun, keep: string[], log: (line: string) => void) {
   return withHostLock(imageLock, async () => {
     const kept = new Set(keep.map(sha => sha.slice(0, 12)));
     const failed = (what: string) => (error: unknown) => log(`[mainworks-deploy] ${what}: ${error instanceof Error ? error.message : String(error)}`);
@@ -485,7 +517,10 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
     managesImageLock: true,
     restart: (commit, options) => withHeavyJob(`deploy restart ${commit.slice(0, 12)}`, async () => {
       const backupFile = join(directory, 'backups', `before-${commit.slice(0, 12)}-${Date.now()}.json`);
-      if (process.env.DATABASE_URL) await withStore(process.env.DATABASE_URL, async store => { await mkdir(resolve(backupFile, '..'), { recursive: true }); await writeBackupFile(store.pool, backupFile); });
+      if (process.env.DATABASE_URL) {
+        await withStore(process.env.DATABASE_URL, async store => { await mkdir(resolve(backupFile, '..'), { recursive: true }); await writeBackupFile(store.pool, backupFile); });
+        await rotateBackups(backupFile);
+      }
       if (options?.signal?.aborted) throw new Error('aborted');
       const stamp = releaseOfCommit(cliRoot, commit), build = buildFor(commit);
       const image = install.provider === 'compose' ? `mainworks-local:${commit.slice(0, 12)}` : install.deployment?.image ?? `mainworks-local:${install.installId}`;
@@ -514,7 +549,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
     checkout: commit => publishCliRelease(directory, cliRoot, commit),
     health: deployHealth(cliRoot, url),
     serves: commit => deployHealth(cliRoot, url, 1)(commit).then(() => true, () => false),
-    prune: keep => pruneImages(input.run, keep),
+    prune: keep => pruneImages(input.run, keep, undefined, repoRoot),
     pin: async commit => { if (knownGoodState(directory)) await pinKnownGood({ installDir: directory, repository: repoRoot }, commit, input.run); },
     schema: async commit => revisionSchema(cliRoot, commit),
     database: () => databaseSchemaOf(url),

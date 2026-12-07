@@ -38,8 +38,9 @@ const symptomText: Record<QaSymptom, string> = {
   stuck_loading: 'stays on a loading line', auth_splash: 'shows the sign-in screen to a signed-in owner', error_text: 'shows an error',
   sideways_scroll: 'scrolls sideways', feature_broken: 'does not do what its deployed item promised',
 };
-/** The shared page guard every defect item extends, so its kind is caught before merge. */
+/** The shared page guard every defect item extends, so its kind is caught before merge, and the case that runs it. */
 export const pageGuard = 'browser-tests/pages-seeded-review.spec.ts';
+export const pageGuardProof = 'e2e:pages-seeded-review';
 /** The criterion every defect item (and every item filed from an owner report) carries. */
 export const guardCriterion = (symptom: string) =>
   `Extend the shared page guard (${pageGuard}) or its realistic seed so a page that ${symptomText[symptom as QaSymptom] ?? `shows ${symptom}`} fails before merge, or say in one line why it cannot be`;
@@ -54,8 +55,8 @@ export function qaDefectItem(defect: QaDefect, sha: string, url: string) {
     why: 'A defect only real data shows reaches the owner unless a walk of the live dashboard catches it.',
     simplest: `Fix only what the walk saw on the ${defect.route} page, and extend the shared page guard so its kind is caught before merge.`,
     criteria: [
-      { id: 'AC-1', text: `The ${defect.route} page is fixed on the live dashboard: ${defect.detail}`.slice(0, 2000), proofs: [] as string[] },
-      { id: 'AC-2', text: guardCriterion(defect.symptom), proofs: [] as string[] },
+      { id: 'AC-1', text: `The ${defect.route} page is fixed on the live dashboard: ${defect.detail}`.slice(0, 2000), proofs: [pageGuardProof] },
+      { id: 'AC-2', text: guardCriterion(defect.symptom), proofs: [pageGuardProof] },
     ],
     reason: `The QA walk after the deploy of ${sha.slice(0, 12)} saw this defect on the live dashboard`,
   };

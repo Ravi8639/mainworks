@@ -29,8 +29,8 @@ await mkdir(out, { recursive: true });
 
 const loadingLine = /(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/;
 /** Waits until the page is past sign-in and has read what it shows (no line still verifying, reading, loading or reconnecting), then lets what it fetched settle. */
-const settle = async (tab, timeout = 20_000) => {
-  for (let pass = 0; pass < 4; pass++) {
+const settle = async (tab, timeout = 20_000, passes = 4) => {
+  for (let pass = 0; pass < passes; pass++) {
     await tab.waitForFunction(source => document.body.innerText.trim() && !new RegExp(source).test(document.body.innerText), loadingLine.source, { timeout }).catch(() => {});
     await tab.waitForTimeout(500);
   }
@@ -54,9 +54,9 @@ const exploreTab = async (tab, page, width, name) => {
     if (!label || !await toggle.isVisible().catch(() => false)) continue;
     await toggle.click({ timeout: 5_000 }).catch(() => {});
     // A toggle that left the page ends its exploration; the page is opened again for its screenshot.
-    if (!tab.url().endsWith(`#${page}`)) { await tab.goto(`${url}/#${page}`); await settle(tab); break; }
+    if (!tab.url().endsWith(`#${page}`)) { await tab.goto(`${url}/#${page}`); await settle(tab, 5_000, 1); break; }
     if (defects.some(seen => seen.route === page && seen.symptom === 'stuck_loading')) continue;
-    await settle(tab, 4_000);
+    await settle(tab, 4_000, 1);
     const stuck = await stuckLine(tab);
     if (stuck) defect(page, 'stuck_loading', `Opening "${label}" on the ${page} page leaves "${stuck}" showing at ${width} px`, name);
   }
@@ -78,7 +78,9 @@ try {
       const tab = await context.newPage();
       await tab.addInitScript(value => { localStorage.setItem('graphyard.theme', 'daylight'); localStorage.setItem('graphyard-token', value); }, token);
       await tab.goto(`${url}/#${page}`);
-      await settle(tab);
+      // The QA walk waits once per page; a page already seen stuck is not waited on again at the next width.
+      const stuck = defects.some(seen => seen.route === page && seen.symptom === 'stuck_loading');
+      await (explore ? settle(tab, stuck ? 2_000 : 15_000, 1) : settle(tab));
       const name = `goal-review-${page}-${viewport.width}.png`;
       if (explore) await exploreTab(tab, page, viewport.width, name);
       if (page === 'goals' && goal) {

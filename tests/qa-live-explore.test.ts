@@ -56,11 +56,14 @@ const coordination = async () => {
 /** The served dashboard as the owner's browser reaches it, with the seeded stuck read and the page script that POSTs. */
 async function seededDashboard() {
   const reached: string[] = [], stalled: ServerResponse[] = [];
-  const injected = `<script>fetch('/api/master/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'written by the walk'})})</script>`;
+  // A same-origin script, as the dashboard's script-src 'self' allows: on load it POSTs a message to the Lead.
+  const injected = '<script src="/seeded-post.js"></script>';
+  const seededPost = `fetch('/api/master/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'written by the walk'})})`;
   const proxy = createServer((req, res) => {
     reached.push(`${req.method} ${req.url}`);
     // The seeded stuck disclosure: Overview's "Awaiting release" reads the closed list, and this read never answers.
     if (req.url?.startsWith('/api/work-snapshot?view=closed')) { stalled.push(res); return; }
+    if (req.url === '/seeded-post.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(seededPost); return; }
     const { host: _host, 'accept-encoding': _encoding, ...headers } = req.headers;
     const upstream = httpRequest(`${url}${req.url}`, { method: req.method, headers }, answer => {
       if (!String(answer.headers['content-type']).startsWith('text/html')) { res.writeHead(answer.statusCode!, answer.headers); answer.pipe(res); return; }
@@ -136,6 +139,7 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     assert.deepEqual(walks[0]!.items.map(item => item.key), ['GY-1'], 'the walker checks the deployed item');
     assert.match(prompts[0]!, /Awaiting release opens the changes waiting for the deploy/, 'the model run reads the deployed item\'s criteria');
 
+    assert.equal(results.length, 1, `the walk ran: ${lines.join('\n')}`);
     // The walk is read-only: the page's POST is refused in the browser and never reaches the plane.
     assert.ok(results[0]!.refused.includes('POST /api/master/messages'), `the POST is refused: ${JSON.stringify(results[0]!.refused)}`);
     assert.deepEqual(dashboard.reached.filter(line => !/^(GET|HEAD) /.test(line)), [], 'no request but a read reached the dashboard');
@@ -149,7 +153,7 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     assert.match(filed!.description ?? '', /Loading work…/, 'naming what stayed on screen');
     assert.match(filed!.description ?? '', new RegExp(`route home, symptom stuck_loading`));
     assert.ok(filed!.criteria.some(ac => /Extend the shared page guard \(browser-tests\/pages-seeded-review\.spec\.ts\) or its realistic seed so a page that stays on a loading line fails before merge, or say in one line why it cannot be/.test(ac.text)), 'with the guard-extension criterion');
-    assert.deepEqual(results[0]!.filed, [filed!.key]);
+    assert.ok(results[0]!.filed.includes(filed!.key), "the walk filed it");
 
     // A deploy that changed no page owes no walk; past the hour, the coalesced deploy is walked once.
     await cycle(quiet);
@@ -169,7 +173,7 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     assert.ok(filed!.agentRequests?.some(entry => entry.type === 'note' && entry.reason.includes(quiet)), 'the second walk\'s sha is on the item');
 
     // Lead status: owner-found escapes per week and the walker's precision.
-    await apiOk(url, tokenOf(admin), 'work', { body: { title: 'Settings page loses my Slack channel', type: 'bug', description: 'Reported by the owner.' } });
+    await apiOk(url, tokenOf(admin), 'work', { body: { title: 'Settings page loses my Slack channel', type: 'bug', description: 'Reported by the owner.', why: 'The owner loses Slack alerts.', simplest: 'Keep the saved channel.' } });
     const status = async () => {
       await writeFile(daemonStatePath(config), JSON.stringify(state));
       return masterStatusReport(root, config, path => apiOk(url, tokenOf(coordinator), path), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);

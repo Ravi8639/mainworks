@@ -13,6 +13,7 @@ import {
   type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
 } from './map-town';
 import MapScene2D from './map-2d';
+import OverviewBrief from '../components/overview-brief';
 
 export { lineStations };
 export type { LineStation };
@@ -186,6 +187,8 @@ export interface MapViewProps {
   onSource(path: string, revision?: string): void;
   onInvestigate(edge: RuledEdge): void;
   onAsk(ask: AskView): void;
+  /** GY-5120: the Overview's bottleneck and the owner's decisions, over the scene. */
+  brief?: ReactNode;
 }
 
 /** The side card's width on a wide screen, which the scene keeps the base clear of. */
@@ -197,7 +200,7 @@ export const CARD_WIDTH = 356;
  * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
  * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
  */
-export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
+export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
@@ -423,6 +426,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
       </div>}
       {scene}
       {panel}
+      {brief}
     </div>
     {knowledge && overlays && overlays.lobby.length > 0 && selection?.kind !== 'yard' && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
       <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
@@ -556,5 +560,6 @@ export default function MapPage(dashboard: Dashboard) {
     onInvestigate={investigate}
     // Ask opens an investigation's summary on its link, and Ask again closes it.
     onAsk={ask => setOpenAsk(open => open?.id === ask.id ? null : ask)}
+    brief={<OverviewBrief {...dashboard}/>}
   />;
 }

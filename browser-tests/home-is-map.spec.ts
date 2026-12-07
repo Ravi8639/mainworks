@@ -19,7 +19,7 @@ import { noSideScroll } from './map-scene';
 
 // e2e:home-is-map — GY-5120 AC-1. A real control plane maps this repository's own checkout (the loop's
 // architecture pass, then the real serve pass). A worker blocks one item (the bottleneck) and parks
-// another on a decision only the owner can make. Signing in, by link or by token with no page asked,
+// another on a decision only the owner can make. Signing in, by a link that names no page or with a token after signing out,
 // lands on the Map with the bottleneck line, its next action and the owner's decision on a glass panel
 // over the scene; the decision opens its item, and the Overview is one click away with every fact it
 // showed. No sideways scroll at 1280x800 or 390x844; screenshots kept for review.
@@ -82,7 +82,8 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
 
     for (const [width, height] of [[1280, 800], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
-      // A sign-in link that names no page lands on the Map.
+      // A sign-in link that names no page, opened afresh, lands on the Map.
+      await page.goto('about:blank');
       await signInWithLink(page, plane.url, '');
       await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await expect(page.locator('[data-map-canvas]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
@@ -106,7 +107,7 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
 
       // The decision opens its item.
       await brief(page).locator('[data-map-decision]').click();
-      await expect(page.getByRole('heading', { name: 'Live-install proofs' })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      await expect(page.getByRole('heading', { name: 'Live-install proofs', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await page.getByRole('button', { name: '← Back' }).first().click();
 
       // The Overview, with every fact it shows, is one click away.
@@ -120,13 +121,13 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
       await page.screenshot({ path: `${shots}/overview-${width}.png`, fullPage: true });
     }
 
-    // Signing in with a token on an address that names no page lands on the Map too.
-    const fresh = await context.newPage();
-    await fresh.goto('/?sign-in');
-    await fresh.getByLabel('Access token').fill(adminToken);
-    await fresh.getByRole('button', { name: 'Open control plane' }).click();
-    await expect(fresh.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
-    await expect(brief(fresh).locator('[data-map-bottleneck]')).toContainText('Work blocked', { timeout: VERIFY_TIMEOUT_MS });
+    // Signing out from the Overview and back in with a token lands on the Map too.
+    await page.getByLabel('Account menu').click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByLabel('Access token').fill(adminToken);
+    await page.getByRole('button', { name: 'Open control plane' }).click();
+    await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await expect(brief(page).locator('[data-map-bottleneck]')).toContainText('Work blocked', { timeout: VERIFY_TIMEOUT_MS });
   } finally {
     await plane.close();
     restoreRoot();

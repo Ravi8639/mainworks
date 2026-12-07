@@ -125,6 +125,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:a3a887c32c524dd26ae00e90946ace0814c2f32c7df0abfde5acfa771488459a',
   // GY-5220: the work index's board form of a done item keeps its post-deploy records and policy revision, so a goal's outcome check reads its items' checks.
   'sha256:d0dea2c0078ea019746f736c986997873de996fc13969c4b41eb81cf4300abef',
+  // GY-5118: each signed-in viewer's own Map theme and view (viewer_preferences).
+  'sha256:aba854cd7f406e762144901fa9bfc575b6aa858c9dfc5e5fc45c5582af6b164d',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

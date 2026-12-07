@@ -182,15 +182,19 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
       await noSideScroll(page, `${key} in 2D at 1280`);
     }
 
-    // The same switches on a phone, with no sideways scroll.
+    // The same switches on a phone, with no sideways scroll, the page's Details disclosure open as well.
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('details.map-details summary').click();
+    await expect(page.locator('[data-map-revision-details]')).toBeVisible();
     await themeButton(page, 'highlands').click();
     await expectHudIn(page, 'highlands');
     await expect(themeButton(page, 'colony')).toBeInViewport();
     await expect(viewButton(page, '3d')).toBeInViewport();
     await page.screenshot({ path: join(shots, 'highlands-2d-390x844.png'), fullPage: true });
-    await noSideScroll(page, 'Highlands in 2D at 390');
+    await noSideScroll(page, 'Highlands in 2D at 390, Details open');
     await page.setViewportSize({ width: 1280, height: 800 });
+    await noSideScroll(page, 'Highlands in 2D at 1280, Details open');
+    await page.locator('details.map-details summary').click();
 
     // The choice survives a reload of the Map's own address…
     await wholeBase(page);

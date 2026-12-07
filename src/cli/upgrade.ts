@@ -443,10 +443,17 @@ export async function installInFlight(root: string, repository: string, slots: s
   return null;
 }
 
-/** Work a restart of the loop or control plane would kill on this install: a review being launched (a product review's build and screenshots), a trial, or a verification. The batch gate resumes its batch after a restart, so it never holds one. */
+/**
+ * Work a restart of the loop or control plane would kill on this install: a review being launched (a product review's build and
+ * screenshots), a trial, or a verification. The batch gate resumes its batch after a restart, so it never holds one.
+ * GY-5148: a Builder trial check on a test machine (its slot names the host) holds none either: its run survives the restart,
+ * it records no proof, and under steady load one is always running. A check's local part runs in the loop's own process, which the
+ * restart ends and nothing adopts, so it still holds one.
+ */
 export async function restartWouldKill(root: string, repository: string, slots: string = heavyJobsDirectory()): Promise<string | null> {
   if ((await readReviewLedger(root)).reviews.some(record => record.state === 'pending' && record.launching)) return 'a review is being launched';
-  const held = (await liveSlots(slots)).find(({ owner }) => owner?.project?.toLowerCase() === repository.toLowerCase() && owner.step !== 'batch gate' && /^(?:merge trial|test merge|worker verification|builder trial check) /.test(owner.label));
+  const held = (await liveSlots(slots)).find(({ owner }) => owner?.project?.toLowerCase() === repository.toLowerCase() && owner.step !== 'batch gate'
+    && !(owner.step === 'builder trial check' && owner.host) && /^(?:merge trial|test merge|worker verification|builder trial check) /.test(owner.label));
   return held ? `${held.owner!.label} is running` : null;
 }
 

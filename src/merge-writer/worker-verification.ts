@@ -71,8 +71,9 @@ export async function runWorkerVerification(root: string, work: Work, input: Wor
       options.onHost?.(machine.host);
       return await verifyOnRemote(root, work, input, baseBranch, parent, machine.host, options);
     } catch (error) {
-      if (!(error instanceof HostDroppedError)) throw error;
-      progress(`remote test machine ${machineName(machine.host)} dropped (${error.reason}); running on this machine`);
+      // A failing test comes back as a record; anything thrown is the test machine's fault, so the run moves here.
+      const reason = error instanceof HostDroppedError ? error.reason : error instanceof Error ? error.message : String(error);
+      progress(`test machine ${machineName(machine.host)} could not run it (${reason.slice(-300)}); running on this machine`);
       options.onHost?.(undefined);
     } finally { machine.release(); }
   }

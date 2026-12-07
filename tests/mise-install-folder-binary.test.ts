@@ -20,6 +20,6 @@ for (const which of ['fails', 'names the folder'] as const) test(`unit:mise-inst
   writeFileSync(join(shims, 'pi'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   writeFileSync(join(shims, 'mise'), which === 'fails' ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\necho ${join(version, 'pi')}\n`, { mode: 0o755 });
   const resolved = realRuntimeBinary('pi', { PATH: `${shims}:/usr/bin:/bin`, MISE_DATA_DIR: mise });
-  assert.match(resolved, /\/installs\/pi\/(1\.8\.0|latest)\/pi\/pi$/, 'the binary inside the folder, never the folder');
+  assert.equal(resolved, join(version, 'pi', 'pi'), 'the binary inside the folder of the real version: never the folder, and never through the latest symlink (GY-5260)');
   assert.equal(execFileSync(resolved, { encoding: 'utf8' }), 'pi-ran\n');
 });

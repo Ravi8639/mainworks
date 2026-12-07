@@ -4,7 +4,8 @@ import { goalName } from '../../src/model/project-memory';
 import { isClosed, type Work } from '../../src/model';
 import type { Dashboard } from './dashboard';
 import { PageHeader } from '../components/page-layout';
-import { hostOwnerAddKind, itemHumanOnlyRows, openHumanOnly } from '../../src/model/human-request';
+import { hostOwnerAddKind, itemHumanOnlyRows } from '../../src/model/human-request';
+import { bottleneckOwner, humanOnlyRows } from '../components/overview-brief';
 import { humanAsk } from '../../src/model/human-ask';
 import { bottleneckLine, type Bottleneck } from '../../src/model/overview-bottleneck';
 import { formatDuration } from '../../src/model/duration';
@@ -17,7 +18,6 @@ import FirstRunPage from './first-run';
 import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist, { checklistShown } from '../components/home-checklist';
-import { friendlyName } from '../fun';
 import { dashboardCounts, verifiedLive } from '../../src/model/dashboard-snapshot';
 import { releaseView } from '../../src/model/release';
 import type { FlowReport } from '../../src/server/flow';
@@ -43,7 +43,7 @@ export default function HomePage(dashboard: Dashboard) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
   const unfinished = !(dashboard.counts?.delivered ?? 0) && !hasMergedWork(work);
-  const humanRows = [...(status?.humanOnly ?? openHumanOnly(work.map(item => ({ work: item })), now))].sort((a, b) => b.waitedMs - a.waitedMs);
+  const humanRows = humanOnlyRows(work, status, now);
   const requests = itemHumanOnlyRows(humanRows);
   const ownerAdds = humanRows.filter(row => row.rule === hostOwnerAddKind);
   const outdated = hostsNeedingUpdate(status);
@@ -72,7 +72,7 @@ export default function HomePage(dashboard: Dashboard) {
   const goals = [...new Set(open.flatMap(item => item.goal ? [goalName(item.goal)] : []))].sort().map(goal => ({ goal, verifiedLive: 0, ...(counts.goals[goal] ?? { shipped: 0, total: 0 }) }));
   // GY-5123: the server computes the bottleneck once; the Lead is woken with the same one.
   const bottleneck = (status?.bottleneck ?? null) as Bottleneck | null;
-  const bottleneckOwner = bottleneck ? bottleneck.worker ? friendlyName(bottleneck.worker) ?? bottleneck.worker : bottleneck.owner : '';
+  const owner = bottleneck ? bottleneckOwner(bottleneck) : '';
 
   useEffect(() => {
     if (detail !== 'Awaiting release' && !detail?.startsWith('goal:')) return;
@@ -94,7 +94,7 @@ export default function HomePage(dashboard: Dashboard) {
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
     <PageHeader title="Overview" fact={velocity}/>
-    {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneckLine(bottleneck, now)}</span><span>{bottleneckOwner} · {bottleneck.count} affected ›</span></button></div>}
+    {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneckLine(bottleneck, now)}</span><span>{owner} · {bottleneck.count} affected ›</span></button></div>}
     <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
@@ -108,7 +108,7 @@ export default function HomePage(dashboard: Dashboard) {
       {(outdated.length > 0 || ownerAdds.length > 0) && <button type="button" aria-pressed={detail === 'Machines'} onClick={() => setDetail('Machines')}>Machine setup</button>}
     </div>
     <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2>}
-      {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{bottleneckOwner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
+      {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
       {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>}
       {detail === 'Work' && <><div className="overview-actions"><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button></div>{itemRows(open)}</>}

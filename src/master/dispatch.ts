@@ -1,8 +1,7 @@
 // Concern: dispatching a worker — dispatchability, the worker launch, its prompt and environment.
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { z } from 'zod';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { ChildProcessError, defaultChildRun } from '../child-runner.js';
 import { discover, assertRepository } from '../onboarding.js';
 import { concurrentOverlap, plannedTestFileConflicts, resourceConflicts } from '../coordination.js';
@@ -16,7 +15,7 @@ import { loopObservation, loopObservationProofs, observationWindowHold, servingR
 import type { MasterConfig, WorkerProfile } from './profiles.js';
 import { runtimeLoginHomes } from './profiles.js';
 import { loadMasterConfig, readWorkerCredential } from './config.js';
-import { atomicPrivateWrite, readCredentialFile } from '../private-file.js';
+import { readCredentialFile } from '../private-file.js';
 import { CredentialMaskError, type MaskProbe } from './confinement.js';
 import { agentLaunchPlan, NoHealthyAccountError, onSelectedSession, recordObservedExhaustion, selectAccount, sharedGitDirectory } from './environments.js';
 import { workerSessionLaunch } from '../runner/pi-launch.js';
@@ -28,8 +27,7 @@ import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessi
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
 import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
-import { coolSessionHost, errorHeadAndTail, remoteLaunchCooldownMs } from '../hosts.js';
-import { runtimeSessionId } from '../model/token-costs.js';
+import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
 import { readAttemptLaunch } from './session-resume.js';
@@ -42,8 +40,10 @@ import { cycleBaseTip, dependencyDirectories, failureText, preservedWorkNote, sh
 import { installWorkerHarness, prepareSessionHarness, sandboxFailureRule, sessionSlotsGrant, submissionPolicyRule, trialCheckRule } from './harness.js';
 import { withVerificationPath } from './verification-slots.js';
 import { holdRepeatedLimitAccount, repeatedLimitAccount } from './launch-account.js';
+import { classifyRemoteLaunchFault, clearAccountStartFailures, describeStartFailures, recordAccountStartFailure, RemoteLaunchFaultError, type AccountStartFailure } from './launch-faults.js';
 import { dispatchedFile, DispatchReservedError } from './dispatch-reservation.js';
 import { projectMemoryDigest, type ProjectMemory } from '../model/project-memory.js';
+import { seamWorkerSection } from '../model/goal-seam.js';
 import { readProjectMemory } from '../project-memory.js';
 import { readVerificationMaps, verificationMapDigest, type VerificationMap } from '../verification-maps.js';
 import { namedPaths } from '../model/documentation-glob.js';
@@ -54,6 +54,7 @@ import { lastIdleStoppedAccount } from '../model/attempt-bound.js';
 import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { stateDirectory } from '../install/layout.js';
 import { loopAuthorEnvironment, sessionAuthorEnvironment, workerCommitterEnvironment } from '../check-in-author.js';
+import { plannedComponentsDigest, type KnowledgeComponent } from '../architecture/knowledge.js';
 
 /** The launcher's own runner: the CLI as a child, and git. */
 type WorkerCommand = (command: string, args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: ('ignore' | 'pipe' | 'inherit')[] }) => string | Buffer | Promise<string | Buffer>;
@@ -268,32 +269,6 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
 
 export const herdrAttach = (pane: string, workspace?: string | null) => `herdr pane attach ${pane}${workspace ? ` --workspace ${workspace}` : ''}`;
 
-export interface AccountStartFailure { account: string; kind: string; reason: string; at: string }
-const accountStartFailureSchema = z.object({ kind: z.string().min(1).max(40), failures: z.number().int().min(1), reason: z.string().min(1).max(500), at: z.string() }).strict();
-const accountStartFailureLogSchema = z.object({ version: z.literal(1), accounts: z.record(z.string(), accountStartFailureSchema).default({}) }).strict();
-export type AccountStartFailures = z.infer<typeof accountStartFailureLogSchema>['accounts'];
-export const accountStartFailurePath = (config: Pick<MasterConfig, 'credentialFile'>) =>
-  resolve(dirname(config.credentialFile), `${basename(config.credentialFile).replace(/\.token$/, '')}.start-failures.json`);
-export async function readAccountStartFailures(config: Pick<MasterConfig, 'credentialFile'>): Promise<AccountStartFailures> {
-  try { return accountStartFailureLogSchema.parse(JSON.parse(await readFile(accountStartFailurePath(config), 'utf8'))).accounts; }
-  catch { return {}; }
-}
-export async function recordAccountStartFailure(config: Pick<MasterConfig, 'credentialFile'>, account: string, kind: string, reason: string, now = Date.now()) {
-  const log = await readAccountStartFailures(config);
-  log[account] = { kind: kind.slice(0, 40), failures: (log[account]?.failures ?? 0) + 1, reason: reason.slice(0, 500), at: new Date(now).toISOString() };
-  await atomicPrivateWrite(accountStartFailurePath(config), { version: 1, accounts: log });
-  return log[account];
-}
-export async function clearAccountStartFailures(config: Pick<MasterConfig, 'credentialFile'>, account: string) {
-  const log = await readAccountStartFailures(config);
-  if (!log[account]) return;
-  delete log[account];
-  await atomicPrivateWrite(accountStartFailurePath(config), { version: 1, accounts: log });
-}
-export const describeStartFailures = (failures: readonly AccountStartFailure[], launchedOn: string | null) =>
-  `${failures.map(failure => `${failure.account} failed to start: ${failure.reason}`).join('; ')}; launched on ${launchedOn ?? 'no named account'}`;
-
-
 /** GY-5115: preflight the login-home service before claiming an attempt so a 403 refusal never burns an epoch. GY-5114: `remote` asks too whether the login may be lent to another host. */
 async function verifyLoginHomeAllowed(
   loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
@@ -365,7 +340,9 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const harness = await installWorkerHarness(config, { ...profile, kind: launch.kind as WorkerProfile['kind'] }, work.key, prepared).catch(error => ({ applied: false, reason: error instanceof Error ? error.message : 'Worker rules could not be written' }));
     const memory = await readProjectMemory(root).catch(() => null);
     const maps = await verificationMaps(root, config.baseBranch).catch(() => []);
-    const prompt = workerPrompt({ ...config, fastGates: workerFastGatesPresent(root), kind: launch.kind }, prepared.work ?? work, profile, prepared.epoch, prepared.dependencies ?? null, memory, prepared.base, maps, rework, diagnosis + await preservedWorkNote(root, work.key, defaultChildRun));
+    const activeWork = { ...prepared.work ?? work, goalSeam: work.goalSeam };
+    const knowledge = activeWork.plannedFiles?.length ? await readWorkerKnowledge(config, profile).catch(() => null) : null;
+    const prompt = workerPrompt({ ...config, fastGates: workerFastGatesPresent(root), kind: launch.kind }, activeWork, profile, prepared.epoch, prepared.dependencies ?? null, memory, prepared.base, maps, rework, diagnosis + await preservedWorkNote(root, work.key, defaultChildRun), knowledge);
     const sessionHarness = await prepareSessionHarness(root, config, { role: 'worker', kind: launch.kind, profile: profile.name, branch: prepared.branch ?? `graphyard/${work.key.toLowerCase()}-${prepared.epoch}`, credentialFiles: [profile.credentialFile!] });
     let sandbox: ReturnType<typeof verifyWorkerSandbox> | null = null;
     try {
@@ -488,47 +465,6 @@ export const workerRunHandle = (item: Pick<Work, 'key' | 'title'>, profile: Pick
   ...(run.initialHead ? { initialHead: run.initialHead } : {}), ...(run.runtimeStartedAt ? { runtimeStartedAt: run.runtimeStartedAt } : {}) });
 /** A worker that exited inside its startup observation. `launch` carries what the loop needs to judge that ending (GY-5069). */
 export class HeadlessWorkerExit extends Error { constructor(message: string, readonly moveOn: boolean, readonly epoch: number, readonly launch?: { run: string; path: string; initialHead: string | null; runtimeStartedAt: string; runtime: string; exit: string }) { super(message); } }
-export type RemoteLaunchFaultStep = 'ssh' | 'transfer' | 'container-boot';
-const remoteLaunchStepLabels: Record<RemoteLaunchFaultStep, string> = {
-  ssh: 'SSH',
-  transfer: 'commit or image transfer',
-  'container-boot': 'container boot',
-};
-export interface RemoteLaunchFault { step: RemoteLaunchFaultStep; stepLabel: string; detail: string; cooldownReason: string }
-export class RemoteLaunchFaultError extends Error {
-  constructor(
-    readonly host: string,
-    readonly step: RemoteLaunchFaultStep,
-    readonly stepLabel: string,
-    readonly cooldownReason: string,
-    readonly epoch: number,
-  ) {
-    super(`remote Builder launch on ${host} failed during ${stepLabel}: ${cooldownReason}`);
-  }
-}
-/** GY-5076: classify pre-start remote transport, transfer or container-boot failures; post-start agent failures return null. */
-export function classifyRemoteLaunchFault(output: string): RemoteLaunchFault | null {
-  if (!output.trim()) return null;
-  if (runtimeSessionId(output) || output.includes('\u001emainworks-started')) return null;
-  const cleaned = output
-    .split('\n')
-    .filter(line => !/^Preparing \S+: sending this commit and any test image it lacks\s*$/.test(line.trim()))
-    .join('\n')
-    .trim();
-  if (!cleaned) return null;
-  let step: RemoteLaunchFaultStep | null = null;
-  if (/\b(?:receive-pack|receive-image|prepare-run|need-image|git bundle|bundle transfer|commit transfer|image transfer|image load|image send|warm image|docker save|docker load|no byte progress|pack-objects|unpack-objects|unbundle)\b/i.test(cleaned)) {
-    step = 'transfer';
-  } else if (/before the agent started|wrote no output before startup timeout|before writing any output|\brun-session\b|docker:\s*Error|docker run|OCI runtime|container boot|container start|Cannot connect to the Docker daemon|unable to find image|No such image|CreateDiff|overlayfs|starting container process|helper Docker launch/i.test(cleaned)) {
-    step = 'container-boot';
-  } else if (/\bssh:|ssh_exchange_identification|kex_exchange_identification|Permission denied \(publickey|Host key verification failed|Could not resolve hostname|Connection refused|Connection reset|Connection timed out|No route to host|ControlPath|ControlMaster|mux_client|ssh exited 255|\bSSH\b[^\n]*(?:fail|error|refused|reset|timed?\s*out|closed|dropped)/i.test(cleaned)) {
-    step = 'ssh';
-  }
-  if (!step) return null;
-  const stepLabel = remoteLaunchStepLabels[step];
-  const detail = errorHeadAndTail(cleaned, 300).replace(/\s+/g, ' ');
-  return { step, stepLabel, detail, cooldownReason: `${stepLabel} failed: ${detail}` };
-}
 export function autonomousSession(outcome: string, blocker: string, failureException = '') {
   return `Decide and act on your own: ${outcome}. Never stop to ask a human for confirmation, never end your turn with a question, and never offer a menu of options to choose from; choose what the criteria and these instructions support and carry it out. `
     + `If a command you need is refused or cannot succeed${failureException}, ${blocker}, naming the exact command that was blocked and its error, then stop. A session that ends waiting on input is recorded as failed with that reason.`;
@@ -539,7 +475,7 @@ export const workerLeadSection = (work: Partial<Pick<Work, 'why' | 'simplest'>>)
   ? `Read why and simplest first and stay inside them. Why: ${work.why ?? 'not stated'} Simplest: ${work.simplest ?? 'not stated'} ` : '';
 export function workerPrompt(
   config: Pick<MasterConfig, 'cliPath'> & Partial<Pick<MasterConfig, 'repository' | 'run'>> & { fastGates?: boolean; kind?: string },
-  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages' | 'sourceRefs'>>,
+  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'goalSeam' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages' | 'sourceRefs' | 'plannedFiles'>>,
   profile: Pick<WorkerProfile, 'principal'>,
   epoch: number,
   dependencies?: Pick<SharedDependencies, 'shared'> | null,
@@ -548,18 +484,23 @@ export function workerPrompt(
   verificationMaps?: readonly VerificationMap[] | null,
   rework?: AppliedRework | null,
   diagnosis = '',
+  /** GY-5113: the knowledge base the Map shows, for the planned components' purpose lines; null or omitted adds nothing. */
+  knowledge?: Parameters<typeof plannedComponentsDigest>[0],
 ) {
   const installed = dependencies?.shared.length ? `The assigned worktree needs no dependency install: ${dependencies.shared.map(entry => `${entry.name} ${entry.how === 'reachable' ? 'already resolves to' : 'is shared with'} the install at ${entry.source}`).join(', ')}, for this exact lockfile. Do not install dependencies again unless you change the lockfile. ` : '';
   const memoryDigest = projectMemoryDigest(memory, 'worker', { baseSha: baseSha ?? undefined });
   const standards = reviewStandards(work), criteria = criteriaListing(work.criteria, work.scenarioRequirements);
-  return `Implement ${work.key}: ${work.title}. ${workerLeadSection(work)}Done when every criterion below holds on a commit on your assigned branch, submitted with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; on lease loss, stop (guide complete). `
-    + `Run node ${config.cliPath} status ${work.key} before editing, node ${config.cliPath} ask ${work.key} QUESTION to investigate, and never weaken criteria. Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
+  return `Implement ${work.key}: ${work.title}. ${workerLeadSection(work)}${seamWorkerSection(work.goalSeam)}Done when every criterion below holds on a commit on your assigned branch, submitted with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; on lease loss, stop (guide complete). `
+    // GY-5113: `map` reads the knowledge base the Map shows — what a file's component is for and what uses it — before a file is touched.
+    + `Run node ${config.cliPath} status ${work.key} and node ${config.cliPath} map PATH before editing, node ${config.cliPath} ask ${work.key} QUESTION; never weaken criteria. `
+    + `Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
     + attemptBoundSection(config.run, work, epoch)
     + installed
     // GY-5185: the branches or commits an item lands are in its checkout on the coordinator by their own names, and on a build machine also under refs/graphyard/source/*.
     + (work.sourceRefs?.length ? `This item lands existing work. Its source refs ${work.sourceRefs.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/graphyard/source/ plus its name without the refs/heads/ or refs/remotes/ prefix. Land them with git merge or git cherry-pick. ` : '')
     + (memoryDigest || '')
     + verificationMapDigest(verificationMaps, [...new Set([work.description ?? '', ...(work.criteria ?? []).map(criterion => criterion.text)].flatMap(namedPaths))], 'worker')
+    + plannedComponentsDigest(knowledge, work.plannedFiles)
     + standards.simplicity
     + (work.type === 'feature' || work.type === 'bug' ? standards.ux : '')
     + (config.kind === 'claude' ? destructivePromptGuidance : config.kind === 'opencode' ? externalDirectoryPromptGuidance : '')
@@ -575,6 +516,16 @@ export function workerPrompt(
     + `Before complete: 1. Run node ${config.cliPath} sync ${work.key} and resolve conflicts. 2. ${submissionPolicyRule}${config.fastGates ? workerFastGatesSentence : ''}`
     + `3. Run node ${config.cliPath} review self ${work.key} and fix each BLOCKING finding. 4. ${sandboxFailureRule}${trialCheckRule(config.cliPath, work.key)}`
     + `You decide and act on your own; end with complete or a recorded blocker naming the command and its error (node ${config.cliPath} blocked ${work.key} ${epoch} REASON).`;
+}
+
+/** GY-5113: the knowledge base the Map shows, read with the Builder's own credential as its `map` reads it; the caller drops whatever fails. */
+async function readWorkerKnowledge(config: Pick<MasterConfig, 'url'>, profile: Pick<WorkerProfile, 'credentialFile'>) {
+  const token = await readCredentialFile(profile.credentialFile!);
+  const response = await fetch(`${config.url.replace(/\/+$/, '')}/api/architecture/card`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000) });
+  if (!response.ok) throw new Error(`the control plane answered ${response.status}`);
+  const body = await response.json() as { components?: KnowledgeComponent[] };
+  if (!Array.isArray(body?.components)) throw new Error('the control plane answered no components');
+  return { components: body.components };
 }
 
 function attemptBoundSection(run: MasterConfig['run'] | undefined, work: Partial<Pick<Work, 'lastAssignment' | 'pipeline'>>, epoch: number) {

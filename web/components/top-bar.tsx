@@ -3,7 +3,7 @@ import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
-import { firstViewOfSection, sections, viewFor, visibleViews, type Section, type View } from '../pages';
+import { firstViewOfSection, resolveViewId, sections, viewFor, visibleViews, type Section, type View } from '../pages';
 import type { Dashboard } from '../pages/dashboard';
 import { mergedAt, shippedCounts } from '../groups';
 import { workersView } from '../workers-view';
@@ -163,7 +163,7 @@ export interface CaretakerFault { summary: string; view: string }
 
 /**
  * GY-3598: what the Caretaker pill reports. Once GY-3593 reports `status.caretaker`, it reads that;
- * until then, it reads from master status attention and the stall alarm.
+ * until then, it reads the faults the dashboard itself reported (GY-5269), master status attention and the stall alarm.
  */
 function caretakerSummary(status: Dashboard['status'], work: Work[], now: number): { faults: CaretakerFault[]; minutesAgo: number } {
   const reported = status?.caretaker as { faults?: { summary?: string; view?: string }[]; checkedAt?: string } | null | undefined;
@@ -176,7 +176,9 @@ function caretakerSummary(status: Dashboard['status'], work: Work[], now: number
       minutesAgo,
     };
   }
-  const faults: CaretakerFault[] = [];
+  // GY-5269: each fault the control plane stored for the dashboard, once per page and kind, as a link to the page that saw it.
+  const faults: CaretakerFault[] = (Array.isArray(status?.dashboardFaults) ? status.dashboardFaults as { summary?: string; view?: string }[] : [])
+    .map(f => ({ summary: String(f.summary ?? 'Fault'), view: resolveViewId(typeof f.view === 'string' ? f.view : 'lead') }));
   if (typeof status?.setup?.stallAlarm === 'string' && status.setup.stallAlarm.trim()) {
     faults.push({ summary: status.setup.stallAlarm, view: 'lead' });
   }
@@ -289,13 +291,14 @@ function MainworksMark() {
 
 /** Open a destination: its first page this session may see, with the destination's own address. */
 function goTo(dashboard: Dashboard, section: Section) {
-  openView(dashboard, firstViewOfSection(dashboard, section).id, section);
+  openView(dashboard, firstViewOfSection(dashboard, section).id);
 }
 
-/** Open one page by its view id, an open work item closed, under the given address (the page's own unless named). */
-function openView(dashboard: Pick<Dashboard, 'setSelected' | 'setView'>, view: string, hash = view) {
+/** Open one page by view id, an open work item closed: the first page of a destination opens under the address of that destination, any other page under its own. */
+function openView(dashboard: Dashboard, view: string) {
   dashboard.setSelected(null);
   dashboard.setView(view);
+  const hash = sections.find(section => firstViewOfSection(dashboard, section.id).id === view)?.id ?? view;
   if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${hash}`);
 }
 

@@ -364,21 +364,40 @@ const shapeWords: Record<Shape, string> = {
   depot: 'a depot, for launch and install', office: 'an office, for a service or interface', hut: 'a hut, for a small module',
 };
 
+/** GY-5112: a building's hover summary read from the knowledge base and live overlays. */
+export interface BuildingHoverCardData {
+  id: string;
+  name: string;
+  purpose: string;
+  dependsOn: number;
+  usedBy: number;
+  working: Figure[];
+  recent: KnowledgeComponent['recent'];
+}
+
+export function buildingHoverCardData(knowledge: Pick<Knowledge, 'components' | 'edges'>, figures: readonly Figure[], id: string): BuildingHoverCardData | null {
+  const component = knowledge.components.find(entry => entry.id === id);
+  if (!component) return null;
+  const dependsOn = new Set(knowledge.edges.filter(edge => edge.from === id && edge.to !== id).map(edge => edge.to)).size;
+  const usedBy = new Set(knowledge.edges.filter(edge => edge.to === id && edge.from !== id).map(edge => edge.from)).size;
+  const working = figures.filter(figure => figure.counts.some(entry => entry.building === id));
+  const recent = (component.recent ?? []).slice(0, 3);
+  return { id: component.id, name: component.name, purpose: component.purpose, dependsOn, usedBy, working, recent };
+}
+
 export function hoverCard(town: Town, knowledge: Pick<Knowledge, 'components' | 'edges'>, figures: readonly Figure[], waiting: number, lineTotal: number, id: string): HoverCard | null {
   const lotOf = (district: string) => town.districts.find(entry => entry.id === district)!;
   const plain = { links: null as string | null, working: [] as Figure[], recent: [] as KnowledgeComponent['recent'] };
   const building = town.buildings.find(entry => entry.id === id);
   if (building) {
-    const component = knowledge.components.find(entry => entry.id === id);
-    const dependsOn = new Set(knowledge.edges.filter(edge => edge.from === id && edge.to !== id).map(edge => edge.to)).size;
-    const usedBy = new Set(knowledge.edges.filter(edge => edge.to === id && edge.from !== id).map(edge => edge.from)).size;
+    const summary = buildingHoverCardData(knowledge, figures, id);
     return {
       id: building.id, name: building.name, colour: lotOf(building.district).colour,
-      purpose: component?.purpose ?? '',
+      purpose: summary?.purpose ?? '',
       detail: `${building.lines.toLocaleString('en-US')} lines · ${shapeWords[building.shape]}`,
-      links: `depends on ${dependsOn} / used by ${usedBy}`,
-      working: figures.filter(figure => figure.counts.some(entry => entry.building === id)),
-      recent: (component?.recent ?? []).slice(0, 3),
+      links: summary ? `depends on ${summary.dependsOn} / used by ${summary.usedBy}` : null,
+      working: summary?.working ?? [],
+      recent: summary?.recent ?? [],
     };
   }
   const block = town.blocks.find(entry => `block:${entry.district}` === id);

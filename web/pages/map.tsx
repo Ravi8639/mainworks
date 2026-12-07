@@ -4,7 +4,7 @@ import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/archite
 import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
-import type { Figure, Overlays } from '../../src/architecture/overlays';
+import type { Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
@@ -158,27 +158,6 @@ function componentOf(knowledge: Knowledge, id: string): KnowledgeComponent | und
 
 function edgesOf(knowledge: Knowledge, id: string): RuledEdge[] {
   return knowledge.edges.filter(edge => edge.from === id || edge.to === id);
-}
-
-export interface BuildingHoverCardData {
-  id: string;
-  name: string;
-  purpose: string;
-  dependsOn: number;
-  usedBy: number;
-  working: Figure[];
-  recent: KnowledgeComponent['recent'];
-}
-
-/** GY-5112: building hover summary read from the loaded knowledge base and live overlays. */
-export function buildingHoverCardData(knowledge: Knowledge, figures: readonly Figure[], id: string): BuildingHoverCardData | null {
-  const component = componentOf(knowledge, id);
-  if (!component) return null;
-  const dependsOn = new Set(knowledge.edges.filter(edge => edge.from === id && edge.to !== id).map(edge => edge.to)).size;
-  const usedBy = new Set(knowledge.edges.filter(edge => edge.to === id && edge.from !== id).map(edge => edge.from)).size;
-  const working = figures.filter(figure => figure.counts.some(entry => entry.building === id));
-  const recent = (component.recent ?? []).slice(0, 3);
-  return { id: component.id, name: component.name, purpose: component.purpose, dependsOn, usedBy, working, recent };
 }
 
 const edgeId = (edge: { from: string; to: string; kind: string; table?: string }) => `${edge.from}:${edge.to}:${edge.kind}:${edge.table ?? ''}`;

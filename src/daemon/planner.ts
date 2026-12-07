@@ -1,6 +1,7 @@
 // Concern: GY-3835, GY-3865, GY-4292, GY-4314, GY-4591, GY-4636, GY-5043 — launch one headless planner session to draft up to three
 // unreleased items (why + simplest) when waiting drafts plus ready items fall below plannerDraftBuffer with free builder slots (or the
 // empty-board alarm holds 30m) and no draft was filed within the active cooldown (30m when freeSlots > 0, ready + releasable < plannerDraftBuffer and draftsAwaiting < maxPlannerDrafts, 2h otherwise).
+import { schedulesPaused } from '../master/profiles.js';
 import type { GateRecord } from '../batch-gate.js';
 import type { Cycle } from './cycle.js';
 import { consumePlannerRunRequest } from './state.js';
@@ -258,7 +259,8 @@ export function plannerStep(
   if (launcher.busy(plannerKey) || liveRun(plannerKey)) return;
   const runRequest = consumePlannerRunRequest(config);
   if (runRequest) { log(`[mainworks-master] cycle ${state.cycle}: planner run requested by ${runRequest.requestedBy}`); if (state.planner) state.planner = { ...state.planner, nextAt: null, requestedBy: runRequest.requestedBy }; }
-  const start = effects.planner; if (!start || config.run.planner?.enabled === false) return;
+  // GY-5165: paused schedules hold the planner; a run the Lead asks for still starts.
+  const start = effects.planner; if (!start || config.run.planner?.enabled === false || (!runRequest && schedulesPaused(config.run, clock))) return;
   const work = snapshot.work, open = work.filter(item => item.stage !== 'done'), alarmSince = emptyBoardAlarmSince(state);
   const buffer = plannerBufferStatus(open, clock, config.run.plannerDraftBuffer), { drafts: draftsAwaiting, ready: readyCount } = buffer;
   if (draftsAwaiting >= maxPlannerDrafts) return;

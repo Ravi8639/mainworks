@@ -63,8 +63,11 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
 export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now: number) =>
   `${bottleneck.title} · ${bottleneck.at ? formatDuration(Math.max(0, now - Date.parse(bottleneck.at)) / 60000) : 'Age unknown'}`;
 
+/** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands. */
+export const onceBottleneck = (bottleneck: Pick<Bottleneck, 'title'>) => bottleneck.title === incidentNames['machine-away'];
+
 /** The Lead's wake for a bottleneck that has stood 30 minutes: the banner's line, the item and the next action. Null before then. */
 export function bottleneckWake(bottleneck: Bottleneck | null | undefined, now: number): string | null {
-  if (!bottleneck?.at || now - Date.parse(bottleneck.at) < bottleneckWakeMs) return null;
+  if (!bottleneck?.at || (!onceBottleneck(bottleneck) && now - Date.parse(bottleneck.at) < bottleneckWakeMs)) return null;
   return `The Overview shows "${bottleneckLine(bottleneck, now)}"${bottleneck.item ? ` for ${bottleneck.item.key} (${bottleneck.item.title})` : ''}, ${bottleneck.count} affected. Next action: ${bottleneck.next}.`;
 }

@@ -165,6 +165,27 @@ function edgesOf(knowledge: Knowledge, id: string): RuledEdge[] {
   return knowledge.edges.filter(edge => edge.from === id || edge.to === id);
 }
 
+export interface BuildingHoverCardData {
+  id: string;
+  name: string;
+  purpose: string;
+  dependsOn: number;
+  usedBy: number;
+  working: Figure[];
+  recent: KnowledgeComponent['recent'];
+}
+
+/** GY-5112: building hover summary read from the loaded knowledge base and live overlays. */
+export function buildingHoverCardData(knowledge: Knowledge, figures: readonly Figure[], id: string): BuildingHoverCardData | null {
+  const component = componentOf(knowledge, id);
+  if (!component) return null;
+  const dependsOn = new Set(knowledge.edges.filter(edge => edge.from === id && edge.to !== id).map(edge => edge.to)).size;
+  const usedBy = new Set(knowledge.edges.filter(edge => edge.to === id && edge.from !== id).map(edge => edge.from)).size;
+  const working = figures.filter(figure => figure.counts.some(entry => entry.building === id));
+  const recent = (component.recent ?? []).slice(0, 3);
+  return { id: component.id, name: component.name, purpose: component.purpose, dependsOn, usedBy, working, recent };
+}
+
 const edgeId = (edge: { from: string; to: string; kind: string; table?: string }) => `${edge.from}:${edge.to}:${edge.kind}:${edge.table ?? ''}`;
 
 export interface MapViewProps {
@@ -477,6 +498,10 @@ function campusGrid(count: number) {
   return { cols, contentWidth, width, height, factoryY };
 }
 
+type HoverAnchor = { id: string; left: number; top?: number; bottom?: number; maxWidth: number };
+
+const HOVER_DELAY_MS = 120;
+
 function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, figures, onDistrict, onBuilding, onFactory }: {
   layout: ArchitectureLayout;
   knowledge: Knowledge;
@@ -489,6 +514,39 @@ function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, fig
   onBuilding(id: string, district: string): void;
   onFactory(): void;
 }) {
+  const shellRef = useRef<HTMLDivElement>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hovered, setHovered] = useState<HoverAnchor | null>(null);
+
+  const clearHover = () => {
+    if (hoverTimer.current) { clearTimeout(hoverTimer.current); hoverTimer.current = null; }
+    setHovered(null);
+  };
+
+  const districtKey = zoom.kind === 'district' ? zoom.id : '';
+  useEffect(() => {
+    clearHover();
+    return () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); };
+  }, [zoom.kind, districtKey]);
+
+  const startHover = (id: string, target: SVGGElement) => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    const shell = shellRef.current;
+    if (!shell) return;
+    const bRect = target.getBoundingClientRect();
+    const sRect = shell.getBoundingClientRect();
+    const maxWidth = Math.min(320, Math.max(200, Math.floor(sRect.width - 16)));
+    const left = Math.round(Math.max(8, Math.min(bRect.left - sRect.left + bRect.width / 2 - maxWidth / 2, sRect.width - maxWidth - 8)));
+    const placeAbove = (bRect.top - sRect.top) > sRect.height / 2;
+    const anchor: HoverAnchor = placeAbove
+      ? { id, left, bottom: Math.round(Math.max(8, sRect.bottom - bRect.top + 8)), maxWidth }
+      : { id, left, top: Math.round(Math.max(8, bRect.bottom - sRect.top + 8)), maxWidth };
+    hoverTimer.current = setTimeout(() => {
+      hoverTimer.current = null;
+      setHovered(anchor);
+    }, HOVER_DELAY_MS);
+  };
+
   const placements = zoom.kind === 'campus'
     ? []
     : layout.placements
@@ -505,25 +563,62 @@ function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, fig
   const roads = zoom.kind === 'district'
     ? knowledge.edges.filter(edge => byId.has(edge.from) && byId.has(edge.to))
     : [];
+  const hoverCard = hovered ? buildingHoverCardData(knowledge, figures, hovered.id) : null;
 
-  return <div className="map-canvas-wrap">
-    <svg className="map-canvas" data-map-canvas data-zoom={zoom.kind} viewBox={viewBox} style={minWidth ? { minWidth } : undefined} role="img" aria-label={zoom.kind === 'campus' ? 'Campus map' : `District ${zoom.id}`}>
-      {roads.map(edge => {
-        const from = byId.get(edge.from)!, to = byId.get(edge.to)!;
-        return <line key={edgeId(edge)} className={edge.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'} data-road={`${edge.from}->${edge.to}`} data-confidence={edge.confidence} x1={from.x} y1={from.y} x2={to.x} y2={to.y}/>;
-      })}
-      {zoom.kind === 'campus' && districts.map((district, index) => {
-        const x = CAMPUS_PAD + (index % grid.cols) * (ZONE_WIDTH + ZONE_GAP);
-        const y = CAMPUS_PAD + Math.floor(index / grid.cols) * (ZONE_HEIGHT + ZONE_GAP);
-        return <g key={district.id} data-district={district.id} className="map-district" transform={`translate(${x},${y})`} onClick={() => onDistrict(district.id)} style={{ cursor: 'pointer' }}>
-          <rect width={ZONE_WIDTH} height={ZONE_HEIGHT} rx="12" className="map-zone"/>
-          <text x="16" y="40" className="map-zone-label">{district.label}</text>
-          <text x="16" y="74" className="map-zone-meta">{district.occupied_slots} building{district.occupied_slots === 1 ? '' : 's'}</text>
-        </g>;
-      })}
-      {zoom.kind === 'district' && placements.map(building => <Building key={building.id} building={building} figures={figures} selected={selection?.kind === 'building' && selection.id === building.id} onSelect={() => onBuilding(building.id, building.district)}/>)}
-      {zoom.kind === 'campus' && <Factory x={CAMPUS_PAD} y={grid.factoryY} width={grid.contentWidth} selected={selection?.kind === 'factory'} lineTotal={lineTotal} line={line} onSelect={onFactory}/>}
-    </svg>
+  return <div className="map-canvas-shell" ref={shellRef}>
+    <div className="map-canvas-wrap">
+      <svg className="map-canvas" data-map-canvas data-zoom={zoom.kind} viewBox={viewBox} style={minWidth ? { minWidth } : undefined} role="img" aria-label={zoom.kind === 'campus' ? 'Campus map' : `District ${zoom.id}`}>
+        {roads.map(edge => {
+          const from = byId.get(edge.from)!, to = byId.get(edge.to)!;
+          return <line key={edgeId(edge)} className={edge.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'} data-road={`${edge.from}->${edge.to}`} data-confidence={edge.confidence} x1={from.x} y1={from.y} x2={to.x} y2={to.y}/>;
+        })}
+        {zoom.kind === 'campus' && districts.map((district, index) => {
+          const x = CAMPUS_PAD + (index % grid.cols) * (ZONE_WIDTH + ZONE_GAP);
+          const y = CAMPUS_PAD + Math.floor(index / grid.cols) * (ZONE_HEIGHT + ZONE_GAP);
+          return <g key={district.id} data-district={district.id} className="map-district" transform={`translate(${x},${y})`} onClick={() => onDistrict(district.id)} style={{ cursor: 'pointer' }}>
+            <rect width={ZONE_WIDTH} height={ZONE_HEIGHT} rx="12" className="map-zone"/>
+            <text x="16" y="40" className="map-zone-label">{district.label}</text>
+            <text x="16" y="74" className="map-zone-meta">{district.occupied_slots} building{district.occupied_slots === 1 ? '' : 's'}</text>
+          </g>;
+        })}
+        {zoom.kind === 'district' && placements.map(building => <Building
+          key={building.id}
+          building={building}
+          figures={figures}
+          selected={selection?.kind === 'building' && selection.id === building.id}
+          onSelect={() => { clearHover(); onBuilding(building.id, building.district); }}
+          onHoverEnter={target => startHover(building.id, target)}
+          onHoverLeave={clearHover}
+        />)}
+        {zoom.kind === 'campus' && <Factory x={CAMPUS_PAD} y={grid.factoryY} width={grid.contentWidth} selected={selection?.kind === 'factory'} lineTotal={lineTotal} line={line} onSelect={onFactory}/>}
+      </svg>
+    </div>
+    {hoverCard && hovered && <div
+      className="map-hover-card"
+      role="tooltip"
+      data-map-hover-card={hoverCard.id}
+      style={{ left: `${hovered.left}px`, ...(hovered.top !== undefined ? { top: `${hovered.top}px` } : { bottom: `${hovered.bottom}px` }), width: `${hovered.maxWidth}px` }}
+    >
+      <strong className="map-hover-name" data-hover-name>{hoverCard.name}</strong>
+      <p className="map-hover-purpose" data-hover-purpose>{hoverCard.purpose}</p>
+      <p className="map-hover-links" data-hover-links>depends on {hoverCard.dependsOn} / used by {hoverCard.usedBy}</p>
+      {hoverCard.working.length > 0 && <div className="map-hover-section" data-hover-working>
+        <div className="map-hover-label">Working here</div>
+        <ul className="map-hover-list">
+          {hoverCard.working.map(figure => <li key={`${figure.key}-${figure.role}`} data-hover-worker={figure.key}>
+            {figure.role} {figure.name} on {figure.key} · {figure.title}
+          </li>)}
+        </ul>
+      </div>}
+      {hoverCard.recent.length > 0 && <div className="map-hover-section" data-hover-recent>
+        <div className="map-hover-label">Recent changes</div>
+        <ul className="map-hover-list">
+          {hoverCard.recent.map(item => <li key={item.key} data-hover-recent-item={item.key}>
+            {item.key} · {item.title}
+          </li>)}
+        </ul>
+      </div>}
+    </div>}
   </div>;
 }
 
@@ -564,7 +659,14 @@ export function wrapBuildingLabel(label: string, maxChars = BUILDING_LABEL_MAX_C
 }
 
 /** A building with the agents standing at it below its name, and a marker for each item that also touches it. */
-function Building({ building, figures, selected, onSelect }: { building: ComponentPlacement; figures: Figure[]; selected: boolean; onSelect(): void }) {
+function Building({ building, figures, selected, onSelect, onHoverEnter, onHoverLeave }: {
+  building: ComponentPlacement;
+  figures: Figure[];
+  selected: boolean;
+  onSelect(): void;
+  onHoverEnter(target: SVGGElement): void;
+  onHoverLeave(): void;
+}) {
   const size = footprint(building.size_class);
   const here = figures.filter(figure => figure.at === building.id);
   const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
@@ -573,7 +675,7 @@ function Building({ building, figures, selected, onSelect }: { building: Compone
   const labelLines = wrapBuildingLabel(building.name.split('/').pop() ?? building.name);
   const figureY = size.height + 24 + (labelLines.length - 1) * BUILDING_LABEL_LINE_HEIGHT;
   const lineCount = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
-  return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
+  return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} onMouseEnter={event => onHoverEnter(event.currentTarget)} onMouseLeave={onHoverLeave} style={{ cursor: 'pointer' }}>
     <title>{building.name}</title>
     <rect width={size.width} height={size.height} rx="6" className={`map-footprint map-${building.size_class}`}/>
     <text x={size.width / 2} y={size.height + 19} textAnchor="middle" className="map-building-label">

@@ -13,7 +13,13 @@ import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
 import { checkBuilderList } from './builder-ui-preflight';
 import { saveMasterState } from './master-state';
-import { encodeLoopPanes, loopPanesHeader, loopPresenceHeader } from '../src/model/loop-presence';
+import { encodeLoopCheckoutTrust, encodeLoopPanes, loopFetchRefusalHeader, loopPanesHeader, loopPresenceHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervisionHeader, loopWorkerGrowthHeader, loopCheckoutTrustHeader } from '../src/model/loop-presence';
+import { coordinationViewHeader } from '../src/server/work-view';
+import { lifecycle } from '../tests/helpers/work-lifecycle';
+import { itemObservation } from '../tests/helpers/observation-fixture';
+import { deliverThroughLedger } from '../tests/helpers/ledger-delivery';
+import { mergeIntent } from '../tests/helpers/merge-ledger';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy';
 
 // e2e:ui-lead — GY-4958 (Factory UI 6/7): the Lead page is four tabs — Conversation, Live session,
 // History and Product — with decisions, the latest update and the composer first, and held and
@@ -30,25 +36,30 @@ async function aboveFold(locator: Locator, height: number, label: string) {
   expect(box.y, `${label} starts on screen`).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height, `${label} above the fold`).toBeLessThanOrEqual(height);
 }
-/** AC-1 (GY-5175): at 390 px every card showing in the feed shows its whole text, and the line under the
- *  composer sits whole above the version label and the bottom navigation. */
-async function phoneBoxes(page: Page, footer: Locator, label: string) {
+/** GY-5240: every card showing in the feed is whole — its text and its buttons — with nothing above clipping it. */
+async function wholeCards(page: Page, label: string) {
   const feed = page.locator('.lead-feed');
-  await expect(page.locator('.version-label'), `${label}: version label`).toBeVisible(settled);
-  await expect(footer, `${label}: footer`).toBeVisible(settled);
   await page.waitForTimeout(500);
-  const [header, list, version, nav, note] = await Promise.all([page.locator('header.main-top-bar'), feed, page.locator('.version-label'), page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
+  const [header, list] = await Promise.all([page.locator('header.main-top-bar'), feed].map(async box => (await box.boundingBox())!));
   expect(list.y, `${label}: the feed starts below the header`).toBeGreaterThanOrEqual(header.y + header.height);
   let showing = 0;
   for (const card of await feed.locator('.lead-card').all()) {
     const box = (await card.boundingBox())!;
     if (box.y + box.height <= list.y || box.y >= list.y + list.height) continue;
     showing++;
-    const text = (await card.locator('.lead-what').boundingBox())!;
-    expect(text.y, `${label}: a showing card's text is not cut off at the top`).toBeGreaterThanOrEqual(list.y);
-    expect(text.y + text.height, `${label}: a showing card's text is not cut off at the bottom`).toBeLessThanOrEqual(list.y + list.height);
+    // 1 px for the feed's whole-pixel scroll offset; the cut this catches is a card's height.
+    expect(box.y, `${label}: a showing card is not cut off at the top`).toBeGreaterThanOrEqual(list.y - 1);
+    expect(box.y + box.height, `${label}: a showing card is not cut off at the bottom`).toBeLessThanOrEqual(list.y + list.height + 1);
   }
   expect(showing, `${label}: a card shows`).toBeGreaterThan(0);
+}
+/** AC-1 (GY-5175): at 390 px every card showing in the feed shows its whole text, and the line under the
+ *  composer sits whole above the version label and the bottom navigation. */
+async function phoneBoxes(page: Page, footer: Locator, label: string) {
+  await expect(page.locator('.version-label'), `${label}: version label`).toBeVisible(settled);
+  await expect(footer, `${label}: footer`).toBeVisible(settled);
+  await wholeCards(page, label);
+  const [version, nav, note] = await Promise.all([page.locator('.version-label'), page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
   expect(await footer.evaluate(element => element.scrollHeight - element.clientHeight), `${label}: footer clipped`).toBeLessThanOrEqual(0);
   const clip = await footer.evaluate(element => element.closest('.lead-conversation')!.getBoundingClientRect().bottom);
   expect(note.y + note.height, `${label}: footer cut off by the conversation`).toBeLessThanOrEqual(clip);
@@ -394,6 +405,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await aboveFold(update, viewport.height, 'the latest update');
       await aboveFold(page.locator('#lead-message'), viewport.height, 'the composer');
       await aboveFold(page.getByRole('button', { name: 'Send', exact: true }), viewport.height, 'Send');
+      // GY-5240: at 1280 px too, the top card under 'Latest update' shows its whole text and its buttons.
+      if (viewport.width === 1280) {
+        await wholeCards(page, '1280');
+        await painted(update.getByRole('button', { name: 'Ask why' }), 'Ask why');
+        await painted(update.getByRole('button', { name: 'Do it differently' }), 'Do it differently');
+      }
       if (viewport.width === 390) {
         await expect(conversation).toContainText('Messages you send are queued in this browser', { timeout: 30_000 });
         await phoneBoxes(page, conversation.locator('.lead-box-note').last(), 'operator');
@@ -448,3 +465,188 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     }
   });
 }
+
+// ── GY-5223 AC-1: at 390 px the header's one status pill reads on one line, and its Caretaker count opens the faults it counts ──
+const pillHead = 'a'.repeat(40), pillBase = 'b'.repeat(40);
+/** The lines the pill's readable text takes, and whether any of it runs past the pill: clipped words kept for readers are skipped. */
+const pillText = (pill: Locator) => pill.evaluate(node => {
+  const outer = node.getBoundingClientRect(), lines = new Set<number>(); let cut = node.scrollWidth > node.clientWidth;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    let element: HTMLElement | null = text.parentElement, clipped = false;
+    for (; element && element !== node && !clipped; element = element.parentElement) {
+      const style = getComputedStyle(element);
+      clipped = element.classList.contains('caretaker-faults-panel') || style.display === 'none' || style.visibility === 'hidden' || style.clip !== 'auto';
+    }
+    if (clipped || !text.textContent!.trim()) continue;
+    const range = document.createRange(); range.selectNodeContents(text);
+    for (const rect of range.getClientRects()) {
+      if (!rect.width) continue;
+      lines.add(Math.round((rect.top + rect.bottom) / 2));
+      cut ||= rect.left < outer.left || rect.right > outer.right;
+    }
+  }
+  return { lines: lines.size, cut, height: outer.height, box: outer.toJSON() };
+});
+
+test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Caretaker count opens the five faults it counts', async ({ page, context }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const policy = repositoryPolicy();
+  setRepositoryPolicy({ ...policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  const { url, engine, close } = await openLivePlane(context, `ui_lead_pill_${Date.now()}`, { principals: [
+    { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+    { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: 'test-loop' },
+  ] });
+  const scratch = await temporaryDirectory('ui-lead-pill');
+  const operator = { id: 'operator', role: 'admin', sessionKind: 'human' } as const;
+  const builder = (n: number) => ({ id: `builder-${n}`, role: 'worker' as const });
+  const input = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+  const approved = (change: { id: string; revision: number }) => engine.observe(change.id, change.revision, itemObservation(change as never, pillHead, pillBase, { files: [], reviews: [{ reviewer: 'independent', sha: pillHead, state: 'APPROVED' }] }));
+  try {
+    // Real-sized figures, each written through the plane's own commands: thirteen merges today, …
+    for (let n = 1; n <= 13; n++) {
+      const merged = await approved(await lifecycle(engine, operator, input(`Merged change ${n}`), { claim: builder(n), workspace: { path: await temporaryDirectory(`merged-${n}`, scratch) }, submit: { pr: n } }));
+      expect((await deliverThroughLedger(engine, merged.id, n.toString(16).padStart(2, '0').repeat(20))).stage).toBe('done');
+    }
+    // … two changes whose trial passed and that wait on the merge writer (the checks running), …
+    for (let n = 14; n <= 15; n++) {
+      expect((await mergeIntent(engine, await approved(await lifecycle(engine, operator, input(`Waiting change ${n}`), { claim: builder(n), workspace: { path: await temporaryDirectory(`waiting-${n}`, scratch) }, submit: { pr: n } })))).stage).toBe('merge');
+    }
+    // … and thirteen Builders, each with a live session.
+    for (let n = 1; n <= 13; n++) {
+      const claimed = await lifecycle(engine, operator, input(`Running change ${n}`), { claim: builder(n) });
+      await engine.execute(builder(n), 'session', claimed.id, { id: `builder-${n}:${claimed.epoch}`, kind: 'implementation', epoch: claimed.epoch, runtime: 'claude', host: 'build-host', transcript: `run:${randomUUID()}`, subject: claimed.key, state: 'running' }, randomUUID());
+    }
+    // The live loop's own coordination read names the Lead's pane (the fourteenth agent) and five standing faults, in the order the pill counts them.
+    const faults = [
+      { view: 'lead', summary: 'Stalled: 1 ready item, 1 free worker slot, no launch since 2026-12-07T10:58:00.000Z. Cause: launches waiting: merge trial slots full.' },
+      { view: 'setup', summary: 'The checkout carries Claude configuration that no registered Claude account trusts.' },
+      { view: 'setup', summary: 'Cycle step dispatch failed the same way ten cycles running: Compiler service unavailable.' },
+      { view: 'setup', summary: 'The remote refused the fetch of main: Repository not found.' },
+      { view: 'needs-you', summary: 'The worker pool cannot grow: every account is held.' },
+    ];
+    const read = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: 'Bearer test-loop', [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '900', [loopSupervisionHeader]: 'autonomous',
+      [loopStallAlarmHeader]: encodeLoopCheckoutTrust(faults[0].summary), [loopCheckoutTrustHeader]: encodeLoopCheckoutTrust(faults[1].summary), [loopStepFailureHeader]: encodeLoopCheckoutTrust(faults[2].summary),
+      [loopFetchRefusalHeader]: encodeLoopCheckoutTrust(faults[3].summary), [loopWorkerGrowthHeader]: encodeLoopCheckoutTrust(faults[4].summary),
+      [loopPanesHeader]: encodeLoopPanes({ configHome: null, session: null, host: 'host-1', running: true, master: 'w1:master' }) } });
+    expect(read.status).toBe(200);
+
+    await serveXterm(context);
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await signInWithLink(page, url, 'lead');
+    const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill');
+    await expect(pill).toHaveAttribute('data-caretaker-faults', '5', settled);
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-on-shift', '14', settled);
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-in-trial', '2');
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-shipped-tonight', '13');
+    /** One line, whole, on screen, and over no other header control. */
+    const oneLine = async (label: string) => {
+      const { lines, cut, height, box } = await pillText(pill);
+      expect(lines, `${label}: the pill reads on one line`).toBe(1);
+      expect(cut, `${label}: nothing in the pill is cut off`).toBe(false);
+      expect(height, `${label}: the pill is one line tall`).toBeLessThan(40);
+      expect(box.x, `${label}: the pill starts on screen`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${label}: the pill ends on screen`).toBeLessThanOrEqual(page.viewportSize()!.width);
+      for (const control of await bar.locator(':scope > *:not(.caretaker-pill)').all()) {
+        if (!await control.isVisible()) continue;
+        const other = (await control.boundingBox())!;
+        const apart = other.x >= box.right || other.x + other.width <= box.x || other.y >= box.bottom || other.y + other.height <= box.y;
+        expect(apart, `${label}: the pill overlaps ${await control.evaluate(node => node.className)}`).toBe(true);
+      }
+      expect(await sideways(page), `${label}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
+    };
+    await oneLine('at 390 px');
+    for (const figure of ['14', '2', '13', '5']) await expect(pill).toContainText(figure);
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/status-pill-390.png` });
+
+    // The Caretaker count opens the list of the five faults it counts, each a link to the page that shows it.
+    const count = pill.locator('.caretaker-count');
+    await expect(pill.locator('summary')).toHaveAccessibleName('Caretaker: 5 faults · 0 min ago');
+    await count.click();
+    const list = page.getByRole('list', { name: 'Caretaker faults' }), links = list.getByRole('link');
+    await expect(links).toHaveCount(5);
+    for (const [index, fault] of faults.entries()) {
+      await expect(links.nth(index)).toContainText(fault.summary);
+      await expect(links.nth(index)).toHaveAttribute('href', `#${fault.view}`);
+    }
+    const panel = (await list.boundingBox())!;
+    expect(panel.x, 'the list starts on screen').toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width, 'the list ends on screen').toBeLessThanOrEqual(390);
+    await page.screenshot({ path: `${shots}/status-pill-faults-390.png` });
+    // The count closes its list, and opens it again.
+    await count.click();
+    await expect(list).toBeHidden();
+    await count.click();
+    await expect(list).toBeVisible();
+    // A fault opens the page that shows it, and the list closes.
+    await links.nth(4).click();
+    await expect(list).toBeHidden();
+    await expect(page).toHaveURL(/#needs-you$/);
+    await expect(page.locator('[data-worker-growth]')).toContainText(faults[4].summary);
+    // From another page the same count opens the same list, and leaving the page folds it away.
+    await count.click();
+    await expect(links).toHaveCount(5);
+    await page.screenshot({ path: `${shots}/status-pill-faults-needs-you-390.png` });
+    await page.locator('[data-nav="work"]').click();
+    await expect(list).toBeHidden();
+    await count.click();
+    await links.nth(0).click();
+    await expect(page).toHaveURL(/#lead$/);
+    await page.getByText('Status details', { exact: true }).click();
+    await expect(page.getByText(faults[0].summary, { exact: true })).toBeVisible();
+    await oneLine('at 390 px on the way back');
+
+    // The wide header keeps the long wording, on one line, with the same list.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await oneLine('at 1280 px');
+    await expect(count).toHaveText('Caretaker: 5 faults · 0 min ago');
+    await count.click();
+    await expect(links).toHaveCount(5);
+    const wide = (await list.boundingBox())!;
+    expect(wide.x).toBeGreaterThanOrEqual(0);
+    expect(wide.x + wide.width).toBeLessThanOrEqual(1280);
+    await page.screenshot({ path: `${shots}/status-pill-faults-1280.png` });
+    await count.click();
+    // Between the two, a narrower bar gives way in its activity figures, and the count stays whole on its one line.
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await oneLine('at 1024 px');
+    await expect(count).toHaveText('Caretaker: 5 faults · 0 min ago');
+    await expect(count).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: `${shots}/status-pill-1024.png` });
+
+    // Back on the phone, three Builders stand blocked for the Lead to clear: the count reads 8, still on one line, and its list starts with five rows.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const blocked: { key: string; id: string; epoch: number }[] = [];
+    for (const n of [16, 17, 18]) {
+      const claimed = await lifecycle(engine, operator, input(`Blocked change ${n}`), { claim: builder(n) });
+      await engine.execute(builder(n), 'blocked', claimed.id, { epoch: claimed.epoch, reason: 'Merge trial host refused the launch' }, randomUUID());
+      blocked.push(claimed);
+    }
+    await expect(pill).toHaveAttribute('data-caretaker-faults', '8', settled);
+    await expect(count).toHaveAccessibleName('Caretaker: 8 faults · 0 min ago');
+    await oneLine('at 390 px with eight faults');
+    await count.click();
+    const panelBox = page.locator('.caretaker-faults-panel');
+    await checkBuilderList(panelBox, 'li', 8);
+    await expect(panelBox).not.toContainText('Merge trial host refused the launch');
+    await panelBox.getByRole('button', { name: 'Show 3 more', exact: true }).click();
+    await expect(panelBox.locator('li')).toHaveCount(8);
+    await expect(panelBox.locator('li').filter({ hasText: 'Merge trial host refused the launch · Lead' })).toHaveCount(3);
+    for (const { key } of blocked) await expect(panelBox).toContainText(`${key}: Merge trial host refused the launch`);
+    const open = (await panelBox.boundingBox())!;
+    expect(open.x).toBeGreaterThanOrEqual(0);
+    expect(open.x + open.width).toBeLessThanOrEqual(390);
+    expect(open.y + open.height, 'the open list ends above the bottom navigation').toBeLessThanOrEqual((await page.locator('.shell-body>.main-nav').boundingBox())!.y);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `${shots}/status-pill-faults-eight-390.png` });
+    await panelBox.getByRole('link', { name: new RegExp(`${blocked[0].key}:`) }).click();
+    await expect(page.getByRole('list', { name: 'Caretaker faults' })).toBeHidden();
+    await expect(page).toHaveURL(/#lead$/);
+  } finally {
+    setRepositoryPolicy(policy);
+    await page.close();
+    await close();
+  }
+});

@@ -302,15 +302,11 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       const onParentAbort = () => silenceAbort.abort(input.signal?.reason);
       if (input.signal?.aborted) onParentAbort(); else input.signal?.addEventListener('abort', onParentAbort, { once: true });
       let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '', stepUntil = 0;
-      // GY-5193: the runner's kill bound runs only while its container is not waiting on a slot: that wait is capacity, not the runner's time.
-      const budget = { totalMs: left(), leftMs: left(), since: null as number | null, timer: undefined as NodeJS.Timeout | undefined, out: false };
-      const holdBudget = (waiting: boolean) => {
-        if (waiting && budget.since !== null) { clearTimeout(budget.timer); budget.leftMs -= Date.now() - budget.since; budget.since = null; }
-        else if (!waiting && budget.since === null) {
-          budget.since = Date.now();
-          budget.timer = setTimeout(() => { budget.out = true; silenceAbort.abort(); }, Math.max(1, budget.leftMs));
-          budget.timer.unref?.();
-        }
+      // GY-5193: the runner's kill bound leaves out its container's wait on a slot: that wait is capacity, not the runner's time.
+      let heldMs = 0, heldSince: number | null = null;
+      const hold = (waiting: boolean) => {
+        if (waiting && heldSince === null) heldSince = Date.now();
+        else if (!waiting && heldSince !== null) { heldMs += Date.now() - heldSince; heldSince = null; }
       };
       const stepProgress = /^\[e2e\] .+? step \d+\/\d+ \((\d+)s\):/, caseDone = /^\[e2e\] .+ done$/;
       const armSilence = () => {
@@ -342,27 +338,24 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
             if (match) stepUntil = Math.max(stepUntil, Date.now() + Number(match[1]) * 1000 + Math.min(silenceMs, 30_000));
             else if (caseDone.test(entry)) stepUntil = 0;
           }
-          holdBudget(trialContainerWaiting(lastLine));
+          hold(trialContainerWaiting(lastLine));
           armSilence();
         };
       };
-      holdBudget(false);
       armSilence();
       let output: string;
       try {
         output = String(await input.run('node', ['--import', `${trialHarness}/node_modules/tsx/dist/loader.mjs`, script], {
-          cwd: input.worktree, env: input.env, timeoutMs: 2 ** 31 - 1, wrapper, input: `${nonce}\n`,
+          cwd: input.worktree, env: input.env, timeoutMs: left(), heldMs: () => heldMs + (heldSince === null ? 0 : Date.now() - heldSince), wrapper, input: `${nonce}\n`,
           signal: silenceAbort.signal, group: true, onStdout: noteStream(), onStderr: noteStream(),
         }));
       } catch (error) {
-        if (budget.out) throw Object.assign(new Error(`the E2E runner did not finish within its ${Math.round(budget.totalMs / 1000)} s budget and was killed`), { timedOut: true });
         if (silentCause) return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: silentCause! }));
         if ((error as { timedOut?: boolean }).timedOut) throw error;
         return proofs.map(proof => ({ proof, case: proof.slice(4), executed: 0, failed: 1, hostFailure: true,
           failingStep: `the E2E runner could not start: ${error instanceof Error ? error.message : String(error)}` }));
       } finally {
         if (silenceTimer) clearTimeout(silenceTimer);
-        clearTimeout(budget.timer);
         input.signal?.removeEventListener('abort', onParentAbort);
         const log = serveOutputName(target.id, input.mergeSha);
         if (input.runDirectory) await copyFile(join(directory, log), join(input.runDirectory, log)).catch(() => {});

@@ -81,5 +81,5 @@ test('unit:e2e-create-work-item-pinned — a started E2E runner that outlasts it
   });
   assert.equal(cases.length, 1);
   assert.equal(cases[0]!.failed, 1);
-  assert.match(cases[0]!.failingStep ?? '', /did not finish within its \d+ s budget and was killed/);
+  assert.match(cases[0]!.failingStep ?? '', /did not finish within \d+ms and was killed/);
 });

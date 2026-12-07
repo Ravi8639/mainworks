@@ -21,6 +21,7 @@ import { friendlyName } from '../fun';
 import { dashboardCounts, verifiedLive } from '../../src/model/dashboard-snapshot';
 import { releaseView } from '../../src/model/release';
 import type { FlowReport } from '../../src/server/flow';
+import { plainDuration } from '../../src/pipeline-speed';
 
 const states = ['Building', 'In review', 'Queued', 'Held', 'Awaiting release'] as const;
 type State = typeof states[number];
@@ -81,16 +82,18 @@ export default function HomePage(dashboard: Dashboard) {
     return () => { active = false; };
   }, [detail, api, dashboard.counts?.delivered]);
   useEffect(() => {
-    if (detail !== 'Diagnostics') return;
     let active = true;
     void api('flow').then(value => { if (active) setFlow(value); }, () => {});
     return () => { active = false; };
-  }, [detail, api]);
+  }, [api]);
+  // GY-5236: goal velocity leads the page: goal-linked, non-reactive merges in the last day and how long their chains took.
+  const day = flow?.['24h'];
+  const velocity = day ? `${day.goalMergesPerDay.toFixed(1)} goal merges a day${day.goalChainLeadMinutes === null ? '' : ` · goal chains take ${plainDuration(day.goalChainLeadMinutes)}`}` : '';
   const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
   const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal && goalName(item.goal) === detail.slice(5) && !isClosed(item)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
-    <PageHeader title="Overview" fact=""/>
+    <PageHeader title="Overview" fact={velocity}/>
     {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneckLine(bottleneck, now)}</span><span>{bottleneckOwner} · {bottleneck.count} affected ›</span></button></div>}
     <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
     <section aria-label="Human decisions" className="overview-decisions">

@@ -65,8 +65,10 @@ async function refusalOf(args: string[]) {
 }
 
 test('unit:cli-map-mainworks — mainworks map src/merge-writer/executor.ts prints the same purpose and used-by entries the Map shows, each path:line matching the file at the shown revision', async () => {
-  // Before the loop has stored a graph, map says so in one line and exits non-zero.
-  assert.equal(await refusalOf(['src/merge-writer/executor.ts']), `No knowledge base is stored for ${repository} yet. The map appears here once the main branch has been read.\n`);
+  // Before the loop has stored a graph, map says so in one line and exits non-zero, with or without a path.
+  const empty = `No knowledge base is stored for ${repository} yet. The map appears here once the main branch has been read.\n`;
+  assert.equal(await refusalOf(['src/merge-writer/executor.ts']), empty);
+  assert.equal(await refusalOf([]), empty, 'map alone says the same before any graph is stored');
 
   await storeMainworksGraph();
 
@@ -117,8 +119,16 @@ test('unit:cli-map-mainworks — mainworks map src/merge-writer/executor.ts prin
     assert.ok(edge.evidence.length > 0 && edge.evidence.every(evidenceAt), `${edge.componentName} · ${edge.kind}: every evidence line is that line of the file at the shown revision`);
   }
 
-  // A component's name answers too, and a path no component holds says so and what to run instead.
-  assert.equal((await runMap(['src/merge-writer'])).stdout, stdout, "the component's name prints the same card as a path under it");
+  // A component's root, the same path written with ./ and a trailing slash, and a component named other than by its root each print a card.
+  assert.equal((await runMap(['src/merge-writer'])).stdout, stdout, "the component's root prints the same card as a path under it");
+  assert.equal((await runMap(['./src/merge-writer/'])).stdout, stdout, 'a path with ./ and a trailing slash is the same path');
+  const named = knowledge.components.find(component => component.kind !== 'external' && component.paths[0] && component.paths[0] !== component.name);
+  assert.ok(named, 'a component is named other than by its root');
+  const byName = await runMap([named.name]);
+  assert.ok(byName.stdout.startsWith(`${named.name} (`) && byName.stdout.includes(`Purpose: ${named.purpose}`), `a component's name prints its card: ${byName.stdout.slice(0, 120)}`);
+  assert.equal(JSON.parse((await runMap(['--json', named.name])).stdout).component.id, named.id, '--json answers the name with the flag before it');
+
+  // A path no component holds says so and what to run instead.
   assert.equal(await refusalOf(['tests/helpers/api.ts']), `No component holds "tests/helpers/api.ts" at ${mainRevision.slice(0, 12)}; mainworks map alone lists every component\n`);
 });
 

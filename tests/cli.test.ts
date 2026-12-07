@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MERGE_PROTOCOL } from '../src/protocol-version.js';
-import { captureTrackedRoot, linuxProcessRecord, signalTrackedProcesses, supervise, systemdContainment } from '../src/session-watch.js';
+import { captureTrackedRoot, linuxProcessRecord, renewalUnreachableRetryMs, signalTrackedProcesses, supervise, systemdContainment } from '../src/session-watch.js';
 import { isConfirmedCoordinationRefusal } from '../src/cli/context.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
@@ -124,9 +124,10 @@ test('supervisor stops a worker when renewal hangs beyond the granted lease', as
     setInterval: (fn: () => void, ms?: number) => add(fn, ms, Math.max(1, ms ?? 0)),
     clearInterval: remove,
   };
-  let count = 0, done = false; const started = performance.now();
+  let count = 0, done = false; const causes: string[] = []; const started = performance.now();
   const supervising = supervise(process.execPath, ['-e', "process.on('SIGTERM',()=>{}); setInterval(()=>{},20)"], 1,
-    async () => ++count === 1 ? renewal(200) : new Promise(() => {}), { intervalMs: 25, graceMs: 50, clock });
+    async () => ++count === 1 ? renewal(200) : new Promise(() => {}),
+    { intervalMs: 25, graceMs: 50, retryMs: 1000, retryMaxMs: 10_000, unreachableRetryMs: renewalUnreachableRetryMs, clock, session: { surrender: async cause => { causes.push(cause); } } });
   void supervising.finally(() => { done = true; });
   while (!done) {
     for (let i = 0; i < 4; i++) await Promise.resolve();
@@ -140,10 +141,15 @@ test('supervisor stops a worker when renewal hangs beyond the granted lease', as
     task.fn();
   }
   const code = await supervising;
-  // The hung renewal is given up on at its attempt bound (the 50 ms safety margin of a 200 ms lease)
-  // and one fresh request is sent before the lease expires (GY-1791); neither answers, so the deadline
-  // never moves and the worker stops at the server's expiry.
-  assert.equal(code, 1); assert.equal(count, 3); assert.ok(performance.now() - started < 2000);
+  // A renewal left unanswered past its attempt bound (the 50 ms safety margin of a 200 ms lease) is the control
+  // plane being unreachable (GY-5083): the deadline moves to the end of that window, 5 min after the first hung
+  // request at 25 ms, so the worker is not stopped at the lease's own expiry. Each request hangs, and the backoff
+  // (1 s, 2 s, 4 s, 8 s, then every 10 s, each after a 50 ms attempt bound) sends one more until the window
+  // closes; the attempt then ends with that cause and the worker stops.
+  assert.equal(code, 1);
+  assert.equal(count, 34, 'the startup grant, the request hung at 25 ms, three on the short backoffs (1075, 3125 and 7175 ms) and twenty-nine every 10050 ms from 15225 ms to 296625 ms');
+  assert.deepEqual(causes, ['the control plane was unreachable (Lease renewal went unanswered past its attempt bound)']);
+  assert.ok(performance.now() - started < 2000);
 });
 
 test('Muse remains inside the common supervisor and is terminated on lease loss without server credentials', async t => {

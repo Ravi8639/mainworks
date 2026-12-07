@@ -132,6 +132,7 @@ test('unit:usage-limit-message-marks-exhausted — a Builder that fails on its o
     assert.equal(stopped.capacity?.exhaustions.length ?? 0, 0, 'no account is held for a crash');
     assert.equal((await workers.registry.snapshot(workers.hostId)).accounts.find(account => account.name === 'crashing')!.eligible, true);
     const config = await loadMasterConfig(workers.root), state = loopState(config);
+    // With no durable run record the ending keeps its launch failure on the item; with a record and no Mainworks call, GY-5069 cools the account instead.
     const effects = loopEffects({ sessionScreen: async () => runLogTail(workers.root, launched.run!) });
     const sessions = stopped.sessions!.filter(session => session.kind === 'implementation');
     assert.equal(sessions.length, 1);

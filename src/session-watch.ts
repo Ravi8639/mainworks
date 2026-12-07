@@ -327,7 +327,7 @@ const supervisorSignals = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
 
 // The deadline uses elapsed local time and server-reported duration, not synchronized clocks.
 export async function supervise(command: string, args: string[], epoch: number, renew: () => Promise<Renewal>, options: { intervalMs?: number; graceMs?: number; safetyMarginMs?: number; retryMs?: number; retryMaxMs?: number; startupWindowMs?: number; attemptBoundMs?: number; unreachableRetryMs?: number; detached?: boolean; containment?: Containment; platform?: NodeJS.Platform; session?: SupervisedSession;
-  log?: string; worktree?: string;
+  log?: string; worktree?: string; cliMark?: string;
   clock?: { now: () => number; setTimeout: (fn: () => void, ms?: number) => unknown; clearTimeout: (id: unknown) => void; setInterval: (fn: () => void, ms?: number) => unknown; clearInterval: (id: unknown) => void } } = {}) {
   const clock = options.clock ?? { now: () => performance.now(), setTimeout, clearTimeout: clearTimeout as (id: unknown) => void, setInterval, clearInterval: clearInterval as (id: unknown) => void };
   const sleep = (ms: number) => options.clock ? new Promise<void>(resolve => { clock.setTimeout(resolve, ms); }) : delay(ms);
@@ -355,6 +355,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
 
   const env = { ...process.env };
   for (const key of ['GRAPHYARD_PRINCIPALS', 'MAINWORKS_PRINCIPALS', 'DATABASE_URL', 'GITHUB_PRIVATE_KEY', 'GITHUB_PRIVATE_KEY_FILE', 'GITHUB_WEBHOOK_SECRET']) delete env[key];
+  // GY-5069: only the agent the supervisor starts marks its Mainworks calls; the supervisor's own startup calls carry no mark.
+  if (options.cliMark) env.GRAPHYARD_CLI_MARK = options.cliMark;
   const platform = options.platform ?? process.platform;
   const detached = options.detached ?? platform !== 'win32';
   if (!detached && platform !== 'linux' && !options.containment) throw new Error(`Foreground worker supervision requires durable containment and is not supported on ${platform}`);

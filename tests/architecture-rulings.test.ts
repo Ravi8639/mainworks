@@ -29,7 +29,7 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
   const bin = await temporaryDirectory('architecture-rulings-bin');
   const claudeHome = await temporaryDirectory('architecture-rulings-home');
   const record = join(claudeHome, 'record.jsonl');
-  const { ok, asks, rulings, investigate, pass, runAsks } = rulingsClient(url, tokens);
+  const { ok, asks, rulings, investigate, pass, view, runAsks } = rulingsClient(url, tokens);
   await ok('operator-agents', { id: 'master', displayName: 'Master', capabilities: [], scope: { repositories: [repository], workItems: ['*'] }, token: tokens.master, reason: 'Test master' });
   await registerStandIn(ok, bin, claudeHome, record);
   const repo = await gitRepo({ label: 'architecture-rulings-repo', files: queueWorkspace('revision one\n') });
@@ -73,8 +73,9 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.equal(filed[0]!.table, 'outbox');
     assert.equal(filed[0]!.fingerprint, evidenceFingerprint(outbox.evidence));
     assert.match(filed[0]!.question, /api links to worker through the outbox table as event, and cannot see through it\. Evidence: apps\/api\/src\/server\.ts:2 .*db\.insert\(outbox\).*; apps\/worker\/src\/poll\.ts:3 .*SKIP LOCKED.*\. Read this revision and decide whether api really depends on worker this way at runtime\. Start your summary with CONFIRMED or DENIED/);
-    assert.equal(queue(first.body.view, 'outbox')!.confidence, 'inferred', 'an open ask rules nothing yet');
-    assert.equal(queue(first.body.view, 'outbox')!.ask?.id, filed[0]!.id, 'the panel sees the open ask on the edge');
+    const firstView = await view(one);
+    assert.equal(queue(firstView, 'outbox')!.confidence, 'inferred', 'an open ask rules nothing yet');
+    assert.equal(queue(firstView, 'outbox')!.ask?.id, filed[0]!.id, 'the panel sees the open ask on the edge');
     const again = await investigate({ repository, document: one, edge: edge(outbox) });
     assert.equal(again.status, 409);
     assert.match(again.body.error, /already has an open investigation/);
@@ -107,22 +108,26 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.equal(ruling!.by, 'host-loop');
     const nextPass = await pass(two);
     assert.deepEqual(nextPass.asks, [], 'the loop files no ask for an edge with a standing ruling');
-    const confirmed = queue(nextPass.view, 'outbox')!;
+    const confirmed = queue(await view(two), 'outbox')!;
     assert.equal(confirmed.confidence, 'confirmed');
     assert.equal(confirmed.ruling?.ask.id, answered.id, 'the confirmed edge links its ask');
     assert.equal(confirmed.ruling?.reason, answered.note.summary);
-    assert.deepEqual(nextPass.view.ruled_out, []);
-    assert.deepEqual({ ...nextPass.view, edges: two.edges, ruled_out: undefined }, { ...two, ruled_out: undefined }, 'the view changes edges and nothing else');
+    const confirmedView = await view(two);
+    assert.deepEqual(confirmedView.ruled_out, []);
+    const { schema, edges, ruled_out, components, ...rest } = confirmedView;
+    assert.deepEqual({ ...rest, schema: two.schema, edges: two.edges, components: two.components, ruled_out: undefined }, { ...two, ruled_out: undefined }, 'the knowledge base adds each component\'s district and purpose, the rulings on the edges and nothing else');
+    assert.deepEqual(components.map(({ district, purpose, ...own }) => own), two.components, 'each component is the document\'s, plus its district and purpose');
+    assert.deepEqual(components.map(entry => entry.purpose), two.components.map(entry => entry.responsibility.text));
     const standing = await investigate({ repository, document: two, edge: edge(outbox) });
     assert.equal(standing.status, 409);
     assert.match(standing.body.error, /already confirmed by an investigation/);
 
-    // GET /api/architecture returns the standing rulings and asks for the panel.
+    // GET /api/architecture answers the knowledge base: the confirmed link carries the ruling and its ask.
     await ok('architecture/graphs', { repository, revision: two_head, document: two }, tokens.coordinator);
     const mapReply = await ok(`architecture?repository=${repository}`, undefined, tokens.viewer);
-    assert.equal(mapReply.rulings.length, 1);
-    assert.equal(mapReply.rulings[0].ask.id, answered.id);
-    assert.equal(mapReply.asks.length, 1);
+    assert.equal(queue(mapReply.knowledge, 'outbox')!.ruling!.ask.id, answered.id);
+    assert.deepEqual([queue(mapReply.knowledge, 'outbox')!.confidence, mapReply.knowledge.schema], ['confirmed', 'mainworks.knowledge/1']);
+    assert.equal((await asks()).length, 1);
 
     // AC-2: a new producer file changes the evidence; the ruling lapses, the edge is inferred again and the loop files one new ask.
     const three_head = commit(repo, batchProducer, 'batch producer');
@@ -134,21 +139,23 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.equal(lapsed.asks.length, 1, 'the lapsed edge is inferred again and gets one new ask');
     assert.equal(lapsed.asks[0]!.fingerprint, evidenceFingerprint(changed.evidence));
     assert.equal(lapsed.asks[0]!.by, 'host-loop');
-    assert.equal(queue(lapsed.view, 'outbox')!.confidence, 'inferred');
-    assert.equal(queue(lapsed.view, 'outbox')!.ruling, undefined, 'the old ruling no longer applies');
-    assert.equal(queue(lapsed.view, 'outbox')!.ask?.id, lapsed.asks[0]!.id);
+    const lapsedView = await view(three);
+    assert.equal(queue(lapsedView, 'outbox')!.confidence, 'inferred');
+    assert.equal(queue(lapsedView, 'outbox')!.ruling, undefined, 'the old ruling no longer applies');
+    assert.equal(queue(lapsedView, 'outbox')!.ask?.id, lapsed.asks[0]!.id);
     const deniedAsk = (await settle()).find(ask => ask.id === lapsed.asks[0]!.id)!;
     assert.equal(deniedAsk.ruling, 'denied');
     assert.match((deniedAsk.note as { summary: string }).summary, /^DENIED: /);
     // AC-2: a DENIED ruling hides the edge and lists it under ruled out, and stands.
     const hidden = await pass(three);
     assert.deepEqual(hidden.asks, []);
-    assert.equal(queue(hidden.view, 'outbox'), undefined, 'a denied edge is hidden');
-    assert.equal(hidden.view.ruled_out.length, 1);
-    assert.equal(hidden.view.ruled_out[0]!.table, 'outbox');
-    assert.equal(hidden.view.ruled_out[0]!.ruling.ruling, 'denied');
-    assert.equal(hidden.view.ruled_out[0]!.ruling.ask.id, deniedAsk.id);
-    assert.deepEqual(hidden.view.ruled_out[0]!.evidence, changed.evidence);
+    const hiddenView = await view(three);
+    assert.equal(queue(hiddenView, 'outbox'), undefined, 'a denied edge is hidden');
+    assert.equal(hiddenView.ruled_out.length, 1);
+    assert.equal(hiddenView.ruled_out[0]!.table, 'outbox');
+    assert.equal(hiddenView.ruled_out[0]!.ruling.ruling, 'denied');
+    assert.equal(hiddenView.ruled_out[0]!.ruling.ask.id, deniedAsk.id);
+    assert.deepEqual(hiddenView.ruled_out[0]!.evidence, changed.evidence);
     assert.deepEqual((await rulings()).map(entry => [entry.ruling, entry.ask.id]).sort(), [['confirmed', answered.id], ['denied', deniedAsk.id]].sort());
 
     // AC-2: the loop files at most five asks a pass and none for an edge with a standing ruling or an open ask; AC-3: the master investigates too.
@@ -168,9 +175,10 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.deepEqual(new Set(firstPass.asks.map(ask => ask.table)), new Set(tables.slice(0, 5)), 'five remaining queues filed');
     const secondPass = await pass(four);
     assert.deepEqual(secondPass.asks, [], 'the sixth queue has the master\'s open ask, so nothing is left to file');
-    assert.equal(queue(secondPass.view, 'posts')!.ask?.id, masters.body.asks[0].id);
-    assert.equal(queue(secondPass.view, 'tickets')!.ask?.id, firstPass.asks.find(a => a.table === 'tickets')!.id);
-    assert.equal(queue(secondPass.view, 'outbox'), undefined, 'the denied outbox edge is never filed nor shown');
+    const secondPassView = await view(four);
+    assert.equal(queue(secondPassView, 'posts')!.ask?.id, masters.body.asks[0].id);
+    assert.equal(queue(secondPassView, 'tickets')!.ask?.id, firstPass.asks.find(a => a.table === 'tickets')!.id);
+    assert.equal(queue(secondPassView, 'outbox'), undefined, 'the denied outbox edge is never filed nor shown');
     assert.equal((await asks()).length, 8, 'every ask is on record');
 
     // A failed investigator run records its failure and rules nothing; an answer without a verdict rules nothing:
@@ -184,14 +192,14 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     assert.ok(receipts.evidence.some(entry => entry.path === 'apps/worker/src/receipts.ts'), 'a new consumer file changes the evidence');
     const failedPass = await pass(five);
     assert.deepEqual(failedPass.asks.map(ask => ask.table), ['receipts']);
-    assert.equal(queue(failedPass.view, 'receipts')!.ruling, undefined, 'the confirmed ruling on the old evidence lapsed');
+    assert.equal(queue(await view(five), 'receipts')!.ruling, undefined, 'the confirmed ruling on the old evidence lapsed');
     const failed = (await settle()).find(ask => ask.id === failedPass.asks[0]!.id)!;
     assert.equal(failed.state, 'failed');
     assert.equal(failed.ruling, null);
     assert.match((failed.note as { failure: string }).failure, /^The investigator's answer could not be read: /);
     const sameRevAfterFail = await pass(five);
     assert.deepEqual(sameRevAfterFail.asks, [], 'a failed ask is not retried automatically on the same revision');
-    assert.equal(queue(sameRevAfterFail.view, 'receipts')!.confidence, 'inferred', 'a failed ask rules nothing');
+    assert.equal(queue(await view(five), 'receipts')!.confidence, 'inferred', 'a failed ask rules nothing');
     const six_head = commit(repo, evasive, 'evasive', ['apps/api/src/unparseable.ts']);
     const six = await document(six_head);
     assert.deepEqual((await pass(six)).asks.map(ask => ask.table), ['receipts'], 'a later revision asks again after a failed ask');
@@ -206,7 +214,8 @@ test('integration:architecture-rulings — Investigate files one read-only ask n
     await settle();
     const last = (await asks()).filter(ask => ask.table === 'receipts').at(-1)!;
     assert.equal(last.ruling, 'confirmed');
-    const final = queue((await pass(seven)).view, 'receipts')!;
+    await pass(seven);
+    const final = queue(await view(seven), 'receipts')!;
     assert.equal(final.confidence, 'confirmed');
     assert.equal(final.ruling?.ask.id, last.id);
     assert.equal((await asks()).length, 11);

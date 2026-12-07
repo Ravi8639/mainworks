@@ -12,6 +12,7 @@ import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import type { ArchitectureDocument } from '../src/architecture/extract.js';
+import type { Knowledge } from '../src/architecture/knowledge.js';
 import { evidenceFingerprint } from '../src/architecture/rulings.js';
 import { HOST, batchProducer, commit, edge, queue, queueWorkspace, registerStandIn, repository, rulingsClient } from './helpers/architecture-rulings-fixture.js';
 
@@ -58,8 +59,8 @@ test('e2e:architecture-inferred-link-investigation — the architecture command\
 
     // Post revision one's graph and verify GET /api/architecture shows the inferred edge before investigation.
     await ok('architecture/graphs', { repository, revision: one.revision, document: one }, tokens.coordinator);
-    const initialMap = await ok(`architecture?repository=${repository}`, undefined, tokens.viewer);
-    assert.equal(queue(initialMap.view, 'outbox')!.confidence, 'inferred');
+    const initialMap = await ok(`architecture?repository=${repository}`, undefined, tokens.viewer) as { knowledge: Knowledge };
+    assert.equal(queue(initialMap.knowledge, 'outbox')!.confidence, 'inferred');
 
     // A viewer sees no rulings and cannot investigate; the operator's Investigate (by revision, as the panel calls it) files one ask naming both components and the evidence.
     assert.deepEqual(await rulings(), []);
@@ -94,12 +95,10 @@ test('e2e:architecture-inferred-link-investigation — the architecture command\
     await ok('architecture/graphs', { repository, revision: two.revision, document: two }, tokens.coordinator);
     const kept = await pass(two);
     assert.deepEqual(kept.asks, []);
-    assert.equal(queue(kept.view, 'outbox')!.confidence, 'confirmed');
-    assert.equal(queue(kept.view, 'outbox')!.ruling?.ask.id, ask.id);
-    assert.deepEqual(kept.view.ruled_out, []);
-    const mapAfterConfirm = await ok(`architecture?repository=${repository}`, undefined, tokens.viewer);
-    assert.equal(queue(mapAfterConfirm.view, 'outbox')!.confidence, 'confirmed');
-    assert.equal(queue(mapAfterConfirm.view, 'outbox')!.ruling?.ask.id, ask.id);
+    const mapAfterConfirm = await ok(`architecture?repository=${repository}`, undefined, tokens.viewer) as { knowledge: Knowledge };
+    assert.equal(queue(mapAfterConfirm.knowledge, 'outbox')!.confidence, 'confirmed');
+    assert.equal(queue(mapAfterConfirm.knowledge, 'outbox')!.ruling?.ask.id, ask.id);
+    assert.deepEqual(mapAfterConfirm.knowledge.ruled_out, []);
 
     // A new producer file changes the evidence: the ruling lapses, the edge is inferred again, the loop files one ask and the verdict DENIED hides it under ruled out.
     const three_head = commit(repo, batchProducer, 'batch producer');
@@ -108,14 +107,16 @@ test('e2e:architecture-inferred-link-investigation — the architecture command\
     assert.notEqual(evidenceFingerprint(queue(three, 'outbox')!.evidence), ruling.fingerprint);
     const lapsed = await pass(three);
     assert.equal(lapsed.asks.length, 1);
-    assert.equal(queue(lapsed.view, 'outbox')!.confidence, 'inferred');
+    const lapsedMap = await ok(`architecture?repository=${repository}`, undefined, tokens.viewer) as { knowledge: Knowledge };
+    assert.equal(queue(lapsedMap.knowledge, 'outbox')!.confidence, 'inferred');
     await settle();
     const denied = (await asks()).find(entry => entry.id === lapsed.asks[0].id)!;
     assert.equal(denied.ruling, 'denied');
     const hidden = await pass(three);
     assert.deepEqual(hidden.asks, []);
-    assert.equal(queue(hidden.view, 'outbox'), undefined, 'the denied edge is hidden');
-    assert.deepEqual(hidden.view.ruled_out.map(entry => [entry.table, entry.ruling.ruling, entry.ruling.ask.id]), [['outbox', 'denied', denied.id]]);
+    const hiddenMap = await ok(`architecture?repository=${repository}`, undefined, tokens.viewer) as { knowledge: Knowledge };
+    assert.equal(queue(hiddenMap.knowledge, 'outbox'), undefined, 'the denied edge is hidden');
+    assert.deepEqual(hiddenMap.knowledge.ruled_out.map(entry => [entry.table, entry.ruling.ruling, entry.ruling.ask.id]), [['outbox', 'denied', denied.id]]);
     assert.deepEqual((await rulings()).map(entry => entry.ruling), ['confirmed', 'denied']);
   } finally {
     await close();

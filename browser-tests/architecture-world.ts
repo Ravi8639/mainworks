@@ -22,6 +22,15 @@ const files = {
   'src/merge-writer/a.ts': source('a'), 'src/merge-writer/b.ts': source('b'),
 };
 
+/** The dashboard loads from the preview server; every /api request it makes is answered by the control plane at `url`. */
+export async function proxyApi(context: BrowserContext, url: string) {
+  await context.route('**/*', async route => {
+    const { pathname, search } = new URL(route.request().url());
+    await route.fetch(pathname.startsWith('/api/') ? { url: url + pathname + search } : {})
+      .then(response => route.fulfill({ response }), () => route.abort('connectionrefused')).catch(() => {});
+  });
+}
+
 export async function architectureWorld(context: BrowserContext, label: string) {
   const world = await pipelineWorld(label, files);
   const restore = pointRepositoryRoot(world.checkout);
@@ -30,11 +39,7 @@ export async function architectureWorld(context: BrowserContext, label: string) 
   const posted = await fetch(`${world.url}/api/architecture/graphs`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
     body: JSON.stringify({ repository: world.config.repository, revision, document: await extractArchitecture({ repo: world.checkout, revision }) }) });
   if (!posted.ok) throw new Error(`posting the graph answered ${posted.status}: ${await posted.text()}`);
-  await context.route('**/*', async route => {
-    const { pathname, search } = new URL(route.request().url());
-    await route.fetch(pathname.startsWith('/api/') ? { url: world.url + pathname + search } : {})
-      .then(response => route.fulfill({ response }), () => route.abort('connectionrefused')).catch(() => {});
-  });
+  proxyApi(context, world.url);
   const run = (actor: Principal, command: string, item: Work, data: Record<string, unknown>) => world.engine.execute(actor, command as never, item.id, data, randomUUID());
   /** The loop sees `who`'s session on the item working, as its session report records it. */
   const working = async (item: Work, handle: { id: string; kind: 'implementation' | 'review'; principal?: string; head?: string }) =>

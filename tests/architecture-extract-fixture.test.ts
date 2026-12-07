@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ArchitectureDocument } from '../src/architecture/extract.js';
+import { knowledgeAt } from '../src/architecture/knowledge.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { useTestStore } from './helpers/test-store.js';
@@ -62,7 +63,7 @@ test('e2e:architecture-extract-fixture — the architecture command writes the f
   assert.equal((await api(url, token(worker), 'architecture/graphs', { body })).status, 403, 'a worker cannot post a graph');
   assert.equal((await apiOk(url, token(loop), 'architecture/graphs', { body })).stored, true);
   assert.equal((await apiOk(url, token(loop), 'architecture/graphs', { body })).stored, false, 'posting the same revision again is idempotent');
-  assert.deepEqual((await apiOk(url, token(loop), 'architecture?repository=owner/fixture')).graph, doc, 'components, edges and evidence come back unchanged');
+  assert.deepEqual((await apiOk(url, token(loop), 'architecture?repository=owner/fixture')).knowledge, knowledgeAt(doc, [], []), 'components, edges and evidence come back unchanged, as the knowledge base');
 });
 
 // GY-4974: the same command on a fixture deployed the way Mainworks is: compose server and db, a

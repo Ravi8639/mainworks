@@ -215,7 +215,7 @@ const item = (n: number, title: string, fields: Record<string, unknown> = {}) =>
 const trialsTarget = 'A merge trial finishes within 20 minutes';
 const flowGoal = 'Red main never blocks Builders', flowTarget = 'Attempts per merge under 1.5';
 // The flow numbers lead status reports: 24 attempts for 10 merges over 6 h, 42 for 20 over 24 h.
-const flowWindow = (attempts: number, merges: number, hours: number) => ({ hours, attempts, merges, attemptsPerHour: attempts / hours, mergesPerHour: merges / hours, firstPassYield: 0.4 });
+const flowWindow = (attempts: number, merges: number, hours: number) => ({ goalMergesPerDay: merges / hours * 24, goalChainLeadMinutes: 120, hours, attempts, merges, attemptsPerHour: attempts / hours, mergesPerHour: merges / hours, firstPassYield: 0.4 });
 
 function crowdedProject() {
   const goalItem = item(99, 'Faster trials', { goal: 'Faster trials', createdAt: at(-40 * hour), stage: 'ready', stageEnteredAt: at(-40 * hour), why: trialsTarget });

@@ -179,6 +179,8 @@ export interface MapViewProps {
   observedAt: number;
   /** GY-5119: the items the stall detector names (GET /api/not-moving), each with how long it has not moved. */
   notMoving?: readonly { key: string; ageMs: number }[];
+  /** Whether `work` holds the line's deliveries yet: until it does, no merge is new. */
+  mergesKnown?: boolean;
   /** The batch gate's check on main, and the merges it judged, from GET /api/status. */
   gate?: GateCheck | null;
   gateMerges?: readonly { sha: string; item: string; reverted: boolean }[];
@@ -206,7 +208,7 @@ export const CARD_WIDTH = 356;
  * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
  * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
  */
-export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, notMoving = [], gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
+export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
@@ -258,10 +260,11 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   const seen = useRef<Set<string> | null>(null);
   const [train, setTrain] = useState<MergeTrain | null>(null);
   useEffect(() => {
+    if (!mergesKnown) return;
     const next = mergeArrival(seen.current, work);
     seen.current = next.seen;
     if (next.train) setTrain(next.train);
-  }, [work]);
+  }, [work, mergesKnown]);
   useEffect(() => {
     if (!train) return;
     const timer = setTimeout(() => setTrain(null), 20_000);
@@ -522,6 +525,8 @@ export default function MapPage(dashboard: Dashboard) {
   // GY-4979: who is changing which building, read on the same poll; it never touches the layout, zoom or selection.
   const [overlays, setOverlays] = useState<Overlays | null>(null);
   const [notMoving, setNotMoving] = useState<{ key: string; ageMs: number }[]>([]);
+  const [closed, setClosed] = useState<Work[] | null>(null);
+  const line = useMemo(() => closed && [...work, ...closed.filter(item => !work.some(open => open.id === item.id))], [work, closed]);
   const [openAsk, setOpenAsk] = useState<AskView | null>(null);
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [investigateError, setInvestigateError] = useState('');
@@ -535,6 +540,8 @@ export default function MapPage(dashboard: Dashboard) {
         setError('');
       }, (err: Error) => { if (active) setError(`The map could not be read (${err.message}); it retries every 5 seconds.`); });
       void api('architecture/overlays').then((body: Overlays) => { if (active) setOverlays(body); }, () => {});
+      // The dashboard's snapshot holds open items; the week's deliveries are read beside it, as the Work page reads the day's, so a merge and the factory's Gate and Live counts show here.
+      void api(`work-snapshot?view=closed&after=${encodeURIComponent(new Date(Date.now() - 7 * 24 * 3_600_000).toISOString())}`).then((body: { work?: Work[] }) => { if (active) setClosed(Array.isArray(body?.work) ? body.work : []); }, () => {});
       void api('not-moving').then((body: { notMoving?: { key: string; ageMs: number }[] }) => { if (active) setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : []); }, () => {});
     };
     load();
@@ -589,7 +596,8 @@ export default function MapPage(dashboard: Dashboard) {
     overlays={overlays}
     zoom={zoom}
     selection={selection}
-    work={work}
+    work={line ?? work}
+    mergesKnown={!!line}
     live={status?.live}
     observedAt={observedAt}
     notMoving={notMoving}

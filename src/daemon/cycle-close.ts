@@ -59,7 +59,7 @@ export async function closeStep(cycle: Cycle) {
   // Close ended, failed-launch, or attempt-bound sessions and record worktree progress on live ones (GY-2961).
   await Promise.all(snapshot.work.flatMap(item => (item.sessions ?? []).map(async session => {
     const here = session.host === config.hostId, key = `close:${item.id}:${session.id}`;
-    if ((!here && session.state !== 'running') || state.actions[key]?.state === 'done' || (session.state !== 'running' && item.stage === 'done')) return;
+    if ((!here && session.state !== 'running') || state.actions[key]?.state === 'done' || cycle.launcher.busy(key) || (session.state !== 'running' && item.stage === 'done')) return;
     const failure = item.stage === 'done' || !here ? null : await workerLaunchHealth(cycle, item, session);
     if (session.state !== 'running' && !failure) return;
     const epoch = sessionEpoch(session), lease = item.lease;
@@ -120,9 +120,14 @@ export async function closeStep(cycle: Cycle) {
     const why = age >= ceiling
       ? `it ran past the ${boundMinutes(ceiling)} ceiling with no submission, however steadily it progressed`
       : `it made no commit and no file change for ${boundMinutes(attemptProgressWindowMs)} past the ${boundMinutes(bound)} bound`;
-    await closeAndRecord(`stopped by the attempt bound: ${why}`, `Could not end ${session.id} at its attempt bound`, async () => {
-      const kept = await trackPlane(() => effects.endAttemptBound!(item, session, why));
-      return `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: the attempt ${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`;
+    // GY-5203: the stop commits the attempt's uncommitted work and writes the capacity record, which on a loaded host outlasts the step; it runs beside the cycle.
+    cycle.launcher.submit(key, [], async sink => {
+      try {
+        await closePane(effects, session.pane);
+        const kept = await effects.endAttemptBound!(item, session, why);
+        await recordSessionPatch(effects, item, session, { state: 'finished', outcome: `stopped by the attempt bound: ${why}`.slice(0, 500) });
+        sink.push(await recordAction(cycle, key, 'close', item.key, 'done', `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: the attempt ${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`, { principal: session.principal }));
+      } catch (error) { sink.push(await recordAction(cycle, key, 'close', item.key, 'failed', `Could not end ${session.id} at its attempt bound: ${message(error)}`, { principal: session.principal })); }
     });
   })));
   // GY-3346: end live registry sessions recorded on another host so their role slots return before dispatch.

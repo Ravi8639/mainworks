@@ -192,6 +192,7 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     expect(stations).toEqual({ Ready: 1, Build: 3, Review: 0, Merge: 0, Gate: 0, Live: 1 });
     await go(page, 'work');
     await expect(page.locator(`[data-row="${waiting.key}"]`)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.locator(`tr[data-row="${shipped.key}"][data-stage="done"]`)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     const byStage = async (...stages: string[]) => (await Promise.all(stages.map(stage => page.locator(`tr[data-stage="${stage}"]`).count()))).reduce((sum, count) => sum + count, 0);
     expect({ Ready: await byStage('ready'), Build: await byStage('build'), Review: await byStage('review'), Merge: await byStage('test', 'acceptance', 'merge'), shipped: await byStage('done') })
       .toEqual({ Ready: stations.Ready, Build: stations.Build, Review: stations.Review, Merge: stations.Merge, shipped: stations.Gate + stations.Live });

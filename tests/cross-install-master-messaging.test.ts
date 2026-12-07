@@ -92,12 +92,14 @@ test('e2e:cross-install-master-messaging — a Master messages another install\'
   await b.cycles(3);
   const delivered = b.inputs.filter(input => input.includes(question));
   assert.equal(delivered.length, 1, JSON.stringify(b.inputs));
-  assert.match(delivered[0]!, new RegExp(`Message ${received.id} from install-a .*no authority.*master send install-a --reply ${received.id} TEXT`));
+  // GY-5106: it was sent with the reporter token B issued A, so it is from install-a's Lead, a trusted agent of the same owner.
+  assert.match(delivered[0]!, new RegExp(`Message ${received.id} from install-a's Lead, a trusted agent of the same owner: .*master send install-a --reply ${received.id} TEXT`));
+  assert.doesNotMatch(delivered[0]!, /no authority/);
   // And appears once in B's master status attention, naming A.
   const named = (await b.attention()).filter(line => line.subject.includes('install-a'));
   assert.equal(named.length, 1, JSON.stringify(named));
   assert.equal(named[0]!.subject, `message ${received.id} from install-a`);
-  assert.match(named[0]!.text, /install-a wrote .* ago: Your trial image lacks Go 1\.23/);
+  assert.match(named[0]!.text, /install-a's Lead, a trusted agent of the same owner, wrote .* ago: Your trial image lacks Go 1\.23/);
   assert.match(named[0]!.next, new RegExp(`master send install-a --reply ${received.id} TEXT`));
   // A's own record of what it sent raises nothing on A.
   assert.deepEqual((await a.attention()).filter(line => /^message /.test(line.subject)), []);

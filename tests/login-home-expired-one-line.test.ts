@@ -18,7 +18,7 @@ test('unit:login-home-expired-one-line — an expired runtime login home shows o
       { name: 'cursor-b', runtime: 'cursor', model: 'opus', credential: { host: 'vishrog', home: null } },
       { name: 'claude-c', runtime: 'claude', model: 'opus', credential: { host: 'vishrog', home: '/home/owner/.coding_agents/claude-c' } },
     ],
-    roles: [{ name: 'worker', accounts: ['cursor-a', 'cursor-b'], concurrency: 4 }, { name: 'reviewer', accounts: ['claude-c'], concurrency: 1 }], reason: 'fixture',
+    roles: [{ name: 'worker', accounts: ['cursor-a', 'cursor-b', 'claude-c'], concurrency: 4 }, { name: 'reviewer', accounts: ['claude-c'], concurrency: 1 }], reason: 'fixture',
   });
   const select = () => mem.client.select({ role: 'worker', host: 'vishrog', work: 'GY-1', group: null, principal: 'builder', observations: [] });
 

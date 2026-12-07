@@ -13,7 +13,7 @@ import { readEnvironmentLog, recordObservedExhaustion, selectionKey, type Observ
 import { type MasterConfig, type ProducerProfile, type ReviewerProfile } from '../master/profiles.js';
 import { endRegistrySessionById, registryDocument } from '../master/registry-slot.js';
 import { launchReview, reconcileReviews, updateReviewLedger, type ReviewRecord } from '../reviewer.js';
-import { readProjectMemory, recordNoteInMemory, writeProjectMemory } from '../project-memory.js';
+import { readProjectMemory, recordReviewNits, writeProjectMemory } from '../project-memory.js';
 import { agentToken } from '../master/autonomy.js';
 import { launchProducer, reconcileProducers, type ProducerRecord } from '../producer.js';
 import { type DispatchCursor, observationWakeIntervalMs, writeDispatchCursor } from './cursor.js';
@@ -133,9 +133,14 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
     },
     recordFindings: async (work, record, findings) => {
       const memory = await readProjectMemory(root), at = new Date((deps.now ?? Date.now)()).toISOString();
-      recordNoteInMemory(memory, { id: `post-merge-review:${work.key}:${record.sha.slice(0, 12)}`, key: work.key, kind: 'post-merge-review', by: record.verdict?.reviewer ?? 'reviewer', at,
-        // Every finding, uncut: the entry is bounded by the verdict body the API accepted (65,536 characters).
-        text: `Post-merge review of ${record.sha.slice(0, 12)} noted: ${findings.join(' | ')}` });
+      recordReviewNits(memory, {
+        id: `post-merge-review:${work.key}:${record.sha.slice(0, 12)}`,
+        key: work.key,
+        sha: record.sha,
+        by: record.verdict?.reviewer ?? 'reviewer',
+        at,
+        findings,
+      });
       await writeProjectMemory(root, memory);
     },
     settlePostMerge: (record, outcome) => updateReviewLedger(root, ledger => { const entry = ledger.reviews.find(candidate => candidate.id === record.id); if (entry) entry.postMergeFollowUps = outcome; }),

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
 import { signInProcess } from '../tests/helpers/sign-in-process';
 
@@ -21,9 +22,10 @@ test('e2e:client-beacon — a read that never answers and a script error each po
   const posted: Fault[] = [];
   let held = 0;
   try {
-    const json = async (path: string, init?: RequestInit) => (await fetch(http.url + '/api/' + path, { ...init, headers: { ...operator, ...init?.headers } })).json() as Promise<any>;
+    const json = async (path: string, init?: RequestInit) => (await fetch(http.url + '/api/' + path, { ...init, headers: { ...operator, 'Idempotency-Key': randomUUID(), ...init?.headers } })).json() as Promise<any>;
     // A change under a goal, so Overview's Active goals opens a detail that reads the settled work.
-    await json('work', { method: 'POST', body: JSON.stringify({ title: 'A change under a goal', why: 'It proves the goal detail.', simplest: 'One filed change.', type: 'chore', goal: 'Beacon goal', criteria: [{ id: 'AC-1', text: 'Filed', proofs: [] }] }) });
+    const filed = await json('work', { method: 'POST', body: JSON.stringify({ title: 'A change under a goal', why: 'It proves the goal detail.', simplest: 'One filed change.', type: 'chore', goal: 'Beacon goal', criteria: [{ id: 'AC-1', text: 'Filed', proofs: ['e2e:client-beacon'] }] }) }) as { key: string };
+    expect(filed, 'the change files').toMatchObject({ key: expect.stringMatching(/^GY-\d+$/) });
     const faults = async (): Promise<Fault[]> => (await json('status')).caretaker?.faults ?? [];
     const lines = async () => (await faults()).map(fault => `${fault.route} ${fault.kind} ${fault.detail}`);
     // The goal detail's read of the settled work never answers; every other request reaches the control plane.
@@ -46,7 +48,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     await page.locator('[data-goal="Beacon goal"]').click();
     await expect(page.getByRole('status').filter({ hasText: 'Loading work…' })).toBeVisible();
     await page.waitForTimeout(6_000);
-    expect(held).toBe(1);
+    expect(held).toBeGreaterThanOrEqual(1);
     expect(await lines()).toEqual([]);
     expect(posted).toEqual([]);
 

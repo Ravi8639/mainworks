@@ -55,6 +55,30 @@ async function phoneBoxes(page: Page, footer: Locator, label: string) {
   expect(note.y + note.height, `${label}: footer over the version label`).toBeLessThanOrEqual(version.y);
   expect(note.y + note.height, `${label}: footer over the bottom navigation`).toBeLessThanOrEqual(nav.y);
 }
+/** GY-5170: painted whole where it stands — near every corner it is this element, not clipped by a scroll box or under the navigation. */
+async function painted(locator: Locator, label: string) {
+  await expect(locator, label).toBeVisible(settled);
+  const whole = await locator.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    if (box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth) return false;
+    const inset = Math.min(8, box.width / 3, box.height / 3); // past a rounded corner, still at the box's edges
+    return [[box.left + inset, box.top + inset], [box.right - inset, box.top + inset], [box.left + inset, box.bottom - inset], [box.right - inset, box.bottom - inset]]
+      .every(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit !== null && (hit === node || node.contains(hit)); });
+  });
+  expect(whole, `${label} is painted whole on screen`).toBe(true);
+}
+/** GY-5170: every box of `text` inside `row` lies within the row and the screen, so it is read, not cut off. */
+const textInside = (row: Locator, text: string) => row.evaluate((node, wanted) => {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    const at = current.textContent!.indexOf(wanted);
+    if (at < 0) continue;
+    const range = document.createRange(); range.setStart(current, at); range.setEnd(current, at + wanted.length);
+    const outer = node.getBoundingClientRect();
+    return [...range.getClientRects()].every(rect => rect.left >= outer.left - 0.5 && rect.right <= outer.right + 0.5 && rect.top >= outer.top - 0.5 && rect.bottom <= outer.bottom + 0.5 && rect.right <= innerWidth && rect.bottom <= innerHeight);
+  }
+  return false;
+}, text);
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 /** A page signed in as one fixed token, as a saved session reads. */
@@ -109,28 +133,61 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
     await page.reload();
     sre = conversation.getByRole('region', { name: 'SRE actions' });
     await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 2', settled);
-    await expect(sre.locator('li span[title]')).toHaveText([
-      'Reviewer concurrency 1 → 2 · Reviews wait an hour · Approval to live (minutes) 42 → …',
-      'Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5 (+1)',
+    // Each line: the setting, the number it expects to move, before and after; the reason stays in History.
+    await expect(sre.locator('li')).toHaveText([
+      /^Reviewer concurrency 1 → 2 · Approval to live \(minutes\) 42 → … · \d+[smhd]$/,
+      /^Builder concurrency 2 → 3 · Merges an hour 8\.5 → 9\.5 \(\+1\) · \d+[smhd]$/,
     ]);
     await expect(sre).not.toContainText('No SRE actions yet');
-    // Twenty recorded actions: the latest five show, Show 15 more reveals all twenty and Show fewer restores five.
-    for (let n = 3; n <= 20; n++) expect((await post('test-coordinator', 'sre-actions', { setting: 'Trial slots', from: String(n), to: String(n + 1), reason: 'Trials wait', metric: 'Merges an hour', before: n })).ok).toBe(true);
+    // Twenty recorded actions, the newest measured: before any click, at 1280x800, 1366x768 and 390x844, the five
+    // newest rows and the count that expands are painted whole, the newest row's numbers inside it, and the composer on screen.
+    for (let n = 3; n <= 19; n++) expect((await post('test-coordinator', 'sre-actions', { setting: 'Trial slots', from: String(n), to: String(n + 1), reason: 'Trials wait 20 minutes for a slot', metric: 'Merges an hour', before: n })).ok).toBe(true);
+    const newest = await (await post('test-coordinator', 'sre-actions', { setting: 'Builder concurrency', from: '3', to: '4', reason: 'Builders still queue', metric: 'Merges an hour', before: 9.5 })).json() as { actions: { id: number }[] };
+    expect((await post('test-coordinator', 'sre-actions/after', { action: newest.actions[0].id, after: 11 })).ok).toBe(true);
+    const firstView = async (total: number, more: string, off: boolean) => {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+        const view = await openAs(browser, url, 'test-human-operator', '#lead', viewport); pages.push(view);
+        const list = view.getByRole('region', { name: 'Conversation with the Lead' }).getByRole('region', { name: 'SRE actions' });
+        await expect(list.getByRole('heading', { name: 'SRE actions' })).toHaveText(`SRE actions ${total}`, settled);
+        await expect(list.locator('li')).toHaveCount(5);
+        const at = `at ${viewport.width}x${viewport.height}${off ? ' with SRE actions off' : ''}`;
+        for (const [index, row] of (await list.locator('li').all()).entries()) await painted(row, `SRE row ${index + 1} ${at}`);
+        await painted(list.getByRole('button', { name: more, exact: true }), `${more} ${at}`);
+        if (off) await painted(list.locator('[data-sre-off]'), `the off line ${at}`);
+        await painted(view.locator('#lead-message'), `the composer ${at}`);
+        await painted(view.getByRole('button', { name: 'Send', exact: true }), `Send ${at}`);
+        const measured = list.locator('li').filter({ hasText: 'Builder concurrency 3 → 4' });
+        await expect(measured).toContainText('Builder concurrency 3 → 4 · Merges an hour 9.5 → 11 (+1.5)');
+        expect(await textInside(measured, 'Merges an hour 9.5 → 11 (+1.5)'), `the newest row's numbers show whole ${at}`).toBe(true);
+        expect(await sideways(view), `SRE actions scroll sideways ${at}`).toBeLessThanOrEqual(0);
+        mkdirSync(shots, { recursive: true });
+        await view.screenshot({ path: `${shots}/sre-actions-${viewport.width}x${viewport.height}${off ? '-off' : ''}.png` });
+        await view.context().close();
+      }
+    };
+    await firstView(20, 'Show 15 more', false);
+    // Show 15 more reveals all twenty and Show fewer restores five.
     await page.reload();
     sre = conversation.getByRole('region', { name: 'SRE actions' });
-    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 20', settled);
     await checkBuilderList(sre, 'li', 20, settled.timeout);
+    // Expanded on a phone, the rows scroll inside the section: the oldest reaches the screen, nothing is clipped and the composer stays.
     const phone = await openAs(browser, url, 'test-human-operator', '#lead', { width: 390, height: 844 }); pages.push(phone);
     const phoneSre = phone.getByRole('region', { name: 'Conversation with the Lead' }).getByRole('region', { name: 'SRE actions' });
     await phoneSre.getByRole('button', { name: 'Show 15 more', exact: true }).click();
     await expect(phoneSre.locator('li')).toHaveCount(20, settled);
     expect(await sideways(phone), 'SRE actions open at 390 px scroll sideways').toBeLessThanOrEqual(0);
-    // Expanded, the list scrolls inside its own panel: the oldest action reaches the screen and the composer stays on it.
-    await phoneSre.locator('li').last().scrollIntoViewIfNeeded();
     expect(await phone.getByRole('region', { name: 'Conversation with the Lead' }).evaluate(node => node.scrollHeight - node.clientHeight), 'the conversation clips its content').toBeLessThanOrEqual(0);
-    await aboveFold(phoneSre.locator('li').last(), 844, 'the oldest SRE action');
-    await aboveFold(phone.locator('#lead-message'), 844, 'the composer with SRE actions open');
+    await phoneSre.locator('li').last().scrollIntoViewIfNeeded();
+    await painted(phoneSre.locator('li').last(), 'the oldest SRE action');
+    await painted(phoneSre.getByRole('button', { name: 'Show fewer', exact: true }), 'Show fewer while scrolled');
+    await painted(phone.locator('#lead-message'), 'the composer with SRE actions open');
     await phone.context().close();
+    // The owner turns SRE actions off: the Conversation says so, the flip is the newest row, and the count still fits.
+    expect((await post('test-human-operator', 'sre-actions/switch', { enabled: false })).ok).toBe(true);
+    await firstView(21, 'Show 16 more', true);
+    expect((await post('test-human-operator', 'sre-actions/switch', { enabled: true })).ok).toBe(true);
+    await page.reload();
+    await expect(conversation).toBeVisible(settled);
     // Decisions: one collapsed line with its count; open, the request's own choices answer in place.
     const decisions = conversation.locator('[data-decisions]');
     await expect(decisions.locator('summary')).toHaveText('Decisions (1)', settled);

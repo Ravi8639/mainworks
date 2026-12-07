@@ -84,13 +84,13 @@ const sceneShot = (page: Page) => page.locator('[data-map-canvas] canvas, [data-
 async function paintShot(page: Page): Promise<Buffer> {
   const hidden = await page.addStyleTag({ content: '[data-map-brief],[data-map-minimap]{visibility:hidden}' });
   const png = await sceneShot(page);
-  await hidden.evaluate(node => node.remove());
+  await hidden.evaluate(node => (node as HTMLStyleElement).remove());
   return png;
 }
 const frames = (page: Page, count: number) => page.evaluate(async n => { for (let index = 0; index < n; index++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); }, count);
 /** The 2D view's layout has landed: its viewBox has held for a few frames. The view first draws with a placeholder size, measures its real one after that frame, and then snaps to where it was going. */
 const laidOut = (page: Page) => page.evaluate(() => new Promise<void>(resolve => {
-  const svg = document.querySelector('[data-map-canvas] svg'); let last: string | null = null, held = 0;
+  const svg = document.querySelector('[data-map-canvas] svg')!; let last: string | null = null, held = 0;
   const step = () => { const value = svg.getAttribute('viewBox'); held = value === last ? held + 1 : 0; last = value; if (held >= 6) resolve(); else requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }));

@@ -137,7 +137,8 @@
 @keyframes map-rain{to{background-position:0 0,-16px 60px}}
 .map-alarm{position:absolute;top:12px;left:12px;max-width:min(420px,calc(100% - 24px - var(--map-inset)));margin:0;padding:6px 12px;border-radius:10px;background:#c92a2a;color:#fff;font:600 13px/1.35 var(--font-sans);box-shadow:0 0 0 0 rgba(255,58,42,.7);animation:map-alarm 1s ease-in-out infinite;overflow-wrap:anywhere}
 @keyframes map-alarm{50%{box-shadow:0 0 0 8px rgba(255,58,42,0)}}
-.map-banner{position:absolute;top:12px;left:50%;transform:translateX(-50%);max-width:min(460px,calc(100% - 24px - var(--map-inset)));margin:0;padding:6px 14px;border-radius:999px;background:color-mix(in srgb,#14161a 86%,transparent);color:#e8edf6;border:1px solid #57e3c9;font:600 13px/1.35 var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The merge banner is the design's toast: the theme's own glass and edge. */
+.map-banner{position:absolute;top:12px;left:50%;transform:translateX(-50%);max-width:min(460px,calc(100% - 24px - var(--map-inset)));margin:0;padding:6px 14px;border-radius:999px;background:var(--map-glass);color:var(--map-ink);border:1px solid var(--map-edge);font:600 13px/1.35 var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .map-storm~.map-banner,.map-alarm~.map-banner{top:52px}
 .map-rail{position:absolute;left:254px;right:calc(12px + var(--map-inset));bottom:14px;height:22px;border-bottom:3px dashed color-mix(in srgb,#2c2e31 80%,transparent)}
 .map-depot{position:absolute;right:0;bottom:0;padding:1px 8px;border-radius:6px 6px 0 0;background:#2f9c8a;color:#fff;font:700 11px/18px var(--font-sans)}

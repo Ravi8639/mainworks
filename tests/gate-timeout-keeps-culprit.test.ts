@@ -71,8 +71,11 @@ const timedOutRun = (calls: readonly Call[]) => { const end = calls.findIndex(ca
 
 test('integration:gate-timeout-keeps-culprit — a revert that times out keeps its culprit: the retry on the newer tip starts with that revert, bisects nothing, holds merge pushes until it lands, and the next cycle verifies main', { timeout: 60_000 }, async () => {
   let newer = '', released = false;
-  const seen: { culprit: unknown; hold: ReturnType<typeof gatePushHold>; main: string; released: boolean }[] = [];
+  /** The push hold standing at the start of each revert trial: the timed-out one's and the retry's. */
+  const holds: ReturnType<typeof gatePushHold>[] = [];
+  let retried: { culprit: unknown; main: string; released: boolean; held: string[] | undefined } | null = null;
   const yard = await world('gate-timeout-keeps-culprit', async (revert, _culpritSha, yard, state) => {
+    holds.push(gatePushHold(state));
     if (revert === 1) {
       // The trial outruns the gate's bound; a merge lands on main meanwhile.
       newer = await yard.merge('gy-5', 'five.ts', 'five\n', 'GY-5: change', 'Merge GY-5: change');
@@ -80,7 +83,7 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out keeps i
     }
     // A merge push arriving while the retry's revert trials: it waits on the hold.
     void afterGateRevert(state, 'GY-9').then(() => { released = true; });
-    seen.push({ culprit: readGateRecord(yard.file)?.culprit, hold: gatePushHold(state), main: git(yard.origin, 'rev-parse', 'main'), released });
+    retried = { culprit: readGateRecord(yard.file)?.culprit, main: git(yard.origin, 'rev-parse', 'main'), released, held: gatePushHold(state)?.held };
     return passingTrial;
   });
 
@@ -91,12 +94,12 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out keeps i
   assert.ok(first.slice(2).some(call => 'check' in call && call.check === yard.culpritSha), `the bisect ran the check on GY-2's own merge: ${JSON.stringify(first)}`);
   assert.deepEqual(yard.calls.slice(first.length), [{ revert: 'GY-2' }], `the retry started with GY-2's revert: no check and no bisect step ran: ${JSON.stringify(yard.calls)}`);
 
-  assert.deepEqual(seen[0]?.culprit, { sha: yard.culpritSha, check }, 'the timeout recorded the culprit whose revert it was reverting');
+  assert.deepEqual(retried?.culprit, { sha: yard.culpritSha, check }, 'the timeout recorded the culprit whose revert it was reverting');
   const holding = 'the batch gate is landing its revert of GY-2; merges push to main once it lands or is abandoned';
-  assert.deepEqual(seen.map(entry => entry.hold?.reason), [holding, holding], 'merge pushes were held through the timed-out revert and the retry\'s');
-  assert.deepEqual(seen[0]?.hold?.held, ['GY-9'], 'a merge push waits on the retry\'s revert');
-  assert.equal(seen[0]?.released, false, 'and is still waiting while the revert trials');
-  assert.equal(seen[0]?.main, newer, 'nothing was pushed for the timed-out revert; the retry finds the newer tip that still holds GY-2\'s merge');
+  assert.deepEqual(holds.map(hold => hold?.reason), [holding, holding], 'merge pushes were held through the timed-out revert and the retry\'s');
+  assert.deepEqual(retried?.held, ['GY-9'], 'a merge push waits on the retry\'s revert');
+  assert.equal(retried?.released, false, 'and is still waiting while the revert trials');
+  assert.equal(retried?.main, newer, 'nothing was pushed for the timed-out revert; the retry finds the newer tip that still holds GY-2\'s merge');
 
   const record = readGateRecord(yard.file)!;
   assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.reason, record.lastOutcome?.tip], ['reverted', `reverted GY-2 for failing ${check}`, newer]);
@@ -105,7 +108,7 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out keeps i
   assert.deepEqual(yard.pushes, [revertSha], 'the gate pushed the one revert');
   assert.equal(git(yard.origin, 'rev-parse', `${revertSha}^`), newer, 'onto the newer tip');
   assert.match(git(yard.origin, 'log', '-1', '--format=%B', 'main'), new RegExp(`^Revert "Merge GY-2: change"\n\nThis reverts commit ${yard.culpritSha}\.$`));
-  assert.deepEqual(git(yard.origin, 'ls-tree', '-r', '--name-only', 'main').split('\n'), ['graphyard.json', 'five.ts', 'one.ts', 'three.ts'], 'main keeps every other landing');
+  assert.deepEqual(git(yard.origin, 'ls-tree', '-r', '--name-only', 'main').split('\n'), ['five.ts', 'graphyard.json', 'one.ts', 'three.ts'], 'main keeps every other landing');
   assert.deepEqual(yard.relands, [{ key: `gate-reland:${yard.culpritSha}`, title: 'Re-land GY-2: GY-2 change' }], "GY-2's re-land is filed once");
   assert.deepEqual(yard.ledger.map(entry => entry.item), ['GY-2'], "the revert goes on GY-2's ledger");
   const event = yard.ledger[0]?.event;

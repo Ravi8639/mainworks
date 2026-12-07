@@ -8,9 +8,9 @@ import { Refusal } from '../model/refusal.js';
 import { workIdByRef } from '../store/locked-read.js';
 import type { InvestigatorCandidate, InvestigatorNote } from '../investigator.js';
 import { recordInvestigatorNote } from './investigator-note.js';
-import { readBriefs, releaseRunningAsks, settleAsk, takeOpenAsks } from './architecture-rulings.js';
-import type { ArchitectureDocument } from '../architecture/extract.js';
-import { knowledgeAt, knowledgeDigest } from '../architecture/knowledge.js';
+import { releaseRunningAsks, settleAsk, takeOpenAsks } from './architecture-rulings.js';
+import { knowledgeDigest as digestOf } from '../architecture/knowledge.js';
+import { shownKnowledge } from './routes/architecture.js';
 import type { AskView } from '../architecture/rulings.js';
 import type { Services } from './routes.js';
 
@@ -85,18 +85,10 @@ const architectureJob = (ask: AskView, host: string, candidates: InvestigatorAsk
   id: ask.id, host: ask.host ?? host, work: null, repository: ask.repository, head: ask.revision, question: ask.question, explicitKind: null, boundSeconds: 600, candidates,
 });
 
-/** GY-5113: the repository digest an ask starts with, from the newest stored graph with its briefs; null while no graph is stored. */
-async function storedDigest(services: Services, repository: string) {
-  const pool = services.engine.store.pool;
-  const row = (await pool.query('SELECT document, same_as FROM architecture_graphs WHERE repository = $1 ORDER BY created_at DESC LIMIT 1', [repository])).rows[0] as { document: ArchitectureDocument | null; same_as: string | null } | undefined;
-  const same = row?.same_as ? (await pool.query('SELECT document FROM architecture_graphs WHERE repository = $1 AND revision = $2', [repository, row.same_as])).rows[0]?.document as ArchitectureDocument | undefined : undefined;
-  const graph = row?.document ?? same ?? null;
-  return graph ? knowledgeDigest(knowledgeAt(graph, [], [], await readBriefs(services, repository))) || null : null;
-}
-
 /**
  * Delegate an investigator ask to an active unconfined host coordinator when one is polling; else return `{ delegated: false }` so standalone callers fall back locally.
- * Either road carries the repository digest the request starts with (GY-5113); an ask needs no knowledge base, so a failed read adds nothing.
+ * Either road carries the repository digest the request starts with (GY-5113) — the one `mainworks map` prints, read from the knowledge base the Map shows;
+ * an ask needs no knowledge base, so a failed read adds nothing.
  */
 export async function dispatchInvestigatorAsk(services: Services, actor: Principal, id: string, body: unknown) {
   demand(!['reader', 'reporter'].includes(actor.role), 'A viewer reads items; ask a worker or the master to ask', 403);
@@ -107,7 +99,9 @@ export async function dispatchInvestigatorAsk(services: Services, actor: Princip
   )).rows[0] as { id: string; key: string; title: string } | undefined;
   demand(work, 'Work item not found', 404);
 
-  const knowledgeDigest = await storedDigest(services, services.repository).catch(() => null);
+  const knowledgeDigest = await shownKnowledge(services, services.repository)
+    .then(shown => shown.knowledge ? digestOf(shown.knowledge) || null : null)
+    .catch(() => null);
   const state = stateFor(services);
   const targetHost = activeHost(state, input.host);
   if (!targetHost) return { delegated: false as const, knowledgeDigest };

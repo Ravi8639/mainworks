@@ -85,8 +85,10 @@ test('integration:ask-knowledge-digest — an ask starts with the digest mainwor
   assert.equal(reply.summary, 'The readme names the fixture.', 'the local investigator\'s answer is noted on the item');
   assert.ok(request.startsWith('You are a read-only investigator on a copy of '), `no knowledge base, no prefix:\n${request}`);
 
-  // The loop stores the graph: the request starts with the digest `mainworks map` prints.
+  // The loop stores the graph: the request starts with the digest `mainworks map` prints — the card's, the one read the Builder's own `map` reads.
   await apiOk(url, tokens.master, 'architecture/graphs', { body: { repository, revision: git('rev-parse', 'HEAD'), document } });
+  const card = await apiOk(url, tokens.worker, 'architecture/card');
+  assert.equal(card.digest, digest, 'the card answers the digest of the stored graph');
   ({ job, request } = await ask({ summary: 'unused', evidence: ['README.md:1'] }));
   assert.equal(job, null, 'still no coordinator polling: the Builder runs the investigator itself');
   assert.ok(request.startsWith(`Repository map:\n${digest}\n\nYou are a read-only investigator on a copy of `), `the local investigator's request starts with the digest:\n${request}`);

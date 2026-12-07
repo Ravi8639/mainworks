@@ -64,7 +64,8 @@ test('e2e:verification-uses-remote-hosts — verify GY-N runs on a ready test ma
   }, { claim: worker });
 
   const coordinator = await temporaryDirectory('coordinator', root), branch = `graphyard/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
-  await gitRepo({ root: coordinator, files: { 'package.json': JSON.stringify({ name: 'fixture', type: 'module' }), 'package-lock.json': lockText, 'src.mjs': 'export const fixed = false;\n' } });
+  // As in a real repository, the verify record under .graphyard/ stays out of the commits.
+  await gitRepo({ root: coordinator, files: { '.gitignore': '.graphyard/\n', 'package.json': JSON.stringify({ name: 'fixture', type: 'module' }), 'package-lock.json': lockText, 'src.mjs': 'export const fixed = false;\n' } });
   git(coordinator, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
   const proofTest = (expectFixed: boolean) => `import { test } from 'node:test';

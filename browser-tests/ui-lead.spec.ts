@@ -87,17 +87,22 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
       'Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5 (+1)',
     ]);
     await expect(sre).not.toContainText('No SRE actions yet');
-    // Seven recorded actions: the latest five show, Show 2 more reveals all seven and Show fewer restores five.
-    for (const n of [3, 4, 5, 6, 7]) expect((await post('test-coordinator', 'sre-actions', { setting: 'Trial slots', from: String(n), to: String(n + 1), reason: 'Trials wait', metric: 'Merges an hour', before: n })).ok).toBe(true);
+    // Twenty recorded actions: the latest five show, Show 15 more reveals all twenty and Show fewer restores five.
+    for (let n = 3; n <= 20; n++) expect((await post('test-coordinator', 'sre-actions', { setting: 'Trial slots', from: String(n), to: String(n + 1), reason: 'Trials wait', metric: 'Merges an hour', before: n })).ok).toBe(true);
     await page.reload();
     sre = conversation.getByRole('region', { name: 'SRE actions' });
-    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 7', settled);
-    await checkBuilderList(sre, 'li', 7, settled.timeout);
+    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 20', settled);
+    await checkBuilderList(sre, 'li', 20, settled.timeout);
     const phone = await openAs(browser, url, 'test-human-operator', '#lead', { width: 390, height: 844 }); pages.push(phone);
     const phoneSre = phone.getByRole('region', { name: 'Conversation with the Lead' }).getByRole('region', { name: 'SRE actions' });
-    await phoneSre.getByRole('button', { name: 'Show 2 more', exact: true }).click();
-    await expect(phoneSre.locator('li')).toHaveCount(7, settled);
+    await phoneSre.getByRole('button', { name: 'Show 15 more', exact: true }).click();
+    await expect(phoneSre.locator('li')).toHaveCount(20, settled);
     expect(await sideways(phone), 'SRE actions open at 390 px scroll sideways').toBeLessThanOrEqual(0);
+    // Expanded, the list scrolls inside its own panel: the oldest action reaches the screen and the composer stays on it.
+    await phoneSre.locator('li').last().scrollIntoViewIfNeeded();
+    expect(await phone.getByRole('region', { name: 'Conversation with the Lead' }).evaluate(node => node.scrollHeight - node.clientHeight), 'the conversation clips its content').toBeLessThanOrEqual(0);
+    await aboveFold(phoneSre.locator('li').last(), 844, 'the oldest SRE action');
+    await aboveFold(phone.locator('#lead-message'), 844, 'the composer with SRE actions open');
     await phone.context().close();
     // Decisions: one collapsed line with its count; open, the request's own choices answer in place.
     const decisions = conversation.locator('[data-decisions]');

@@ -9,8 +9,13 @@ import { brokenShellAttention } from '../src/cli/master-status.js';
 import { checkAccountLive } from '../src/fleet.js';
 import { loadMasterConfig } from '../src/master/config.js';
 import { itemFailures } from '../src/daemon/repeated-failure.js';
+import { shellFailurePrefix } from '../src/model/account-quota.js';
+import { smokeRegistryAccount } from '../src/runner/roles.js';
+import type { SmokeResult } from '../src/runner/pi.js';
 import { loopState } from './helpers/loop-fixture.js';
 import { patchEnv } from './helpers/env.js';
+import { registryDocFixture } from './helpers/registry-fixture.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-5186: Muse's shell tool runs in its own bubblewrap sandbox, and the session confinement's
 // Landlock boundary forbids the mounts a nested sandbox makes: `bubblewrap setup failed before
@@ -136,4 +141,44 @@ test('e2e:muse-shell-checked-before-dispatch — a Muse whose shell cannot start
     const last = (await runs(checks)).at(-1)!;
     assert.deepEqual([last.home, last.sandboxOff, last.direct, last.sandboxError], ['/tmp/home', true, true, ''], 'the passing check was confined too, and ran its shell directly');
   } finally { await workers.stop(); }
+});
+
+test('unit:muse-shell-checked-before-dispatch — the check reads each failure for what it is: a shell that did not start carries its error, a provider limit stays a limit and a login refusal stays a login refusal', async () => {
+  const cwd = await temporaryDirectory('muse-shell-readings');
+  const registry = registryDocFixture({ runtimes: ['muse'], accounts: [{ name: 'muse-a', runtime: 'muse', model: 'default', credential: { host: 'host-a', home: null } }], roles: [{ name: 'worker', accounts: ['muse-a'], concurrency: 1 }] });
+  const account = registry.accounts[0]!, runtime = registry.runtimes[0]!;
+  const check = (script: string) => smokeRegistryAccount({ name: account.name, kind: 'muse', home: null, fleet: { runtime: 'muse', contract: runtime.launch, model: 'default', modelId: null, session: 'smoke', reason: 'live account check' } },
+    { cwd, command: process.execPath, commandArgs: ['-e', script, '--'], shell: true, coordinatorRoot: null, timeoutMs: 10_000 });
+
+  // Muse answered without running the command and named its sandbox's error: that line is the reason, whole.
+  const line = 'I could not run the shell command: `echo "$MAINWORKS_SHELL_CHECK"` failed before starting: `bubblewrap setup failed before command execution: bwrap: Failed to make / slave: Operation not permitted`.';
+  const refused = await check(`console.log(${JSON.stringify(line)})`);
+  assert.deepEqual([refused.ok, refused.error, refused.shellFailed], [false, line, true]);
+  // It answered with nothing to go on: still a shell that did not start.
+  const silent = await check(`console.log('I could not run the command.')`);
+  assert.deepEqual([silent.ok, silent.error, silent.shellFailed], [false, 'The shell check printed no output from a shell command', true]);
+  // It refused the login before any shell: a login refusal, never a shell failure.
+  const login = 'missing meta credentials: run `muse login`';
+  const loggedOut = await check(`console.error(${JSON.stringify(login)}); process.exit(1)`);
+  assert.deepEqual([loggedOut.ok, loggedOut.error, loggedOut.shellFailed], [false, login, undefined]);
+  // Its shell ran: a pass.
+  const ran = await check(`console.log(process.env.MAINWORKS_SHELL_CHECK)`);
+  assert.deepEqual([ran.ok, ran.error, ran.shellFailed], [true, null, undefined]);
+
+  // What each reading holds: Muse is always asked for its shell command, and only a shell that did not start carries the shell error.
+  const now = Date.parse('2026-12-07T07:00:00Z');
+  const live = async (result: SmokeResult) => {
+    const asked: boolean[] = [];
+    const quota = await checkAccountLive(account, runtime, { now: () => now, smoke: async (_target, options) => { asked.push(options?.shell === true); return result; } });
+    assert.deepEqual(asked, [true], 'the check asks Muse for a shell command');
+    return quota;
+  };
+  const limit = "You've hit your usage limit. Try again in 5 minutes.";
+  assert.deepEqual(await live({ ok: false, error: limit }), { loggedIn: true, state: 'exhausted', usage: [], since: new Date(now).toISOString(), resetsAt: new Date(now + 5 * 60_000).toISOString(), reason: limit, session: 'named' }, 'a provider limit is held until the reset it names, with the provider sentence');
+  const out = await live(loggedOut);
+  assert.deepEqual([out.loggedIn, out.state, out.reason], [false, 'broken', login], 'a login refusal holds the account logged out, in its own words');
+  const shell = await live(refused);
+  assert.deepEqual([shell.loggedIn, shell.state, shell.fault ?? null], [true, 'broken', null]);
+  assert.equal(shell.reason, `${shellFailurePrefix}${line}`, 'a shell that did not start holds the runtime with its error');
+  assert.deepEqual(await live(ran), { loggedIn: true, state: 'available', usage: [], since: new Date(now).toISOString(), resetsAt: null, reason: null }, 'a shell that ran restores the account');
 });

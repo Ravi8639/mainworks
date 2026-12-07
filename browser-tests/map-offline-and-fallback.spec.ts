@@ -9,7 +9,8 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
 import { proxyApi } from './architecture-world';
-import { clickBuilding, clickFactory, noSideScroll, sceneState } from './map-scene';
+import { checkBuilderList } from './builder-ui-preflight';
+import { clickBuilding, clickFactory, clickYard, noSideScroll, sceneState, wholeBase } from './map-scene';
 
 // e2e:map-offline-and-fallback — GY-5117 AC-3. The 3D scene (Three.js, bundled) loads with no request to
 // any host other than the Mainworks server the page came from. A browser without WebGL gets the 2D view
@@ -77,11 +78,20 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
 
     // The panels the 3D view shows: the API directory's side card, then the api service's, then the factory's board.
     const panel = page.locator('[data-map-panel="building"]');
-    const expand = async () => { const more = panel.getByRole('button', { name: /^Show \d+ more$/ }); for (let guard = 0; guard < 20 && await more.count(); guard++) await more.first().click(); };
-    await expand();
+    // Its lists over five rows: five shown, a count that names every remaining row, expanding to all of them.
+    await checkBuilderList(panel.locator('section[aria-label="Source paths"]'), '[data-source-path]', app.modules.length);
+    await checkBuilderList(panel.locator('section[aria-label="Links"]'), '[data-edge]', knowledge.edges.filter(link => link.from === app.id || link.to === app.id).length);
+    const more = panel.getByRole('button', { name: /^Show \d+ more$/ });
+    if (await more.count()) await more.first().click();
     const sideCard = (await panel.innerText()).trim();
     expect(sideCard).toContain('api/app');
     await page.screenshot({ path: join(shots, '3d-1280x800.png'), fullPage: true });
+    // The yard: its card says what waits, in either view.
+    await wholeBase(page);
+    await clickYard(page);
+    const yardCard = page.locator('[data-map-panel="yard"]');
+    await expect(yardCard).toBeVisible();
+    await expect(yardCard).toContainText('Waiting yard · 0');
     const scene3d = await sceneState(page);
     await page.getByRole('button', { name: 'Whole base' }).click();
     await clickBuilding(page, api.id);
@@ -124,24 +134,28 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     await clickBuilding(flatPage, app.id);
     const flatPanel = flatPage.locator('[data-map-panel="building"]');
     await expect(flatPanel).toHaveAttribute('data-building', app.id);
-    for (let guard = 0; guard < 20 && await flatPanel.getByRole('button', { name: /^Show \d+ more$/ }).count(); guard++) await flatPanel.getByRole('button', { name: /^Show \d+ more$/ }).first().click();
+    const flatMore = flatPanel.getByRole('button', { name: /^Show \d+ more$/ });
+    if (await flatMore.count()) await flatMore.first().click();
     expect((await flatPanel.innerText()).trim()).toBe(sideCard);
     await flatPage.screenshot({ path: join(shots, '2d-no-webgl-1280x800.png'), fullPage: true });
-    await flatPage.getByRole('button', { name: 'Whole base' }).click();
+    await wholeBase(flatPage);
     await clickBuilding(flatPage, api.id);
     await expect(flatPanel).toHaveAttribute('data-building', api.id);
     expect((await flatPanel.innerText()).trim()).toBe(serviceCard);
-    await flatPage.getByRole('button', { name: 'Whole base' }).click();
+    await wholeBase(flatPage);
     await clickFactory(flatPage);
     await expect(flatPage.locator('[data-map-panel="factory"]')).toBeVisible();
     expect((await flatPage.locator('[data-map-panel="factory"]').innerText()).trim()).toBe(factoryCard);
+    await clickYard(flatPage);
+    await expect(flatPage.locator('[data-map-panel="yard"]')).toContainText('Waiting yard · 0');
     await expect(flatPage.locator('[data-map-minimap] [data-minimap-building]')).toHaveCount(knowledge.components.length);
     await expect(flatPage.locator('[data-map-page]')).not.toContainText('could not start|did not load|reading the map…', { useInnerText: true });
     await noSideScroll(flatPage, 'the 2D map at 1280');
     await flatPage.setViewportSize({ width: 390, height: 844 });
     await noSideScroll(flatPage, 'the 2D map at 390');
     await flatPage.screenshot({ path: join(shots, '2d-no-webgl-390x844.png'), fullPage: true });
-    await expect(flatPage.locator('[data-map-panel="factory"]')).toBeVisible();
+    // At 390 px the panels stack under the base: the yard's card is still there, whole.
+    await expect(flatPage.locator('[data-map-panel="yard"]')).toBeVisible();
     await flat.close();
   } finally {
     await withoutWebGL?.close();

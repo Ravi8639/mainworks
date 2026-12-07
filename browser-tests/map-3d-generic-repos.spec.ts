@@ -8,6 +8,7 @@ import { layoutArchitecture } from '../src/architecture/layout';
 import type { ArchitectureReply } from '../web/pages/map';
 import { OWN_BUILDINGS, buildingSize, largestModuleLines, shapeOf } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, mainworksOnlyNames, pointRepositoryRoot, storeRepository, warehouseRepository } from './map-world';
 import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectTagsApart, visibleTags, wholeBase } from './map-scene';
@@ -179,7 +180,9 @@ test('e2e:map-3d-generic-repos — a repository of 300 components groups each di
     const blockPanel = page.locator('[data-map-panel="block"][data-block="packages"]');
     await expect(blockPanel).toBeVisible();
     await expect(blockPanel).toContainText(`${overflow('packages')} more in packages`);
-    for (let guard = 0; guard < 60 && await blockPanel.getByRole('button', { name: /^Show \d+ more$/ }).count(); guard++) await blockPanel.getByRole('button', { name: /^Show \d+ more$/ }).first().click();
+    // Its list over five rows: five shown, a count that names every remaining row, expanding to all of them and back.
+    await checkBuilderList(blockPanel, '[data-block-building]', overflow('packages'));
+    await blockPanel.getByRole('button', { name: `Show ${overflow('packages') - 5} more`, exact: true }).click();
     const grouped = await blockPanel.locator('[data-block-building]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-block-building') ?? ''));
     expect(new Set(grouped).size).toBe(grouped.length);
     const inPackages = byDistrict.get('packages')!.map(component => component.id).sort();

@@ -192,10 +192,19 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     }, { timeout: VERIFY_TIMEOUT_MS, message: 'the camera rests on the double-clicked building' }).toBeLessThan(3);
     await shot('flown-1280x800');
 
-    // The minimap draws the same base and flies to the building clicked on it.
+    // The minimap draws the same base; a building clicked on it is selected and flown to.
     const minimap = page.locator('[data-map-minimap]');
     await expect(minimap.locator('[data-minimap-building]')).toHaveCount(knowledge.components.length);
     await expect(minimap.locator(`[data-minimap-building="${store.id}"]`)).toHaveAttribute('fill', /.+/);
+    const guide = knowledge.components.find(component => component.name === 'src/guide')!;
+    await wholeBase(page);
+    await minimap.locator(`[data-minimap-building="${guide.id}"]`).click();
+    await expect(panel).toHaveAttribute('data-building', guide.id);
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
+    await expect.poll(async () => {
+      const state = await sceneState(page), target = state.buildings.find(entry => entry.id === guide.id)!;
+      return Math.hypot(state.camera[0]! - target.x, state.camera[1]! - target.z);
+    }).toBeLessThan(3);
     await noSideScroll(page, 'the minimap at 1280');
 
     // Whole base returns to the default view, and the same page works at 390 px.
@@ -207,8 +216,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await page.waitForTimeout(400);
     await shot('map-390x844');
     await expect.poll(async () => (await tagsAt('the default view at 390')).filter(tag => tag.kind === 'district').length, { timeout: VERIFY_TIMEOUT_MS }).toBe(districts.length);
-    // Nothing is near or hovered: only the double-clicked building, still selected, keeps its name.
-    expect((await visibleTags(page)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toEqual([biggest.id]);
+    // Nothing is near or hovered: only the building chosen on the minimap, still selected, keeps its name.
+    expect((await visibleTags(page)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toEqual([guide.id]);
     await tagsAt('the default view at 390 with a selection');
     await noSideScroll(page, 'the 3D map at 390');
     await page.mouse.move(2, 2);
@@ -225,7 +234,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(flat.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines])).toEqual(home.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines]));
     expect(flat.districts).toEqual(districts);
     expect(flat.roads).toEqual(roads);
-    await expect(panel).toHaveAttribute('data-building', biggest.id);
+    await expect(panel).toHaveAttribute('data-building', guide.id);
     await expect(page.locator('[data-map-view="2d"]')).toHaveAttribute('aria-pressed', 'true');
     await shot('2d-1280x800');
     await noSideScroll(page, 'the 2D map at 1280');

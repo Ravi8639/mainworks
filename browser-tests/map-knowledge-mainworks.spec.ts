@@ -15,7 +15,7 @@ import type { ArchitectureDocument } from '../src/architecture/extract';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
 import { layoutArchitecture } from '../src/architecture/layout';
 import type { AskView, Ruling } from '../src/architecture/rulings';
-import { largestModuleLines, shapeOf } from '../web/pages/map-town';
+import { buildTown, largestModuleLines, shapeOf } from '../web/pages/map-town';
 import type { ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
@@ -148,6 +148,7 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     expect(campus.zoom).toBe('campus');
     expect(campus.lots).toEqual(layout.districts.map(entry => entry.id));
     expect(campus.signs).toEqual(layout.districts.map(entry => ({ id: entry.id, text: entry.label })));
+    expect(layout.districts.some(entry => ['Dockerfile', 'compose.yaml', 'package.json'].includes(entry.id))).toBe(false);
     expect(await minRenderedFontPx(page, '[data-tag="district"]'), 'district signs at 1280').toBeGreaterThanOrEqual(11);
     await shot('base-1280');
     await noSideScroll(page, 'the base at 1280');
@@ -160,6 +161,10 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
       return { id: component.id, name: component.name, district: component.district, size: placed.size_class, shape: shapeOf(component, largest), lines: String(component.size.lines) };
     })));
     expect(sorted(campus.labels)).toEqual(sorted(knowledge.components.map(component => ({ id: component.id, text: component.name.split('/').pop()! }))));
+    // Each building stands where the layout engine's district and slot put it.
+    const town = buildTown(knowledge, layout);
+    const places = await page.locator('[data-map-canvas] g[data-building]:not([data-factory])').evaluateAll(nodes => nodes.map(node => [node.getAttribute('data-building'), Number(node.getAttribute('data-x')), Number(node.getAttribute('data-z'))]));
+    expect(sorted(places)).toEqual(sorted(town.buildings.map(entry => [entry.id, entry.x, entry.z])));
     // Links are roads: one per pair of buildings, carrying the knowledge base's links with their confidence.
     const pairs = new Map<string, { road: string; links: number; confidence: string }>();
     for (const link of knowledge.edges) {
@@ -204,6 +209,7 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     await checkBuilderList(panel.locator('section[aria-label="Source paths"]'), '[data-source-path]', mergeWriter.modules.length);
     await checkBuilderList(panel.locator('section[aria-label="Links"]'), '[data-edge]', knowledge.edges.filter(link => link.from === mergeWriter.id || link.to === mergeWriter.id).length);
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
+    await expect(page.locator(`[data-map-canvas] g[data-building="${mergeWriter.id}"]`)).toBeVisible();
     await expect(page.locator(`[data-map-canvas] [data-tag="building"][data-tag-id="${mergeWriter.id}"]`)).toBeVisible();
     expect(await minRenderedFontPx(page, '[data-tag="building"]'), 'the names of the buildings around at 1280').toBeGreaterThanOrEqual(11);
     await shot('district-src-1280');
@@ -213,6 +219,7 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     // The same page at 390 px: a building's panel under the base, then the whole base with every sign legible, and nothing scrolls sideways.
     await page.setViewportSize({ width: 390, height: 844 });
     await noSideScroll(page, 'a building panel at 390');
+    expect(await minRenderedFontPx(page, '[data-tag="building"]'), 'the selected building\'s name at 390').toBeGreaterThanOrEqual(11);
     await shot('src-merge-writer-390');
     await go(page, 'map');
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');

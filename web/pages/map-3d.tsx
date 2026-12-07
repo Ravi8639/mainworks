@@ -122,6 +122,7 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     const canvas = renderer.domElement;
+    canvas.setAttribute('aria-label', 'The base in 3D: drag to turn it, scroll to zoom, double-click a building to fly to it');
     container.appendChild(canvas);
     const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const disposables: { dispose(): void }[] = [];

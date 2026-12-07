@@ -69,14 +69,17 @@ export async function withoutWebGL(context: BrowserContext) {
 /** One building in the scene, in either view. */
 export const building = (page: Page, id: string): Locator => page.locator(`[data-map-canvas] [data-building="${id}"]`);
 
-/** Waits until the building's record has stood still on the page for a moment: a fly has brought the camera to rest. */
+/** Waits until the thing's record has stood still inside the view for a few frames: a fly (animated where the browser does not reduce motion) has brought the view to rest. */
 export async function settled(page: Page, locator: Locator) {
-  let last = await locator.boundingBox();
-  for (let guard = 0; guard < 80; guard++) {
+  const viewport = page.viewportSize()!;
+  let last = 'none', still = 0;
+  for (let guard = 0; guard < 300 && still < 8; guard++) {
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    const next = await locator.boundingBox();
-    if (next && last && Math.abs(next.x - last.x) < 0.5 && Math.abs(next.y - last.y) < 0.5 && Math.abs(next.width - last.width) < 0.5 && Math.abs(next.height - last.height) < 0.5) return;
-    last = next;
+    const box = await locator.boundingBox();
+    const inside = box && box.x + box.width > 0 && box.y + box.height > 0 && box.x < viewport.width && box.y < viewport.height;
+    const key = box && inside ? [box.x, box.y, box.width, box.height].map(value => Math.round(value)).join(',') : 'none';
+    still = key === last ? still + 1 : 0;
+    last = key;
   }
 }
 
@@ -96,6 +99,9 @@ export const clickFactory = async (page: Page) => {
 
 /** Flies to the building with a double-click, once its record has come to rest. */
 export const doubleClickBuilding = async (page: Page, id: string) => { const target = building(page, id); await settled(page, target); await target.dblclick({ force: true }); };
+
+/** Selects the yard in either view, once its record has come to rest. */
+export const clickYard = async (page: Page) => { const target = page.locator('[data-map-canvas] [data-yard]'); await settled(page, target); await target.click({ force: true }); };
 
 /** Back to the whole base, which keeps any card open. */
 export const wholeBase = async (page: Page) => { await page.getByRole('button', { name: 'Whole base' }).click(); await expect.poll(async () => (await sceneState(page)).near, { timeout: 10_000 }).toBe(false); };

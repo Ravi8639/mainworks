@@ -11,7 +11,7 @@ import { extractArchitecture, type ArchitectureDocument } from '../src/architect
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
 import { layoutArchitecture } from '../src/architecture/layout.js';
 import type { AskView, Ruling } from '../src/architecture/rulings.js';
-import { shapeOf, largestModuleLines } from '../web/pages/map-town.js';
+import { buildTown, shapeOf, largestModuleLines } from '../web/pages/map-town.js';
 import { withDatabase } from './helpers/postgres.js';
 import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -156,6 +156,7 @@ test('unit:map-renders-from-knowledge — AC-1: one lot and one sign per distric
   assert.ok(districtsOf(world.plain).length >= 3, 'the workspace spans several districts');
   for (const knowledge of [world.plain, world.open]) {
     const layout = layoutArchitecture(knowledge, null, { seed: repository });
+    const town = buildTown(knowledge, layout);
     const largest = largestModuleLines(knowledge);
     const page = render({ reply: replyOf(knowledge), zoom: { kind: 'campus' }, selection: null });
     assert.match(page, /data-map-canvas="true" data-view="2d" data-zoom="campus"/, 'a page rendered on the server has no WebGL, so it draws the 2D view');
@@ -181,6 +182,8 @@ test('unit:map-renders-from-knowledge — AC-1: one lot and one sign per distric
       assert.equal(tag.attrs['data-lines'], String(component.size.lines), `${component.name}: it carries its lines`);
       assert.equal(tag.attrs['data-shape'], shapeOf(component, largest), `${component.name}: it is shaped by its role`);
       assert.equal(tag.attrs['data-size-class'], layout.placements.find(entry => entry.id === component.id)!.size_class, `${component.name}: the layout engine's size class`);
+      const placed = town.buildings.find(entry => entry.id === component.id)!;
+      assert.equal(tag.attrs.transform, `translate(${placed.x},${placed.z})`, `${component.name}: it stands where the layout engine's district and slot put it`);
       const label = labels.find(entry => entry.attrs['data-tag-id'] === component.id)!;
       assert.equal(text(page.slice(label.end, page.indexOf('</text>', label.end))), component.name.split('/').pop(), `${component.name}: the label`);
     }

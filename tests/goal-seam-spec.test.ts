@@ -176,7 +176,7 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
     return found!;
   };
   const breaking = `src/store/pools.ts:1 — breaks the seam line "Code goes in src/merge-writer/trial-cache.ts.": the cache lives in the pool module`;
-  const verdict = (answer: { verdict: 'BLOCKING' | 'APPROVE'; findings: string[] }) => `Judged the diff.\n${JSON.stringify({ body: `Reviewed head ${head} against base ${base}. AC-1 met.`, findings: [], ...answer })}`;
+  const verdict = (answer: { verdict: 'BLOCKING' | 'APPROVE'; findings: string[] }) => `Judged the diff.\n${JSON.stringify({ body: `Reviewed head ${head} against base ${base}. AC-1 met.`, ...answer })}`;
   const reviewed = runtime(verdict({ verdict: 'BLOCKING', findings: [breaking] }));
   const launch = await launchReview(root, await submitted(first, 7), 'reviewer-claude', [], new Date().toISOString(), { run, probe: fleet('reviewer', 'claude'), headless: reviewed.exec, requestId: randomUUID() });
   const record = await settled(launch.review);

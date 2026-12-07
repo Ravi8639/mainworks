@@ -21,10 +21,10 @@ if (!url || !goal || !arg('--token-file')) { console.error('usage: --url URL --t
 const token = (await readFile(arg('--token-file'), 'utf8')).trim();
 await mkdir(out, { recursive: true });
 
-/** Waits until the page has read what it shows (no line still reading, loading or reconnecting), then lets what it fetched settle. */
+/** Waits until the page is past sign-in and has read what it shows (no line still verifying, reading, loading or reconnecting), then lets what it fetched settle. */
 const settle = async tab => {
   for (let pass = 0; pass < 4; pass++) {
-    await tab.waitForFunction(() => !/(?:Reading|Loading|Reconnecting)[^\n]*…/.test(document.body.innerText), null, { timeout: 20_000 }).catch(() => {});
+    await tab.waitForFunction(() => document.body.innerText.trim() && !/(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/.test(document.body.innerText), null, { timeout: 20_000 }).catch(() => {});
     await tab.waitForTimeout(500);
   }
 };

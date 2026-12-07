@@ -176,7 +176,8 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
     if (!thing) return null;
     const extent = 'size' in thing ? thing.size : thing;
     const point = screen(thing.x + extent.width / 2, thing.z - extent.depth / 2);
-    return { left: Math.max(4, Math.min(size.width - 300, point.x + 10)), top: Math.max(4, point.y - 24 - (card ? 70 + card.who.length * 18 : 0)) };
+    // The card stands beside the thing, clear of the side card.
+    return { left: Math.max(4, Math.min(size.width - insetRight - 300, point.x + 10)), top: Math.max(4, point.y - 24 - (card ? 70 + card.who.length * 18 : 0)) };
   })();
 
   const pointerDown = (event: ReactPointerEvent<SVGSVGElement>) => { if (event.button === 0) drag.current = { x: event.clientX, y: event.clientY, view }; };

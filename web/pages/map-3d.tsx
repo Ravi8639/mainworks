@@ -35,8 +35,10 @@ const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
 /** The camera's home direction: from the south-west, high enough to read roofs and walls. */
 const HOME_DIRECTION = new THREE.Vector3(-0.06, 0.66, 0.75).normalize();
 
-/** Something a pointer can reach, in the town's units. */
-interface Thing { id: string; x: number; z: number; width: number; depth: number; top: number }
+/** Something a pointer can reach, in the town's units: `kind` is a building's shape, a block, the factory or the yard. */
+interface Thing { id: string; kind: string; x: number; z: number; width: number; depth: number; height: number; top: number }
+/** One unseen volume of a thing, in its own coordinates: where it stands on the base and how far it rises. */
+interface Part { dx?: number; dz?: number; width: number; height: number; depth: number }
 
 /** A seeded generator, so a repository's trees stand where they stood last time. */
 function seeded(seed: string): () => number {
@@ -95,10 +97,10 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
   const pick = (id: string) => { const next = navigationFor(town, id); onNavigate(next.zoom, next.selection); };
   /** Everything a pointer can reach, in the town's units: the buildings (as high as their role raises them), the blocks, the factory and the yard. */
   const things = useMemo<Thing[]>(() => [
-    ...town.buildings.map(entry => ({ id: entry.id, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, top: PAD_TOP + shapeTop(entry.shape, entry.size) })),
-    ...town.blocks.map(entry => ({ id: `block:${entry.district}`, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, top: entry.size.height * 1.5 + 1.5 })),
-    { id: FACTORY_ID, x: town.factory.x, z: town.factory.z, width: town.factory.width, depth: town.factory.depth, top: town.factory.height + 5.6 },
-    { id: 'yard', x: town.yard.x, z: town.yard.z, width: town.yard.width, depth: town.yard.depth, top: 2.5 },
+    ...town.buildings.map(entry => ({ id: entry.id, kind: entry.shape, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, height: entry.size.height, top: PAD_TOP + shapeTop(entry.shape, entry.size) })),
+    ...town.blocks.map(entry => ({ id: `block:${entry.district}`, kind: 'block', x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, height: entry.size.height, top: entry.size.height * 1.5 + 1.5 })),
+    { id: FACTORY_ID, kind: 'factory', x: town.factory.x, z: town.factory.z, width: town.factory.width, depth: town.factory.depth, height: town.factory.height, top: town.factory.height + 5.6 },
+    { id: 'yard', kind: 'yard', x: town.yard.x, z: town.yard.z, width: town.yard.width, depth: town.yard.depth, height: 0, top: 2.5 },
   ], [town]);
   const thingOf = (id: string) => things.find(entry => entry.id === id);
   /** What the scene's own handlers need from the latest render. */
@@ -313,15 +315,25 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     block(yard.width + 1, PAD_TOP, yard.depth + 1, pad, yard.x, 0, yard.z).castShadow = false;
     block((yard.x - yard.width / 2) - (factory.x + factory.width / 2) + 2, 0.06, 1.6, material({ color: '#7a6248', roughness: 0.9 }), (yard.x - yard.width / 2 + factory.x + factory.width / 2) / 2, ROAD_TOP, yard.z + 2).castShadow = false;
     scene.add(statics);
-    // What a pointer can hit: one unseen box the size of each thing's whole volume, so a tall building is reached by its wall, not only by its foot.
+    // What a pointer can hit: unseen boxes the size of what each thing builds, so a tall building is reached by its wall, not only by its foot, and the air over a tower's or a plant's slender top is not taken from the lower building behind it.
     const unseen = material({ visible: false });
-    const pickables = [...reachable.values()].map(thing => {
-      const box = new THREE.Mesh(geometry(new THREE.BoxGeometry(thing.width, thing.top - PAD_TOP, thing.depth)), unseen);
-      box.position.set(thing.x, PAD_TOP + (thing.top - PAD_TOP) / 2, thing.z);
+    const parts = (thing: Thing): Part[] => {
+      const w = thing.width, d = thing.depth, h = thing.height;
+      switch (thing.kind) {
+        case 'tower': return [{ width: w, height: h * 0.32, depth: d }, { width: w * 0.5, height: h * 1.27 + 0.5, depth: d * 0.56 }];
+        case 'plant': return [{ width: w, height: h * 0.5, depth: d }, ...[-0.22, 0.2].map(at => ({ dx: at * w, dz: -d * 0.15, width: 1.5, height: h * 1.75, depth: 1.5 }))];
+        case 'block': return [{ width: w, height: h, depth: d }, { dx: w * 0.2, dz: -d * 0.1, width: w * 0.4, height: h * 1.5, depth: d * 0.5 }];
+        case 'factory': return [{ width: w, height: h + 2.2, depth: d }, { dx: 8, dz: -3.4, width: 2.2, height: 10, depth: 2.2 }];
+        default: return [{ width: w, height: thing.top - PAD_TOP, depth: d }];
+      }
+    };
+    const pickables = [...reachable.values()].flatMap(thing => parts(thing).map(part => {
+      const box = new THREE.Mesh(geometry(new THREE.BoxGeometry(part.width, part.height, part.depth)), unseen);
+      box.position.set(thing.x + (part.dx ?? 0), PAD_TOP + part.height / 2, thing.z + (part.dz ?? 0));
       box.updateMatrixWorld(true);
       box.userData.id = thing.id;
       return box;
-    });
+    }));
 
     // Roads: one strip per linked pair, as wide as it carries links, lighter where a link is only inferred.
     const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: '#ffffff', roughness: 0.85 }), Math.max(1, town.roads.length));
@@ -460,11 +472,12 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     const fly = (thing: { x: number; z: number; top: number; size: number } | null) => {
       if (!thing) return home(true);
       atHome = false;
-      // The camera aims at the middle of the thing's height and stands far enough back that its top, and the name over it, stay in view (AC-4).
+      // The camera aims at the middle of the thing's height and stands far enough back that the whole thing, and the name over it, stay inside the room (AC-4).
       const toTarget = new THREE.Vector3(thing.x, thing.top / 2, thing.z);
       const offset = camera.position.clone().sub(controls.target).normalize();
       if (offset.y < direction.y * 0.7) offset.copy(direction);
-      goTo(toTarget.clone().add(offset.multiplyScalar(Math.max(34, thing.size * 3.8, thing.top * 1.8 + thing.size))), toTarget, true);
+      const back = Math.max(surface.clientHeight / room.height, surface.clientWidth / room.width);
+      goTo(toTarget.clone().add(offset.multiplyScalar(Math.max(34, thing.size * 3.8, (thing.top * 1.8 + thing.size * 2.4) * back))), toTarget, true);
     };
 
     // The page's records of the scene: each thing's box on the screen, then the labels under their rule, then the hover's card.
@@ -556,8 +569,9 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       if (resized) requestRender();
       mark(hoveredRing, currentHover ? reachable.get(currentHover) : undefined);
       const card = tip.current, box = currentHover ? next.get(currentHover) : undefined;
+      // The card stands beside the thing, inside the room the side card and the minimap leave.
       if (card && box) {
-        card.style.transform = `translate(${Math.max(4, Math.min(width - card.offsetWidth - 4, box.left + box.width + 10)).toFixed(1)}px,${Math.max(4, box.top).toFixed(1)}px)`;
+        card.style.transform = `translate(${Math.max(room.left + 4, Math.min(room.left + room.width - card.offsetWidth - 4, box.left + box.width + 10)).toFixed(1)}px,${Math.max(4, box.top).toFixed(1)}px)`;
       }
       boxes = next;
     };

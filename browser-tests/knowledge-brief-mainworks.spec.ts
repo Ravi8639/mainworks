@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { servedClone } from '../tests/helpers/served-clone';
 import { apiOk } from '../tests/helpers/api';
 import { git } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
@@ -113,15 +113,11 @@ test('e2e:knowledge-brief-mainworks — loop passes brief src/master with real e
   const shot = (name: string) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
 
   const checkout = process.cwd();
-  const served = (() => {
+  const scratch = await temporaryDirectory('knowledge-brief-mainworks');
+  const { clone, served } = await servedClone(checkout, scratch, (() => {
     try { return git(checkout, 'rev-parse', '--verify', '-q', 'origin/main^{commit}'); }
     catch { return git(checkout, 'rev-parse', 'HEAD'); }
-  })();
-  const scratch = await temporaryDirectory('knowledge-brief-mainworks');
-  const clone = join(scratch, 'repository');
-  const trust = join(scratch, 'gitconfig');
-  writeFileSync(trust, '[safe]\n\tdirectory = *\n');
-  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone], { env: { ...process.env, GIT_CONFIG_GLOBAL: trust } });
+  })());
   const restoreRoot = pointRepositoryRoot(clone);
 
   const plane = await openLivePlane(context, `kb_brief_mainworks_${Date.now()}`, {

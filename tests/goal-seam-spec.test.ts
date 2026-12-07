@@ -71,6 +71,9 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   await apiOk(url, tokenOf(admin), `work/${first.id}/requirements`, { body: { reason: 'tighten the seam', expectedPolicyRevision: current.policyRevision, criteria: current.criteria, dependencies: [], exclusiveResources: [], producerProofs: [], seam: spec } });
   assert.deepEqual((await snapshot('coordination')).filter(item => item.goal === goal).map(item => item.goalSeam), [spec, spec]);
   const lines = spec.split('\n');
+  // A later item of the goal carrying a seam of its own does not replace the first item's.
+  await create({ title: 'Late item', goal, why: 'A third change lands.', simplest: 'One small edit.', seam: 'Code goes in late.ts.' });
+  assert.deepEqual((await snapshot('coordination')).filter(item => item.goal === goal).map(item => item.goalSeam), [spec, spec, spec]);
 
   // The loop's reads attach the goal's seam to each of its items, and to none of the other goal's.
   for (const view of ['coordination', 'bounded']) {
@@ -84,14 +87,14 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   // The builder's prompt quotes every seam line, for each item of the goal.
   for (const work of [firstItem, secondItem]) {
     const prompt = builderPrompt(work);
-    for (const line of lines) assert.ok(prompt.includes(line), `${work.key}'s builder prompt names: ${line}`);
+    for (const line of lines) assert.ok(prompt.includes(`- ${line}\n`), `${work.key}'s builder prompt lists: ${line}`);
     assert.match(prompt, /Your goal's seam spec says where the code goes, what to reuse and what is out of scope; stay inside it/);
   }
   // The reviewer's request judges each seam line as a criterion, in the code review and the product review.
   for (const work of [firstItem, secondItem]) {
     for (const prompt of [codeReview(work, 'a'.repeat(40), 'b'.repeat(40)), productReview(work, 'a'.repeat(40), 'b'.repeat(40))]) {
-      for (const line of lines) assert.ok(prompt.includes(line), `${work.key}'s review request names: ${line}`);
-      assert.match(prompt, /The goal's seam spec is a criterion too: .* A change that breaks one of its lines is REQUEST_CHANGES, with a BLOCKING: line naming the seam line it breaks\./s);
+      for (const line of lines) assert.ok(prompt.includes(`- ${line}\n`), `${work.key}'s review request lists: ${line}`);
+      assert.match(prompt, /The goal's seam spec is a criterion too; a change that breaks one of its lines is REQUEST_CHANGES, with a BLOCKING: line naming the seam line it breaks:\n/s);
     }
   }
 
@@ -111,14 +114,15 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   assert.match(page, /<section class="panel goal-seam" aria-label="Seam spec"><h2>Seam spec<\/h2><ul>/);
   for (const line of lines) assert.ok(page.includes(`<li>${line}</li>`), `the goal page lists: ${line}`);
 
-  // The loop's own launchers, over a master on a real repository bound to this control plane.
+  // The loop's own launchers, over a master on a real repository bound to this control plane: the
+  // launch registers on it and the verdict posts to it through the real routes.
   await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const repository_ = await gitRepo({ label: 'goal-seam-master', files: { 'README.md': 'Seam spec.\n' } });
-  repository_.git('remote', 'add', 'origin', `https://github.com/${repository}.git`);
+  const checkout = await gitRepo({ label: 'goal-seam-master', files: { 'README.md': 'Seam spec.\n' } });
+  checkout.git('remote', 'add', 'origin', `https://github.com/${repository}.git`);
   const { root, git, token } = await installedMaster('goal-seam-master', {
-    root: repository_.root,
+    root: checkout.root,
+    fetcher: (async () => new Response(JSON.stringify({ actor: coordinator, repository, baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch,
     input: { url, token: tokenOf(coordinator), herdrWorkspace: 'wE', run: { worktreeRoot: await temporaryDirectory('goal-seam-checkouts', join(process.cwd(), '.graphyard')) } },
-    fetcher: fetch,
   });
   await saveReviewerProfile(root, { name: 'reviewer-claude', agentName: reviewer, kind: 'claude', agentArgs: ['--setting-sources', 'user'] });
   const fleet = (role: 'worker' | 'reviewer', runtime: string) => registryFixture(hostname(), [runtime], [role]).probe;
@@ -137,7 +141,7 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
     await dispatchWork(root, item, profile, { allWork: await snapshot('coordination'), prepare: async () => ({ epoch: 4, path: join(root, 'assigned'), base: 'c'.repeat(40) }), release: async () => {}, headless: worker.exec, probe: fleet('worker', 'opencode') });
     requests.push(worker.runs[0]!.request);
   }
-  for (const line of lines) assert.ok(requests[0]!.includes(line), `the dispatched builder's request names: ${line}`);
+  for (const line of lines) assert.ok(requests[0]!.includes(`- ${line}\n`), `the dispatched builder's request lists: ${line}`);
   assert.match(requests[0]!, /Your goal's seam spec says where the code goes/);
   assert.doesNotMatch(requests[1]!, /seam spec/, 'the other goal\'s builder reads no seam');
 
@@ -178,13 +182,13 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   const record = await settled(launch.review);
   const request = reviewed.requests[0]!;
   assert.ok(request.includes(`git diff ${base} ${head}`) && request.includes('+export const pool = "cache lives here";'), 'the reviewer judges the real diff');
-  for (const line of lines) assert.ok(request.includes(line), `the launched reviewer's request names: ${line}`);
-  assert.match(request, /The goal's seam spec is a criterion too: .* A change that breaks one of its lines is REQUEST_CHANGES/s);
+  for (const line of lines) assert.ok(request.includes(`- ${line}\n`), `the launched reviewer's request lists: ${line}`);
+  assert.match(request, /The goal's seam spec is a criterion too; a change that breaks one of its lines is REQUEST_CHANGES/s);
   // The launch keeps the seam with its review inputs, so the launcher's re-prompt carries it too.
   assert.equal(record.reviewInputs?.seam, spec, 'the launch records the seam with its review inputs');
   assert.equal(record.verdict?.state, 'CHANGES_REQUESTED', 'the verdict reached the control plane under the reviewer identity');
   const retry = reviewRetryPrompt(repository, record, record.reviewInputs!.criteria, launcher);
-  for (const line of lines) assert.ok(retry.includes(line), `the retry prompt names: ${line}`);
+  for (const line of lines) assert.ok(retry.includes(`- ${line}\n`), `the retry prompt lists: ${line}`);
   const rework = neededRework(await stored(first.id));
   assert.ok(rework, 'the standing change request calls for rework');
   assert.match(rework.reason, new RegExp(`BLOCKING: ${breaking.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));

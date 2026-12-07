@@ -12,6 +12,7 @@ import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, type ReleaseView } from '../../src/model/release';
 import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs, goalReviewOn } from '../../src/model/goal-review';
+import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
 import { ProductScreenshot } from './work-details';
@@ -202,7 +203,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
 export function GoalSeam({ seam }: { seam: string }) {
   return <section className="panel goal-seam" aria-label="Seam spec">
     <h2>Seam spec</h2>
-    <ul>{seam.split('\n').map(line => line.trim()).filter(Boolean).map((line, index) => <li key={index}>{line}</li>)}</ul>
+    <ul>{seamLines(seam).map((line, index) => <li key={index}>{line}</li>)}</ul>
   </section>;
 }
 

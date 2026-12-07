@@ -28,14 +28,14 @@ export const sreCommands = defineCommands([
       const reason = values.reason?.trim() || 'Filed by the install SRE';
 
       const status = await context.api('status') as { actor?: { id?: string; role?: string }; hosts?: { host?: string; login?: string }[] };
-      if (status?.actor?.role !== 'sre') throw new Error('Only an identity with the SRE role may run mainworks sre report-fault');
+      if (status?.actor?.role !== 'sre') throw new Error('Only an identity with the SRE role may report an upstream fault');
 
       const [{ loadMasterConfig }, { redactUpstreamFault, sreFaultItem, upstreamFiler }] = await Promise.all([
         import('../master/config.js'),
         import('../daemon/control-plane.js'),
       ]);
       const config = await loadMasterConfig(context.repositoryRoot());
-      if (!config.upstream) throw new Error('No upstream install is configured (upstream in master.json); rerun mainworks install --apply on the host that runs Mainworks\'s own install');
+      if (!config.upstream) throw new Error('No upstream install is configured (upstream in master.json); configure an upstream peer on this install first');
 
       const work = await context.api('work').catch(() => []) as Pick<Work, 'key' | 'title'>[];
       const hosts = Array.isArray(status.hosts)

@@ -119,7 +119,7 @@ test('unit:cli-map-mainworks — mainworks map src/merge-writer/executor.ts prin
 
   // A component's name answers too, and a path no component holds says so and what to run instead.
   assert.equal((await runMap(['src/merge-writer'])).stdout, stdout, "the component's name prints the same card as a path under it");
-  assert.equal(await refusalOf(['tests/helpers/api.ts']), `No component holds "tests/helpers/api.ts" at ${mainRevision.slice(0, 12)}; run mainworks map to list them\n`);
+  assert.equal(await refusalOf(['tests/helpers/api.ts']), `No component holds "tests/helpers/api.ts" at ${mainRevision.slice(0, 12)}; mainworks map alone lists every component\n`);
 });
 
 test('unit:cli-map-digest-size — mainworks map prints one line per internal component, under 4k tokens on this repository', async () => {

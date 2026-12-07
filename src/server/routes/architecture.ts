@@ -209,7 +209,7 @@ export const architectureRoutes = defineRoutes('architecture', [
       };
     }
     const component = findKnowledgeComponent(knowledge, query);
-    demand(component, `No component holds "${query}" at ${row.revision.slice(0, 12)}; run mainworks map to list them`, 404);
+    demand(component, `No component holds "${query}" at ${row.revision.slice(0, 12)}; mainworks map alone lists every component`, 404);
     return { repository, ...knowledgeCard(knowledge, component) };
   } },
   // GY-4980, GY-5111: rulings on inferred links, component briefs, and the loop passes that file read-only asks.

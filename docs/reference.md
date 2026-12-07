@@ -139,7 +139,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 - The 24 largest of a district stand on their own and the rest share one labelled block; one road per linked pair.
 - Three.js draws the town in 3D (`map-3d.tsx`, a chunk of the dashboard bundle), and a browser without WebGL gets the same town from above in SVG (`map-2d.tsx`).
 - `mainworks map PATH|NAME` prints what the Map's building panel shows for the file's component: purpose, responsibilities, gotchas, source, and each link with the line it is observed at.
-- With no argument `map` prints the digest: one line per internal component, the one `ask` starts its investigator with and the Lead adds to a Builder's brief for its planned components.
+- With no argument `map` prints the digest: one line per internal component. `ask` starts its investigator with it, and the Lead adds the planned components' lines to a Builder's brief.
 - Both read `GET /api/architecture/card?query=`: the digest and the internal `components` with no query, else one component's card.
 - Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
 

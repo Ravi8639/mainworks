@@ -5,6 +5,7 @@ import { api, apiOk } from './helpers/api.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 import { extractArchitecture } from '../src/architecture/extract.js';
+import { knowledgeAt } from '../src/architecture/knowledge.js';
 import type { Principal } from '../src/model.js';
 
 // GY-4975 AC-1: graphs are stored per (repository, revision). Posting the same revision twice stores
@@ -51,8 +52,8 @@ test('integration:architecture-store-api — a graph posted twice is one row, an
 
   const read = await apiOk(url, token(reader), `architecture?repository=${repository}`);
   assert.equal(read.shown, head);
-  assert.deepEqual(read.graph, document, 'components, edges and evidence come back unchanged');
-  assert.deepEqual((await apiOk(url, token(loop), `architecture?repository=${other}`)).graph, otherDocument);
+  assert.deepEqual(read.knowledge, knowledgeAt(document, [], []), 'components, edges and evidence come back unchanged, as the knowledge base');
+  assert.deepEqual((await apiOk(url, token(loop), `architecture?repository=${other}`)).knowledge, knowledgeAt(otherDocument, [], []));
 
   const evidence = document.edges.find(edge => edge.evidence.length)!.evidence[0]!;
   const blob = await apiOk(url, token(reader), `architecture/blob?revision=${head}&path=${encodeURIComponent(evidence.path)}`);

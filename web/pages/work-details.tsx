@@ -40,7 +40,7 @@ import { RequestCard } from './human-requests';
 import type { Dashboard } from './dashboard';
 import type { ItemPreview, ItemPreviewState } from '../../src/project-previews';
 import { buildingForItem } from './map';
-import type { ArchitectureDocument } from '../../src/architecture/extract';
+import type { Knowledge } from '../../src/architecture/knowledge';
 
 const marker: Record<string, { symbol: string; word: string; tone: string }> = {
   passed: { symbol: '✓', word: 'passed', tone: 'pass' }, failed: { symbol: '×', word: 'failed', tone: 'fail' }, revoked: { symbol: '×', word: 'withdrawn', tone: 'fail' },
@@ -333,7 +333,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
         {files && files.length > 0 && <span className="mono" data-diff-stats>+{add} −{del} · {files.length} {files.length === 1 ? 'file' : 'files'}</span>}
         {/* GY-4978: the map at this item's building when its files fall in one, else the lobby. */}
         <span data-map-row>Map · <button type="button" className="text-button" data-open-map onClick={() => {
-          void api('architecture').then((body: { graph: ArchitectureDocument | null }) => buildingForItem(item, body.graph), () => null)
+          void api('architecture').then((body: { knowledge: Knowledge | null }) => buildingForItem(item, body.knowledge), () => null)
             .then(building => { location.hash = building ? `#map/building/${encodeURIComponent(building)}` : '#map/lobby'; });
         }}>Open on Map</button></span>
       </div>

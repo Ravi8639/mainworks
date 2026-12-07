@@ -1,7 +1,8 @@
 import { symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ArchitectureDocument } from '../../src/architecture/extract.js';
-import type { AskView, RuledEdge, Ruling } from '../../src/architecture/rulings.js';
+import { knowledgeAt, type RuledEdge } from '../../src/architecture/knowledge.js';
+import type { AskView, Ruling } from '../../src/architecture/rulings.js';
 import { api, apiOk } from './api.js';
 import { git, gitRepo } from './git-repo.js';
 import { registryApplyFixture } from './registry-fixture.js';
@@ -122,12 +123,14 @@ export function rulingsClient(url: string, tokens: { operator: string; viewer: s
   const asks = async () => (await ok(`investigator-asks?repository=${repository}`, undefined, tokens.viewer)).asks as AskView[];
   const rulings = async () => (await ok(`architecture/rulings?repository=${repository}`, undefined, tokens.viewer)).rulings as Ruling[];
   const investigate = (body: unknown, token = tokens.operator) => call('architecture/investigate', body, token);
-  /** The loop's pass over a document: at most five asks for inferred edges without a ruling, answered with the view the panel shows. */
+  /** The loop's pass over a document: at most five asks for inferred edges without a ruling. */
   const pass = async (document: ArchitectureDocument) => {
     const result = await investigate({ repository, document }, tokens.coordinator);
     if (result.status !== 200) throw new Error(`the loop's pass: ${JSON.stringify(result.body)}`);
-    return result.body as { asks: AskView[]; view: ArchitectureDocument & { edges: RuledEdge[]; ruled_out: (ArchitectureDocument['edges'][number] & { ruling: Ruling })[] } };
+    return result.body as { asks: AskView[] };
   };
+  /** The knowledge base of `document` as the control plane now stands: its links with the rulings and asks the reads return applied. */
+  const view = async (document: ArchitectureDocument) => knowledgeAt(document, await rulings(), await asks());
   /** One pass of the host pump: take every open ask, run the investigator on the revision's tree, finish it. Returns the settled asks. */
   const runAsks = async (pump: () => Promise<unknown>) => {
     const settled = () => asks().then(list => list.filter(ask => ask.state === 'answered' || ask.state === 'failed'));
@@ -136,5 +139,5 @@ export function rulingsClient(url: string, tokens: { operator: string; viewer: s
     await until(async () => (await asks()).every(ask => ask.state !== 'pending' && ask.state !== 'running') && (await settled()).length >= before, 'the pump settles every open ask', 60_000);
     return settled();
   };
-  return { ok, call, asks, rulings, investigate, pass, runAsks };
+  return { ok, call, asks, rulings, investigate, pass, view, runAsks };
 }

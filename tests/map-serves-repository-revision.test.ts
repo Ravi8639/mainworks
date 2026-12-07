@@ -7,6 +7,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 import { servingFixture } from './helpers/architecture-serve.js';
 import { extractArchitecture } from '../src/architecture/extract.js';
+import { knowledgeAt } from '../src/architecture/knowledge.js';
 import { ProductionWatch } from '../src/production-watch.js';
 import { buildIdentity } from '../src/protocol-version.js';
 import { server } from '../src/server.js';
@@ -80,13 +81,13 @@ test('unit:map-serves-repository-revision — AC-1: two repositories on one cont
   assert.equal(mapA.served, null, 'Mainworks release commit never leaks into connected repository served revision');
   assert.equal(mapA.pending, null, 'not stuck on update pending for a Mainworks commit');
   assert.notEqual(mapA.served, mainworksSha);
-  assert.deepEqual(mapA.graph, docA);
+  assert.deepEqual(mapA.knowledge, knowledgeAt(docA, [], []));
 
   const mapB = await apiOk(url, token(owner), `architecture?repository=${repoB}`);
   assert.equal(mapB.shown, headB, 'second repository on the same control plane serves its own graph');
   assert.equal(mapB.served, null);
   assert.equal(mapB.pending, null);
-  assert.deepEqual(mapB.graph, docB);
+  assert.deepEqual(mapB.knowledge, knowledgeAt(docB, [], []));
 
   // When repoA does have its own deployed app revision, it serves that revision.
   const serve = servingFixture(rootA);
@@ -140,7 +141,7 @@ test('unit:map-serves-repository-revision — AC-2: Python services started from
 test('unit:map-serves-repository-revision — AC-3: empty state names why no map exists (unread or read error) instead of update pending forever', async () => {
   const unreadRepo = 'owner/never-read';
   const empty = await apiOk(url, token(owner), `architecture?repository=${unreadRepo}`);
-  assert.equal(empty.graph, null);
+  assert.equal(empty.knowledge, null);
   assert.equal(empty.shown, null);
   assert.equal(empty.pending, null, 'never shows update pending when no graph exists at all');
   assert.equal(mapHeaderLabel(empty), '', 'header never says update pending when no graph exists');
@@ -153,7 +154,7 @@ test('unit:map-serves-repository-revision — AC-3: empty state names why no map
     body: { repository: unreadRepo, error: longStderr },
   });
   const failed = await apiOk(url, token(owner), `architecture?repository=${unreadRepo}`);
-  assert.equal(failed.graph, null);
+  assert.equal(failed.knowledge, null);
   assert.equal(failed.pending, null);
   assert.equal(failed.readError, longStderr);
   assert.equal(mapHeaderLabel(failed), '');
@@ -170,7 +171,7 @@ test('unit:map-serves-repository-revision — AC-3: empty state names why no map
     body: { repository: unreadRepo, revision: headB, partial: true, counts: { blobs: 100, read: 40, remaining: 60 } },
   });
   const inProgress = await apiOk(url, token(owner), `architecture?repository=${unreadRepo}`);
-  assert.equal(inProgress.graph, null);
+  assert.equal(inProgress.knowledge, null);
   assert.equal(inProgress.readError, null, 'partial post clears prior read error');
   assert.equal(mapReadErrorDetail(inProgress), null);
   assert.match(mapEmptyMessage(inProgress), /main branch has been read/i);

@@ -140,6 +140,8 @@ export async function masterSession(cycle: Cycle, open: Work[]) {
     submitMasterLaunch(cycle, open, recoveryError);
     return;
   }
+  // GY-5246: a Lead on screen is not held; the hold its launch was under is over.
+  if (master.trustHold) master.trustHold = null;
   if (!master.agentName) state.master = { ...master, agentName: handle.name ?? config.masterAgentName, pane: handle.pane_id ?? null, startedAt: cycle.snapshot.now, adopted: true };
   if (handle.pane_id) state.master.pane = handle.pane_id;
   if (!state.master.startedAt) state.master.startedAt = cycle.snapshot.now;

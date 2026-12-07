@@ -7,7 +7,7 @@ import type { ChildRun } from '../src/child-runner.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { masterLaunchKey } from '../src/daemon/cycle-master.js';
-import { daemonStatePath, emptyDaemonState } from '../src/daemon/state.js';
+import { emptyDaemonState, readDaemonState, writeDaemonState } from '../src/daemon/state.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { detectConsentPrompt, ownCheckoutTrustAnswer } from '../src/consent-prompt.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
@@ -74,10 +74,12 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
     if (args[1] === 'list') return json({ panes: [], tabs: [], agents: [] });
     return json({});
   };
-  const state = emptyDaemonState(config);
+  let state = emptyDaemonState(config);
+  // What Herdr lists: empty until a Lead is on screen.
+  const visible: { name: string; pane_id: string; agent: string; agent_status: string }[] = [];
   const effects = loopEffects({
     snapshot: async () => ({ work: [], now: iso(clock) }),
-    herdr: () => ({ agents: [], available: true }),
+    agents: () => visible, herdr: () => ({ agents: visible, available: true }),
     dispatch: async () => { throw new Error('no worker dispatch in this test'); },
     masterSession: {
       // The loop's own launcher end to end: the registry pick, the Lead's rules file, the confined launch and its start bound.
@@ -89,6 +91,7 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
     },
   });
   const cycle = async () => { await runCycle(config, state, effects, () => clock); clock += 20_000; };
+  const held = () => state.master.trustHold;
 
   // The first launch stops on the prompt: nothing is typed into it, and its pane is closed.
   await cycle();
@@ -104,26 +107,48 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
   assert.equal(panes.length, 1, 'the Lead is not relaunched while the file is unchanged');
 
   // Status carries one attention line naming the file and what the owner can do.
-  await writeFile(daemonStatePath(config), JSON.stringify(state));
-  const report = await masterStatusReport(root, config, async () => ({ work: [], now: iso(clock) }), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
-  const lines = report.attention.filter(line => /settings\.local\.json/.test(`${line.text} ${line.next}`));
-  assert.equal(lines.length, 1, JSON.stringify(report.attention));
+  const status = async () => masterStatusReport(root, config, async () => ({ work: [], now: iso(clock) }), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
+  const trustLines = async () => (await status()).attention.filter(line => /settings\.local\.json/.test(`${line.text} ${line.next}`));
+  await writeDaemonState(config, state);
+  const lines = await trustLines();
+  assert.equal(lines.length, 1, JSON.stringify((await status()).attention));
   assert.ok(lines[0]!.text.includes(settings), lines[0]!.text);
-  assert.match(lines[0]!.next, /trust the folder once/i);
+  assert.match(lines[0]!.next, /trust the folder once/i, lines[0]!.next);
   assert.match(lines[0]!.next, /file changes/, 'the line says when the Lead launches again');
-  assert.equal(lines[0]!.next.includes(settings), true);
+  assert.ok(lines[0]!.next.includes(settings), lines[0]!.next);
 
-  // The owner changes the file: the next cycle launches the Lead again, and the prompt is still never answered.
-  await rm(settings);
+  // The hold is the loop's saved state: a loop restarted from it launches nothing either.
+  state = await readDaemonState(root, config);
+  assert.equal(state.master.trustHold?.file, settings);
+  clock += 60_000; await cycle();
+  assert.equal(panes.length, 1, 'a restarted loop keeps the hold');
+
+  // A Lead that is on screen was not held: the loop adopts it and the hold, with its line, ends.
+  visible.push({ name: config.masterAgentName, pane_id: 'pM', agent: 'claude', agent_status: 'working' });
   await cycle();
-  assert.equal(panes.length, 2, 'a changed file launches the Lead again');
+  assert.equal(state.master.adopted, true);
+  assert.equal(held(), null, 'a Lead on screen is not held');
+  await writeDaemonState(config, state);
+  assert.deepEqual(await trustLines(), []);
+
+  // That Lead goes: the loop launches again, and the prompt is still never answered.
+  visible.length = 0;
+  await cycle();
+  assert.equal(panes.length, 2, 'with no hold the Lead is launched again');
   assert.deepEqual(panes[1]!.keys, [], 'and still nothing is typed into the prompt');
   assert.ok(panes[1]!.closed);
+  assert.equal(held()?.leadRules, true, 'the file is the one the Lead\'s own rules were written into at the launch');
+
+  // The owner changes the file: the next cycle launches the Lead again, never trusted.
+  await rm(settings);
+  await cycle();
+  assert.equal(panes.length, 3, 'a changed file launches the Lead again');
+  assert.deepEqual(panes[2]!.keys, []);
   // The launcher writes the Lead's own rules back into that file before each launch, so the prompt returns with the file and the hold with it.
   assert.ok(existsSync(settings), 'the Lead\'s rules file is written back at the launch');
-  assert.equal(state.master.trustHold?.file, settings);
+  assert.equal(held()?.file, settings);
   clock += 60 * 60_000; await cycle();
-  assert.equal(panes.length, 2, 'held again until the file changes once more');
+  assert.equal(panes.length, 3, 'held again until the file changes once more');
 });
 
 test('e2e:create-work-item — the settings.local.json folder-trust prompt is never answered, where the launcher answers the plain one, and the refusal names the file', async () => {

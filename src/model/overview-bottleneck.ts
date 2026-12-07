@@ -26,7 +26,7 @@ export interface Bottleneck {
 /** The Lead is woken once a bottleneck has stood this long. */
 const bottleneckWakeMs = 30 * 60_000;
 
-const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
+const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'machine-benched': 'Test machine benched', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 
 type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string } | null };
 
@@ -54,8 +54,8 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   if (status.setup?.stallAlarm) return { title: 'Work stalled', at: null, owner: 'Lead', worker: null, count: open.length, list: 'Queued', item: null, next: status.setup.stallAlarm };
   if (!incident) return null;
   const item = list.find(entry => entry.id === incident.action?.item), worker = live(item);
-  const host = status.hosts?.find(host => host.away && !host.update);
-  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (incident.kind === 'machine-away' ? host?.since ?? host?.at ?? null : null),
+  const host = status.hosts?.find(host => host.away && !host.update && incident.broke.startsWith(`Test machine ${host.host} `));
+  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null),
     owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke };
 }
 

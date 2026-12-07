@@ -271,7 +271,7 @@ export const masterRunSchema = z.object({
   // before it is ended and its review relaunched once on another reviewer profile; unset, 10.
   reviewSilenceMinutes: z.number().int().min(1).max(240).optional(),
   // The loop-launched master session (GY-898): how long one master session may run before the
-  // loop rotates it onto a fresh session (default 240 minutes, src/daemon/cycle-master.ts), and how long the
+  // loop rotates it onto a fresh session (unset: never; src/daemon/cycle-master.ts), and how long the
   // heartbeat fallback waits before it wakes a master that has had no material event (default 30).
   masterSessionMinutes: z.number().int().min(30).max(720).optional(),
   masterHeartbeatMinutes: z.number().int().min(5).max(240).optional(),

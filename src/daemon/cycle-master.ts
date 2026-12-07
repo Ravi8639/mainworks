@@ -34,8 +34,6 @@ export const masterLaunchRetryMs = (attempts: number) => Math.min(60_000 * 2 ** 
 /** GY-3519: two identical master launch failures on one account hold that account unusable for an hour. */
 const masterAccountFailoverAfter = 2;
 const masterAccountHoldMs = 3_600_000;
-/** GY-5304: how long one Lead session runs before the loop rotates it, unless run.masterSessionMinutes says otherwise. */
-export const defaultMasterSessionMinutes = 240;
 const masterKey = (config: Pick<MasterConfig, 'forPerson'>, base: string) => config.forPerson ? `${base}:${config.forPerson}` : base;
 const masterLaunchFailureReason = (error: unknown) =>
   normalizeFailureReason(message(error).replace(/\bin pane\s+\S+/g, 'in pane'));
@@ -144,8 +142,8 @@ export async function masterSession(cycle: Cycle, open: Work[]) {
     let notice: ExhaustionSignal | null = login ?? (screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null);
     const bare = handle.agent === null && !exited;
     liveMaster.misses = bare ? liveMaster.misses + 1 : 0;
-    // GY-5304: a Lead older than its rotation interval is rotated onto a fresh session.
-    const minutes = config.run.masterSessionMinutes ?? defaultMasterSessionMinutes, aged = Date.parse(liveMaster.startedAt ?? '') + minutes * 60_000 <= clock;
+    // GY-5304: a Lead older than its rotation interval (run.masterSessionMinutes, when set) is rotated onto a fresh session.
+    const minutes = config.run.masterSessionMinutes, aged = !!minutes && Date.parse(liveMaster.startedAt ?? '') + minutes * 60_000 <= clock;
     if (notice || exited || (bare && liveMaster.misses >= 2) || aged) {
       let reason = login ? `its sign-in expired: ${login.reason}` : notice ? `its pane showed its provider's limit notice: ${notice.reason}` : bare ? 'its pane held a bare shell with no agent on two consecutive cycles, so the session is gone' : exited ? `its pane's runtime reports ${handle.agent_status}, so the session is gone` : `it ran past its rotation interval of ${minutes} minutes`;
       let falseAlarm = false;
@@ -257,7 +255,7 @@ function submitMasterLaunch(cycle: Cycle, open: Work[], recoveryError?: string, 
           },
           lastWake: causes.length ? { at, causes: causes.map(cause => cause.key).slice(0, 20), heartbeat: false } : null,
           heartbeatStreak: 0, heldIds: open.filter(item => !canMoveForHeartbeat(item, open, cycle.now())).map(item => item.id),
-          lastReview: state.master.lastReview, planStalls: state.master.planStalls, rotations: state.master.rotations, lastEnd: state.master.lastEnd };
+          lastReview: state.master.lastReview, planStalls: state.master.planStalls };
         recordPlanReview(state.master, causes.filter(cause => !cause.quiet), at);
         await flushFailover();
         sink.push(await recordAction(cycle, launchKey, 'session', null, 'done', `Launched the master session ${launched.agentName} in pane ${launched.pane}`, { attempts: 1 }));

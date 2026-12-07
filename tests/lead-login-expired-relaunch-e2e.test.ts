@@ -99,8 +99,8 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
     sessionScreen: async ({ pane }) => (pane && panes.get(pane)) ?? null,
     masterSession: {
       launch,
-      // The pane's runtime takes the wake and answers it with its expired login.
-      wake: async (target, text) => { wakes.push({ target, text }); expired.add(state.master.account!); panes.set(target, loginScreen(text.split('\n')[0]!)); },
+          // claude-lead-a's login lapses at the first wake; later Leads answer their wakes.
+      wake: async (target, text) => { wakes.push({ target, text }); if (state.master.account === 'claude-lead-a') { expired.add('claude-lead-a'); panes.set(target, loginScreen(text.split('\n')[0]!)); } },
       // The production effects: the refusal holds the account in the real registry, the replaced session ends there.
       exhaust: (account, notice) => recordObservedExhaustion(config, account, { at: new Date().toISOString(), reason: notice.reason, resetsAt: notice.resetsAt, role: 'master', profile: masterProfile, work: null }),
       end: (session, reason) => endRegistrySessionById(config, session, reason),
@@ -139,7 +139,7 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   assert.equal(state.master.account, 'claude-lead-b');
   assert.equal(state.master.pane, 'pLead-2');
   assert.equal(wakes.length, 1, 'the expired Lead is not woken again');
-  assert.match(state.master.lastEnd?.detail ?? '', /Login expired/);
+  assert.match(state.actions['master:failover']?.detail ?? '', /its sign-in expired: Login expired · Please run \/login\); the account is signed out until its login works/);
   const held = await account('claude-lead-a');
   assert.equal(held.quota.loggedIn, false, 'the registry holds the expired account as not logged in');
   const registry = await ok('agent-registry/document', coordinator) as AgentRegistry;
@@ -152,13 +152,15 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   assert.ok(afterRelaunch.attention.some(entry => entry.subject === 'account claude-lead-a' && /sign-in expired/.test(entry.text)), afterRelaunch.attention.map(entry => `${entry.subject}: ${entry.text}`).join('\n'));
 
   // A Lead older than its rotation interval is rotated: ended and launched again on an eligible account.
-  const interval = config.run.masterSessionMinutes ?? 240;
+  const interval = 240;
+  config.run.masterSessionMinutes = interval;
+  now = Date.parse(state.master.startedAt!) + (interval - 1) * minute;
+  await cycle();
+  assert.equal(state.master.pane, 'pLead-2', 'a Lead younger than its rotation interval keeps running');
   now = Date.parse(state.master.startedAt!) + (interval + 1) * minute;
   await cycle();
   assert.deepEqual(closed, ['pLead-1', 'pLead-2'], 'the old Lead\'s pane is closed');
   assert.deepEqual(launches, ['claude-lead-a', 'claude-lead-b', 'claude-lead-b'], 'the Lead launched again; the expired account stays passed by');
   assert.equal(state.master.pane, 'pLead-3');
-  assert.equal(state.master.rotations, 2);
-  assert.equal(state.master.lastEnd?.cause, 'budget');
-  assert.match(state.master.lastEnd?.detail ?? '', new RegExp(`${interval} minutes`));
+  assert.match(state.actions['master:failover']?.detail ?? '', new RegExp(`it ran past its rotation interval of ${interval} minutes\\); the master launches on the role's next account$`));
 });

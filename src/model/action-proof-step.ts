@@ -49,8 +49,9 @@ export function proofStep(work: Work, all: Work[], now: Date): ProofStep | null 
     return { step: 'dispatch', inputs: { kind: 'dispatch', target: 'proof', group: decision.group, proofs: decision.unproven, requestId: request.id, pr: candidate.pr, sha: candidate.sha, baseSha: candidate.baseSha, policyRevision: work.policyRevision } };
   }
   if (stopped) return { step: 'stopped', detail: stopped };
-  const pending = decisions.find(decision => decision.state === 'request' || decision.state === 'ineligible');
+  const pending = decisions.find(decision => decision.state === 'ineligible'
+    || (decision.state === 'request' && work.observation?.source !== 'control-plane'));
   if (!pending) return null;
   return { step: 'wait', detail: pending.state === 'ineligible' ? `${pending.group} proofs ${pending.unproven.join(', ')} wait: ${pending.reason}`
-    : `no ${pending.group} producer request is open yet for ${short(candidate.sha)} (${pending.unproven.join(', ')}); the control plane's reconciliation opens it` };
+    : `${pending.group} proofs ${pending.unproven.join(', ')} on ${short(candidate.sha)} have no open producer request: proofs gate nothing under GitHub delivery` };
 }

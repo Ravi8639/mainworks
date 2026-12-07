@@ -20,6 +20,7 @@ import { fleetRequest } from '../fleet.js';
 import { growWorkerPool } from '../master/worker-pool.js';
 import { runCaretaker } from '../master/caretaker.js';
 import { runPlanner } from '../master/planner.js';
+import { goalReviewOnInstall } from '../master/goal-review.js';
 import { endRegistrySlot, endRegistrySessionById, liveMasterSessions } from '../master/registry-slot.js';
 import { dispatchEffects } from '../dispatch/effects.js';
 import { dispatchReadTimeoutMs, readDispatchCursor, type DispatchCursor } from '../dispatch/cursor.js';
@@ -281,6 +282,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     reclaimDisk: () => reclaimMainworksLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }),
     // GY-4976: the base checkout's map and this host's worktree overlays, posted as the loop's own identity: supervised and unpromoted installs have no operator agent.
     architecture: { repo: root, ref: `refs/remotes/origin/${current().baseBranch ?? 'main'}`, repository: current().repository, cacheDir: join(root, '.graphyard', 'architecture'),
+      served: () => readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip ?? null,
       postGraph: body => mutate('architecture/graphs', body, 'error' in body ? undefined : `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
       postOverlays: body => mutate('architecture/overlays', body),
       investigate: body => mutate('architecture/investigate', body) },
@@ -300,6 +302,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       };
     },
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
+    // GY-5160: an item whose blocker says main already fixes it is closed as `master close` closes it, once per recorded blocker.
+    close: (work, input, idempotencyKey) => asOperatorAgent(`work/${work.id}/close`, input, idempotencyKey),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
     // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.
@@ -385,7 +389,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // GY-3593: the install's caretaker pass, every 30 minutes (daemon/caretaker.ts).
     caretaker: () => runCaretaker(root, current(), { headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }),
     // GY-3835: one headless planner pass when the empty-board alarm holds for 30 minutes (daemon/planner.ts);
-    // exists only while the live configuration names the master's operator-agent identity.
+    // exists only while the live configuration names the master's operator-agent identity, which files its drafts —
+    // and the goal review's shortfall items (GY-5104), so it exists under the same condition.
     get planner() {
       return current().operatorAgent
         ? (input: import('./planner.js').PlannerInput) => runPlanner(root, current(), input, {
@@ -393,6 +398,14 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
             coordinatorRoot: deps.coordinatorRoot,
             createWork: (body, key) => asOperatorAgent('work', body, key),
           })
+        : undefined;
+    },
+    // GY-5104: the goal review of a goal a deploy just made live, on this install's own running dashboard;
+    // its shortfalls are filed as the master's operator-agent identity, its verdict as the coordinator.
+    get goalReview() {
+      return current().operatorAgent
+        ? (input: import('../goal-review.js').GoalReviewInput) => goalReviewOnInstall(root, current(), input, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, mutate,
+            createWork: async (body, key) => asOperatorAgent('work', body, key) as Promise<{ key: string }> })
         : undefined;
     },
     growWorkers: (config, allowed) => growWorkerPool(root, config, allowed, id => fleetRequest(config as Parameters<typeof fleetRequest>[0], 'worker-identities', { body: { id } })),

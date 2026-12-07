@@ -77,6 +77,68 @@ async function growingSourceFilesInRepo(root: string, baseBranch = 'main'): Prom
   return [];
 }
 
+/** One headless model run on the selected account (the planner's, the goal review's): its end and everything it printed. `name` is its registry name, one run at a time; `work` is what it is filed under. */
+export async function headlessRun(root: string, config: MasterConfig, selected: Awaited<ReturnType<typeof selectAccount>>, run: { name: string; work?: string; subject: string; prompt: string; headless?: HeadlessExec; coordinatorRoot?: string; timeoutMs?: number; startupMs?: number }): Promise<{ ended: PlannerRunEnd; captured: string }> {
+  const prompt = run.prompt;
+  let captured = '';
+  const baseExec = run.headless ?? defaultHeadlessExec();
+  const exec: HeadlessExec = async (command, args, options) => {
+    const output = await baseExec(command, args, options);
+    captured = output;
+    return output;
+  };
+
+  const ended = await onSelectedSession(selected, `${run.name} launch failed`, async () => {
+    const launch = accountLaunch({ kind: selected.account?.kind, approvals: 'auto', agentArgs: [], environment: {} }, selected.account, { headless: true, repositoryRoot: root });
+    const credentialMask = credentialMaskFor(config, { runtimeHomes: runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind) });
+    const timeoutMs = run.timeoutMs ?? headlessRunMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    let settle!: (ended: PlannerRunEnd) => void;
+    const done = new Promise<PlannerRunEnd>(resolve => {
+      settle = result => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+    });
+    const started = await startHeadlessWorker({
+      name: run.name,
+      work: run.work ?? run.name,
+      subject: run.subject,
+      epoch: 1,
+      principal: run.name,
+      account: launch.account,
+      ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}),
+      kind: launch.kind!,
+      args: launch.args,
+      contract: launch.contract,
+      credentialMask,
+      directory: root,
+      supervisor: [],
+      coordinatorRoot: run.coordinatorRoot,
+      environment: launch.environment,
+      prompt,
+      root,
+      exec,
+      timeoutMs,
+      ...(run.startupMs !== undefined ? { startupMs: run.startupMs } : {}),
+      settle: async result => settle(result),
+    });
+    if (started.ended) return started.ended;
+    timer = setTimeout(() => {
+      const bound = timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)}-minute` : `${Math.max(1, Math.round(timeoutMs / 1000))}s`;
+      const reason = `${run.name} ran past its ${bound} bound and was stopped`;
+      liveRun(run.name)?.run.cancel(reason);
+      settle({ ok: false, output: captured, containedStep: { step: 'worker', label: launch.kind!, argv: launch.args, cwd: root, env: launch.environment, error: reason } });
+    }, timeoutMs);
+    timer.unref?.();
+    return await done;
+  });
+  return { ended, captured };
+}
+
 export async function runPlanner(
   root: string,
   config: MasterConfig,
@@ -128,62 +190,7 @@ export async function runPlanner(
       window ? { ...window, starvedShare: window.starvedShare !== undefined ? window.starvedShare : fromInput !== undefined ? fromInput : starvedShare(daemonState?.supplyHistory ?? [], hours, starvedNow) } : null;
     const prompt = plannerPrompt({ main: readGateRecord(gateRecordPath(root)), brief, flow6h: withStarved(flowReport?.['6h'], 6, input.starvedShare6h), flow24h: withStarved(flowReport?.['24h'], 24, input.starvedShare24h), growingSourceFiles, openTitles: input.openTitles, deliveredTitles, closedDrafts, closedItems, freeSlots: input.freeSlots });
 
-    let captured = '';
-    const baseExec = deps.headless ?? defaultHeadlessExec();
-    const exec: HeadlessExec = async (command, args, options) => {
-      const output = await baseExec(command, args, options);
-      captured = output;
-      return output;
-    };
-
-    const ended = await onSelectedSession(selected, 'planner launch failed', async () => {
-      const launch = accountLaunch({ kind: selected.account?.kind, approvals: 'auto', agentArgs: [], environment: {} }, selected.account, { headless: true, repositoryRoot: root });
-      const credentialMask = credentialMaskFor(config, { runtimeHomes: runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind) });
-      const timeoutMs = deps.timeoutMs ?? headlessRunMs;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let settled = false;
-      let settle!: (ended: PlannerRunEnd) => void;
-      const done = new Promise<PlannerRunEnd>(resolve => {
-        settle = result => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          resolve(result);
-        };
-      });
-      const started = await startHeadlessWorker({
-        name: 'planner',
-        work: 'planner',
-        subject: 'Empty-board planner draft',
-        epoch: 1,
-        principal: 'planner',
-        account: launch.account,
-        ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}),
-        kind: launch.kind!,
-        args: launch.args,
-        contract: launch.contract,
-        credentialMask,
-        directory: root,
-        supervisor: [],
-        coordinatorRoot: deps.coordinatorRoot,
-        environment: launch.environment,
-        prompt,
-        root,
-        exec,
-        timeoutMs,
-        ...(deps.startupMs !== undefined ? { startupMs: deps.startupMs } : {}),
-        settle: async result => settle(result),
-      });
-      if (started.ended) return started.ended;
-      timer = setTimeout(() => {
-        const bound = timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)}-minute` : `${Math.max(1, Math.round(timeoutMs / 1000))}s`;
-        const reason = `planner ran past its ${bound} bound and was stopped`;
-        liveRun('planner')?.run.cancel(reason);
-        settle({ ok: false, output: captured, containedStep: { step: 'worker', label: launch.kind!, argv: launch.args, cwd: root, env: launch.environment, error: reason } });
-      }, timeoutMs);
-      timer.unref?.();
-      return await done;
-    });
+    const { ended, captured } = await headlessRun(root, config, selected, { name: 'planner', subject: 'Empty-board planner draft', prompt, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, timeoutMs: deps.timeoutMs, startupMs: deps.startupMs });
 
     const rawOutput = captured || ended.output;
     const reply = runtimeReport(rawOutput).reply ?? rawOutput;

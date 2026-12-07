@@ -18,8 +18,8 @@ let counter = 0;
 const component = (name: string, path: string, lines: number, extra: Partial<Component> = {}): Component => {
   const id = extra.id ?? `c_${String(++counter).padStart(12, '0')}`;
   const modules = lines ? Array.from({ length: Math.max(1, Math.ceil(lines / 40)) }, (_, index) => `${path}/module_${index}.ts`) : [];
-  return { id, name, kind: 'module', rule: 'source-directory', paths: [path], manifest: null, responsibility: { text: `Does ${name}.`, rule: 'names' },
-    size: { modules: modules.length, lines, bytes: lines * 40, excluded: 0 }, modules, ...extra };
+  return { id, name, kind: 'module', rule: 'source-directory', district: path.split('/')[0]!, paths: [path], manifest: null, responsibility: { text: `Does ${name}.`, rule: 'names' },
+    size: { modules: modules.length, lines, bytes: lines * 40, excluded: 0 }, modules, keyFiles: [], fingerprint: '', recent: [], ...extra };
 };
 const knowledge = (components: Component[], edges: Edge[] = []): Knowledge =>
   ({ ...(knowledgeAt({ schema: 'mainworks.architecture/1', revision: 'r'.repeat(40), previous_revision: null, components, edges, retired: [], unknown: [], warnings: [], stats: { blobs: 0, blobs_read: 0, blobs_cached: 0 } }, [], [])) });

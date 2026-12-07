@@ -390,6 +390,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
         {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
         {summaryList('Held', 'data-held', held, () => 'held')}
+        {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}
+        <SreActionList view={sre} now={now} brief/>
         {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails className="lead-summary" summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
       </section>}
       {/* GY-4958: what the Lead did to recover, newest first, one short line each; what was typed into it below. */}

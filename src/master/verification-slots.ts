@@ -129,11 +129,11 @@ export interface AcquireOptions {
   onWait?: (line: string) => void;
   signal?: AbortSignal;
   pollMs?: number; firstSlot?: number; files?: number;
-  /** Wait while drained (`master drain`, GY-3304); deploy path (`reserved`, GY-3450) takes gateSlot first; a deploy (GY-4834) goes before the batch gate. */
+  /** Wait while drained (`master drain`, GY-3304); deploy path (`reserved`, GY-3450) takes gateSlot first; a deploy (GY-4834) goes before the batch gate, one queueing during its take included (GY-5224). */
   drainable?: boolean; reserved?: boolean | 'deploy';
   /** Sensors for strict-cap heat wait (GY-3446); `preferHost` tries build machines first (GY-4176). */
   hwmon?: string; preferHost?: boolean;
-  /** Test seam before reading the live queue (GY-4286). */
+  /** Test seam before reading the live queue (GY-4286), and before the post-take read of a non-deploy reserved take (GY-5224). */
   onBeforeQueueRead?: () => Promise<void> | void;
 }
 
@@ -670,6 +670,7 @@ export async function takeIdleSlot(directory: string, label: string, project?: s
 const queuedProjects = (directory: string) =>
   readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
 const isDeploy = (name: string) => name.endsWith('-deploy');
+const deployQueued = async (directory: string) => (await liveWaiters(directory, false)).some(waiter => isDeploy(waiter.name));
 /** GY-3487, GY-3803, GY-4834: deploys go first, then other deploy-path waiters (`0-`); within each tier, oldest waiter whose project holds none, else oldest. */
 function admitted(waiters: { name: string; project: string }[], holders: string[], free: number) {
   const holding = new Map<string, number>();
@@ -719,9 +720,11 @@ export async function acquireVerificationSlot(options: AcquireOptions): Promise<
         notify('heat', `mainworks: ${options.label} waits: the host's strict heavy-job cap (until ${strict!.until}) starts nothing while the CPU ${heat.mean === null ? 'reads' : 'averages'} ${heat.celsius}C, ${trialHotCelsius}C or more`);
         await sleep(pollMs); continue;
       }
-      // GY-4834: the batch gate leaves the reserved slot to a waiting deploy.
-      const deployWaits = options.reserved && options.reserved !== 'deploy' && (await liveWaiters(options.directory, false)).some(waiter => isDeploy(waiter.name));
-      const reserved = options.reserved && !strict && !deployWaits ? await tryTake(options.directory, 1, owner, gateSlot) : null;
+      // GY-4834: the batch gate leaves the reserved slot to a waiting deploy; GY-5224: one that queues while the gate takes it makes the gate step back, so the take re-reads queue/ once it holds the slot.
+      const yieldsToDeploys = options.reserved === true;
+      const reserved = options.reserved && !strict && !(yieldsToDeploys && await deployQueued(options.directory))
+        ? await tryTake(options.directory, 1, owner, gateSlot, yieldsToDeploys ? async () => { await options.onBeforeQueueRead?.(); return !await deployQueued(options.directory); } : undefined)
+        : null;
       if (reserved) return reserved;
       const limit = options.slots ?? heavyJobLimit(options.directory);
       let holders = await running(options.directory), free = limit - holders.length, waiters: { name: string; project: string }[] = [];

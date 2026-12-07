@@ -110,6 +110,10 @@ const masterSessionRecordSchema = z.object({
   limitedUntil: z.string().nullable().default(null),
   /** The last wake: when, the subject keys it named (empty for a heartbeat), and whether it was the heartbeat. */
   lastWake: z.object({ at: z.string(), causes: z.array(z.string().max(60)).max(20), heartbeat: z.boolean() }).strict().nullable().default(null),
+  /** GY-5233: the last plan review the Lead was woken for: when, and its cause. */
+  lastReview: z.object({ at: z.string(), cause: z.string().max(2000) }).strict().nullable().default(null),
+  /** GY-5233: per goal whose open items none can move, since when (src/daemon/plan-review.ts). */
+  planStalls: z.record(z.string().max(200), z.string().max(40)).default({}),
   /** GY-4194: consecutive heartbeats with no real wake in between; doubles the heartbeat interval up to 8 hours. */
   heartbeatStreak: z.number().int().min(0).default(0),
   /** GY-4194: open item IDs held or blocked outside the factory on the last cycle, so lifting one wakes the Lead at once. */

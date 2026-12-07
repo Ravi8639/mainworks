@@ -87,6 +87,35 @@ import { writeHostDiagnostics } from './host-diagnostics.js';
  */
 let runningRelease: ReturnType<typeof readRelease> | undefined;
 
+/**
+ * GY-2961, GY-5231: reads an attempt worktree's HEAD commit and a fingerprint of every uncommitted
+ * change (tracked or untracked). Hashing each dirty/untracked file's contents (or stat for large
+ * files) ensures repeated edits to the same file without committing still advance the fingerprint.
+ */
+export async function readWorktreeState(path: string, run: ChildRun): Promise<{ head: string | null; dirty: string | null } | null> {
+  let head: string | null;
+  try { head = String(await run('git', ['-C', path, 'rev-parse', 'HEAD'], { timeoutMs: 30_000 })).trim() || null; } catch { return null; }
+  let raw = '';
+  try { raw = String(await run('git', ['-C', path, 'status', '--porcelain', '-uall', '-z'], { timeoutMs: 30_000 })); } catch { raw = ''; }
+  if (!raw) return { head, dirty: null };
+  const hash = createHash('sha256').update(raw);
+  const entries = raw.split('\0').filter(Boolean);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!, code = entry.slice(0, 2), file = entry.slice(3);
+    if (code.includes('R') || code.includes('C')) i += 1;
+    if (!file) continue;
+    const full = join(path, file);
+    const info = await stat(full).catch(() => null);
+    hash.update('\0').update(file).update('\0');
+    if (!info) hash.update('missing');
+    else if (info.isFile() && info.size <= 1_048_576) {
+      const content = await readFile(full).catch(() => null);
+      hash.update(content ?? `${info.size}:${info.mtimeMs}:${info.ctimeMs}`);
+    } else hash.update(`${info.size}:${info.mtimeMs}:${info.ctimeMs}`);
+  }
+  return { head, dirty: hash.digest('hex').slice(0, 16) };
+}
+
 /** Effects bound to the real coordinator process; `config` may be a live source the loop reloads. */
 export function daemonEffects(root: string, source: MasterConfig | (() => MasterConfig), deps: {
   snapshot: () => Promise<{ work: Work[]; now: string }>;
@@ -231,31 +260,24 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       }, randomUUID());
       return partialWork;
     },
-    // GY-2961: the attempt bound's reading of the attempt's worktree — the HEAD commit and a
-    // fingerprint of the uncommitted changes, so a change of either is the progress the bound
-    // extends by. A worktree that cannot be read shows no progress, as a gone worktree should.
-    worktreeState: async space => {
-      const git = async (...args: string[]) => String(await run('git', ['-C', space.path, ...args], { timeoutMs: 30_000 })).trim();
-      let head: string | null;
-      try { head = (await git('rev-parse', 'HEAD')) || null; } catch { return null; }
-      const dirty = await git('status', '--porcelain').then(out => out ? createHash('sha256').update(out).digest('hex').slice(0, 16) : null, () => null);
-      return { head, dirty };
-    },
-    // GY-2961: the attempt bound's stop — the same preservation a lapsed lease gets (a successor
-    // receives the diff), with the bound named on the capacity record that releases the lease. The
-    // record is written even when this host holds no registered worktree to preserve from, so the
-    // stop always ends the attempt it names.
+    // GY-2961, GY-5231: the attempt bound's reading of the attempt's worktree — HEAD and every uncommitted file change.
+    worktreeState: space => readWorktreeState(space.path, run),
+    // GY-2961, GY-5231: the attempt bound's stop — cancels any live headless run, keeps uncommitted work
+    // on the attempt's branch, and records the ending on the capacity event that releases the lease.
     endAttemptBound: async (item, session, why) => {
       const config = current();
       const epoch = session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
+      cancelWorkerRun(root, transcriptRun(session.transcript), session.agentName, `stopped by the attempt bound: ${why}`);
       const space = Number.isSafeInteger(epoch) ? item.workspaces?.find(entry => entry.epoch === epoch) : undefined;
       const partialWork = space && space.host === config.hostId
         ? await preservePartialWork(space.path, `${item.key} attempt ${epoch} stopped at its attempt bound`, run)
         : { state: 'not-applicable' as const, detail: 'the bound stop found no registered worktree on this host to keep work from' };
+      const runAccount = runRecord(session)?.account ?? null;
       await mutate(`work/${item.id}/capacity`, {
         event: 'exhausted', role: 'worker', epoch, cause: 'interrupted',
-        profile: session.principal.slice(0, 80), account: null, runtime: session.runtime?.slice(0, 40) ?? null,
+        profile: session.principal.slice(0, 80), account: runAccount, runtime: session.runtime?.slice(0, 40) ?? null,
         reason: `stopped by the attempt bound: ${why}`.slice(0, 500),
+        ending: why.slice(0, 200),
         resetsAt: null, partialWork,
       }, randomUUID());
       return partialWork;

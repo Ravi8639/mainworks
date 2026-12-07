@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createServer, request } from 'node:http';
+import { request } from 'node:http';
+import { listen } from './helpers/http-server.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -33,21 +34,19 @@ test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lea
     await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
   }
   const target = new URL(url);
-  const proxy = createServer((req, res) => {
+  const proxy = await listen((req, res) => {
     const forward = () => req.pipe(request({ host: target.hostname, port: target.port, path: req.url, method: req.method, headers: req.headers }, answer => {
       res.writeHead(answer.statusCode ?? 502, answer.headers); answer.pipe(res);
     }).on('error', () => res.destroy()));
     if (req.url?.startsWith('/api/')) setTimeout(forward, 1500); else forward();
   });
-  await new Promise<void>(done => proxy.listen(0, '127.0.0.1', done));
   try {
     const scratch = await temporaryDirectory('goal-review-signs-in');
     const tokenFile = join(scratch, 'owner.token'), out = join(scratch, 'shots');
     await writeFile(tokenFile, token, { mode: 0o600 });
-    const address = proxy.address() as { port: number };
     const pages = ['settings', 'sre', 'lead', 'map'];
     const started = Date.now();
-    const stdout = await defaultChildRun(process.execPath, [goalShotsTool, '--url', `http://127.0.0.1:${address.port}`, '--token-file', tokenFile, '--goal', 'Goal 1', '--pages', pages.join(','), '--out', out], { cwd: process.cwd(), timeoutMs: 540_000 });
+    const stdout = await defaultChildRun(process.execPath, [goalShotsTool, '--url', proxy.url, '--token-file', tokenFile, '--goal', 'Goal 1', '--pages', pages.join(','), '--out', out], { cwd: process.cwd(), timeoutMs: 540_000 });
     const report = JSON.parse(stdout.trim().split('\n').at(-1)!) as { shots: string[] };
     assert.deepEqual(report.shots, goalReviewViewports.flatMap(({ width }) => pages.map(page => `goal-review-${page}-${width}.png`)));
     const text = (page: string, width: number) => readFile(join(out, `goal-review-${page}-${width}.txt`), 'utf8');
@@ -69,11 +68,11 @@ test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lea
         const context = await browser.newContext({ viewport: { width, height } }), tab = await context.newPage();
         await tab.addInitScript(value => localStorage.setItem('graphyard-token', value), token);
         const opened = Date.now();
-        await tab.goto(`http://127.0.0.1:${address.port}/#${page}`);
+        await tab.goto(`${proxy.url}/#${page}`);
         await tab.locator('.shell').waitFor({ timeout: 10_000 });
         assert.ok(Date.now() - opened < 10_000, `${page} at ${width} px is past sign-in within 10 s`);
         await context.close();
       }
     } finally { await browser.close(); }
-  } finally { proxy.close(); }
+  } finally { await proxy.close(); }
 });

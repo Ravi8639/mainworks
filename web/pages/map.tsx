@@ -182,8 +182,8 @@ export interface MapViewProps {
   /** The batch gate's check on main, and the merges it judged, from GET /api/status. */
   gate?: GateCheck | null;
   gateMerges?: readonly { sha: string; item: string; reverted: boolean }[];
-  /** When an item was released, for Trace (GET /api/work/:id/timings). */
-  releasedAt?(id: string): Promise<string | null>;
+  /** For Trace: the item whole, with its histories (the snapshot keeps a summary of a settled one), and when it was released (GET /api/work/:id, /timings). */
+  readTraced?(id: string): Promise<{ item: Work; releasedAt: string | null }>;
   /** Whether this actor may file an investigation; a viewer reads rulings. */
   canInvestigate: boolean;
   /** The open panel's state: a source file shown, an investigation starting and its error, and the ask whose detail is open. */
@@ -206,7 +206,7 @@ export const CARD_WIDTH = 356;
  * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
  * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
  */
-export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, notMoving = [], gate = null, gateMerges = [], releasedAt = async () => null, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
+export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, notMoving = [], gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
@@ -275,7 +275,9 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   const stepTrace = async () => {
     if (!town || !knowledge || !traced) return;
     if (trace && trace.index === trace.steps.length - 1) { setTrace(null); return; }
-    const current = trace ?? { item: traced, steps: traceSteps(traced, { releasedAt: await releasedAt(traced.id).catch(() => null), gateMerges, live }, knowledge, town), index: -1 };
+    const read = trace ? null : await readTraced?.(traced.id).catch(() => null);
+    const item = read?.item ?? traced;
+    const current = trace ?? { item, steps: traceSteps(item, { releasedAt: read?.releasedAt ?? null, gateMerges, live }, knowledge, town), index: -1 };
     const index = current.index + 1;
     setTrace({ ...current, index });
     const next = navigationFor(town, current.steps[index]!.place);
@@ -593,7 +595,8 @@ export default function MapPage(dashboard: Dashboard) {
     notMoving={notMoving}
     gate={status?.deliveryStatus?.check ?? null}
     gateMerges={status?.gateMerges ?? []}
-    releasedAt={id => api(`work/${encodeURIComponent(id)}/timings`).then((body: { releasedAt?: string | null }) => body?.releasedAt ?? null)}
+    readTraced={id => Promise.all([api(`work/${encodeURIComponent(id)}`), api(`work/${encodeURIComponent(id)}/timings`)])
+      .then(([item, timings]: [Work, { releasedAt?: string | null }]) => ({ item, releasedAt: timings?.releasedAt ?? null }))}
     canInvestigate={status?.actor?.role !== 'reader' && status?.actor?.role !== 'reporter'}
     source={source}
     openAsk={openAsk}

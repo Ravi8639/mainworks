@@ -57,12 +57,13 @@ async function checkCorner(page: Page) {
       .filter(other => other !== node && hits(other.getBoundingClientRect()))
       .map(other => other.outerHTML.slice(0, 120));
     const nav = document.querySelector('.shell-body>.main-nav')!.getBoundingClientRect();
-    return { left: box.left, right: box.right, bottom: window.innerHeight - box.bottom, aboveNav: nav.top - box.bottom, controls };
+    return { left: box.left, right: box.right, width: box.width, bottom: window.innerHeight - box.bottom, aboveNav: nav.top - box.bottom, controls };
   });
   expect(placement.left).toBeLessThanOrEqual(1);
   expect(placement.right).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(placement.controls).toEqual([]);
-  if (page.viewportSize()!.width > 575) expect(Math.abs(placement.bottom)).toBeLessThanOrEqual(1);
+  // On a laptop it wraps inside the sidebar's width; on a phone it is one line across the gutter above the bar.
+  if (page.viewportSize()!.width > 575) { expect(Math.abs(placement.bottom)).toBeLessThanOrEqual(1); expect(placement.width).toBeLessThan(page.viewportSize()!.width / 2); }
   else { expect(placement.aboveNav).toBeGreaterThanOrEqual(0); expect(placement.aboveNav).toBeLessThanOrEqual(8); }
 }
 

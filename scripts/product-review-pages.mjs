@@ -13,7 +13,14 @@
 //
 //   node scripts/product-review-pages.mjs --after-url http://127.0.0.1:4391 --pages home,work --out DIR
 //
+// GY-5264: the same walk is the layout guard. With --guard it writes no file and only measures:
+//
+//   node scripts/product-review-pages.mjs --after DIST --pages home,work --out DIR --widths 390,800,1140,1280 --guard
+//
 // Prints one JSON object: {"shots": ["before-home-1280.png", …], "sideways": ["after-work at 390 px scrolls 12 px"],
+// "clipped": ["after-work at 390 px: a.row's text is cut off by div.cell (\"Keep orders on a phone\")"],
+// "offscreen": ["after-work at 390 px: span.title ends 40 px past the window's edge (\"Keep orders on a phone\")"],
+// "covered": ["after-work at 390 px: span.title is drawn under div.overlay (\"Keep orders on a phone\")"],
 // "notLoaded": ["after-work at 1280 px did not load its work snapshot within 30 s"]}.
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -36,27 +43,77 @@ const pages = (arg('--pages') ?? '').split(',').map(page => page.trim()).filter(
 const out = resolve(arg('--out'));
 const widths = (arg('--widths') ?? '1280,1140,390').split(',').map(Number).filter(width => width > 0);
 const height = Number(arg('--height') ?? 800);
-if (!Object.keys(sides).length || !pages.length) { console.error('usage: --before DIST --after DIST --pages a,b --out DIR [--after-url URL]'); process.exit(2); }
-await mkdir(out, { recursive: true });
+/** The layout guard's walk: measure each page and write no file. */
+const guard = process.argv.includes('--guard');
+if (!Object.keys(sides).length || !pages.length) { console.error('usage: --before DIST --after DIST --pages a,b --out DIR [--after-url URL] [--widths 1280,1140,390] [--guard]'); process.exit(2); }
+if (!guard) await mkdir(out, { recursive: true });
 
+const loadingLine = text => /(Reading|Loading)[^\n]*…/.exec(text)?.[0] ?? null;
+/** A page is read once two checks 250 ms apart show no loading line, or after 15 s whatever it shows: that line, if one is still there. */
 const settle = async page => {
-  // Loading lines end in an ellipsis; a page is read once they have gone, or after 15 s whatever it shows.
-  await page.waitForFunction(() => !/(?:Reading|Loading)[^\n]*…/.test(document.querySelector('main')?.textContent ?? ''), null, { timeout: 15_000 }).catch(() => {});
-  await page.waitForTimeout(400);
+  const deadline = Date.now() + 15_000;
+  for (let line = loadingLine((await page.locator('main').textContent()) ?? ''); line && Date.now() < deadline; await page.waitForTimeout(250)) line = loadingLine((await page.locator('main').textContent()) ?? '');
+  return loadingLine((await page.locator('main').textContent()) ?? '');
 };
 
-/** A served control plane's page as a person on that machine first sees it: the local viewer, at the real clock, in the light theme. The seeded plane is read the same way. */
-const servedPage = (browser, viewport) => (async () => {
-  const context = await browser.newContext({ viewport, colorScheme: 'light' });
-  const page = await context.newPage();
-  await page.addInitScript(() => localStorage.setItem('graphyard.theme', 'daylight'));
-  return page;
+/**
+ * What a page's layout gets wrong, one line each, read once the page has settled: text cut off by
+ * its own box, text past the window's edge, and text drawn under another element. An element still
+ * moving (a transition, an animation) is not judged: it is on its way somewhere.
+ */
+const layoutFaults = () => {
+  const describe = element => `${element.tagName.toLowerCase()}${typeof element.className === 'string' && element.className.trim() ? '.' + element.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
+  const words = element => `"${(element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)}"`;
+  const styles = new Map();
+  const style = element => styles.get(element) ?? (styles.set(element, getComputedStyle(element)), styles.get(element));
+  // The boxes that cut what the element paints — its own and every container's up to the page, when they hide overflow — each with the element that owns it.
+  const cuts = element => { const boxes = []; for (let at = element; at && at !== document.body; at = at.parentElement) { const { overflowX, overflowY } = style(at); if (overflowX !== 'visible' || overflowY !== 'visible') { const rect = at.getBoundingClientRect(); boxes.push({ by: at, left: rect.left + at.clientLeft, top: rect.top + at.clientTop, right: rect.left + at.clientLeft + at.clientWidth, bottom: rect.top + at.clientTop + at.clientHeight }); } } return boxes; };
+  const moving = element => animations.some(target => target.contains(element) || element.contains(target));
+  // Painted for the eye: not display none, invisible or transparent, not inside a closed fold, and not skipped by content-visibility.
+  const painted = element => { const closed = element.closest('details:not([open])'); return !(closed && !closed.querySelector(':scope > summary')?.contains(element)) && element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }); };
+  // In a bar that stays put while the page scrolls: content under it is only waiting to be scrolled into view.
+  const pinned = element => { for (let at = element; at && at !== document.body; at = at.parentElement) { const position = style(at).position; if (position === 'fixed' || position === 'sticky') return true; } return false; };
+  const animations = document.getAnimations().map(animation => animation.effect?.target).filter(target => target instanceof Element);
+  const clipped = [], offscreen = [], covered = [], seen = new Set();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const element = node.parentElement;
+    if (!element || seen.has(element) || !(node.textContent ?? '').trim()) continue;
+    seen.add(element);
+    // Text a page hides on purpose is not judged: not painted, still moving, or kept for readers alone (a 1 px clipped box).
+    const box = element.getBoundingClientRect();
+    if (!painted(element) || moving(element) || (box.width < 2 && box.height < 2 && style(element).position === 'absolute')) continue;
+    const range = document.createRange(); range.selectNodeContents(node);
+    const cutsOf = cuts(element);
+    // What each line of the text paints, once every box that cuts it has: a sliver under 4 px wide is no text to read.
+    const shown = [...range.getClientRects()].filter(rect => rect.width > 1 && rect.height > 1).map(rect => cutsOf.reduce((part, cut) => { const left = Math.max(part.left, cut.left), top = Math.max(part.top, cut.top); return { left, top, right: Math.min(part.right, cut.right), bottom: Math.min(part.bottom, cut.bottom) }; }, rect)).filter(part => part.right - part.left > 3 && part.bottom - part.top > 1);
+    if (!shown.length) continue;
+    // A line a box ends before its last word, with no ellipsis to say so: the reader loses text.
+    const cut = [...range.getClientRects()].some(rect => cutsOf.some(clip => style(clip.by).textOverflow !== 'ellipsis' && (rect.right > clip.right + 1 || rect.left < clip.left - 1)));
+    if (cut) clipped.push(`${describe(element)}'s text is cut off by ${describe(cutsOf.find(clip => style(clip.by).textOverflow !== 'ellipsis' && [...range.getClientRects()].some(rect => rect.right > clip.right + 1 || rect.left < clip.left - 1)).by)} (${words(element)})`);
+    const right = Math.max(...shown.map(part => part.right));
+    if (right > innerWidth + 1) offscreen.push(`${describe(element)} ends ${Math.round(right - innerWidth)} px past the window's edge (${words(element)})`);
+    // The first line's middle: hit-tested there, the text itself or something in its own line of ancestry must answer.
+    const part = shown[0], x = Math.min(part.left + (part.right - part.left) / 2, innerWidth - 1), y = Math.min(part.top + (part.bottom - part.top) / 2, innerHeight - 1);
+    if (x < 0 || y < 0 || part.top > innerHeight || part.bottom < 0) continue;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || hit.contains(element) || element.contains(hit) || style(hit).pointerEvents === 'none' || !painted(hit) || pinned(hit)) continue;
+    covered.push(`${describe(element)} is drawn under ${describe(hit)} (${words(element)})`);
+  }
+  return { clipped: [...new Set(clipped)], offscreen: [...new Set(offscreen)], covered: [...new Set(covered)] };
+};
+
+/** A served control plane's pages as a person on that machine first sees them: the local viewer, at the real clock, in the light theme, without ambient motion. The seeded plane is read the same way. One browser context serves every page at a width, so the dashboard's own files are fetched once. */
+const servedContext = (browser, viewport) => (async () => {
+  const context = await browser.newContext({ viewport, colorScheme: 'light', reducedMotion: 'reduce' });
+  await context.addInitScript(() => localStorage.setItem('graphyard.theme', 'daylight'));
+  return context;
 })();
 
 /** How long a page's work snapshot is waited for (Playwright's own default): past it, the page is a finding, not a failed capture. */
 const snapshotWaitMs = 30_000;
 
-const shots = [], sideways = [], notLoaded = [];
+const shots = [], sideways = [], notLoaded = [], clipped = [], offscreen = [], covered = [];
 const browser = await launchBrowser();
 try {
   for (const [side, { dist, url }] of Object.entries(sides)) {
@@ -64,24 +121,37 @@ try {
     const origin = seeded?.url ?? url;
     try {
       for (const width of widths) {
-        for (const page of pages) {
-          const tab = await servedPage(browser, { width, height });
-          const snapshot = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok(), { timeout: snapshotWaitMs });
-          await tab.goto(`${origin}/#${page}`);
-          const response = await snapshot.then(answer => answer, () => null);
-          // GY-5244: a page whose snapshot does not answer in time is captured as it stands and listed, and the rest go on.
-          if (response) await response.finished();
-          else notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
-          await settle(tab);
-          const over = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-          if (over > 0) sideways.push(`${side}-${page} at ${width} px scrolls ${over} px sideways`);
-          const name = `${side}-${page}-${width}.png`;
-          await tab.screenshot({ path: join(out, name), fullPage: true });
-          // The page's visible text beside its image, so a finding can quote what the page said.
-          await writeFile(join(out, `${side}-${page}-${width}.txt`), await tab.evaluate(() => document.body.innerText));
-          shots.push(name);
-          await tab.context().close();
-        }
+        const context = await servedContext(browser, { width, height });
+        // The guard walks the pages of a width in one tab, opening each as a reader does from the first; a capture loads each page afresh.
+        const tab = guard ? await context.newPage() : null;
+        try {
+          for (const [index, page] of pages.entries()) {
+            const shot = guard ? tab : await context.newPage();
+            const fresh = !guard || index === 0;
+            const snapshot = fresh ? shot.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok(), { timeout: snapshotWaitMs }) : null;
+            if (fresh) await shot.goto(`${origin}/#${page}`);
+            else await shot.evaluate(hash => { location.hash = hash; }, `#${page}`);
+            if (snapshot) {
+              const response = await snapshot.then(answer => answer, () => null);
+              // GY-5244: a page whose snapshot does not answer in time is captured as it stands and listed, and the rest go on.
+              if (response) await response.finished();
+              else notLoaded.push(`${side}-${page} at ${width} px did not load its work snapshot within ${snapshotWaitMs / 1000} s`);
+            }
+            const loading = await settle(shot);
+            if (loading) notLoaded.push(`${side}-${page} at ${width} px was still loading after 15 s: ${loading}`);
+            const over = await shot.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+            if (over > 0) sideways.push(`${side}-${page} at ${width} px scrolls ${over} px sideways`);
+            for (const [kind, faults] of Object.entries(await shot.evaluate(layoutFaults))) ({ clipped, offscreen, covered })[kind].push(...faults.map(fault => `${side}-${page} at ${width} px: ${fault}`));
+            if (!guard) {
+              const name = `${side}-${page}-${width}.png`;
+              await shot.screenshot({ path: join(out, name), fullPage: true });
+              // The page's visible text beside its image, so a finding can quote what the page said.
+              await writeFile(join(out, `${side}-${page}-${width}.txt`), await shot.evaluate(() => document.body.innerText));
+              shots.push(name);
+              await shot.close();
+            }
+          }
+        } finally { await context.close(); }
       }
     } finally {
       await seeded?.close();
@@ -90,4 +160,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log(JSON.stringify({ shots, sideways, notLoaded }));
+console.log(JSON.stringify({ shots, sideways, clipped, offscreen, covered, notLoaded }));

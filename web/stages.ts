@@ -34,6 +34,6 @@ export const guideStages: Record<DeliveryStage, readonly [title: string, line: s
   review: ['Review', 'Another agent checks it against every criterion.'],
   queue: ['Queue', 'Approved changes wait for the loop’s next cycle.'],
   merge: ['Merge', 'The loop merges it to main; no pull request.'],
-  verify: ['Verify', 'Verified in batches on main; a failing batch reverts its culprit.'],
-  deploy: ['Deploy', 'Verified main deploys; a failed health check rolls back.'],
+  verify: ['Verify', 'Verified in batches; a failing batch reverts its culprit.'],
+  deploy: ['Deploy', 'Verified main deploys.'],
 };

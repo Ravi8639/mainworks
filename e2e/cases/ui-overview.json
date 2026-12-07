@@ -1,9 +1,12 @@
 {
   "id": "ui-overview",
   "title": "Overview exposes recovery, state lists and human decisions",
-  "description": "Exercise Overview against the control plane as operator and viewer, including long delivery history, failure, stale reads, details and onboarding at desktop and phone sizes.",
+  "description": "Exercise Overview against the control plane as operator and viewer, including long delivery history, failure, stale reads, details, onboarding and a verified deploy's wait at desktop and phone sizes.",
   "tags": ["dashboard"],
   "target": "any",
   "required": false,
-  "steps": [{ "kind": "command", "name": "Overview browser contract", "run": "npm run test:browser -- browser-tests/ui-overview.spec.ts", "timeoutSeconds": 1800 }]
+  "steps": [
+    {"kind": "command", "name": "while a verified deploy waits, the Overview's release line names the wait and its holder, never a fix for the release check (GY-5148)", "run": "test ! -e tests/overview-names-deploy-wait.test.ts || node --import tsx tests/helpers/run-tests.ts tests/overview-names-deploy-wait.test.ts", "timeoutSeconds": 300},
+    { "kind": "command", "name": "Overview browser contract", "run": "npm run test:browser -- browser-tests/ui-overview.spec.ts", "timeoutSeconds": 1800}
+  ]
 }

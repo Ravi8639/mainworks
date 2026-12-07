@@ -17,7 +17,7 @@ import { server } from '../src/server/index.js';
 import { emptyRegistry, type AgentRegistry } from '../src/model/registry.js';
 import type { FleetProbe } from '../src/fleet.js';
 import { loadMasterConfig } from '../src/master/config.js';
-import { recordObservedExhaustion, selectAccount } from '../src/master/environments.js';
+import { recordObservedExhaustion, registrySessionOf, selectAccount } from '../src/master/environments.js';
 import { masterProfile } from '../src/master/master-session.js';
 import { endRegistrySessionById, liveMasterSessions } from '../src/master/registry-slot.js';
 import { daemonStatePath, emptyDaemonState } from '../src/daemon/state.js';
@@ -81,7 +81,7 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
     const selected = await selectAccount(config, 'master', { name: masterProfile }, probe);
     const pane = `pLead-${launches.length + 1}`;
     launches.push(selected.account!.name); panes.set(pane, idleScreen); live = [{ name: config.masterAgentName, pane_id: pane, agent_status: 'idle' }];
-    return { agentName: config.masterAgentName, pane, runtime: 'claude', account: selected.account!.name, session: selected.account!.fleet!.session };
+    return { agentName: config.masterAgentName, pane, runtime: 'claude', account: selected.account!.name, session: registrySessionOf(selected)! };
   };
 
   const item: Work = workFixture({ id: 'work-GY-9301', key: 'GY-9301', title: 'Open work the Lead coordinates', priority: 1, gates: [], systemDriven: undefined });

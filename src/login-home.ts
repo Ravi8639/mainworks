@@ -324,7 +324,9 @@ export async function readRegisteredLoginHomes(options: { configHome?: string; h
 
 /** Start the login-home HTTP service: lends logins in memory per session with one refresh lease per account. */
 export async function startLoginHomeServer(options: LoginHomeServerOptions) {
-  const allowedRoots = options.allowedHomes.map(entry => resolve(entry));
+  // GY-5232: every runtime's standard login folder is served too, so a unit written before a runtime's folder joined
+  // the list (agy's ~/.gemini/antigravity-cli) does not refuse it: 112 of 173 code-1 endings on 12-06 were that 403.
+  const allowedRoots = [...options.allowedHomes, ...defaultLoginHomeDirs(options.home ?? homedir())].map(entry => resolve(entry));
   const defaultTtlMs = options.leaseTtlMs ?? 60_000;
   const clampTtl = (value: unknown) => typeof value === 'number' && value > 0 ? Math.min(value, 3_600_000) : defaultTtlMs;
   const leases = new Map<string, RefreshLease>();

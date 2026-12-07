@@ -558,38 +558,3 @@ export default function MapPage(dashboard: Dashboard) {
     onAsk={ask => setOpenAsk(open => open?.id === ask.id ? null : ask)}
   />;
 }
-
-const BUILDING_LABEL_MAX_CHARS = 13;
-const BUILDING_LABEL_MAX_LINES = 2;
-
-/** Wraps a building label to at most two lines that fit within one scaled district slot. */
-export function wrapBuildingLabel(label: string, maxChars = BUILDING_LABEL_MAX_CHARS, maxLines = BUILDING_LABEL_MAX_LINES): string[] {
-  const trimmed = label.trim();
-  if (trimmed.length <= maxChars) return [trimmed];
-  const clip = (word: string) => (word.length > maxChars ? `${word.slice(0, maxChars - 1)}…` : word);
-  const tokens = trimmed.split(/\s+/).flatMap(word => {
-    if (word.length <= maxChars || !word.includes('-')) return [word];
-    const parts = word.split('-');
-    return parts.map((part, index) => (index < parts.length - 1 ? `${part}-` : part)).filter(Boolean);
-  });
-  const lines: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
-    if (!lines.length) {
-      lines.push(clip(token));
-      continue;
-    }
-    const last = lines[lines.length - 1]!;
-    const sep = last.endsWith('-') ? '' : ' ';
-    if (last.length + sep.length + token.length <= maxChars) {
-      lines[lines.length - 1] = `${last}${sep}${token}`;
-    } else if (lines.length < maxLines) {
-      lines.push(clip(token));
-    } else {
-      const rest = tokens.slice(i).reduce((acc, part) => `${acc}${acc.endsWith('-') ? '' : ' '}${part}`, last);
-      lines[lines.length - 1] = rest.length > maxChars ? `${rest.slice(0, maxChars - 1)}…` : rest;
-      break;
-    }
-  }
-  return lines;
-}

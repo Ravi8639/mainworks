@@ -316,8 +316,6 @@ export const masterRunSchema = z.object({
   leadSandbox: z.literal('off').optional(),
   // GY-5165: `lead config schedules=paused [until=TIME]` pauses the daily full run and the planner while the project is frozen; absent, or past `until`, they run.
   schedules: z.object({ paused: z.literal(true), by: z.string().trim().min(1).max(200), at: z.string().datetime(), until: z.string().datetime().optional() }).strict().optional(),
-  // GY-4916: maximum total open items before the planner skips filing new drafts (default 25).
-  plannerWipCap: z.number().int().min(1).max(1000).optional(),
   // GY-5043: minimum waiting planner drafts plus ready items before the planner drafts again (default 4).
   plannerDraftBuffer: z.number().int().min(1).max(100).optional(),
   runtimes: narrowRoleRuntimeSchema.optional(),
@@ -325,7 +323,7 @@ export const masterRunSchema = z.object({
   mergeWriter: mergeWriterSettingsSchema.optional(),
   // GY-3964: retired settings nothing read; an older master.json still carrying them loads and drops them.
 }).passthrough().transform(({ research, decomposition, doctor, diagnostician, candidates, awaitReviewers, awaitReviewersMinutes,
-  dispatchIntervalSeconds, deploymentUrl, deploymentShaField, deploymentReuseMinutes, proofDispatchGraceMinutes, promoteEveryMinutes, worktreeRootBudgetGb, ...kept }) => kept);
+  dispatchIntervalSeconds, deploymentUrl, deploymentShaField, deploymentReuseMinutes, proofDispatchGraceMinutes, promoteEveryMinutes, worktreeRootBudgetGb, plannerWipCap, ...kept }) => kept);
 export type MasterRun = z.infer<typeof masterRunSchema>;
 
 export const agentIdentitySchema = z.object({ id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/), credentialFile: z.string().min(1).max(1000) }).strict();

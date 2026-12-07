@@ -250,10 +250,14 @@ function crowdedProject() {
   const mapItem = item(501, 'Map columns fit 390 px', { goal: 'Readable map', stage: 'done', delivery: { mergedAt: at(-90 * minute), mergeSha: sha('6'), authorizationRevision: 1 } });
   const mapShortfall = item(502, 'Goal review: The Map is an unreadable 270 px column at 1280 px.', { goal: 'Readable map', stage: 'ready' });
   const shipped = item(503, 'Clear deploys', { goal: 'Clear deploys', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('7'), authorizationRevision: 1 },
+    releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: at(-2 * hour), interval: { from: at(-3 * hour), to: at(0) } }],
     goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [] } });
+  // GY-5214: a review that says delivered while its item is not verified live leaves the goal open.
+  const notLive = item(505, 'Quiet alerts', { goal: 'Quiet alerts', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('9'), authorizationRevision: 1 },
+    goalReview: { goal: 'Quiet alerts', state: 'delivered', at: at(-hour), items: ['GY-505'], screenshots: [], shortfalls: [] } });
   // One whose items are all live but which no goal review has looked at yet: it waits, in the row.
   const waiting = item(504, 'Speedy setup', { goal: 'Speedy setup', stage: 'done', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('8'), authorizationRevision: 1 } });
-  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting] };
+  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting, notLive] };
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
@@ -271,6 +275,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
       if (path === 'work-snapshot') {
         const closed = request.searchParams.get('view') === 'closed';
+        // GY-5214: the done items answer after the open ones, as on a large install, so a count taken early shows.
+        if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
         return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
       }
       if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
@@ -285,6 +291,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         return route.fulfill({ json: { ...real, build: { ...real.build, commit: sha('c') }, now: at(0), production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
       }
       return route.fallback();
+    });
+    // GY-5214: every count the Goals header ever shows, so one taken before the done items arrive is caught.
+    await page.addInitScript(() => {
+      const seen: string[] = ((window as any).goalFacts = []);
+      new MutationObserver(() => {
+        const fact = document.querySelector('main.main .page-heading h1')?.textContent === 'Goals' ? document.querySelector('main.main .page-fact')?.textContent : null;
+        if (fact && seen.at(-1) !== fact) seen.push(fact);
+      }).observe(document, { subtree: true, childList: true, characterData: true });
     });
     try {
       await signInWithLink(page, url, 'goals');
@@ -309,10 +323,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
-      // GY-5104: this crowded fixture holds nine open goals — five rows, then all nine, then five again.
-      await checkBuilderList(goalsList, '.goal-row', 9);
-      await goalsList.getByRole('button', { name: 'Show 4 more', exact: true }).click();
-      await expect(rows).toHaveCount(9);
+      // GY-5104: this crowded fixture holds ten open goals — five rows, then all ten, then five again.
+      await checkBuilderList(goalsList, '.goal-row', 10);
+      // GY-5214: the header counts the list it shows, at every width, and never an earlier partial count:
+      // ten open, and one delivered — the one goal whose review found nothing short and whose items are all live.
+      await expect(main.locator('.page-fact').first()).toHaveText('10 open · 1 delivered');
+      expect((await page.evaluate(() => (window as any).goalFacts as string[])).filter(fact => fact !== 'Loading goals…')).toEqual(['10 open · 1 delivered']);
+      await goalsList.getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await expect(rows).toHaveCount(10);
       // A goal whose items are all live and which no review has looked at yet says it waits for one.
       await expect(rows.filter({ hasText: 'Speedy setup' })).toContainText('Goal review waits for the deploy ›');
       await check('Goals');
@@ -321,6 +339,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await checkBuilderList(deliveredList, '.goal-row', 1);
       await expect(deliveredList.locator('.goal-row[data-goal="Clear deploys"]')).toContainText('verified live ›');
       await expect(rows.filter({ hasText: 'Clear deploys' })).toHaveCount(0);
+      await expect(rows.filter({ hasText: 'Quiet alerts' })).toContainText('0/1 verified live ›');
       await expect(page.locator('.goal-row[data-goal="Factory clarity"]')).toContainText('1000/4014 verified live');
       await expect(page.locator('.goal-row[data-goal="Faster trials"]')).toContainText('0/14 verified live');
 
@@ -347,7 +366,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // GY-5104: the goal review — its shortfall with the item it filed, and the screenshots from the live install.
       await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Readable map"]').click();
       const review = page.getByRole('region', { name: 'Goal review' });
       await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
@@ -363,7 +382,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // The failed state: the item checking the target failed, so the outcome check says so beside 0 verified live.
       await goalsNav(page).click();
       if (await page.getByRole('button', { name: '← All goals' }).isVisible()) await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Faster trials"]').click();
       await expect(facts).toContainText(trialsTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');
@@ -374,14 +393,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // GY-5177: a goal whose target is attempts per merge reads its 6 h and 24 h values from the flow numbers against the target.
       await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
       await expect(facts).toContainText(flowTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing · 2.4 over 6 h · 2.1 over 24 h');
       // Under the target in both windows, it is met.
       await page.route('**/api/flow', route => route.fulfill({ json: { '6h': flowWindow(14, 10, 6), '24h': flowWindow(26, 20, 24), '7d': flowWindow(60, 50, 168), asOf: at(0), ageSeconds: 30 } }));
       await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 1.4 over 6 h · 1.3 over 24 h');
       await check(flowGoal);

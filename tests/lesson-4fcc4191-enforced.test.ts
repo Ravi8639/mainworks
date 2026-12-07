@@ -69,7 +69,7 @@ test('unit:lesson-4fcc4191-enforced — the stage strip and the Guide read the l
   assert.deepEqual(webBuild(), [], 'the dashboard\'s words name every stage of the loop\'s list and nothing else');
   for (const [name, record] of [['stripStages', stripStages], ['guideStages', guideStages]] as const) assert.deepEqual(Object.keys(record), [...deliveryStages], `${name} is keyed by the loop's list, in its order`);
   // As rendered: the strip shows each stage it times and the Guide one card per stage, both in the loop's order.
-  const strip = renderToStaticMarkup(createElement(PipelineRow, { item: queued, timings: null, median: null, now: Date.parse('2026-12-07T08:20:00.000Z') }));
+  const strip = renderToStaticMarkup(createElement(PipelineRow, { item: queued, timings: null, gate: { verified: false, reverted: false }, servedAt: null, median: null, now: Date.parse('2026-12-07T08:20:00.000Z') }));
   assert.deepEqual(stagesIn(strip.slice(strip.indexOf('<ol>'))), deliveryStages.filter(stage => stripStages[stage] !== null), 'the strip reads its stages from the list');
   const guide = renderToStaticMarkup(createElement(GuidePage, { setView: () => {} }));
   const flow = guide.slice(guide.indexOf('<ol class="guide-flow">'));
@@ -93,7 +93,7 @@ test('unit:lesson-4fcc4191-enforced — a stage the loop renames or adds breaks 
     assert.match(entry.message, /'merge' does not exist/, 'the old name is a stale word');
     assert.match(entry.message, /"land"/, 'the type the build names carries the new one');
   }
-  const added = webBuild(listOf([...deliveryStages, 'verify']));
+  const added = webBuild(listOf([...deliveryStages, 'canary']));
   assert.deepEqual(added.map(entry => entry.record), ['strip', 'guide'], 'an added stage is owed a word in both records');
-  for (const entry of added) assert.match(entry.message, /Property 'verify' is missing/);
+  for (const entry of added) assert.match(entry.message, /Property 'canary' is missing/);
 });

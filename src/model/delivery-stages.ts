@@ -10,7 +10,8 @@
  * - review: another agent checks it.
  * - queue: an approved head waits for the merge writer's next cycle.
  * - merge: the merge writer lands it on main.
+ * - verify: the batch gate verifies a commit of main containing it, or reverts it (GY-5163).
  * - deploy: verified main deploys.
  */
-export const deliveryStages = ['goal', 'build', 'review', 'queue', 'merge', 'deploy'] as const;
+export const deliveryStages = ['goal', 'build', 'review', 'queue', 'merge', 'verify', 'deploy'] as const;
 export type DeliveryStage = typeof deliveryStages[number];

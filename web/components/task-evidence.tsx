@@ -30,34 +30,41 @@ const shortDuration = (ms: number) => ms < 60_000 ? `${Math.round(ms / 1000)} s`
 export interface Stage { id: DeliveryStage; label: string; state: 'done' | 'current' | 'failed' | 'pending'; ms: number | null }
 /** The stages the strip times, in the loop's order: each one's word and the instants its time runs between (web/stages.ts). */
 const timed: { id: DeliveryStage; label: string; from: Instant; to: Instant }[] = deliveryStages.flatMap(id => stripStages[id] ? [{ id, ...stripStages[id]! }] : []);
+/** What the batch gate decided on this item (GY-5163): it verified a commit containing its merge, or reverted it. */
+export interface GateVerdict { verified: boolean; reverted: boolean }
 /**
- * The stages of the strip, each with the time this task spent in it, from instants the item and its
- * ledger already record: released, handed in, approved, the merge started, merged. A stage is done
- * once a later instant exists, and its time is known when both of its own do. The merge stage failed
- * when the merge writer refused this head or its recorded checks did.
+ * The stages of the strip, each with the time this task spent in it, from instants the item, its
+ * ledger, the batch gate and main's deployment already record: released, handed in, approved, the
+ * merge started, merged, verified, served. A stage is done once a later instant exists, and its time
+ * is known when both of its own carry a time (the gate records no time for a verdict). The merge stage
+ * failed when the merge writer refused this head or its recorded checks did; Verified failed when the
+ * batch gate reverted the merge.
  */
-function taskStages(item: Work, timings: TaskTimings | null, now: number): { stages: Stage[]; totalMs: number | null; merged: boolean } {
+function taskStages(item: Work, timings: TaskTimings | null, gate: GateVerdict, servedAt: string | null, now: number): { stages: Stage[]; totalMs: number | null; merged: boolean } {
   const time = (value: string | null | undefined) => { const at = Date.parse(value ?? ''); return Number.isFinite(at) ? at : null; };
   const head = item.candidate?.sha, ledger = head && item.mergeLedger?.head === head ? item.mergeLedger : null, trial = head && timings?.trial?.head === head ? timings.trial : null;
   const submitted = item.submission ? time(item.pipeline?.resubmittedAt ?? item.pipeline?.submittedAt) : null;
   const approved = !item.policy.review ? submitted : time(item.observation?.reviews?.findLast(review => review.sha === head && review.state === 'APPROVED')?.submittedAt);
   const failed = !!trialFailedGround(item) || !!trial?.steps.some(step => step.result === 'failed');
+  const served = time(servedAt);
   const instants: Record<Instant, number | null> = { released: time(timings?.releasedAt) ?? time(item.pipeline?.attempts[0]?.claimedAt), submitted, approved,
-    intent: time(trial?.startedAt ?? ledger?.intentAt), merged: time(item.delivery?.mergedAt ?? item.observation?.mergedAt) };
-  // The stage the change is in: the one the latest recorded instant opens; past the last stage once that stage's end is recorded (merged).
-  const current = [timed[0]!.from, ...timed.map(stage => stage.to)].findLastIndex(instant => instants[instant] !== null);
+    intent: time(trial?.startedAt ?? ledger?.intentAt), merged: time(item.delivery?.mergedAt ?? item.observation?.mergedAt), verified: null, served };
+  const reached = (instant: Instant) => instants[instant] !== null || (instant === 'verified' && (gate.verified || served !== null));
+  // The stage the change is in: the one the latest reached instant opens, or Verified when the batch gate reverted it; past the last stage once served.
+  const current = gate.reverted ? timed.findIndex(stage => stage.id === 'verify') : [timed[0]!.from, ...timed.map(stage => stage.to)].findLastIndex(reached);
   const stages = timed.map((stage, index): Stage => {
     const from = instants[stage.from], to = instants[stage.to];
-    const ms = stage.id === 'merge' && trial && (failed || to !== null) ? trial.durationMs : from === null ? null : to !== null ? to - from : index === current ? now - from : null;
-    return { id: stage.id, label: stage.label, state: index < current ? 'done' : index > current ? 'pending' : stage.id === 'merge' && failed ? 'failed' : 'current', ms: ms === null ? null : Math.max(0, ms) };
+    const ms = gate.reverted ? null : stage.id === 'merge' && trial && (failed || to !== null) ? trial.durationMs : from === null ? null : to !== null ? to - from : index === current && !reached(stage.to) ? now - from : null;
+    const failedHere = index === current && (stage.id === 'merge' ? failed : stage.id === 'verify' && gate.reverted);
+    return { id: stage.id, label: stage.label, state: index < current ? 'done' : index > current ? 'pending' : failedHere ? 'failed' : 'current', ms: ms === null ? null : Math.max(0, ms) };
   });
   const merged = instants.merged !== null;
   return { stages, totalMs: instants.released === null ? null : Math.max(0, (instants.merged ?? now) - instants.released), merged };
 }
 
 /** The pipeline row: each stage with this task's time in it, the total beside the median, and the merge stage's run counts and slowest file — so far while it runs. */
-export function PipelineRow({ item, timings, median, now }: { item: Work; timings: TaskTimings | null; median: number | null; now: number }) {
-  const { stages, totalMs, merged } = taskStages(item, timings, now), head = item.candidate?.sha, trial = head && timings?.trial?.head === head ? timings.trial : null;
+export function PipelineRow({ item, timings, gate, servedAt, median, now }: { item: Work; timings: TaskTimings | null; gate: GateVerdict; servedAt: string | null; median: number | null; now: number }) {
+  const { stages, totalMs, merged } = taskStages(item, timings, gate, servedAt, now), head = item.candidate?.sha, trial = head && timings?.trial?.head === head ? timings.trial : null;
   const counts = [...(trial?.groups ?? []).map(group => `${group.name} ${group.passed}/${group.total}`), ...(trial?.slowest ? [`slowest: ${trial.slowest.file} ${shortDuration(trial.slowest.durationMs)}`] : [])];
   return <section className="task-pipeline" aria-label="Pipeline">
     {totalMs !== null && <p className="muted" data-pipeline-total>This task {plainDuration(totalMs / 60_000)}{merged ? '' : ' so far'}{median === null ? '' : ` · median ${plainDuration(median)}`}</p>}

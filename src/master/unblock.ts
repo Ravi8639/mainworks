@@ -24,14 +24,15 @@ const staleRevision = (error: unknown) => error instanceof Error && /Task revisi
  * judged no longer matches the item. Any other refusal is reported at once.
  */
 export async function unblockWithRetry<T>(work: Work, write: (work: Work, attempt: number) => Promise<T>, reload: (key: string) => Promise<Work>): Promise<T> {
-  const judged = work.blocker;
+  const judged = work.blocker, judgedRequest = parkedOnHuman(work) ? work.humanRequest!.id : null;
   for (let attempt = 1; ; attempt++) {
     try { return await write(work, attempt); }
     catch (error) {
       if (attempt >= unblockAttempts || !staleRevision(error)) throw error;
       const fresh = await reload(work.key);
-      if (!fresh.blocker) throw new Error(`${work.key} is no longer blocked at revision ${fresh.revision}; nothing was unblocked`);
-      if (fresh.blocker !== judged) throw new Error(`${work.key}'s blocker changed at revision ${fresh.revision}, so it was not unblocked: was ${JSON.stringify(judged)}, now ${JSON.stringify(fresh.blocker)}`);
+      const freshRequest = parkedOnHuman(fresh) ? fresh.humanRequest!.id : null;
+      if (!fresh.blocker && !freshRequest) throw new Error(`${work.key} is no longer blocked at revision ${fresh.revision}; nothing was unblocked`);
+      if (fresh.blocker !== judged || freshRequest !== judgedRequest) throw new Error(`${work.key}'s blocker changed at revision ${fresh.revision}, so it was not unblocked: was ${JSON.stringify(judged)}, now ${JSON.stringify(fresh.blocker)}`);
       work = fresh;
     }
   }

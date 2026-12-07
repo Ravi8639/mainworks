@@ -8,7 +8,7 @@ import { servingReport } from '../../deploy-watch.js';
 import { stateDirectory } from '../../install/layout.js';
 import { servingCheckout } from './status.js';
 import type { ArchitectureDocument } from '../../architecture/extract.js';
-import { knowledgeAt } from '../../architecture/knowledge.js';
+import { findKnowledgeComponent, knowledgeAt, knowledgeCard, knowledgeDigest } from '../../architecture/knowledge.js';
 import { brief, investigate, listBriefs, listRulings, readBriefs, readRulings } from '../architecture-rulings.js';
 
 // GY-4975: architecture graphs keyed by (repository, revision), joined to what serves. The map shows the
@@ -82,6 +82,47 @@ export async function shownArchitecture(services: Services, repository: string) 
   return { own, servingRoot, read, serving, served, target, ancestors, row, graph };
 }
 
+/** What serves, the knowledge base for it, and how the loop's last pass went: the whole of the Map's reply that comes from storage. */
+export async function shownKnowledge(services: Services, repository: string) {
+  const shown = await shownArchitecture(services, repository);
+  const { read, graph } = shown;
+  const stateRows = (await services.engine.store.pool.query(
+    "SELECT kind, data FROM loop_state WHERE scope = 'architecture' AND kind IN ('error', 'progress') AND id = $1",
+    [repository.toLowerCase()],
+  )).rows as { kind: string; data: Record<string, unknown> }[];
+  const errorData = stateRows.find(entry => entry.kind === 'error')?.data;
+  const progressData = stateRows.find(entry => entry.kind === 'progress')?.data;
+  const readError = typeof errorData?.error === 'string' && errorData.error ? errorData.error : null;
+  const nextRetryAt = readError && typeof errorData?.nextRetryAt === 'string' ? errorData.nextRetryAt : null;
+  const progress = progressData && typeof progressData.blobs === 'number' && typeof progressData.read === 'number' && typeof progressData.remaining === 'number'
+    ? {
+        revision: typeof progressData.revision === 'string' ? progressData.revision : null,
+        blobs: progressData.blobs,
+        read: progressData.read,
+        remaining: progressData.remaining,
+        at: typeof progressData.at === 'string' ? progressData.at : null,
+      }
+    : null;
+  const [{ rulings, asks }, briefs] = await Promise.all([readRulings(services, repository), readBriefs(services, repository)]);
+  const mergesBehind = new Map<string, number>();
+  if (graph && read && briefs.length) {
+    const staleRevisions = new Set<string>();
+    for (const component of graph.components) {
+      if (component.fingerprint && briefs.some(entry => entry.component_id === component.id && entry.fingerprint === component.fingerprint)) continue;
+      const latest = briefs.find(entry => entry.component_id === component.id);
+      if (latest && latest.revision !== graph.revision) staleRevisions.add(latest.revision);
+    }
+    for (const revision of staleRevisions) {
+      const isAncestor = await read(['merge-base', '--is-ancestor', revision, graph.revision]).then(() => true, () => false);
+      if (!isAncestor) continue;
+      const count = await read(['rev-list', '--first-parent', '--count', `${revision}..${graph.revision}`]).then(out => Number.parseInt(out.trim(), 10), () => Number.NaN);
+      if (Number.isFinite(count) && count >= 0) mergesBehind.set(revision, count);
+    }
+  }
+  const knowledge = graph ? knowledgeAt(graph, rulings, asks, briefs, mergesBehind) : null;
+  return { ...shown, knowledge, progress, readError, nextRetryAt, emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason) };
+}
+
 export const architectureRoutes = defineRoutes('architecture', [
   { method: 'POST', path: '/api/architecture/graphs', async handle(context) {
     const { actor, services } = context;
@@ -138,53 +179,38 @@ export const architectureRoutes = defineRoutes('architecture', [
   } },
   { method: 'GET', path: '/api/architecture', async handle({ url, services }) {
     const repository = url.searchParams.get('repository') || services.repository;
-    const { servingRoot, read, serving, served, target, ancestors, row, graph } = await shownArchitecture(services, repository);
-    const stateRows = (await services.engine.store.pool.query(
-      "SELECT kind, data FROM loop_state WHERE scope = 'architecture' AND kind IN ('error', 'progress') AND id = $1",
-      [repository.toLowerCase()],
-    )).rows as { kind: string; data: Record<string, unknown> }[];
-    const errorData = stateRows.find(entry => entry.kind === 'error')?.data;
-    const progressData = stateRows.find(entry => entry.kind === 'progress')?.data;
-    const readError = typeof errorData?.error === 'string' && errorData.error ? errorData.error : null;
-    const nextRetryAt = readError && typeof errorData?.nextRetryAt === 'string' ? errorData.nextRetryAt : null;
-    const progress = progressData && typeof progressData.blobs === 'number' && typeof progressData.read === 'number' && typeof progressData.remaining === 'number'
-      ? {
-          revision: typeof progressData.revision === 'string' ? progressData.revision : null,
-          blobs: progressData.blobs,
-          read: progressData.read,
-          remaining: progressData.remaining,
-          at: typeof progressData.at === 'string' ? progressData.at : null,
-        }
-      : null;
+    const { servingRoot, read, serving, served, target, ancestors, row, knowledge, progress, readError, nextRetryAt, emptyReason } = await shownKnowledge(services, repository);
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
-    const [{ rulings, asks }, briefs] = await Promise.all([readRulings(services, repository), readBriefs(services, repository)]);
-    const mergesBehind = new Map<string, number>();
-    if (graph && read && briefs.length) {
-      const staleRevisions = new Set<string>();
-      for (const component of graph.components) {
-        if (component.fingerprint && briefs.some(entry => entry.component_id === component.id && entry.fingerprint === component.fingerprint)) continue;
-        const latest = briefs.find(entry => entry.component_id === component.id);
-        if (latest && latest.revision !== graph.revision) staleRevisions.add(latest.revision);
-      }
-      for (const revision of staleRevisions) {
-        const isAncestor = await read(['merge-base', '--is-ancestor', revision, graph.revision]).then(() => true, () => false);
-        if (!isAncestor) continue;
-        const count = await read(['rev-list', '--first-parent', '--count', `${revision}..${graph.revision}`]).then(out => Number.parseInt(out.trim(), 10), () => Number.NaN);
-        if (Number.isFinite(count) && count >= 0) mergesBehind.set(revision, count);
-      }
-    }
     const inAncestors = !!row && ancestors.includes(row.revision);
     return {
       repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
       pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
       sameAs: row?.same_as ?? null,
-      knowledge: graph ? knowledgeAt(graph, rulings, asks, briefs, mergesBehind) : null,
+      knowledge,
       progress,
       readError,
       nextRetryAt,
-      emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason),
+      emptyReason,
     };
+  } },
+  // GY-5113: a slice of the knowledge base for `mainworks map`: one component's card (by id, name or path), else the digest.
+  { method: 'GET', path: '/api/architecture/card', async handle({ url, services }) {
+    const repository = url.searchParams.get('repository') || services.repository;
+    const { row, knowledge, emptyReason } = await shownKnowledge(services, repository);
+    demand(knowledge && row, `No knowledge base is stored for ${repository} yet. ${emptyReason}`, 404);
+    const query = (url.searchParams.get('query') ?? '').trim();
+    if (!query) {
+      return {
+        repository, revision: row.revision, digest: knowledgeDigest(knowledge),
+        components: knowledge.components
+          .filter(component => component.kind !== 'external')
+          .map(({ id, name, kind, district, rule, paths, purpose }) => ({ id, name, kind, district, rule, paths, purpose })),
+      };
+    }
+    const component = findKnowledgeComponent(knowledge, query);
+    demand(component, `No component holds "${query}" at ${row.revision.slice(0, 12)}; mainworks map alone lists every component`, 404);
+    return { repository, ...knowledgeCard(knowledge, component) };
   } },
   // GY-4980, GY-5111: rulings on inferred links, component briefs, and the loop passes that file read-only asks.
   { method: 'GET', path: '/api/architecture/rulings', async handle({ services, actor, url }) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChildRun } from '../src/child-runner.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
@@ -37,6 +37,7 @@ const settingsTrustDialog = (folder: string, settings = '.claude/settings.local.
   ' Enter to confirm · Esc to cancel',
 ].join('\n');
 /** The same question with numbered options, the spelling an older Claude Code draws and the only one a rule can answer by number. */
+const settingsAbsolute = '/home/vish/code/cortex/.claude/settings.local.json';
 const numberedTrustDialog = (settings: string | null) => [
   ' Do you trust the files in this folder?', '', ' /home/vish/code/cortex', '',
   ' Claude Code may read, write, or execute files contained in this directory.', '',
@@ -149,6 +150,16 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
   assert.equal(held()?.file, settings);
   clock += 60 * 60_000; await cycle();
   assert.equal(panes.length, 3, 'held again until the file changes once more');
+
+  // A changed file at the same path releases the hold the same way: the Lead is launched once more, never trusted.
+  const before = await readFile(settings, 'utf8');
+  await writeFile(settings, `${before}\n`);
+  await cycle();
+  assert.equal(panes.length, 4, 'a changed file launches the Lead again');
+  assert.deepEqual(panes[3]!.keys, [], 'and still nothing is typed into the prompt');
+  assert.equal(held()?.file, settings);
+  clock += 60 * 60_000; await cycle();
+  assert.equal(panes.length, 4, 'held on the file as the launcher rewrote it');
 });
 
 test('e2e:create-work-item — the settings.local.json folder-trust prompt is never answered, where the launcher answers the plain one, and the refusal names the file', async () => {
@@ -183,6 +194,11 @@ test('e2e:create-work-item — the settings.local.json folder-trust prompt is ne
     (error: unknown) => error instanceof SessionStartError && error.settingsFile === '.claude/settings.local.json');
   assert.deepEqual(unnumbered.keys, []);
   assert.equal(detectConsentPrompt(settingsTrustDialog(root))?.loads, '.claude/settings.local.json');
+  // The file named by its absolute path, the other way a runtime may name it: detected all the same on the
+  // numbered dialog, which the install's own checkout's rule would otherwise answer.
+  const absolute = numberedTrustDialog(settingsAbsolute);
+  assert.equal(detectConsentPrompt(absolute, [ownCheckoutTrustAnswer])?.keys, null, 'never answered, wherever the file is named by its absolute path');
+  assert.equal(detectConsentPrompt(absolute)?.loads, settingsAbsolute);
 
   // The same dialog without the settings line is still answered for the install's own checkout (GY-3336 is unchanged).
   const plain = new StubPane(numberedTrustDialog(null), ['1']);

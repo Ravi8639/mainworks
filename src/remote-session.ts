@@ -1,6 +1,7 @@
 // GY-3405, GY-4004, GY-4343: agent sessions on added compute hosts. Runs the runtime in a container via
 // graphyard-host-shim `run-session`, streaming login files in memory only, mirroring checkout state back to
-// this worktree, relaying `mainworks` CLI calls here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
+// this worktree, handing over the commits of the refs the item names (GY-5185), relaying `mainworks` CLI calls
+// here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';

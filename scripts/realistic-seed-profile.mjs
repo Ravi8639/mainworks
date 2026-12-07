@@ -29,7 +29,10 @@ for (let cursor = 0; ; ) {
   const page = (await response.json()).work;
   work.push(...page);
   if (page.length < 1000) break;
-  cursor = Math.max(...page.map(item => Number(String(item.key).replace(/^\D+/, '')) || 0));
+  // The cursor is the number in an item's key (GY-864); a page that moves it no further would be read forever.
+  const next = Math.max(...page.map(item => Number(String(item.key).replace(/^\D+/, '')) || 0));
+  if (!(next > cursor)) throw new Error(`The install's keys carry no numbers past ${cursor}, so its work cannot be paged through: ${page.slice(0, 3).map(item => item.key).join(', ')}`);
+  cursor = next;
 }
 
 const done = work.filter(item => item.stage === 'done'), open = work.filter(item => item.stage !== 'done');

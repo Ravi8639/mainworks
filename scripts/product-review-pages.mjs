@@ -17,11 +17,11 @@
 //
 //   node scripts/product-review-pages.mjs --after DIST --pages home,work --out DIR --widths 390,800,1140,1280 --guard
 //
-// Prints one JSON object: {"shots": ["before-home-1280.png", …], "sideways": ["after-work at 390 px scrolls 12 px"],
+// Prints one JSON object: {"shots": ["before-home-1280.png", …], "sideways": ["after-work at 390 px scrolls 12 px sideways"],
 // "clipped": ["after-work at 390 px: a.row's text is cut off by div.cell (\"Keep orders on a phone\")"],
 // "offscreen": ["after-work at 390 px: span.title ends 40 px past the window's edge (\"Keep orders on a phone\")"],
 // "covered": ["after-work at 390 px: span.title is drawn under div.overlay (\"Keep orders on a phone\")"],
-// "notLoaded": ["after-work at 1280 px did not load its work snapshot within 30 s"]}.
+// "notLoaded": ["after-work at 1280 px did not load its work snapshot within 30 s", "after-work at 390 px was still loading after 15 s: Loading work…"]}.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -40,7 +40,7 @@ const sides = Object.fromEntries(['before', 'after'].flatMap(side => {
   return dist || url ? [[side, { dist, url }]] : [];
 }));
 const pages = (arg('--pages') ?? '').split(',').map(page => page.trim()).filter(Boolean);
-const out = resolve(arg('--out'));
+const out = resolve(arg('--out') ?? '.');
 const widths = (arg('--widths') ?? '1280,1140,390').split(',').map(Number).filter(width => width > 0);
 const height = Number(arg('--height') ?? 800);
 /** The layout guard's walk: measure each page and write no file. */
@@ -58,9 +58,11 @@ const settle = async (page, waitMs) => {
 };
 
 /**
- * What a page's layout gets wrong, one line each, read once the page has settled: text cut off by
- * its own box, text past the window's edge, and text drawn under another element. An element still
- * moving (a transition, an animation) is not judged: it is on its way somewhere.
+ * What a page's layout gets wrong, one line each, read once the page has settled: text a box cuts
+ * off with no ellipsis or scroller to reach the rest, text painted past the window's edge, and text
+ * drawn under another element. What a page hides on purpose is not judged: text out of sight, in a
+ * closed fold, kept for readers alone, or under a bar that stays put while the page scrolls. An
+ * element still moving is not judged either: it is on its way somewhere.
  */
 const layoutFaults = () => {
   const describe = element => `${element.tagName.toLowerCase()}${element.id ? '#' + element.id : ''}${typeof element.className === 'string' && element.className.trim() ? '.' + element.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`;
@@ -69,12 +71,12 @@ const layoutFaults = () => {
   const style = element => styles.get(element) ?? (styles.set(element, getComputedStyle(element)), styles.get(element));
   // The boxes that cut what the element paints — its own and every container's up to the page, when they hide overflow — each with the element that owns it.
   const cuts = element => { const boxes = []; for (let at = element; at && at !== document.body; at = at.parentElement) { const { overflowX, overflowY } = style(at); if (overflowX !== 'visible' || overflowY !== 'visible') { const rect = at.getBoundingClientRect(); boxes.push({ by: at, left: rect.left + at.clientLeft, top: rect.top + at.clientTop, right: rect.left + at.clientLeft + at.clientWidth, bottom: rect.top + at.clientTop + at.clientHeight }); } } return boxes; };
+  const animations = document.getAnimations().map(animation => animation.effect?.target).filter(target => target instanceof Element);
   const moving = element => animations.some(target => target.contains(element) || element.contains(target));
   // Painted for the eye: not display none, invisible or transparent, not inside a closed fold, and not skipped by content-visibility.
   const painted = element => { const closed = element.closest('details:not([open])'); return !(closed && !closed.querySelector(':scope > summary')?.contains(element)) && element.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }); };
   // In a bar that stays put while the page scrolls: content under it is only waiting to be scrolled into view.
   const pinned = element => { for (let at = element; at && at !== document.body; at = at.parentElement) { const position = style(at).position; if (position === 'fixed' || position === 'sticky') return true; } return false; };
-  const animations = document.getAnimations().map(animation => animation.effect?.target).filter(target => target instanceof Element);
   const clipped = [], offscreen = [], covered = [], seen = new Set();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {

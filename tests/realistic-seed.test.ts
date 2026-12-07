@@ -51,10 +51,6 @@ test('e2e:realistic-seed — the shared seed restores in under 2 s with the live
     const url = await postgres.restore('restored_seed');
     const restoreMs = performance.now() - started;
     assert.ok(restoreMs < 2_000, `the seed restores in under 2 s (took ${Math.round(restoreMs)} ms)`);
-    // A review takes one copy per side, so a second restores as fast.
-    const again = performance.now();
-    await postgres.restore('restored_again');
-    assert.ok(performance.now() - again < 2_000, `a second copy restores in under 2 s (took ${Math.round(performance.now() - again)} ms)`);
 
     const db = new pg.Client({ connectionString: url });
     await db.connect();

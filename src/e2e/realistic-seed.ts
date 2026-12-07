@@ -168,7 +168,7 @@ async function seed(url: string) {
 
     // ── Every other closed item: copies of those two over the install's span, the latest week at its measured pace. ──
     const done = seedCounts.done, total = sum(done);
-    const recent = Math.min(total, Math.round(profile.pace.lastWeekPerDay * 7)), earlier = total - recent;
+    const recent = Math.min(total, Math.max(1, Math.round(profile.pace.lastWeekPerDay * 7))), earlier = total - recent;
     const pacePerItem = earlier > 0 ? (profile.pace.spanDays - 7) / earlier : 0;
     const deliveredTemplate = delivered, closedTemplate = closed;
     const template = { head, base, merge, tree: sha('seed-tree') };
@@ -199,7 +199,7 @@ async function seed(url: string) {
     const numbers = (await store.pool.query(`SELECT nextval(pg_get_serial_sequence('work_items', 'number')) AS n FROM generate_series(1, $1::int)`, [total - 2])).rows.map(row => Number(row.n));
     // Delivered and closed items lie interleaved through the ledger, each kind at its own share of it.
     const kinds = (Object.keys(done) as (keyof SeedProfile['done'])[]).flatMap(kind => Array(done[kind]! - (kind === 'delivered' || kind === 'obsolete' ? 1 : 0)).fill(kind).map((_, at, all) => ({ kind, at: (at + 0.5) / all.length }))).sort((a, b) => a.at - b.at).map(entry => entry.kind);
-    const goalEvery = Math.max(1, Math.round(total / profile.goals.withGoal.done));
+    const goalEvery = Math.max(1, Math.round(total / Math.max(1, profile.goals.withGoal.done)));
     const clones = kinds.map((kind, index) => {
       const number = numbers[index]!;
       // Settled between spanDays ago and now: the earlier ones pace the whole span, the latest week its own measured pace.
@@ -315,6 +315,8 @@ export async function startSeededPostgres() {
     const cluster = await startCluster({ data } as LocalPaths, port, await postgresBinaries());
     const url = (database: string) => `postgres://${warmUser}:${warmPassword}@127.0.0.1:${port}/${database}`;
     return {
+      /** The cluster's URL for `database`: the seed, or the migrated empty `graphyard_template` beside it. */
+      url,
       /** A copy of the seed as a new database `name`, and its URL: a file copy, in well under a second. */
       async restore(name: string) {
         const admin = new pg.Client({ connectionString: url('postgres') });

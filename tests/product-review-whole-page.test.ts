@@ -120,7 +120,7 @@ test('integration:product-review-whole-page — the product review request of a 
   const overview = await text('after-home-1280.txt');
   for (const station of ['Building', 'In review', 'Queued', 'Held']) assert.match(overview, new RegExp(`\\d+\\s+${station}`), `the Overview counts the seed's items at ${station}`);
   assert.match(overview, new RegExp(`${seedCounts.done.delivered}\\s+Awaiting release`), 'the Overview counts the seed\'s delivered items');
-  assert.match(overview, /\d+ of \d+ merged/, 'the active goals show the items the seed delivered for them');
+  assert.match(overview, /\d+ of \d+ merged · 0 live-verified/, 'a delivery counts as live only once a release verified it, and none did');
   // A head that changes only src/ is given no capture, as it is given no product review.
   const elsewhere = await fx.insert('GY-9602', fx.commits.head, { type: 'bug', observation: { ...shaped.observation!, files: ['feature-a.ts'], scopeFiles: [] } } as never);
   let plain = '';

@@ -9,6 +9,7 @@ import pg from 'pg';
 import { seedCounts, serveSeeded, startSeededPostgres, type SeedProfile } from '../src/e2e/realistic-seed.js';
 import { dashboardPages, pageShotsFor, touchedPages } from '../src/review-page-shots.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { templateDatabase } from '../src/e2e/warm-postgres.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 
 // GY-5264: one realistic seed, restored from a prebuilt Postgres template, that reviewer screenshots
@@ -99,10 +100,18 @@ test('e2e:realistic-seed — the shared seed restores in under 2 s with the live
         assert.ok(Math.abs(measured.lengths[field][share] - profile.lengths[field][share]) <= Math.max(20, profile.lengths[field][share] * 0.15),
           `${field} ${share}: the seed's ${measured.lengths[field][share]} characters is near the install's ${profile.lengths[field][share]}`);
     } finally { await plane.close(); }
-    // Without an install to read, the script says what to set.
-    const refused = spawnSync(process.execPath, [join(root, 'scripts/realistic-seed-profile.mjs')], { encoding: 'utf8', env: { ...process.env, MAINWORKS_URL: '', MAINWORKS_TOKEN: '', GRAPHYARD_URL: '', GRAPHYARD_TOKEN: '' } });
+    // Without an install to read, the script says what to set; on an install with no work, that there is nothing to measure.
+    const script = join(root, 'scripts/realistic-seed-profile.mjs');
+    const measure = (env: NodeJS.ProcessEnv) => spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, MAINWORKS_URL: '', MAINWORKS_TOKEN: '', GRAPHYARD_URL: '', GRAPHYARD_TOKEN: '', ...env } });
+    const refused = measure({});
     assert.equal(refused.status, 2);
     assert.match(refused.stderr, /Set MAINWORKS_URL and MAINWORKS_TOKEN/);
+    const empty = await serveSeeded(postgres.url(templateDatabase), dist);
+    try {
+      const nothing = measure({ MAINWORKS_URL: empty.url, MAINWORKS_TOKEN: empty.token });
+      assert.equal(nothing.status, 1, nothing.stderr);
+      assert.match(nothing.stderr, /The install holds no work yet, so there is no shape to measure the seed from/);
+    } finally { await empty.close(); }
 
     // A reviewer screenshot request for a web/ change, as the review launcher makes it.
     const out = await temporaryDirectory('realistic-seed-shots');

@@ -35,6 +35,7 @@ for (let cursor = 0; ; ) {
   cursor = next;
 }
 
+if (!work.length) throw new Error('The install holds no work yet, so there is no shape to measure the seed from');
 const done = work.filter(item => item.stage === 'done'), open = work.filter(item => item.stage !== 'done');
 const closed = done.filter(item => item.closure), settled = done.map(settledAt).filter(Number.isFinite).sort((a, b) => a - b);
 const faults = open.filter(item => item.faultKey);

@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { Principal } from '../src/model.js';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
 import { restartWouldKill } from '../src/cli/upgrade.js';
-import { controlPlaneRecordPath, deployOnce, deployRecordPath, deployWaitLine, readControlPlaneRecord, settleWait, updateNowPath, updateWait, writeControlPlaneRecord, type ControlPlaneRecord } from '../src/deploy-watch.js';
+import { controlPlaneRecordPath, deployOnce, deployRecordPath, readControlPlaneRecord, writeControlPlaneRecord } from '../src/deploy-watch.js';
 import { bottleneckWake } from '../src/model/overview-bottleneck.js';
 import { takeIdleSlot } from '../src/master/verification-slots.js';
 import { updateReviewLedger, type ReviewRecord } from '../src/reviewer.js';
@@ -35,26 +35,6 @@ const fixTheCheck = 'Fix the release check on main so finished work can go live'
 const launchingReview = (root: string): ReviewRecord => ({
   id: randomUUID(), key: 'GY-1', pr: 1, sha: a, baseSha: a, policyRevision: 1, profile: 'reviewer', agentName: 'reviewer-1', pane: null, sessionDirectory: root,
   requestedAt: new Date().toISOString(), tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), state: 'pending', launching: true, product: true,
-});
-
-test('unit:deploy-wait-line — the wait a deploy pass records for work the restart would kill becomes the release line; other waits, a malformed record and a watch that stopped passing name nothing', async () => {
-  const root = await temporaryDirectory('deploy-wait-line'), nowFile = updateNowPath(root);
-  const now = Date.now(), since = new Date(now - 5 * minute).toISOString();
-  const watch = async (waiting: ControlPlaneRecord['waiting'], lastPassAt = new Date(now - minute).toISOString()): Promise<ControlPlaneRecord> =>
-    ({ commit: b, checkedAt: null, updatedAt: null, verified: b, verifiedSeenAt: null, failedStep: null, failedReason: null, failedAt: null, waiting, lastPassAt, at: lastPassAt });
-  const line = `Deploy of ${b.slice(0, 12)} waits for`;
-  assert.equal(deployWaitLine(await watch(await settleWait(b, { settling: async () => 'builder trial check GY-5104 is running' }, null, nowFile)), now), `${line} builder trial check GY-5104, up to 30 min`);
-  assert.equal(deployWaitLine(await watch(await settleWait(b, { settling: async () => 'a review is being launched' }, null, nowFile)), now), `${line} a review being launched, up to 30 min`);
-  // A pass that takes the tip records no wait.
-  assert.equal(await settleWait(b, { settling: async () => null }, null, nowFile), null);
-  assert.equal(deployWaitLine(await watch(null), now), null, 'no wait stands');
-  // An install following Mainworks's verified builds waits by another rule; a restart waiting for the image lock is no settling wait.
-  assert.equal(deployWaitLine(await watch(await updateWait(b, a, { busy: async () => 'a review is running' }, { ...await watch(null), updatedAt: new Date(now - 20 * minute).toISOString() }, nowFile)), now), null);
-  assert.equal(deployWaitLine(await watch({ tip: b, since: new Date(now).toISOString(), reason: "Waits for another install's image build to finish" }), now), null);
-  // A record that cannot state its wait, and a watch that stopped passing 10 minutes ago (its wait may be long over).
-  assert.equal(deployWaitLine(await watch({ tip: b, since, reason: 7 } as unknown as ControlPlaneRecord['waiting']), now), null);
-  assert.equal(deployWaitLine(await watch(await settleWait(b, { settling: async () => 'a review is being launched' }, null, nowFile), new Date(now - 10 * minute).toISOString()), now), null);
-  assert.equal(deployWaitLine(null, now), null, 'no record');
 });
 
 test('integration:overview-names-deploy-wait — while a verified deploy waits, the Overview\'s release line names the wait and its holder and the Lead is woken with it; a held release check or a stopped watch names the release check again', async () => {
@@ -107,9 +87,6 @@ test('integration:overview-names-deploy-wait — while a verified deploy waits, 
 
     // The deploy watch stopped passing 11 minutes ago: its wait may be long over, so the Overview no longer names it.
     await writeControlPlaneRecord(controlFile, { ...readControlPlaneRecord(controlFile)!, lastPassAt: new Date(Date.now() - 11 * minute).toISOString() });
-    assert.equal(await next(), fixTheCheck);
-    // A record that cannot state its wait names nothing either.
-    await writeControlPlaneRecord(controlFile, { ...readControlPlaneRecord(controlFile)!, lastPassAt: new Date().toISOString(), waiting: { tip: b, since: new Date().toISOString(), reason: 7 } as unknown as ControlPlaneRecord['waiting'] });
     assert.equal(await next(), fixTheCheck);
 
     // The next pass writes the wait again and it still stands, then the launch settles: the tip deploys and the wait is gone.

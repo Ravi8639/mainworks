@@ -206,8 +206,8 @@ export async function settleWait(tip: string, ports: Pick<DeployWatchPorts, 'set
  * rule), or the watch stopped passing 10 minutes ago: its wait may be long over.
  */
 export function deployWaitLine(record: ControlPlaneRecord | null, now: number): string | null {
-  const reason = record?.waiting?.reason, passed = parseTime(record?.lastPassAt ?? null);
-  const wait = typeof reason === 'string' ? /^update to ([0-9a-f]{12}) waits up to 30 minutes: (.+)$/.exec(reason) : null;
+  const passed = parseTime(record?.lastPassAt ?? null);
+  const wait = record?.waiting?.reason ? /^update to ([0-9a-f]{12}) waits up to 30 minutes: (.+)$/.exec(record.waiting.reason) : null;
   if (!wait || passed === null || now - passed >= deployWatchStaleAfterMs) return null;
   return `Deploy of ${wait[1]} waits for ${wait[2]!.replace(/ is running$/, '').replace(/ is being launched$/, ' being launched')}, up to 30 min`;
 }

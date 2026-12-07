@@ -9,7 +9,7 @@ import { stateDirectory } from '../../install/layout.js';
 import { servingCheckout } from './status.js';
 import type { ArchitectureDocument } from '../../architecture/extract.js';
 import { knowledgeAt } from '../../architecture/knowledge.js';
-import { investigate, listRulings, readRulings } from '../architecture-rulings.js';
+import { brief, investigate, listBriefs, listRulings, readBriefs, readRulings } from '../architecture-rulings.js';
 
 // GY-4975: architecture graphs keyed by (repository, revision), joined to what serves. The map shows the
 // served revision's graph, else its nearest ancestor's with the served revision named as pending.
@@ -158,25 +158,46 @@ export const architectureRoutes = defineRoutes('architecture', [
       : null;
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
-    const { rulings, asks } = await readRulings(services, repository);
+    const [{ rulings, asks }, briefs] = await Promise.all([readRulings(services, repository), readBriefs(services, repository)]);
+    const mergesBehind = new Map<string, number>();
+    if (graph && read && briefs.length) {
+      const staleRevisions = new Set<string>();
+      for (const component of graph.components) {
+        if (component.fingerprint && briefs.some(entry => entry.component_id === component.id && entry.fingerprint === component.fingerprint)) continue;
+        const latest = briefs.find(entry => entry.component_id === component.id);
+        if (latest && latest.revision !== graph.revision) staleRevisions.add(latest.revision);
+      }
+      for (const revision of staleRevisions) {
+        const isAncestor = await read(['merge-base', '--is-ancestor', revision, graph.revision]).then(() => true, () => false);
+        if (!isAncestor) continue;
+        const count = await read(['rev-list', '--first-parent', '--count', `${revision}..${graph.revision}`]).then(out => Number.parseInt(out.trim(), 10), () => Number.NaN);
+        if (Number.isFinite(count) && count >= 0) mergesBehind.set(revision, count);
+      }
+    }
     const inAncestors = !!row && ancestors.includes(row.revision);
     return {
       repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
       pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
       sameAs: row?.same_as ?? null,
-      knowledge: graph ? knowledgeAt(graph, rulings, asks) : null,
+      knowledge: graph ? knowledgeAt(graph, rulings, asks, briefs, mergesBehind) : null,
       progress,
       readError,
       nextRetryAt,
       emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason),
     };
   } },
-  // GY-4980: rulings on inferred links, and the Investigate control / loop pass that files read-only asks.
+  // GY-4980, GY-5111: rulings on inferred links, component briefs, and the loop passes that file read-only asks.
   { method: 'GET', path: '/api/architecture/rulings', async handle({ services, actor, url }) {
     return listRulings(services, actor, url.searchParams.get('repository') ?? services.repository);
   } },
+  { method: 'GET', path: '/api/architecture/briefs', async handle({ services, actor, url }) {
+    return listBriefs(services, actor, url.searchParams.get('repository') ?? services.repository);
+  } },
   { method: 'POST', path: '/api/architecture/investigate', async handle(context) {
     return investigate(context.services, context.actor, await parseJson(context, 8_000_000));
+  } },
+  { method: 'POST', path: '/api/architecture/brief', async handle(context) {
+    return brief(context.services, context.actor, await parseJson(context, 8_000_000));
   } },
   // A file at a revision, read from the served checkout, so the map can open a link's evidence.
   { method: 'GET', path: '/api/architecture/blob', async handle({ url, services }) {

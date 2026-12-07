@@ -106,7 +106,7 @@ async function verifyWorld(t: { after(fn: () => unknown): unknown }, label: stri
     catch (error: any) { status = error.status ?? 1; stdout = String(error.stdout ?? ''); if (!stdout.trim()) throw new Error(`${error.stdout ?? ''}${error.stderr ?? ''}\ngit status: ${git(repository, 'status', '--porcelain')}`); }
     return { status, record: JSON.parse(stdout) as VerifyRecord, ran: await readAnswers<T>() };
   };
-  return { work, repository, hosts, slots, answers, label: `worker verification ${work.key}`, commit, runVerify };
+  return { repository, hosts, slots, answers, label: `worker verification ${work.key}`, commit, runVerify };
 }
 
 test('e2e:verification-uses-remote-hosts — verify GY-N runs on a ready test machine at or over cores and here below cores or without a free test machine (GY-5187)', { timeout: 600_000 }, async t => {

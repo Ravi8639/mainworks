@@ -24,7 +24,7 @@ import { executorHost } from './agent-registry.js';
 import { projectDelivery } from '../../model-boundary/project-applications.js';
 import { repositoryPolicy } from '../../model-boundary/repository-policy.js';
 import { productionEnvironmentFromEnv } from '../../production-environment.js';
-import { controlPlaneRecordPath, deployWaitLine, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, repositoryToplevel, servingReport } from '../../deploy-watch.js';
+import { controlPlaneRecordPath, deployWaitLine, healthUrlIn, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, repositoryToplevel, servingReport } from '../../deploy-watch.js';
 import { mainworksRepository } from '../../scenarios.js';
 import { gitRunnerFor } from '../../merge-writer/local-observation.js';
 import { boardFromStatus } from '../../model/board.js';
@@ -130,9 +130,14 @@ export const statusRoutes = defineRoutes('status', [
       // the production watch observed — and the merged items it does not contain yet, so the top
       // bar and the Work page count shipped as live, both from this one answer.
       const watched = production?.status();
-      const live = actor.role === 'operator-agent' ? null : await liveRelease(servingRoot, serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null), serving.main, visibleWork, read);
-      // Delivery's health fact never borrows the deploy/build fallback above.
-      const observed = actor.role === 'operator-agent' ? null : await observedServing(servingRoot, observedAt.getTime());
+      const servedCommit = serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null);
+      const servedAt = serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null);
+      const live = actor.role === 'operator-agent' ? null : await liveRelease(servingRoot, servedCommit, serving.main, visibleWork, read);
+      // When app.healthUrl is configured, Delivery reads only its health observation (never a deploy/build fallback);
+      // otherwise, the install's own serving commit (deploy/serve record or running build) is what it observes serving.
+      const observed = actor.role === 'operator-agent' ? null
+        : healthUrlIn(servingRoot) ? await observedServing(servingRoot, observedAt.getTime())
+        : servedCommit ? { commit: servedCommit, at: servedAt ?? observedAt.toISOString(), stale: false } : null;
       const deliveryMain = observed && observed.commit !== serving.commit ? await readMainAndPending(servingRoot, engine.baseBranch, observed.commit, read) : serving;
       // GY-3434: where the app runs — main's app.url, machine, served commit and deploy time.
       const app = await appRelease(read, serving, loopRegistry(engine).live(observedAt)?.hosts?.find(host => host.local)?.host ?? hostname());

@@ -22,12 +22,13 @@ import type { Principal } from '../src/model';
 // knowledge base, the Map's top bar switches Frontier, Highlands and Colony and between 2D and 3D.
 // Each theme is the one design/map/reference.html states (its PNGs are renders of these tokens): its
 // sky, ground, lot, roads, district roofs and HUD accent and edge are that theme's own on the page,
-// and the 3D scene's open ground is nearest its own design's ground. A viewer's choice survives a
+// and the 3D scene's open ground is its own PNG's bare ground in hue. A viewer's choice survives a
 // reload and a new sign-in for the same viewer, another viewer starts from the default with a choice
 // of their own, and the viewer at the computer itself keeps a choice for the visit only. A choice that
 // cannot be saved, a saved look that cannot be read and a browser without WebGL each say so in one
 // line. With motion allowed the base moves and a merge's train runs to the depot; Pause stops all
 // of it at any time, the train included; under prefers-reduced-motion nothing moves.
+// The viewer sits in a zone where it is day, as the PNGs are day renders and the base darkens at night.
 
 const repository = 'fixture/python';
 const coordinatorToken = `map-themes-coordinator-${'x'.repeat(32)}`;
@@ -35,13 +36,19 @@ const operatorToken = 'test-human-operator';
 const mateToken = 'test-second-operator';
 const shots = 'test-results/screenshots/map-themes';
 
+// The PNGs are day renders, and the base darkens at night by the viewer's clock (GY-5119). This file's viewer sits in a
+// zone where it is day, whichever hour the trial runs, so its captures and the colours it reads are of the day.
+const localHour = (zone: string) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+const dayZone = ['UTC', 'Etc/GMT-8', 'Etc/GMT+8'].find(zone => { const hour = localHour(zone); return hour >= 8 && hour <= 16; })!;
+test.use({ timezoneId: dayZone });
+
 /** One theme as design/map/reference.html states it, read from its THEMES line. */
 const reference = readFileSync('design/map/reference.html', 'utf8');
 function designOf(key: string) {
   const line = reference.split('\n').find(entry => entry.includes(`${key}:{name:`))!;
   const colour = (name: string) => line.match(new RegExp(`\\b${name}:'(#[0-9a-f]{6})'`))![1]!;
   return { sky: colour('sky'), ground: colour('g0'), pad: colour('pad'), road: colour('road'), accent: colour('accent'), edge: colour('edge'),
-    districts: line.match(/\bdc:\[([^\]]+)\]/)![1]!.match(/#[0-9a-f]{6}/g)!, groundHue: chromaticity(channels(colour('g0'))) };
+    districts: line.match(/\bdc:\[([^\]]+)\]/)![1]!.match(/#[0-9a-f]{6}/g)! };
 }
 const designs = Object.fromEntries(MAP_THEMES.map(key => [key, designOf(key)])) as Record<string, ReturnType<typeof designOf>>;
 
@@ -68,6 +75,8 @@ async function average(page: Page, png: Buffer, region: Region): Promise<[number
 }
 /** The open ground west of the base, in the 3D scene at its default view: no lot, building or label stands there. */
 const openGround: Region = { x: 0, y: 0.3, width: 0.08, height: 0.5 };
+/** The bare ground in a design PNG (design/map/<theme>.png, one layout for all three): the strip between the Storage and Install lots, where nothing but ground is drawn. */
+const bareGround: Region = { x: 0.452, y: 0.47, width: 0.034, height: 0.09 };
 
 /** The scene itself — in 3D its WebGL canvas, in 2D its SVG — without the labels, minimap or cards over it. */
 const sceneShot = (page: Page) => page.locator('[data-map-canvas] canvas, [data-map-canvas] svg').screenshot();
@@ -79,6 +88,12 @@ async function paintShot(page: Page): Promise<Buffer> {
   return png;
 }
 const frames = (page: Page, count: number) => page.evaluate(async n => { for (let index = 0; index < n; index++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); }, count);
+/** The 2D view's layout has landed: its viewBox has held for a few frames. The view first draws with a placeholder size, measures its real one after that frame, and then snaps to where it was going. */
+const laidOut = (page: Page) => page.evaluate(() => new Promise<void>(resolve => {
+  const svg = document.querySelector('[data-map-canvas] svg'); let last: string | null = null, held = 0;
+  const step = () => { const value = svg.getAttribute('viewBox'); held = value === last ? held + 1 : 0; last = value; if (held >= 6) resolve(); else requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}));
 /** The scene does not change over `count` frames. Should the two shots differ, both are kept under test-results/map-themes, so a failure shows what moved. */
 async function expectStill(page: Page, what: string, count = 30): Promise<void> {
   const before = await sceneShot(page);
@@ -145,12 +160,16 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     // A viewer who has never chosen gets the default: Frontier in 3D.
     await openMap(page, plane.url);
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-view', '3d');
+    await expect(page.locator('[data-map-scene]')).toHaveAttribute('data-night', 'false');
+    // Each design PNG's own bare ground, read from the PNG: the 3D scene's open ground is held against it.
+    const designGround: Record<string, [number, number]> = {};
+    for (const key of MAP_THEMES) designGround[key] = chromaticity(await average(page, readFileSync(`design/map/${key}.png`), bareGround));
     await expect(viewButton(page, '3d')).toHaveAttribute('aria-pressed', 'true');
     await expect(viewButton(page, '2d')).toHaveAttribute('aria-pressed', 'false');
     await expectHudIn(page, 'frontier');
     expect(await read(operatorToken)).toEqual({ theme: 'frontier', view: '3d' });
 
-    // Each theme in 3D: its HUD, and an open ground nearest its own design's ground — nearer than either other theme's design — as bright, in order, as the designs' own grounds.
+    // Each theme in 3D: its HUD, and an open ground that is its own PNG's bare ground in hue — nearer it than either other PNG's — as bright, in order, as the designs' own grounds.
     // The ground is read from the scene's paint alone; the page's own screenshot below keeps the HUD in place for review against the PNG.
     const open: [string, number][] = [];
     const designLight = MAP_THEMES.map(key => channels(designs[key]!.ground).reduce((sum, value) => sum + value, 0));
@@ -161,13 +180,11 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
       await expectSky(page, key);
       await frames(page, 8);
       const painted = await average(page, await paintShot(page), openGround), ground = chromaticity(painted);
-      const nearest = MAP_THEMES.map(other => [other, distance(ground, designs[other]!.groundHue)] as const).sort((a, b) => a[1] - b[1])[0]![0];
-      console.log(`[e2e:map-themes] ${key}: the 3D scene's open ground is rgb(${painted.join(', ')}); of the three designs' grounds it is nearest ${nearest}'s`);
-      for (const other of MAP_THEMES) {
-        const own = distance(ground, designs[key]!.groundHue), theirs = distance(ground, designs[other]!.groundHue);
-        if (other === key) expect(own, `${key}: the 3D scene's open ground is its design's (${own.toFixed(3)})`).toBeLessThan(0.1);
-        else expect(theirs, `${key}: the open ground is nearer its own design than ${other}'s (${own.toFixed(3)} < ${theirs.toFixed(3)})`).toBeGreaterThan(0.1);
-      }
+      const hues = MAP_THEMES.map(other => [other, distance(ground, designGround[other]!)] as const).sort((a, b) => a[1] - b[1]);
+      console.log(`[e2e:map-themes] ${key}: the 3D scene's open ground is rgb(${painted.join(', ')}), ${hues.map(([other, apart]) => `${apart.toFixed(3)} from ${other}'s PNG`).join(', ')}`);
+      expect(hues[0]![0], `${key}: of the three PNGs' bare grounds the open ground is nearest its own`).toBe(key);
+      expect(hues[0]![1], `${key}: the 3D scene's open ground is its PNG's own bare ground in hue`).toBeLessThan(0.08);
+      for (const [other, apart] of hues.slice(1)) expect(apart, `${key}: the open ground is nearer its own PNG than ${other}'s`).toBeGreaterThan(0.1);
       open.push([key, painted[0] + painted[1] + painted[2]]);
       await page.screenshot({ path: join(shots, `${key}-3d-1280x800.png`), fullPage: true });
       await noSideScroll(page, `${key} in 3D at 1280`);
@@ -409,6 +426,7 @@ test.describe('motion', () => {
       await expect(scene).toHaveAttribute('data-view', '2d');
       await expect(scene).toHaveAttribute('data-motion', 'off');
       expect(await computed(page.locator('[data-map-canvas] .map-roof').first(), 'transitionDuration'), 'no roof fades while paused').toBe('0s');
+      await laidOut(page);
       await expectStill(page, 'the 2D view stands still');
       const flatJump = path('[data-map-canvas] svg', 'viewBox', null);
       await clickBuilding(page, api.id);

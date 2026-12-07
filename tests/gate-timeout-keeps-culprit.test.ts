@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { readGateRecord } from '../src/batch-gate.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { afterGateRevert, gatePushHold } from '../src/daemon/gate-revert-hold.js';
-import type { MergeTrialRun } from '../src/merge-writer/executor.js';
+import type { MergeRecordEvent, MergeTrialRun } from '../src/merge-writer/executor.js';
 import { revertMergeCommit, tipRevertsMerge } from '../src/merge-writer/serve-revert.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { TrialTimeoutError } from '../src/merge-writer/trial-log.js';
-import type { MergeRecordEvent, Work } from '../src/model.js';
+import type { Work } from '../src/model.js';
 import { gateWorld, passingTrial } from './helpers/gate-world.js';
 import { git } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
@@ -73,7 +73,8 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out keeps i
   let newer = '', released = false;
   /** The push hold standing at the start of each revert trial: the timed-out one's and the retry's. */
   const holds: ReturnType<typeof gatePushHold>[] = [];
-  let retried: { culprit: unknown; main: string; released: boolean; held: string[] | undefined } | null = null;
+  /** What the retry's revert trial finds: the record, main and the waiting merge push. */
+  const retries: { culprit: unknown; main: string; released: boolean; held: string[] | undefined }[] = [];
   const yard = await world('gate-timeout-keeps-culprit', async (revert, _culpritSha, yard, state) => {
     holds.push(gatePushHold(state));
     if (revert === 1) {
@@ -83,7 +84,7 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out keeps i
     }
     // A merge push arriving while the retry's revert trials: it waits on the hold.
     void afterGateRevert(state, 'GY-9').then(() => { released = true; });
-    retried = { culprit: readGateRecord(yard.file)?.culprit, main: git(yard.origin, 'rev-parse', 'main'), released, held: gatePushHold(state)?.held };
+    retries.push({ culprit: readGateRecord(yard.file)?.culprit, main: git(yard.origin, 'rev-parse', 'main'), released, held: gatePushHold(state)?.held });
     return passingTrial;
   });
 
@@ -94,12 +95,12 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out keeps i
   assert.ok(first.slice(2).some(call => 'check' in call && call.check === yard.culpritSha), `the bisect ran the check on GY-2's own merge: ${JSON.stringify(first)}`);
   assert.deepEqual(yard.calls.slice(first.length), [{ revert: 'GY-2' }], `the retry started with GY-2's revert: no check and no bisect step ran: ${JSON.stringify(yard.calls)}`);
 
-  assert.deepEqual(retried?.culprit, { sha: yard.culpritSha, check }, 'the timeout recorded the culprit whose revert it was reverting');
+  assert.deepEqual(retries.map(retry => retry.culprit), [{ sha: yard.culpritSha, check }], 'the timeout recorded the culprit whose revert it was reverting');
   const holding = 'the batch gate is landing its revert of GY-2; merges push to main once it lands or is abandoned';
   assert.deepEqual(holds.map(hold => hold?.reason), [holding, holding], 'merge pushes were held through the timed-out revert and the retry\'s');
-  assert.deepEqual(retried?.held, ['GY-9'], 'a merge push waits on the retry\'s revert');
-  assert.equal(retried?.released, false, 'and is still waiting while the revert trials');
-  assert.equal(retried?.main, newer, 'nothing was pushed for the timed-out revert; the retry finds the newer tip that still holds GY-2\'s merge');
+  assert.deepEqual(retries.map(retry => retry.held), [['GY-9']], 'a merge push waits on the retry\'s revert');
+  assert.deepEqual(retries.map(retry => retry.released), [false], 'and is still waiting while the revert trials');
+  assert.deepEqual(retries.map(retry => retry.main), [newer], 'nothing was pushed for the timed-out revert; the retry finds the newer tip that still holds GY-2\'s merge');
 
   const record = readGateRecord(yard.file)!;
   assert.deepEqual([record.lastOutcome?.outcome, record.lastOutcome?.reason, record.lastOutcome?.tip], ['reverted', `reverted GY-2 for failing ${check}`, newer]);

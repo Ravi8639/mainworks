@@ -15,14 +15,14 @@ import { trialImage } from './merge-writer/trial-container.js';
 import { borrowedEnvironment, conversationPaths, conversationSkippedLine, injectMemoryHomeIntoBwrap, lendWhole, LoginUnavailableError, tokenFiles, withBorrowedLogin, type LoginHomeClient } from './login-home.js';
 import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAccountReadiness, remoteStartupGuard, type RemoteSessionHostOptions } from './host-account-readiness.js';
 import { setting } from './setting.js';
-import { noSessionSlotExit } from './host-shim.js';
+import { noSessionSlotExit, yieldedShareLine } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
-const sessionDirectory = '/tmp/mainworks-session', marker = '\u001emainworks-', syncSeconds = 5;
+const sessionDirectory = '/tmp/mainworks-session', marker = '\u001emainworks-', syncSeconds = 5, defaultMaxWorkBundleBytes = 32 * 1024 * 1024;
 /** GY-5122: the words a host's boot says when a lent file is not byte-identical to what the login home sent. */
 const lentIncomplete = 'lent file arrived incomplete:';
 
@@ -96,6 +96,11 @@ def say(kind, text):
     with lock:
         write((b'\n' if unfinished else b'') + ('\x1emainworks-' + kind + ' ' + text + '\n').encode())
         unfinished = False
+def notice(text):
+    global unfinished
+    with lock:
+        write((b'\n' if unfinished else b'') + (text + '\n').encode())
+        unfinished = False
 def unbundle(name, data):
     path = os.path.join(session, name)
     open(path, 'wb').write(base64.b64decode(data))
@@ -131,12 +136,31 @@ def send():
         if sent.get('state') == (head, tree, merge_head, tuple(unmerged)): return
         work = head if tree == out('rev-parse', 'HEAD^{tree}') else out('commit-tree', tree, '-p', head, '-m', 'uncommitted work', env=env)
         if not work: return
+        max_bundle = handover.get('maxWorkBundleBytes', ${defaultMaxWorkBundleBytes})
         bundle = None
         if work != start:
             git('update-ref', 'refs/graphyard/work', work)
             path = os.path.join(session, 'work.bundle')
             if git('bundle', 'create', path, 'refs/graphyard/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
-                bundle = base64.b64encode(open(path, 'rb').read()).decode()
+                size = os.path.getsize(path)
+                if size <= max_bundle:
+                    bundle = base64.b64encode(open(path, 'rb').read()).decode()
+                elif work != head:
+                    work = head
+                    if head != start and head != sent.get('head'):
+                        git('update-ref', 'refs/graphyard/work', head)
+                        if git('bundle', 'create', path, 'refs/graphyard/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
+                            head_size = os.path.getsize(path)
+                            if head_size <= max_bundle:
+                                bundle = base64.b64encode(open(path, 'rb').read()).decode()
+                            else:
+                                notice('mainworks: skipped oversized work bundle (%d bytes)' % head_size)
+                                sent.update(state=(head, tree, merge_head, tuple(unmerged)))
+                                return
+                else:
+                    notice('mainworks: skipped oversized work bundle (%d bytes)' % size)
+                    sent.update(state=(head, tree, merge_head, tuple(unmerged)))
+                    return
         payload = {'head': head, 'work': work, 'bundle': bundle, **({'mergeHead': merge_head, 'unmerged': unmerged, 'mergeMsg': merge_msg} if merge_head else {})}
         say('work', json.dumps(payload))
         sent.update(head=head, state=(head, tree, merge_head, tuple(unmerged)))
@@ -272,7 +296,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (error.scope === 'full') (input.errors ?? process.stderr).write(`${input.target} has no free session slot. Starting this attempt on this machine.\n`);
+    if (error.scope === 'full') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
     else {
       // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
       if (input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
@@ -439,9 +463,13 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     };
     const envSync = Number(setting('SESSION_SYNC_SECONDS'));
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
+    const envMaxBundle = Number(setting('MAX_WORK_BUNDLE_BYTES'));
+    const maxWorkBundleBytes = Number.isFinite(envMaxBundle) && envMaxBundle > 0 ? envMaxBundle : defaultMaxWorkBundleBytes;
+    const envMaxStderr = Number(setting('MAX_STDERR_LINE_BYTES'));
+    const maxStderrLineBytes = Number.isFinite(envMaxStderr) && envMaxStderr > 0 ? envMaxStderr : undefined;
     const prior = await priorAttempts();
     const keepsConversation = Boolean(input.loginHome?.conversation && !borrowed?.conversationSkipped);
-    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}), ...(input.sources?.length ? { sourceRefs: await sourceRefs(input.sources) } : {}) };
+    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(maxWorkBundleBytes !== defaultMaxWorkBundleBytes ? { maxWorkBundleBytes } : {}), ...(prior ? { priorAttempts: prior } : {}), ...(input.sources?.length ? { sourceRefs: await sourceRefs(input.sources) } : {}) };
     // GY-5114: each tick renews the lease this session holds; without one, it borrows again and the container is sent any token the holder refreshed.
     const homePath = (path: string) => input.loginHome!.home + path.slice(containerHome.length);
     const follow = async () => {
@@ -464,13 +492,15 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     // As often as the session syncs its work, and at least every 20 seconds, so the renewal keeps the 60-second lease.
     loginTimer = setInterval(() => { if (following) return; following = true; void follow().catch(() => {}).finally(() => { following = false; }); }, Math.min(20_000, Math.max(100, syncInterval * 1000)));
     loginTimer.unref();
-    let agentStarted = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
+    let agentStarted = false, yielded = false, preparationError = '', stdoutTail = '', said = '', printed = false, queue = Promise.resolve(), exitStatus: number | null = null, exitSignal: NodeJS.Signals | null = null;
     const startup = remoteStartupGuard(input.startupTimeoutMs ?? (Number(setting('REMOTE_SESSION_STARTUP_MS')) || defaultRemoteStartupTimeoutMs));
     const code = await transport.session(input.target, words => spawnSshSession(words, `run-session ${runName}`, {
-      stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`, signal: startup.signal,
+      stdin: `${JSON.stringify(request)}\n${JSON.stringify(handover)}\n`, signal: startup.signal, ...(maxStderrLineBytes ? { maxStderrLineBytes } : {}),
+      onStderrOverflow: bytes => { errors.write(`mainworks: dropped oversized remote stderr line (${bytes} bytes)\n`); },
       onStdout: chunk => { startup.clear(); printed = true; stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-1024); said = (said + chunk.toString('utf8')).slice(0, 4001); output.write(chunk); },
       onStderrLine: (line, write) => {
         send = write;
+        if (line.includes(yieldedShareLine)) yielded = true;
         if (!line.startsWith(marker)) { startup.clear(); printed = true; preparationError = (preparationError + line + '\n').slice(-500); said = (said + line + '\n').slice(0, 4001); errors.write(`${line}\n`); return; }
         const space = line.indexOf(' '), kind = line.slice(marker.length, space), body = line.slice(space + 1);
         queue = queue.then(async () => {
@@ -502,7 +532,10 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       onClose: (status, signal) => { startup.clear(); exitStatus = status; exitSignal = signal; },
       beforeClose: () => queue,
     }));
-    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError('no free session slot', 'full');
+    startup.clear(); if (code === noSessionSlotExit && !agentStarted) throw new SessionPreparationError(`${input.target} has no free session slot`, 'full');
+    // GY-5225: another install took back the borrowed session share this session ran on (the helper says so, then exits 143 or 75);
+    // the attempt goes on here, under the same lease, from the work mirrored here. A session that ended 0 is done.
+    if (yielded && code !== 0) throw new SessionPreparationError(`${input.target} took back the borrowed session share this session ran on`, 'full');
     // GY-5033: an agent whose whole output is its login refusal is signed out on this host, not failing its work: the
     // attempt runs here, where the account's login is, and this account stays off the host until its readiness recheck.
     const signedOut = code !== 0 && code !== droppedExit ? detectLoggedOut(said) : null;

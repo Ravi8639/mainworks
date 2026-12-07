@@ -49,15 +49,16 @@ function productWalkSection(plane: ControlPlanePrompt) {
   return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
 }
 
-/** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them; GY-5103: read from the served head on the install's own data when it was served. */
+/** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them; GY-5103: read from the served head on the install's own data when it was served; GY-5244: a page that did not load in time is named, captured as it stood. */
 function pageShotsSection(shots: PageShots) {
   const sizes = shots.widths.map((width, at) => at === 0 ? `${width}x800` : `${width} px`).join(' and ');
   const pages = shots.pages.join(', '), names = shots.names.join(', '), texts = '(each has its page\'s visible text beside it, under the same name ending .txt) ';
   const sideways = shots.sideways.length ? `These pages scroll sideways: ${shots.sideways.join('; ')}. ` : '';
+  const notLoaded = shots.notLoaded.length ? `These did not load in time and are captured as they stood: ${shots.notLoaded.join('; ')}. ` : '';
   if (shots.served) return `Whole-page screenshots of every dashboard page this change touches (${pages}), full page at ${sizes}, of the head ${shots.head} served as this install's own control plane — its own repository checkout and a snapshot of its database taken at ${shots.served.snapshotAt} — as a person on that machine first sees it. `
-    + `Open and read every one in ${shots.directory} before judging: ${names} ${texts}${sideways}`;
+    + `Open and read every one in ${shots.directory} before judging: ${names} ${texts}${sideways}${notLoaded}`;
   return `Whole-page screenshots of every dashboard page this change touches (${pages}), rendered on a large fixture — 25 not moving, 5 held, 4,000 delivered items, one failing read — full page at ${sizes}: before is the base tip ${shots.baseTip} and after is the head ${shots.head}. `
-    + `Open and read every pair in ${shots.directory} before judging: ${names} ${texts}${sideways}`;
+    + `Open and read every pair in ${shots.directory} before judging: ${names} ${texts}${sideways}${notLoaded}`;
 }
 
 export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<Pick<MasterConfig, 'cliPath'>>, binding: Pick<ReviewBinding, 'key' | 'pr' | 'sha' | 'baseSha' | 'policyRevision'>, checkout?: SessionCheckout, _legacy?: unknown, criteria?: ReviewCriterion[], history?: ReviewHistory, files?: readonly string[] | null, projectMemory?: ProjectMemory | null, memory?: ProjectMemory | null, verification?: { maps: readonly VerificationMap[]; paths: readonly string[] } | null, plane?: ControlPlanePrompt | null, scenarioRequirements: Work['scenarioRequirements'] = []) {

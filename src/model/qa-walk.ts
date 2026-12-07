@@ -6,7 +6,7 @@ import type { Work } from './work.js';
 import { isClosed } from './closure.js';
 
 /** The symptom classes the walk files under. */
-export const qaSymptoms = ['stuck_loading', 'auth_splash', 'error_text', 'sideways_scroll', 'feature_broken'] as const;
+export const qaSymptoms = ['stuck_loading', 'auth_splash', 'error_text', 'overlap', 'sideways_scroll', 'feature_broken'] as const;
 export type QaSymptom = typeof qaSymptoms[number];
 export interface QaDefect { route: string; symptom: QaSymptom; detail: string; screenshot: string }
 
@@ -36,7 +36,7 @@ export function walkPages(changed: readonly string[], walk: number): string[] {
 export const qaFaultKey = (defect: Pick<QaDefect, 'route' | 'symptom'>) => `qa:${defect.route}:${defect.symptom}`;
 const symptomText: Record<QaSymptom, string> = {
   stuck_loading: 'stays on a loading line', auth_splash: 'shows the sign-in screen to a signed-in owner', error_text: 'shows an error',
-  sideways_scroll: 'scrolls sideways', feature_broken: 'does not do what its deployed item promised',
+  overlap: 'has overlapping controls or text', sideways_scroll: 'scrolls sideways', feature_broken: 'does not do what its deployed item promised',
 };
 /** The shared page guard every defect item extends, so its kind is caught before merge, and the case that runs it. */
 export const pageGuard = 'browser-tests/pages-seeded-review.spec.ts';

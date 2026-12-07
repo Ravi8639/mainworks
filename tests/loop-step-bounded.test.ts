@@ -4,7 +4,7 @@ import { gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-ga
 import { batchGateStep, verifiedPushWaitMs } from '../src/daemon/cycle-batch-gate.js';
 import { mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { Launcher, runCycle } from '../src/daemon/cycle.js';
-import { tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
+import { masterWaitMs, tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
 import { diskHeadroomKey, reclaimWaitMs } from '../src/daemon/disk-headroom.js';
 import { daemonEffects } from '../src/daemon/effects.js';
 import { mainworksRepository } from '../src/scenarios.js';
@@ -98,6 +98,47 @@ test('unit:loop-step-bounded — a dispatcher tick still launching a session run
   await cycle;
   assert.ok(!lines.some(line => line.includes('the dispatch step failed')), lines.join('\n'));
   assert.ok(persisted > 0, 'the cycle persisted');
+});
+
+// GY-5191: after the dispatcher's tick, the dispatch step awaited the Lead session's upkeep (pane
+// screen reads, conversation capture, peer messages, wakes) with no bound, so one slow read took the
+// step past its timeout. The step now waits it out for masterWaitMs only; a slower one runs on beside
+// the cycle and is not started again while it runs.
+test('unit:loop-step-bounded — a slow Lead session upkeep runs beside the cycle: the dispatch step settles, the upkeep is not started twice, and the next cycle tends it again once it ends', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0, finish!: () => void;
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [], now: '2030-04-02T12:00:00.000Z' }),
+    masterMessages: () => { reads++; return new Promise(resolve => { finish = () => resolve([]); }); },
+    masterSession: { wake: async () => {}, launch: async () => ({ pane: 'p', agentName: 'lead' }) } as never,
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  let firstDone = false;
+  const first = runCycle(config, state, effects, () => Date.parse('2030-04-02T12:00:00Z'), launcher, line => lines.push(line)).finally(() => { firstDone = true; });
+  await settle();
+  assert.equal(reads, 1, 'the Lead session upkeep started');
+  assert.equal(firstDone, false, 'the cycle gives a fast upkeep its bounded wait first');
+  t.mock.timers.tick(masterWaitMs);
+  await settle();
+  assert.ok(firstDone, 'the cycle settled once the upkeep wait expired, long before the step timeout');
+  await first;
+  assert.ok(!lines.some(line => line.includes('the dispatch step failed')), lines.join('\n'));
+
+  let secondDone = false;
+  const second = runCycle(config, state, effects, () => Date.parse('2030-04-02T12:00:30Z'), launcher, line => lines.push(line)).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while the upkeep still runs settles without waiting');
+  await second;
+  assert.equal(reads, 1, 'an upkeep still running is not started again');
+  assert.ok(lines.some(line => line.includes('the Lead session upkeep is still running since 2030-04-02T12:00:00.000Z')), 'the skipped upkeep is logged with when it began');
+
+  finish();
+  await settle();
+  const third = runCycle(config, state, { ...effects, masterMessages: async () => { reads++; return []; } }, () => Date.parse('2030-04-02T12:01:00Z'), launcher, line => lines.push(line));
+  await settle();
+  await third;
+  assert.equal(reads, 2, 'once the slow upkeep ended, the next cycle tends the Lead session again');
 });
 
 // GY-3957: the release tag push was awaited inside the merge writer step, bounded only by the 90 s

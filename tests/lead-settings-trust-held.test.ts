@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { ChildRun } from '../src/child-runner.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { runCycle } from '../src/daemon/cycle.js';
-import { masterLaunchKey } from '../src/daemon/cycle-master.js';
+import { masterLaunchKey, trustHoldLine, trustHoldNext } from '../src/daemon/cycle-master.js';
 import { emptyDaemonState, readDaemonState, writeDaemonState } from '../src/daemon/state.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { detectConsentPrompt, ownCheckoutTrustAnswer } from '../src/consent-prompt.js';
@@ -197,6 +197,14 @@ test('e2e:create-work-item — the settings.local.json folder-trust prompt is ne
     `1 hook is new or changed.\nTrusting this folder loads .claude/settings.local.json.\n❯ 1. Review hooks\n2. Trust all and continue\n3. Continue without trusting`,
     numberedTrustDialog('.claude/settings.local.json').replace('Trusting this folder loads', 'Trusting this folder downloads'),
   ]) assert.equal(detectConsentPrompt(screen, [ownCheckoutTrustAnswer])?.loads, undefined, screen.split('\n')[0]);
+  // The same words in the session's output well above a plain trust dialog do not make it a settings prompt.
+  const quoted = ['● Implemented login handling.', 'Trusting this folder loads .claude/settings.local.json.', ...Array(6).fill('● Reading src/main.ts'), numberedTrustDialog(null)].join('\n');
+  assert.deepEqual(detectConsentPrompt(quoted, [ownCheckoutTrustAnswer])?.keys, ['1']);
+
+  // What the owner can do depends on the file: one the launcher rewrites at each launch cannot be removed for good.
+  assert.match(trustHoldNext('/c/.claude/settings.json', false), /^Remove \/c\/\.claude\/settings\.json from the Lead's checkout, or trust the folder once in the Lead's Claude Code and then touch it; the Lead launches again when the file changes$/);
+  assert.match(trustHoldNext('/c/.claude/settings.local.json', true), /^Trust the folder once in the Lead's Claude Code, then touch \/c\/\.claude\/settings\.local\.json; the Lead launches again when the file changes\. Removing it does not last: the Lead's own rules are written back into it at each launch$/);
+  assert.match(trustHoldLine('/c/.claude/settings.local.json'), /^The Lead does not start: Claude Code asks to trust its folder, which would load \/c\/\.claude\/settings\.local\.json, and Mainworks never accepts that\.$/);
 });
 
 /** A launch the way the loop's Lead gets it: its directory is the coordinator checkout, the folder whose trust the launcher answers (master-session.ts). */

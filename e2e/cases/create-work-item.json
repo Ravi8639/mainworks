@@ -6,6 +6,7 @@
   "target": "uat",
   "required": true,
   "steps": [
+    {"kind": "command", "name": "the session image's opencode opens a conversation database the login home's OpenCode 2.x wrote (GY-5149)", "run": "test ! -e tests/opencode-opens-login-home-database.test.ts || node --import tsx tests/helpers/run-tests.ts tests/opencode-opens-login-home-database.test.ts", "timeoutSeconds": 180},
     {"kind": "command", "name": "a loop pass past an SRE action's 6-hour window records its after value once (GY-5078)", "run": "test ! -e tests/sre-action-after-recorded.test.ts || node --import tsx tests/helpers/run-tests.ts tests/sre-action-after-recorded.test.ts", "timeoutSeconds": 180},
     {"kind": "command", "name": "confined Muse launches disable Muse inner bubblewrap so Builders keep working (GY-5084)", "run": "test ! -e tests/live-lease-exit-cause-fixed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/live-lease-exit-cause-fixed.test.ts", "timeoutSeconds": 120},
     {"kind": "command", "name": "below the disk floor the Lead is woken once per episode and once per item waiting on the disk (GY-5070)", "run": "test ! -e tests/disk-floor-wakes-once.test.ts || node --import tsx tests/helpers/run-tests.ts tests/disk-floor-wakes-once.test.ts", "timeoutSeconds": 180},

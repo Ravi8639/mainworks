@@ -11,7 +11,7 @@ import { imageLock, withHostLock } from '../host-lock.js';
 import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { allowedCpus } from '../reserved-cpus.js';
-import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2 } from '../host-shim.js';
+import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2, yieldedShareLine } from '../host-shim.js';
 import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
 import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, type HostReading } from '../shard-placement.js';
 export * from '../shard-placement.js';
@@ -374,7 +374,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
       if (failed.timedOut) throw remoteRunTimeoutError(kind, stepTimeoutMs, failed);
       end = { ok: false, out: `${String(failed.stdout ?? '')}${String(failed.stderr ?? '')}`, status: failed.status ?? null };
     } finally { watcher?.stop(); }
-    if (!end.ok && /graphyard-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);
+    if (!end.ok && end.out.includes(yieldedShareLine)) throw new HostBusyError(target);
     const fault = trialContainerFault(end.out);
     const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(/^(?:graphyard|mainworks) trial container: (waiting|starting).*\n/gm, '').slice(-500).trim();
     const drop = async (reason: string): Promise<never> => { if (withRecords) await noteMissingImage(target, end.out); throw new HostDroppedError(target, reason); };

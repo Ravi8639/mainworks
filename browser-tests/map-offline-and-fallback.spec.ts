@@ -10,7 +10,7 @@ import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, pointRepositoryRoot, storeRepository } from './map-world';
 import { proxyApi } from './architecture-world';
 import { checkBuilderList } from './builder-ui-preflight';
-import { clickBuilding, clickFactory, clickYard, noSideScroll, sceneState, wholeBase } from './map-scene';
+import { building, clickBuilding, clickFactory, clickYard, hoverBuilding, noSideScroll, sceneState, wholeBase } from './map-scene';
 
 // e2e:map-offline-and-fallback — GY-5117 AC-3. The 3D scene (Three.js, bundled) loads with no request to
 // any host other than the Mainworks server the page came from. A browser without WebGL gets the 2D view
@@ -139,6 +139,15 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     expect((await flatPanel.innerText()).trim()).toBe(sideCard);
     await flatPage.screenshot({ path: join(shots, '2d-no-webgl-1280x800.png'), fullPage: true });
     await wholeBase(flatPage);
+    // A hover's card in 2D stands beside the building it names, not pinned to the view's left edge.
+    await hoverBuilding(flatPage, api.id);
+    const flatTip = flatPage.locator('[data-map-tooltip]');
+    await expect(flatTip).toBeVisible();
+    await expect(flatTip).toContainText(api.name);
+    const [tipBox, apiBox, canvasBox] = await Promise.all([flatTip.boundingBox(), building(flatPage, api.id).boundingBox(), flatPage.locator('[data-map-canvas]').boundingBox()]);
+    const beside = Math.min(canvasBox!.width - 300, apiBox!.x + apiBox!.width - canvasBox!.x + 10);
+    expect(Math.abs(tipBox!.x - canvasBox!.x - Math.max(4, beside)), `the 2D hover card's left (${tipBox!.x}) is beside the building's right edge (${apiBox!.x + apiBox!.width})`).toBeLessThan(24);
+    await flatPage.mouse.move(2, 2);
     await clickBuilding(flatPage, api.id);
     await expect(flatPanel).toHaveAttribute('data-building', api.id);
     expect((await flatPanel.innerText()).trim()).toBe(serviceCard);

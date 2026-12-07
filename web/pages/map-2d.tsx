@@ -165,8 +165,8 @@ export default function MapScene2D({ town, knowledge, figures, zoom, selection, 
   const anchor = (() => {
     const thing = hovered ? town.buildings.find(entry => entry.id === hovered) ?? (hovered === FACTORY_ID ? town.factory : hovered === 'yard' ? town.yard : town.blocks.find(entry => `block:${entry.district}` === hovered)) : undefined;
     if (!thing) return null;
-    const size = 'size' in thing ? thing.size : thing;
-    const point = screen(thing.x + size.width / 2, thing.z - size.depth / 2);
+    const extent = 'size' in thing ? thing.size : thing;
+    const point = screen(thing.x + extent.width / 2, thing.z - extent.depth / 2);
     return { left: Math.max(4, Math.min(size.width - 300, point.x + 10)), top: Math.max(4, point.y - 24 - (card ? 70 + card.who.length * 18 : 0)) };
   })();
 

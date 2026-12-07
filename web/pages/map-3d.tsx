@@ -26,6 +26,8 @@ const THEME = {
 } as const;
 /** The top of a district's pad, and of a road that runs over pads and ground alike. */
 const PAD_TOP = 0.24;
+/** The most builder bots the scene draws at once. */
+const BOT_CAPACITY = 64;
 const ROAD_TOP = 0.46;
 const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
 /** The camera's home direction: from the south-west, high enough to read roofs and walls. */
@@ -367,8 +369,9 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     forest(spots, geometry(new THREE.CylinderGeometry(0.18, 0.24, 1.3, 6)), trunk, 0.65, []);
 
     // Builder bots at the buildings they change, in their account's colour; crates in the yard for what waits.
-    const botBody = new THREE.InstancedMesh(geometry(new THREE.CapsuleGeometry(0.42, 0.5, 4, 12)), material({ color: '#ffffff', roughness: 0.4 }), Math.max(1, figures.length));
-    const botHead = new THREE.InstancedMesh(geometry(new THREE.SphereGeometry(0.46, 16, 12)), material({ color: '#f7f9fa', roughness: 0.3 }), Math.max(1, figures.length));
+    // The bots' meshes hold up to BOT_CAPACITY: the builders arrive after the scene is built, so their number is not known here.
+    const botBody = new THREE.InstancedMesh(geometry(new THREE.CapsuleGeometry(0.42, 0.5, 4, 12)), material({ color: '#ffffff', roughness: 0.4 }), BOT_CAPACITY);
+    const botHead = new THREE.InstancedMesh(geometry(new THREE.SphereGeometry(0.46, 16, 12)), material({ color: '#f7f9fa', roughness: 0.3 }), BOT_CAPACITY);
     botBody.castShadow = botHead.castShadow = true;
     scene.add(botBody, botHead);
     const crateGeometry = geometry(new THREE.BoxGeometry(1.4, 1.2, 1.4));
@@ -376,16 +379,15 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
     scene.add(crates);
     let crateCount = -1;
     const drawPeople = (people: readonly Figure[], waitingCount: number) => {
-      people.forEach((figure, index) => {
-        const building = town.buildings.find(entry => entry.id === figure.at);
-        if (!building) return;
+      const shown = people.flatMap(figure => { const building = town.buildings.find(entry => entry.id === figure.at); return building ? [{ figure, building }] : []; }).slice(0, BOT_CAPACITY);
+      shown.forEach(({ figure, building }, index) => {
         const at = reachable.get(building.id)!;
         const tint = THEME.bots[[...figure.name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % THEME.bots.length];
         const x = building.x + building.size.width / 2 + 1.6, y = PAD_TOP + Math.min(at.top * 0.7 + 2, 16) + (index % 2) * 1.9, z = building.z + ((index % 3) - 1) * 2.2;
         place(botBody, x, y, z, 1.25, index, tint);
         place(botHead, x, y + 0.9, z, 1.25, index);
       });
-      botBody.count = botHead.count = people.length;
+      botBody.count = botHead.count = shown.length;
       for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
       if (crateCount === Math.min(12, waitingCount)) return;
       crateCount = Math.min(12, waitingCount);
@@ -515,6 +517,8 @@ export default function MapScene3D({ town, knowledge, figures, zoom, selection, 
       // A thing's name shows when it is selected or hovered; a block's, the factory's and the yard's always; a building's also once the camera is near.
       const showing: TagLabel[] = [];
       for (const label of labels) {
+        // A district's sign keeps its kind, its order and its measured size: it is placed first and always.
+        if (label.kind === 'district') { showing.push(label); continue; }
         const isBuilding = town.buildings.some(entry => entry.id === label.id);
         if (label.id === selectedId) label.kind = 'selected';
         else if (label.id === currentHover) label.kind = 'hovered';

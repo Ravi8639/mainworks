@@ -26,7 +26,7 @@ export interface Bottleneck {
 /** The Lead is woken once a bottleneck has stood this long. */
 const bottleneckWakeMs = 30 * 60_000;
 
-const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
+const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'machine-benched': 'Test machine benched', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 
 type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string } | null };
 
@@ -54,8 +54,8 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   if (status.setup?.stallAlarm) return { title: 'Work stalled', at: null, owner: 'Lead', worker: null, count: open.length, list: 'Queued', item: null, next: status.setup.stallAlarm };
   if (!incident) return null;
   const item = list.find(entry => entry.id === incident.action?.item), worker = live(item);
-  const host = status.hosts?.find(host => host.away && !host.update);
-  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (incident.kind === 'machine-away' ? host?.since ?? host?.at ?? null : null),
+  const host = status.hosts?.find(host => host.away && !host.update && incident.broke.startsWith(`Test machine ${host.host} `));
+  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null),
     owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke };
 }
 
@@ -63,8 +63,11 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
 export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now: number) =>
   `${bottleneck.title} · ${bottleneck.at ? formatDuration(Math.max(0, now - Date.parse(bottleneck.at)) / 60000) : 'Age unknown'}`;
 
+/** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands. */
+export const onceBottleneck = (bottleneck: Pick<Bottleneck, 'title'>) => bottleneck.title === incidentNames['machine-away'];
+
 /** The Lead's wake for a bottleneck that has stood 30 minutes: the banner's line, the item and the next action. Null before then. */
 export function bottleneckWake(bottleneck: Bottleneck | null | undefined, now: number): string | null {
-  if (!bottleneck?.at || now - Date.parse(bottleneck.at) < bottleneckWakeMs) return null;
+  if (!bottleneck?.at || (!onceBottleneck(bottleneck) && now - Date.parse(bottleneck.at) < bottleneckWakeMs)) return null;
   return `The Overview shows "${bottleneckLine(bottleneck, now)}"${bottleneck.item ? ` for ${bottleneck.item.key} (${bottleneck.item.title})` : ''}, ${bottleneck.count} affected. Next action: ${bottleneck.next}.`;
 }

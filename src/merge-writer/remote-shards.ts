@@ -274,7 +274,7 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
 
 export const warmInUseDirectory = (home = homedir()) => join(home, '.graphyard', 'warm-in-use');
 
-/** GY-4198: abort a remote shard and bench its host when it goes silent with no CPU activity for `silenceMs`. */
+/** GY-4198: abort a remote shard that goes silent with no CPU activity for `silenceMs`, so it reruns elsewhere; GY-5238: bench its host only if its probe fails. */
 function watchShardSilence(target: string, id: number, silenceMs: number, pollMs: number, readHost: (target: string) => Promise<HostReading | null>, signal?: AbortSignal, hostsFile?: string, onLog?: (line: string) => void) {
   const abort = new AbortController(), onAbort = () => abort.abort(signal?.reason);
   if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
@@ -290,9 +290,12 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
       if (reading && !reading.away && reading.busy >= remoteHostBusyThreshold) { lastActiveAt = Date.now(); continue; }
       if (Date.now() - lastActiveAt >= silenceMs) {
         const duration = formatSilenceDuration(Date.now() - lastActiveAt);
+        // GY-5238: the silence is the shard's failure; its host is benched only when its own probe fails too.
+        const probeFailed = !reading || reading.away;
         silentReason = `shard ${id} silent for ${duration} with no CPU use or output`;
-        onLog?.(`[remote] dropped shard ${id} on ${target} after ${duration} with no CPU use or output; re-running elsewhere and benching ${target}`);
-        await benchHost(target, silentReason, { file: hostsFile }).catch(() => {}); abort.abort(); break;
+        onLog?.(`[remote] dropped shard ${id} on ${target} after ${duration} with no CPU use or output; re-running elsewhere${probeFailed ? ` and benching ${target}` : ''}`);
+        if (probeFailed) await benchHost(target, silentReason, { file: hostsFile }).catch(() => {});
+        abort.abort(); break;
       }
     }
   })();

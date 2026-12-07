@@ -177,7 +177,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     }
     try {
       prefer = workerPreference(work, startFailures.length);
-      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts, ...(idleAccount && !allowIdleFallback ? [idleAccount] : [])], ...(continuing ? { only: continuing.account } : {}) });
+      selected = await selectAccount(config, 'worker', accounts && accounts.length < (profile.accounts?.length ?? 0) ? { ...profile, accounts } : profile, { ...clock, ...options.probe, work: work.key, prefer, exclude: [...options.exclude ?? [], ...excludedAccounts, ...(idleAccount && !allowIdleFallback ? [idleAccount] : [])], ...(continuing ? { only: continuing.account } : {}), ...(coordinatorRoot !== undefined ? { coordinatorRoot } : {}) });
     } catch (error) {
       if (idleAccount && !allowIdleFallback && error instanceof NoHealthyAccountError) { allowIdleFallback = true; continue; }
       if (continuing && error instanceof NoHealthyAccountError) { fresh = `${continuing.account} is not available: ${failureText(error).slice(0, 300)}`; continuing = null; continue; }

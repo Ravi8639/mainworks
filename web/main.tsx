@@ -211,11 +211,14 @@ function App() {
     return () => { active = false; };
   }, [work, linked, !!status, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
+  // GY-5214: which read the history came from, so a page that counts it (Goals) waits for its own read.
+  const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`;
+  const [historyFrom, setHistoryFrom] = useState<string | null>(null);
   useEffect(() => {
     if (!connected) return;
-    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view))) { setHistorical([]); return; }
+    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view))) { setHistorical([]); setHistoryFrom(null); return; }
     let active = true; const epoch = sessionEpoch.current;
-    void api(selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => {
+    void api(historyRead).then(result => { if (active && epoch === sessionEpoch.current) { setHistorical(result.work); setHistoryFrom(historyRead); } }, error => {
       if (!active || epoch !== sessionEpoch.current) return;
       // History reads share the polling connection state; a failed read is not a second banner.
       if (error.status >= 500 || error instanceof TypeError) { setConnected(false); setError(RECONNECTING); }
@@ -227,7 +230,7 @@ function App() {
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
-  const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected, creating, setCreating, delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
+  const dashboard: Dashboard = { token, work: pageWork, historyLoaded: historyFrom === historyRead, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected, creating, setCreating, delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
   if (!status) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onVerified={firstLoad}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>

@@ -53,8 +53,11 @@ const loadingLine = page => page.evaluate(() => /(Reading|Loading)[^\n]*…/.exe
 /** A page is read once two checks 250 ms apart show no loading line, or once `waitMs` has passed whatever it shows: the line still there, or null. */
 const settle = async (page, waitMs) => {
   const deadline = Date.now() + waitMs;
-  for (let line = await loadingLine(page); line && Date.now() < deadline; await page.waitForTimeout(250)) line = await loadingLine(page);
-  return loadingLine(page);
+  for (let line = await loadingLine(page), quiet = 0; line || quiet < 2; await page.waitForTimeout(250)) {
+    if (Date.now() > deadline) return line;
+    line = await loadingLine(page); quiet = line ? 0 : quiet + 1;
+  }
+  return null;
 };
 
 /**

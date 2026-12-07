@@ -18,7 +18,7 @@ import { runCycle } from '../src/daemon/cycle';
 import { bootstrapGate, gateRecordPath, readGateRecord, runGate, writeGateRecord } from '../src/batch-gate';
 import { buildingOf } from '../src/architecture/overlays';
 import type { ArchitectureEffects, GraphPost, OverlayPost } from '../src/daemon/architecture-step';
-import type { Principal, Work } from '../src/model';
+import type { Principal } from '../src/model';
 import type { ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
@@ -78,6 +78,8 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     postOverlays: async body => { overlayPosts.push(structuredClone(body)); await apiOk(plane.url, coordinatorToken, 'architecture/overlays', { body }); },
   };
   const snapshot = async () => { const body = await apiOk(plane.url, coordinatorToken, 'work-snapshot?view=coordination'); return { work: body.work, now: body.now ?? new Date().toISOString() }; };
+  // One serve pass for the run: it restarts the app it started when main serves the next commit.
+  const serve = servingFixture(clone);
   const file = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: title, proofs: ['e2e:map-live-mainworks'] }] });
 
   try {
@@ -103,7 +105,7 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     const config = loopConfig({ hostId });
     await runCycle(config, loopState(config), loopEffects({ snapshot, architecture: effects }), Date.now);
     await until(() => overlayPosts.some(post => post.overlays.length === 3), 'the loop pass posts the three worktrees\' changed paths', 300_000, 200);
-    await servingFixture(clone)(served);
+    await serve(served);
     const reply = await read<ArchitectureReply>('architecture');
     expect(reply.shown).toBe(served);
     const knowledge = reply.knowledge!;
@@ -181,7 +183,7 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     await writeGateRecord(gateRecordPath(clone), record);
     expect(outcome.outcome).toBe('verified');
     expect(record.merges).toEqual([expect.objectContaining({ sha: mergeSha, item: shipped.key, reverted: false })]);
-    await servingFixture(clone)(mergeSha);
+    await serve(mergeSha);
 
     // AC-1: the factory's stage counts are the Work page's rows by stage for the same snapshot.
     const board = page.locator('[data-factory="true"]');

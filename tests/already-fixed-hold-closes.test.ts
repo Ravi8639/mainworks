@@ -72,6 +72,23 @@ useTestStore('already-fixed-hold-closes', { leaseSeconds: 300, repository }, asy
 });
 after(async () => { await close?.(); });
 
+/** The loop over this control plane: its production close effect, with every call that effect makes recorded. */
+function world() {
+  const posts: { path: string; key: string; status: number }[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    posts.push({ path: new URL(String(input)).pathname.replace('/api/', ''), key: new Headers(init?.headers).get('Idempotency-Key') ?? '', status: response.status });
+    return response;
+  };
+  const snapshot = async () => ({ work: (await call(token(coordinator.id), 'GET', 'work-snapshot')).work as Work[], now: new Date().toISOString() });
+  const production = daemonEffects(checkout, () => config, { snapshot, fetcher, mutate: async (path, data) => call(token(coordinator.id), 'POST', path, data) });
+  const state: DaemonState = emptyDaemonState(config);
+  const effects = loopEffects({ snapshot, close: production.close!, credentials: async () => ({}), dispatchTick: async () => {},
+    dispatch: async () => { assert.fail('every item is blocked or closed, so nothing is launched'); } });
+  return { posts, state, cycle: () => runCycle(config, state, effects, Date.now, undefined, () => {}),
+    notes: (item: Work) => Object.entries(state.actions).filter(([key]) => key.startsWith(`already-fixed-close:${item.id}:`)),
+    posted: () => posts.map(post => [post.path, post.status] as [string, number]).sort() };
+}
 /** A real merge of `branch` on main, pushed to the base branch the control plane's checkout reads. */
 function land(branch: string, file: string, message: string) {
   git(checkout, 'checkout', '-q', '-b', branch);
@@ -109,27 +126,14 @@ test(`${proof} — on its next pass the loop closes a ready item whose blocker s
     `Already fixed on main; nothing is left to change. The sweep of ${base} (merged 01:29Z) failed because tests/capacity-wait-no-wake.test.ts had no entry in tests/helpers/compiled-launch-tests.d/. It was fixed exactly that before this item was filed: merge ${mergeSha} (2026-12-07T01:58Z) adds tests/helpers/compiled-launch-tests.d/capacity-wait-no-wake.json and the pin tests/smoke-installed-masters-compiled-pinned-pinned.test.ts. This worktree started at the base tip ${base.slice(0, 10)}, which holds that merge. Next action: mainworks lead close ${key} REASON --superseded-by ${mergeSha}.`);
   const undelivered = await blocked('Diagnostic failure on main: fixed by an item not yet delivered', key => `Already fixed on main by ${other.key} (merge commit ${'c'.repeat(40)}), which is still in flight.`);
   const offBase = await blocked('Diagnostic failure on main: names a commit that never landed', () => `Already fixed on main in merge ${unlanded}.`);
+  const unknown = await blocked('Diagnostic failure on main: names an item that does not exist', () => 'Already fixed on main by GY-99999.');
   const person = await blocked('Diagnostic failure on main: needs a person', () => 'the staging credential expired; the owner must issue a new token');
   const code = await blocked('Diagnostic failure on main: a failing test', () => 'tests failed: AssertionError: expected 2 to equal 3 in tests/export.test.ts');
-  for (const item of [byItem, byCommit, undelivered, offBase, person, code]) {
+  for (const item of [byItem, byCommit, undelivered, offBase, unknown, person, code]) {
     assert.deepEqual([item.stage, item.ready, item.lease, item.pipeline?.interventions.blocked], ['ready', true, null, 1], `${item.key} sits in ready, held by its blocker`);
   }
 
-  // The loop's own close effect, bound to this control plane; every call it makes is recorded.
-  const posts: { path: string; key: string; status: number }[] = [];
-  const fetcher: typeof fetch = async (input, init) => {
-    const response = await fetch(input, init);
-    posts.push({ path: new URL(String(input)).pathname.replace('/api/', ''), key: new Headers(init?.headers).get('Idempotency-Key') ?? '', status: response.status });
-    return response;
-  };
-  const snapshot = async () => ({ work: (await call(token(coordinator.id), 'GET', 'work-snapshot')).work as Work[], now: new Date().toISOString() });
-  const production = daemonEffects(checkout, () => config, { snapshot, fetcher, mutate: async (path, data) => call(token(coordinator.id), 'POST', path, data) });
-  const state: DaemonState = emptyDaemonState(config);
-  const effects = loopEffects({ snapshot, close: production.close!, credentials: async () => ({}), dispatchTick: async () => {},
-    dispatch: async () => { assert.fail('every item is blocked or closed, so nothing is launched'); } });
-  const cycle = () => runCycle(config, state, effects, Date.now, undefined, () => {});
-  const notes = (item: Work) => Object.entries(state.actions).filter(([key]) => key.startsWith(`already-fixed-close:${item.id}:`));
-  const posted = () => posts.map(post => [post.path, post.status]).sort();
+  const { posts, cycle, notes, posted } = world();
 
   // The next pass: closed, each as superseded by the fix its blocker names, with the blocker as the reason.
   await cycle();
@@ -149,7 +153,11 @@ test(`${proof} — on its next pass the loop closes a ready item whose blocker s
   }
 
   // What the loop cannot close: one note naming the item and the control plane's reason; the item stays as it was.
-  for (const [item, why] of [[undelivered, `${other.key} is not delivered, so it has not superseded ${undelivered.key}`], [offBase, `Commit ${unlanded} is not an ancestor of the base branch`]] as const) {
+  for (const [item, why] of [
+    [undelivered, `${other.key} is not delivered, so it has not superseded ${undelivered.key}`],
+    [offBase, `Commit ${unlanded} is not an ancestor of the base branch`],
+    [unknown, 'GY-99999 is not an existing work item'],
+  ] as const) {
     const held = await reload(item.id);
     assert.deepEqual([held.stage, held.blocker, held.closure ?? null], ['ready', item.blocker, null], `${item.key} is not closed on a refusal`);
     assert.equal(notes(item).length, 1, `one note for ${item.key}: ${JSON.stringify(notes(item))}`);
@@ -167,7 +175,7 @@ test(`${proof} — on its next pass the loop closes a ready item whose blocker s
   assert.equal((await reload(fix.id)).stage, 'done', 'the delivered fix is untouched');
   assert.notEqual((await reload(other.id)).stage, 'done', 'the item still in flight is untouched');
   assert.deepEqual(posted(), [
-    [`work/${byCommit.id}/close`, 200], [`work/${byItem.id}/close`, 200], [`work/${offBase.id}/close`, 422], [`work/${undelivered.id}/close`, 422],
+    [`work/${byCommit.id}/close`, 200], [`work/${byItem.id}/close`, 200], [`work/${offBase.id}/close`, 422], [`work/${undelivered.id}/close`, 422], [`work/${unknown.id}/close`, 422],
   ].sort(), `one close post per item whose blocker says main already fixes it: ${JSON.stringify(posts)}`);
   assert.deepEqual(posts.slice(0, 2).map(post => post.key), [`already-fixed-close:${byItem.id}:${byItem.blockedAt}`, `already-fixed-close:${byCommit.id}:${byCommit.blockedAt}`]);
 
@@ -176,9 +184,10 @@ test(`${proof} — on its next pass the loop closes a ready item whose blocker s
   await cycle();
   assert.deepEqual(posts.slice(afterFirst).map(post => [post.path, post.status, post.key]).sort(), [
     [`work/${offBase.id}/close`, 422, `already-fixed-close:${offBase.id}:${offBase.blockedAt}`], [`work/${undelivered.id}/close`, 422, `already-fixed-close:${undelivered.id}:${undelivered.blockedAt}`],
+    [`work/${unknown.id}/close`, 422, `already-fixed-close:${unknown.id}:${unknown.blockedAt}`],
   ].sort());
   assert.equal((await closedEvents(byItem.id)).length, 1);
-  assert.deepEqual([notes(undelivered)[0]![1].attempts, notes(offBase)[0]![1].attempts], [2, 2]);
+  for (const item of [undelivered, offBase, unknown]) assert.deepEqual([notes(item).length, notes(item)[0]![1].state, notes(item)[0]![1].attempts], [1, 'failed', 2], `${item.key}: still one note`);
 
   // The named fix lands: the retry that stood refused now closes the item, and its note gives way.
   land('graphyard/gy-2-1', 'second.txt', `Merge ${other.key}`);
@@ -188,6 +197,31 @@ test(`${proof} — on its next pass the loop closes a ready item whose blocker s
   assert.deepEqual([late.stage, late.closure!.kind, late.closure!.ref], ['done', 'superseded', other.key], `${undelivered.key} closes once the fix it names is delivered`);
   assert.deepEqual([notes(undelivered).length, notes(undelivered)[0]![1].state], [1, 'done']);
   assert.deepEqual([(await reload(offBase.id)).stage, notes(offBase)[0]![1].state, notes(offBase)[0]![1].attempts], ['ready', 'failed', 3], 'the item naming a commit that never landed is still held, on its one note');
+  assert.deepEqual([(await reload(unknown.id)).stage, notes(unknown)[0]![1].attempts], ['ready', 3], 'and so is the one naming an item that does not exist');
+});
+
+test(`${proof} — while the control plane cannot judge the fix the item is noted and tried again; the first pass that can closes it`, { timeout: 120_000 }, async () => {
+  // What earlier passes could not close is closed by hand, so the passes below meet only their own item.
+  for (const open of (await call(token(coordinator.id), 'GET', 'work-snapshot')).work)
+    if (open.stage !== 'done' && alreadyFixedClosure(open.blocker ?? '', open.key)) await call(token(operator.id), 'POST', `work/${open.id}/close`, { kind: 'obsolete', reason: 'Closed by hand: the fix it names never landed' });
+  const { cycle, notes, posted } = world();
+  const fix = await lifecycle(engine, operator, { type: 'bug', title: 'Known red on main: a fix the control plane cannot vouch for yet', criteria: deliveredCriteria() },
+    { claim: worker, workspace: { host: 'test', path: '/tmp/already-fixed/third', branch: 'graphyard/gy-3-1' }, submit: { pr: 3 } });
+  const mergeSha = land('graphyard/gy-3-1', 'third.txt', `Merge ${fix.key}`);
+  assert.equal((await deliver(fix, 'f'.repeat(40))).stage, 'done');
+  const item = await blocked('Diagnostic failure on main: the control plane has no checkout', () => `Already fixed on main in merge ${mergeSha}.`);
+  // Without a checkout the control plane cannot verify the commit is on the base branch, so it answers 503.
+  const runner = engine.gitRunner; engine.gitRunner = null;
+  try { await cycle(); } finally { engine.gitRunner = runner; }
+  assert.deepEqual([(await reload(item.id)).stage, posted()], ['ready', [[`work/${item.id}/close`, 503]]]);
+  assert.equal(notes(item).length, 1, `one note: ${JSON.stringify(notes(item))}`);
+  assert.match(notes(item)[0]![1].detail, /^Could not close GY-\d+, whose blocker says main already fixes it: Mainworks refused work\/[0-9a-f-]+\/close \(503\): The control plane has no checkout to verify that the superseding commit is on the base branch$/);
+  // With a checkout again, the next pass closes it and the note gives way.
+  await cycle();
+  const closed = await reload(item.id);
+  assert.deepEqual([closed.stage, closed.closure!.kind, closed.closure!.ref], ['done', 'superseded', mergeSha]);
+  assert.deepEqual([notes(item).length, notes(item)[0]![1].state, notes(item)[0]![1].attempts], [1, 'done', 2]);
+  assert.deepEqual(posted(), [[`work/${item.id}/close`, 200], [`work/${item.id}/close`, 503]]);
 });
 
 test(`${proof} — a blocker closes an item only when it says main already fixes it and names the fix`, () => {

@@ -16,7 +16,6 @@ import { liveRun } from '../runner/registry.js';
 const minuteMs = 60_000, hourMs = 60 * minuteMs;
 const plannerHoldMs = 30 * minuteMs, plannerCooldownMs = 2 * hourMs, plannerMaxBackoffMs = 24 * hourMs, deliveredWindowMs = 7 * 24 * hourMs;
 const plannerKey = 'planner', maxPlannerDrafts = 3, maxSlotPlannerDrafts = 8, openTitleMax = 120, openSectionMax = 24_000;
-export const defaultPlannerWipCap = 25;
 export const defaultPlannerDraftBuffer = supplyLowWater;
 const plannerBackoffMs = (failures: number) => failures <= 1 ? plannerHoldMs : Math.min(plannerMaxBackoffMs, plannerCooldownMs * 2 ** Math.min(failures - 1, 10));
 /** GY-4601: asks for and keeps up to min(free builder slots + 2, 8) drafts when freeSlots is given, else 3. */
@@ -271,8 +270,7 @@ export function plannerStep(
   const cooldownMs = freeSlots > 0 && readyCount + releasableCount < buffer.min && draftsAwaiting < maxPlannerDrafts ? plannerHoldMs : plannerCooldownMs;
   const since = (when: string | null | undefined) => when ? clock - Date.parse(when) : Infinity;
   if (!runRequest && (work.some(item => isPlannerDraft(item) && since(item.createdAt) < cooldownMs) || since(prior?.filedAt) < cooldownMs || since(prior?.nextAt) < 0 || (!prior?.result.startsWith('Interrupted:') && since(prior?.at) < plannerHoldMs))) return;
-  const at = new Date(clock).toISOString(), priorFiledAt = state.planner?.filedAt ?? null, priorFailures = state.planner?.failures ?? 0, wipCap = config.run.plannerWipCap ?? defaultPlannerWipCap;
-  if (open.length > wipCap) { void finish(at, priorFiledAt, priorFailures, { skipped: `open WIP ${open.length} exceeds cap ${wipCap}` }, runRequest?.requestedBy); return; }
+  const at = new Date(clock).toISOString(), priorFiledAt = state.planner?.filedAt ?? null, priorFailures = state.planner?.failures ?? 0;
   const input: PlannerInput = {
     brief: state.projectMemory.brief?.markdown ?? null, openTitles: open.map(itemLabel),
     deliveredTitles: recentlyDeliveredTitles(work, clock), closedDrafts: recentlyClosedDrafts(work, clock), closedItems: recentlyClosedItems(work, clock),

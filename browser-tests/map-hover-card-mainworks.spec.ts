@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { servedClone } from '../tests/helpers/served-clone';
 import { apiOk } from '../tests/helpers/api';
 import { git } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
@@ -43,12 +43,8 @@ test('e2e:map-hover-card-mainworks — hovering src/merge-writer shows its KB pu
   const shot = (name: string) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
 
   const checkout = process.cwd();
-  const served = git(checkout, 'rev-parse', 'HEAD');
   const scratch = await temporaryDirectory('map-hover-card-mainworks');
-  const clone = join(scratch, 'repository');
-  const trust = join(scratch, 'gitconfig');
-  writeFileSync(trust, '[safe]\n\tdirectory = *\n');
-  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone], { env: { ...process.env, GIT_CONFIG_GLOBAL: trust } });
+  const { clone, served } = await servedClone(checkout, scratch);
   expect(git(clone, 'rev-parse', 'HEAD')).toBe(served);
 
   const restoreRoot = pointRepositoryRoot(clone);

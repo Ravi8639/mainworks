@@ -15,10 +15,11 @@ import { gitRepo } from './helpers/git-repo.js';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server/index.js';
 import { emptyRegistry, type AgentRegistry } from '../src/model/registry.js';
-import type { FleetProbe } from '../src/fleet.js';
+import { fleetRequest, type FleetProbe } from '../src/fleet.js';
 import { loadMasterConfig } from '../src/master/config.js';
-import { recordObservedExhaustion, registrySessionOf, selectAccount } from '../src/master/environments.js';
-import { masterProfile } from '../src/master/master-session.js';
+import { recordLoggedOut, recordObservedExhaustion, registrySessionOf, selectAccount } from '../src/master/environments.js';
+import { masterProfile, type MasterSessionEffects } from '../src/master/master-session.js';
+import type { Continuity } from '../src/master/conversation.js';
 import { endRegistrySessionById, liveMasterSessions } from '../src/master/registry-slot.js';
 import { daemonStatePath, emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
@@ -28,8 +29,9 @@ import type { Work } from '../src/model.js';
 
 // GY-5304: a Lead whose pane shows Claude Code's expired-login screen after a wake is ended and launched on
 // the Lead role's next eligible account in the same cycle, not woken again for hours; lead status names the
-// screen as 'login expired' until then and the account as not logged in afterwards. A Lead older than its
-// rotation interval (run.masterSessionMinutes) is rotated.
+// screen as 'login expired' until then and the account as not logged in afterwards. The registry already holding
+// the Lead's account as not logged in ends the Lead the same way, whatever its pane shows. A Lead older than its
+// rotation interval (run.masterSessionMinutes, default 240) is rotated onto a fresh session.
 
 const HOST = 'lead-host-1';
 const operator = { id: 'operator', role: 'admin' as const }, coordinator = { id: 'master', role: 'coordinator' as const };
@@ -74,14 +76,16 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   await installedMaster('lead-login-expired', { root, input: { url: harness.url, token: tokens.get('master')!, cliPath: launcher, credentialDirectory, hostId: HOST, herdrWorkspace: 'workspace-mainworks' } });
   const config = await loadMasterConfig(root);
 
-  // The fake Herdr: one pane per launched Lead, each with the screen its runtime shows.
-  const panes = new Map<string, string>(), closed: string[] = [], wakes: { target: string; text: string }[] = [], launches: string[] = [];
+  // The fake Herdr: one pane per launched Lead, each with the screen its runtime shows. Each launch records whether the
+  // loop handed it the previous Lead's conversation.
+  const panes = new Map<string, string>(), closed: string[] = [], wakes: { target: string; text: string }[] = [], launches: { account: string; handedOver: boolean }[] = [];
   let live: { name: string; pane_id: string; agent_status: string }[] = [];
-  const launch = async () => {
+  const launch: MasterSessionEffects['launch'] = async (_handover, previous) => {
     const selected = await selectAccount(config, 'master', { name: masterProfile }, probe);
-    const pane = `pLead-${launches.length + 1}`;
-    launches.push(selected.account!.name); panes.set(pane, idleScreen); live = [{ name: config.masterAgentName, pane_id: pane, agent_status: 'idle' }];
-    return { agentName: config.masterAgentName, pane, runtime: 'claude', account: selected.account!.name, session: registrySessionOf(selected)! };
+    const pane = `pLead-${launches.length + 1}`, account = selected.account!.name;
+    launches.push({ account, handedOver: previous != null }); panes.set(pane, idleScreen); live = [{ name: config.masterAgentName, pane_id: pane, agent_status: 'idle' }];
+    const current: Continuity['current'] = { launch: pane, runtime: 'claude', account, nativeId: pane, transcript: '', record: '', origins: '', predecessor: null, supersededBy: null };
+    return { agentName: config.masterAgentName, pane, runtime: 'claude', account, session: registrySessionOf(selected)!, continuity: { current, predecessor: null } };
   };
 
   const item: Work = workFixture({ id: 'work-GY-9301', key: 'GY-9301', title: 'Open work the Lead coordinates', priority: 1, gates: [], systemDriven: undefined });
@@ -95,6 +99,8 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   const effects = loopEffects({
     snapshot: async () => ({ work: [item], now: new Date(now).toISOString() }),
     agents: () => live, herdr: () => ({ agents: live, available: true }),
+    // The production read: the dispatch step's registry document, over the real control plane.
+    registry: () => fleetRequest(config, 'agent-registry/document'),
     closeSession: pane => { closed.push(pane); panes.delete(pane); live = live.filter(agent => agent.pane_id !== pane); },
     sessionScreen: async ({ pane }) => (pane && panes.get(pane)) ?? null,
     masterSession: {
@@ -131,11 +137,12 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   // Until the loop acts, lead status names the screen as an expired login.
   const before = await status();
   assert.equal(before.masterSession.screenError, 'login expired', 'lead status says the Lead\'s login expired');
+  assert.equal(before.masterSession.account, 'claude-lead-a');
 
   // The next cycle ends that Lead and launches the Lead on the role's next account, without waking the dead pane.
   await cycle();
   assert.deepEqual(closed, ['pLead-1'], 'the expired Lead\'s pane is closed');
-  assert.deepEqual(launches, ['claude-lead-a', 'claude-lead-b'], 'the Lead relaunched on the next account in the same cycle');
+  assert.deepEqual(launches, [{ account: 'claude-lead-a', handedOver: false }, { account: 'claude-lead-b', handedOver: true }], 'the Lead relaunched with the usual handover on the next account in the same cycle');
   assert.equal(state.master.account, 'claude-lead-b');
   assert.equal(state.master.pane, 'pLead-2');
   assert.equal(wakes.length, 1, 'the expired Lead is not woken again');
@@ -151,16 +158,39 @@ test('e2e:lead-login-expired-relaunch — a Lead whose pane shows Login expired 
   assert.equal(afterRelaunch.masterSession.account, 'claude-lead-b');
   assert.ok(afterRelaunch.attention.some(entry => entry.subject === 'account claude-lead-a' && /sign-in expired/.test(entry.text)), afterRelaunch.attention.map(entry => `${entry.subject}: ${entry.text}`).join('\n'));
 
-  // A Lead older than its rotation interval is rotated: ended and launched again on an eligible account.
+  // A Lead older than its rotation interval (run.masterSessionMinutes, default 240) is rotated: ended and launched fresh on an eligible account.
   const interval = 240;
-  config.run.masterSessionMinutes = interval;
-  now = Date.parse(state.master.startedAt!) + (interval - 1) * minute;
+  const aged = (minutes: number) => { const at = new Date(now - minutes * minute).toISOString(); state.master.startedAt = at; state.master.lastWake = { at, causes: [], heartbeat: true }; };
+  aged(interval - 1);
   await cycle();
   assert.equal(state.master.pane, 'pLead-2', 'a Lead younger than its rotation interval keeps running');
-  now = Date.parse(state.master.startedAt!) + (interval + 1) * minute;
+  assert.equal(closed.length, 1, 'its pane stays open');
+  const wokenBeforeRotation = wakes.length;
+  aged(interval + 1);
   await cycle();
   assert.deepEqual(closed, ['pLead-1', 'pLead-2'], 'the old Lead\'s pane is closed');
-  assert.deepEqual(launches, ['claude-lead-a', 'claude-lead-b', 'claude-lead-b'], 'the Lead launched again; the expired account stays passed by');
+  assert.deepEqual(launches[2], { account: 'claude-lead-b', handedOver: false }, 'the Lead launched again on an eligible account, starting a fresh session; the expired account stays passed by');
   assert.equal(state.master.pane, 'pLead-3');
+  assert.equal(wakes.length, wokenBeforeRotation, 'the old Lead is rotated before its due heartbeat wakes it');
   assert.match(state.actions['master:failover']?.detail ?? '', new RegExp(`it ran past its rotation interval of ${interval} minutes\\); the master launches on the role's next account$`));
+
+  // The registry already holding the Lead's account as not logged in — as a Builder's refused launch records it — is the same
+  // refusal, whatever the pane shows: claude-lead-a was signed in again, so it is the role's next eligible account.
+  await recordLoggedOut(config, 'claude-lead-b', 'Failed to authenticate: OAuth session expired and could not be refreshed');
+  expired.delete('claude-lead-a'); expired.add('claude-lead-b');
+  await ok('agent-registry/accounts/claude-lead-a/quota', operator, { quota: { loggedIn: true, state: 'available' }, reason: 'Signed in again' });
+  assert.doesNotMatch(panes.get('pLead-3')!, /login/i, 'the Lead\'s pane shows no refusal');
+  const signedOut = await status();
+  assert.equal(signedOut.masterSession.screenError, 'login expired', 'lead status says the Lead\'s login expired, from the registry');
+  const wokenBeforeRelaunch = wakes.length;
+  await cycle();
+  assert.deepEqual(closed, ['pLead-1', 'pLead-2', 'pLead-3'], 'the Lead on the signed-out account is closed');
+  assert.deepEqual(launches[3], { account: 'claude-lead-a', handedOver: true }, 'the Lead relaunched with the usual handover on the next eligible account in the same cycle');
+  assert.equal(state.master.pane, 'pLead-4');
+  assert.equal(wakes.length, wokenBeforeRelaunch, 'the Lead on the signed-out account is not woken');
+  assert.match(state.actions['master:failover']?.detail ?? '', /its sign-in expired: Failed to authenticate: OAuth session expired and could not be refreshed\); the account is signed out until its login works/);
+  const after = await status();
+  assert.equal(after.masterSession.screenError, null);
+  assert.equal(after.masterSession.account, 'claude-lead-a');
+  assert.ok(after.attention.some(entry => entry.subject === 'account claude-lead-b' && /sign-in expired/.test(entry.text)), after.attention.map(entry => `${entry.subject}: ${entry.text}`).join('\n'));
 });

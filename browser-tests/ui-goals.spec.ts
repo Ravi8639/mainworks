@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
@@ -61,6 +62,23 @@ async function clearOfNavigation(page: Page, cards: Locator, label: string) {
   await clear(allCards[allCards.length - 1], 'end of page');
   await page.evaluate(() => window.scrollTo(0, 0));
 }
+
+/**
+ * GY-5243: where the page stands, in pixels from the top of the screen — how far it is scrolled, where the top bar
+ * ends and the side menu starts, the first (Overview) and last (Settings) destination, and the page's title.
+ */
+const standing = (page: Page) => page.evaluate(() => {
+  const box = (element: Element) => element.getBoundingClientRect();
+  const links = [...document.querySelectorAll('nav.main-nav a')];
+  return {
+    scroll: Math.round(scrollY), barBottom: Math.round(box(document.querySelector('header.main-top-bar')!).bottom), menuTop: Math.round(box(document.querySelector('nav.main-nav')!).top),
+    overviewTop: Math.round(box(links[0]!).top), settingsBottom: Math.round(box(links.at(-1)!).bottom), titleBottom: Math.round(box(document.querySelector('main.main h1') ?? document.querySelector('main.main')!).bottom),
+  };
+});
+/** Every destination, and the page's own title, is whole on the first screen. */
+const firstScreen = ({ overviewTop, settingsBottom, titleBottom }: Awaited<ReturnType<typeof standing>>) => overviewTop >= 48 && settingsBottom <= 800 && titleBottom <= 800;
+/** The page is unscrolled and the side menu starts where the top bar ends. */
+const atTop = { scroll: 0, barBottom: 48, menuTop: 48 };
 
 const outcome = 'Owners find the bottleneck fast';
 const criterion = 'The owner names the bottleneck within 30 seconds of opening Overview';
@@ -414,6 +432,90 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     }
   });
 }
+
+// ── GY-5243: the side menu starts at the top of every page ──
+/** A real PNG of one flat colour, `width` by `height`: a kept review screenshot has a screenshot's shape, so its thumbnail does too. */
+function screenshot(width: number, height: number, [r, g, b]: [number, number, number]) {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (buffer: Buffer) => { let c = 0xffffffff; for (const byte of buffer) c = table[(c ^ byte) & 0xff]! ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4); length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3).map((_, i) => [r, g, b][i % 3]!)]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const diskGoal = 'The host stays above the disk floor', diskShot = 'goal-review-goals-1280.png';
+/** A goal reviewed on the live install with two screenshots and a shortfall filed, behind thirty goals that sort before it. */
+function reviewedProject() {
+  const anchor = item(700, diskGoal, { goal: diskGoal, stage: 'done', why: 'The host never fills its disk', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('5'), authorizationRevision: 1 },
+    goalReview: { goal: diskGoal, state: 'shortfalls', at: at(-hour), items: ['GY-700', 'GY-701'], screenshots: [diskShot, 'goal-review-goals-390.png'], shortfalls: [{ text: 'The side menu starts halfway down the goal page.', screenshot: diskShot, key: 'GY-702' }] } });
+  const merged = item(701, 'Keep the disk above the floor', { goal: diskGoal, stage: 'done', delivery: { mergedAt: at(-90 * minute), mergeSha: sha('6'), authorizationRevision: 1 } });
+  const filed = item(702, 'Goal review: The side menu starts halfway down the goal page.', { goal: diskGoal, stage: 'ready' });
+  // Once the list is expanded, the goal's row sits below the first screen, as a goal far down a long list does.
+  const earlier = Array.from({ length: 30 }, (_, n) => item(710 + n, `A goal ${n + 1}`, { goal: `A goal ${n + 1}`, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour) }));
+  return { open: [filed, ...earlier], delivered: [anchor, merged] };
+}
+
+test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a goal page with review screenshots and of every page opened from the side menu, and stays there as the page scrolls', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { open, delivered } = reviewedProject();
+  const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
+  const kept = { [diskShot]: screenshot(320, 400, [74, 111, 165]), 'goal-review-goals-390.png': screenshot(98, 450, [165, 74, 111]) };
+  const { url, close } = await openLivePlane(context, `ui_goals_menu_${Date.now()}`, { principals: principals as never });
+  await serveXterm(context);
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await page.route('**/api/**', async route => {
+    const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
+    if (path === 'work-snapshot') {
+      const closed = request.searchParams.get('view') === 'closed';
+      if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
+      return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
+    }
+    if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
+    if (path === 'work/GY-700') return route.fulfill({ json: delivered[0] });
+    if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: kept[path.split('/').pop() as keyof typeof kept] });
+    return route.fallback();
+  });
+  try {
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    const main = page.locator('main.main');
+    // As the goal review opens it: every list expanded, then the goal's row.
+    const list = page.getByRole('region', { name: 'Open goals' });
+    await expect(list.locator('.goal-row')).toHaveCount(5, { timeout: 15_000 });
+    await list.getByRole('button', { name: 'Show 26 more', exact: true }).click();
+    await expect(list.locator('.goal-row')).toHaveCount(31);
+    const row = list.locator(`.goal-row[data-goal="${diskGoal}"]`);
+    expect((await row.boundingBox())!.y, 'the goal sorts below the first screen').toBeGreaterThan(800);
+    await row.click();
+    await expect(main.locator('h1')).toHaveText(diskGoal);
+    await expect(page.getByRole('region', { name: 'Goal review' }).locator('img')).toHaveCount(2);
+    // On the base tip the click leaves the window scrolled to the row, so the page opens halfway down and the menu with it.
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and the goal\'s title are on the first screen').toBe(true);
+
+    // Scrolled, the menu stays at the top of the screen with every destination on it.
+    await page.evaluate(() => window.scrollTo(0, 600));
+    const scrolled = await standing(page);
+    expect(scrolled, 'the side menu stays at the top as the page scrolls').toMatchObject({ scroll: 600, barBottom: -552, menuTop: 0 });
+    expect(scrolled.overviewTop >= 0 && scrolled.settingsBottom <= 800, 'every destination is still on the screen').toBe(true);
+
+    // Every page: one opened from the side menu while this page is scrolled starts at its top too.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(main.locator('h1')).toHaveText('Work');
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of Work, opened while the goal page was scrolled' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and Work\'s title are on the first screen').toBe(true);
+  } finally {
+    await page.close();
+    await close();
+  }
+});
 
 test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor of the serving release shows Live and counts in Verified live', async ({ page, context }) => {
   test.setTimeout(180_000);

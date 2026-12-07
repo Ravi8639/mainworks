@@ -18,7 +18,7 @@ import { goalReviewStep } from '../src/daemon/goal-review.js';
 import type { GoalReviewInput } from '../src/goal-review.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { goalReviewOnInstall } from '../src/master/goal-review.js';
-import { goalReviewViewports, goalShotName } from '../src/model/goal-review.js';
+import { goalReviewPrompt, goalReviewViewports, goalShotName, parseGoalReviewAnswer } from '../src/model/goal-review.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
@@ -102,4 +102,11 @@ test('unit:goal-review-names-open-item — a finding that repeats an open item n
   assert.deepEqual(review.shortfalls.map(shortfall => [shortfall.text, shortfall.key]), [[repeated, 'GY-173'], [fresh, created[0]]], 'the report names the open item the repeated finding repeats, and the draft filed for the new one');
   const drafts = (await all()).filter(work => work.title.startsWith('Goal review:'));
   assert.deepEqual(drafts.map(work => [work.title, work.stage, work.goal]), [[`Goal review: ${fresh}`, 'backlog', goal]], 'no draft repeats the open item');
+});
+
+test('unit:goal-review-names-open-item — a key the reviewer names that is not an open item files a draft, and a board with no open item leaves the prompt as it was', () => {
+  const answer = JSON.stringify({ shortfalls: [{ finding: 'Cramped.', screenshot: 'a.png', repeats: 'GY-999' }, { finding: 'Hangs.', screenshot: 'a.png', repeats: 'GY-173' }] });
+  assert.deepEqual(parseGoalReviewAnswer(answer, ['a.png'], ['GY-173']).map(shortfall => shortfall.key), [undefined, 'GY-173']);
+  const prompt = goalReviewPrompt({ goal: 'G', outcome: null, items: [], open: [], url: 'http://127.0.0.1:1', shots: [] });
+  assert.doesNotMatch(prompt, /Open items|repeats/);
 });

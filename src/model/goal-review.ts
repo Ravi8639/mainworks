@@ -109,8 +109,8 @@ export function goalReviewPrompt(input: { goal: string; outcome: string | null; 
     `Its items: ${input.items.map(item => `${item.key} ${item.title}`).join('; ')}.`,
     'Judge the finished goal as its owner would use it, on these screenshots of the live pages (each beside a .txt of the page text). Judge the stated outcome, not any item\'s criteria. A page that is unreadable, cramped, scrolls sideways, or does not show what the outcome promises falls short. Read every screenshot:',
     ...input.shots.map(shot => `- ${shot.name}: ${shot.path}${shot.note ? ` (${shot.note})` : ''}`),
-    `Open items already filed (any goal): ${input.open.map(item => `${item.key} ${item.title}`).join('; ') || 'none'}.`,
-    'Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it", "repeats": "the key of the open item above this finding repeats; omit it when none does"}]}. Leave shortfalls empty when the live pages deliver the outcome.',
+    ...input.open.length ? [`Open items already filed (any goal): ${input.open.map(item => `${item.key} ${item.title}`).join('; ')}.`] : [],
+    `Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"${input.open.length ? ', "repeats": "the key of the open item above this finding repeats; omit it when none does"' : ''}}]}. Leave shortfalls empty when the live pages deliver the outcome.`,
   ].join('\n');
 }
 

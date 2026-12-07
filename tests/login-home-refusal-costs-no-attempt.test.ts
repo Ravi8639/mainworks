@@ -13,7 +13,8 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { dispatchKey } from '../src/daemon/reconcile.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { earlyExitKey } from '../src/daemon/worker-launch-health.js';
-import { ensureLoginHomeTokenFile, startLoginHomeServer } from '../src/login-home.js';
+import { ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import { clearRuns } from '../src/runner/registry.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 

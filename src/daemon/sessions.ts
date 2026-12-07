@@ -5,6 +5,7 @@ import type { Work } from '../model.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { newestVersion, pinnedInstall, versionEntry, versionName, type AgentRegistry, type CanaryOffer, type FleetRuntime } from '../model/registry.js';
 import { resumeExitWindowMs } from '../master/session-resume.js';
+import { lastIdleStoppedAccount } from '../model/attempt-bound.js';
 import { type WorkerProfile } from '../master/profiles.js';
 import type { DaemonState } from './state.js';
 
@@ -94,12 +95,14 @@ export function launchBackoff(state: DaemonState, runtime: string, item: Pick<Wo
  * whether that is every worker account — then the item waits. Without the registry, the profile's
  * own runtime decides.
  */
-export function backedOffAccounts(state: DaemonState, registry: Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> | null, profile: WorkerProfile, item: Pick<Work, 'id'>, now: number, host?: string) {
+export function backedOffAccounts(state: DaemonState, registry: Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> | null, profile: WorkerProfile, item: Pick<Work, 'id'> & Partial<Pick<Work, 'epoch' | 'capacity' | 'pipeline'>>, now: number, host?: string) {
   if (!registry?.accounts.length) return { exclude: [], all: !!launchBackoff(state, profile.kind ?? profile.mode, item, now) };
   const kind = (runtime: string) => registry.runtimes.find(entry => entry.name === runtime)?.launch.kind ?? runtime;
   const workers = registry.roles.find(role => role.name === 'worker')?.accounts ?? registry.accounts.map(account => account.name);
   const cooled = new Set(host ? liveCooldowns(state, now, host).map(entry => entry.account) : []);
   const exclude = workers.filter(name => { const account = registry.accounts.find(entry => entry.name === name); return !!account && (cooled.has(name) || !!launchBackoff(state, kind(account.runtime), item, now)); });
+  const idleAccount = item.epoch ? lastIdleStoppedAccount({ epoch: item.epoch, capacity: item.capacity, pipeline: item.pipeline }) : null;
+  if (idleAccount && workers.includes(idleAccount) && !exclude.includes(idleAccount) && workers.some(name => name !== idleAccount && !exclude.includes(name))) exclude.push(idleAccount);
   return { exclude, all: exclude.length > 0 && exclude.length === workers.length };
 }
 

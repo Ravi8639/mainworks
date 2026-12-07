@@ -256,6 +256,20 @@ export function PauseTeamButton({ status, api, refresh, sessionEpoch, setError }
   </button>;
 }
 
+/**
+ * GY-5223: the faults the Caretaker count opens — five rows, the rest behind Show N more (GY-5030) —
+ * each a link to the page that shows it; choosing one folds the list away.
+ */
+function CaretakerFaultList({ faults, open }: { faults: CaretakerFault[]; open: (target: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  return <>
+    <ul aria-label="Caretaker faults">
+      {faults.slice(0, expanded ? faults.length : 5).map((fault, index) => <li key={index}><a href={`#${fault.view}`} onClick={event => { event.preventDefault(); event.currentTarget.closest('details')!.open = false; open(fault.view); }}>{fault.summary} <span className="fault-place">· {viewFor(fault.view).label}</span></a></li>)}
+    </ul>
+    {faults.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${faults.length - 5} more`}</button>}
+  </>;
+}
+
 /** Switch between Night Yard and Daylight (the account menu and Settings › More). */
 export function ThemeButton() {
   const theme = useTheme();
@@ -275,9 +289,14 @@ function MainworksMark() {
 
 /** Open a destination: its first page this session may see, with the destination's own address. */
 function goTo(dashboard: Dashboard, section: Section) {
+  openView(dashboard, firstViewOfSection(dashboard, section).id, section);
+}
+
+/** Open one page by its view id, an open work item closed, under the given address (the page's own unless named). */
+function openView(dashboard: Pick<Dashboard, 'setSelected' | 'setView'>, view: string, hash = view) {
   dashboard.setSelected(null);
-  dashboard.setView(firstViewOfSection(dashboard, section).id);
-  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${section}`);
+  dashboard.setView(view);
+  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${hash}`);
 }
 
 /**
@@ -304,7 +323,7 @@ export function MainNav(dashboard: Dashboard) {
  * pill, the Caretaker pill, Pause team, the command palette, Delegate goal and the account menu.
  */
 export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, setSelected, selected, status, work, observedAt, onPalette, signOut } = dashboard;
+  const { view, selected, status, work, observedAt, onPalette, signOut } = dashboard;
   const actor = status?.actor;
   const live = liveCommit(status);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
@@ -312,21 +331,14 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
 
   const go = (section: Section) => goTo(dashboard, section);
 
-  const openFaults = () => {
-    const target = faults[0]?.view ?? 'lead';
-    setSelected(null);
-    setView(target);
-    if (typeof history !== 'undefined' && typeof location !== 'undefined') {
-      history.replaceState(null, '', `${location.pathname}${location.search}#${target}`);
-    }
-  };
-
-  const faultHref = `#${faults[0]?.view ?? 'lead'}`;
-  const healthText = faults.length > 0
-    ? `Caretaker: ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'} · ${minutesAgo} min ago`
-    : `Caretaker ✓ ${minutesAgo} min ago`;
-
-  const pillText = dashboard.connected ? healthText : `Reconnecting…${faults.length ? ` · ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}` : ''}`;
+  const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
+  // GY-5223: the words a phone leaves out (style.css) stay in the count's name for readers.
+  const caretakerText = <>
+    {!dashboard.connected && <>Reconnecting…{faults.length > 0 && ' · '}</>}
+    {faults.length > 0 && <span className="caretaker-label">Caretaker: </span>}
+    {faults.length > 0 ? faultWord : dashboard.connected ? 'Caretaker ✓' : null}
+    {dashboard.connected && <>{faults.length > 0 ? ' · ' : ' '}{minutesAgo} min<span className="caretaker-ago"> ago</span></>}
+  </>;
 
   return <header className="main-top-bar top-bar">
     <a href="#overview" className="brand-link" onClick={event => { event.preventDefault(); go('overview'); }}>
@@ -337,11 +349,16 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {live && <span className="repo-sha mono" data-live-sha={live}>{live.slice(0, 8)}</span>}
     </div>}
     <OpenApp status={status}/>
-    <a href={faultHref} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')} onClick={event => { event.preventDefault(); openFaults(); }}>
+    {/* GY-5223: under faults the Caretaker count is the pill's link: it opens the list of the faults it counts, each a link to the page that shows it. */}
+    <div key={view} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
-      {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
-      {pillText}
-    </a>
+      {faults.length > 0
+        ? <details className="caretaker-faults">
+          <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>
+          <div className="caretaker-faults-panel"><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></div>
+        </details>
+        : <a className="caretaker-count" href="#lead" onClick={event => { event.preventDefault(); go('lead'); }}>{caretakerText}</a>}
+    </div>
     <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
     <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setDelegating(true)}>＋ Delegate goal</button>

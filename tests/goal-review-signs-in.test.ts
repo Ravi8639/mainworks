@@ -27,7 +27,7 @@ const token = `owner-token-${'x'.repeat(32)}`;
 let store: Store, url: string;
 useTestStore('goal-review-signs-in', { repository: 'owner/project', credentials: [{ ...owner, token }] }, ctx => { ({ store, url } = ctx); });
 
-test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lead page and the Map past sign-in at 1280 and 390 px on a live-paced install', { timeout: 600_000 }, async () => {
+test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lead page, Releases and the Map past sign-in at 1280 and 390 px on a live-paced install', { timeout: 600_000 }, async () => {
   for (let n = 0; n < 300; n++) {
     const work = workFixture({ id: randomUUID(), key: `GY-${1000 + n}`, title: `Item ${n} of a real-sized board`, goal: `Goal ${n % 12}`, stage: n % 3 ? 'done' : 'ready',
       ...(n % 3 ? { delivery: { mergedAt: new Date().toISOString(), mergeSha: 'a'.repeat(40), authorizationRevision: 1 } } : {}) });
@@ -44,7 +44,7 @@ test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lea
     const scratch = await temporaryDirectory('goal-review-signs-in');
     const tokenFile = join(scratch, 'owner.token'), out = join(scratch, 'shots');
     await writeFile(tokenFile, token, { mode: 0o600 });
-    const pages = ['settings', 'sre', 'lead', 'map'];
+    const pages = ['settings', 'sre', 'lead', 'releases', 'map'];
     const started = Date.now();
     const stdout = await defaultChildRun(process.execPath, [goalShotsTool, '--url', proxy.url, '--token-file', tokenFile, '--goal', 'Goal 1', '--pages', pages.join(','), '--out', out], { cwd: process.cwd(), timeoutMs: 540_000 });
     const report = JSON.parse(stdout.trim().split('\n').at(-1)!) as { shots: string[] };
@@ -64,7 +64,7 @@ test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lea
     const { launchBrowser } = await import(pathToFileURL(join(process.cwd(), 'scripts/demo-server.mjs')).href) as { launchBrowser(): Promise<Browser> };
     const browser = await launchBrowser();
     try {
-      for (const { width, height } of goalReviewViewports) for (const page of ['settings', 'lead', 'map']) {
+      for (const { width, height } of goalReviewViewports) for (const page of ['settings', 'lead', 'releases', 'map']) {
         const context = await browser.newContext({ viewport: { width, height } }), tab = await context.newPage();
         await tab.addInitScript(value => localStorage.setItem('graphyard-token', value), token);
         const opened = Date.now();

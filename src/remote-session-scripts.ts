@@ -182,28 +182,35 @@ def answers():
         os.rename(target + '.part', target)
         pending.discard(reply['id'])
     runtime.terminate()
-# GY-5324: a test run in this checkout changes no file; the Lead cannot see it, so each tick says whether one is live.
-checkout, test_command = os.path.realpath(os.getcwd()), re.compile(${JSON.stringify(testCommand.source)})
-def testing():
-    for pid in filter(str.isdigit, os.listdir('/proc')):
-        try: cwd, words = os.readlink('/proc/%s/cwd' % pid), open('/proc/%s/cmdline' % pid, 'rb').read().decode(errors='replace').split('\0')
-        except OSError: continue
-        if (cwd == checkout or cwd.startswith(checkout + '/')) and test_command.search(' '.join(word for word in words if word and len(word) < 200)): return True
-    return False
 def watch():
-    reported = False
     while True:
         time.sleep(handover.get('syncSeconds', ${syncSeconds}))
         if not pending: sync()
+        refreshed()
+# GY-5324: a test run in this checkout changes no file; the Lead cannot see it, so each tick says whether one is live.
+# Its own thread, reading a command line only for a process working in the checkout, so a busy host never slows the work sync.
+checkout, test_command = os.path.realpath(os.getcwd()), re.compile(${JSON.stringify(testCommand.source)})
+def testing():
+    for pid in filter(str.isdigit, os.listdir('/proc')):
+        try:
+            cwd = os.readlink('/proc/%s/cwd' % pid)
+            if cwd != checkout and not cwd.startswith(checkout + '/'): continue
+            words = open('/proc/%s/cmdline' % pid, 'rb').read().decode(errors='replace').split('\0')
+        except OSError: continue
+        if test_command.search(' '.join(word for word in words if word and len(word) < 200)): return True
+    return False
+def tests():
+    reported = False
+    while True:
+        time.sleep(handover.get('syncSeconds', ${syncSeconds}))
         live = testing()
         if live or reported: say('testing', json.dumps(live))
         reported = live
-        refreshed()
 runtime = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
 say('started', '{}')
 errors = threading.Thread(target=said, daemon=True)
 errors.start()
-for task in (calls, answers, watch): threading.Thread(target=task, daemon=True).start()
+for task in (calls, answers, watch, tests): threading.Thread(target=task, daemon=True).start()
 code = runtime.wait()
 errors.join(5)
 sync()

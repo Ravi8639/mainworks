@@ -322,11 +322,12 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       const current = applied.sha;
       // GY-5283: the revert's trial runs the build and the failing check alone, never the revert diff's test selection (on 12-07 one such trial
       // ran over 1 h 40 min holding every merge push); the next batch run verifies the reverted tip in full. A revert that removed what the
-      // check tests — a case or test file the culprit added (GY-3409) — trials the build alone, so it never fails as missing.
+      // check tests — a case or test file the culprit added (GY-3409) — trials the build alone, so it never fails as missing. A `test:` check
+      // naming no file is a run that failed without naming its file: nothing narrows to it, so its revert keeps the diff's own checks.
       const caseId = check.startsWith('e2e:') ? check.slice(4) : null, testFile = check.startsWith('test:') ? check.slice(5) : null;
-      const gone = caseId ? caseId !== featureMapCaseId && !(await catalog(current)).includes(caseId)
-        : !!testFile && !(await git(['cat-file', '-e', `${current}:${testFile}`]).then(() => true, () => false));
-      const trialCheck = gone ? 'build' : check;
+      const holds = (at: string, path: string) => git(['cat-file', '-e', `${at}:${path}`]).then(() => true, () => false);
+      const trialCheck = caseId ? caseId === featureMapCaseId || (await catalog(current)).includes(caseId) ? check : 'build'
+        : !testFile || (await holds(current, testFile)) ? check : (await holds(landing.sha, testFile)) ? 'build' : undefined;
       const stop = new AbortController(), watchMs = reads.revertWatchMs ?? 20_000;
       let yielded: { alreadyRevertedAt: string } | null = null;
       const watch = (async () => {
@@ -370,7 +371,9 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
             stop.abort();
             return reads.push(sha, baseTip);
           },
-        }, { revertSha: current, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check: trialCheck, ...(reportKnownRed ? { knownRed: reportKnownRed } : {}) });
+        }, { revertSha: current, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs,
+          ...(trialCheck ? { check: trialCheck } : { files: lines(await git(['diff', '--name-only', tip, current])) }),
+          ...(reportKnownRed ? { knownRed: reportKnownRed } : {}) });
       } catch (error) {
         stop.abort();
         await watch.catch(() => undefined);

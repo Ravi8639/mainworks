@@ -29,9 +29,12 @@ const smokeCase = JSON.stringify({
 });
 
 const manyTestFiles = Array.from({ length: 10 }, (_, i) => `tests/suite-${i + 1}.test.ts`);
-const policy = (core: readonly string[]) => mergeGateConfigFixture([
+/** The repository's checks: a browser suite over web/, and a test check — selected over the diff, or (`plainTest`) one command with no selection, as a plain `npm test`. */
+const policy = (core: readonly string[], plainTest = false) => mergeGateConfigFixture([
   { check: 'browser-tests/', command: 'npm run test:browser', paths: ['web/', 'browser-tests/'] },
-  { check: 'test', command: 'node --import tsx tests/helpers/run-tests.ts', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } },
+  plainTest
+    ? { check: 'test', command: 'node --import tsx tests/helpers/run-tests.ts' }
+    : { check: 'test', command: 'node --import tsx tests/helpers/run-tests.ts', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } },
 ], { top: { gate: { core }, featureMap: [{ name: 'Home', url: '/', traps: [] }], e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } } });
 
 /** How a stand-in command answers at `commit`: `tip` is main's tip before the revert, `beforeTip` the commit before it (GY-1's merge). */
@@ -45,6 +48,10 @@ interface WorldOptions {
   buildPassesOn?: Answer;
   /** The browser suite fails at `commit` on its one spec, and passes everywhere else. */
   browserFailsAt?: Answer;
+  /** The repository's test check is one command with no selection, so its failure names no file. */
+  plainTestCheck?: boolean;
+  /** The test check fails at `commit` naming no file, as a run that died does; everywhere else it passes. */
+  testDiesAt?: Answer;
 }
 
 /** What the revert's trial ran, as its children asked for it: the item it was trialled as, the build, the selector, a test run, the browser suite and an e2e run. */
@@ -70,7 +77,7 @@ interface GateRun { commit: string; proofs: string[] }
 async function revertWorld(t: TestContext, label: string, options: WorldOptions = {}) {
   const baseFiles: Record<string, string> = {
     'package.json': JSON.stringify({ name: label, type: 'module', scripts: { build: 'node -e 0', test: 'node -e 0', 'test:browser': 'node -e 0' } }),
-    'graphyard.json': policy(options.addsSmokeCase ? [] : ['smoke']),
+    'graphyard.json': policy(options.addsSmokeCase ? [] : ['smoke'], options.plainTestCheck),
     'web/app.ts': 'export const app = 1;\n',
     'src/core.ts': 'export const core = 1;\n',
     'browser-tests/home.spec.ts': '// home.spec.ts\n',
@@ -87,7 +94,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
   await put('web/app.ts', 'export const app = 2;\n');
   await put('src/core.ts', 'export const core = 2;\n');
   for (const file of manyTestFiles) await put(file, `// ${file} v2\n`);
-  if (options.addsSmokeCase) { await put('e2e/cases/smoke.json', smokeCase); await put('graphyard.json', policy(['smoke'])); }
+  if (options.addsSmokeCase) { await put('e2e/cases/smoke.json', smokeCase); await put('graphyard.json', policy(['smoke'], options.plainTestCheck)); }
   git(yard.pusher, 'add', '.');
   git(yard.pusher, 'commit', '-q', '-m', 'GY-2: large change');
   git(yard.pusher, 'checkout', '-q', 'main');
@@ -133,6 +140,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
         ? (await readFile(args[from + 1]!, 'utf8')).split('\n').map(line => line.trim()).filter(Boolean)
         : args.slice(args.indexOf('tests/helpers/run-tests.ts') + 1).filter(arg => !arg.startsWith('-'));
       if (revert) revertObs.testRuns.push(files);
+      if (own && options.testDiesAt?.(own.commit, tip, yard.verified, beforeTip)) throw Object.assign(new Error('the test run died'), { status: 1, stdout: 'Killed\n', stderr: '' });
       const passes = !own || !options.testPassesOn || options.testPassesOn(own.commit, files, tip, yard.verified, beforeTip);
       if (!passes) {
         const lines = files.map((file, at) => `not ok ${at + 1} - ${file}\n  ---\n  failureType: 'testCodeFailure'\n  error: 'failed'\n  ...\n`).join('');
@@ -331,6 +339,21 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   assert.equal(w.revertObs.browserRuns, 1, `the revert trial ran the browser suite for the spec: nothing else judged the check it failed (${w.revertObs.browserRuns} runs)`);
   assert.deepEqual(w.revertObs.selectorCalls, [], `the revert trial never ran test selection: ${JSON.stringify(w.revertObs.selectorCalls)}`);
   assert.deepEqual(w.revertObs.testRuns, [], `the revert trial ran no unit test file: ${JSON.stringify(w.revertObs.testRuns)}`);
+  assert.deepEqual(w.revertObs.e2eRuns, [], 'the revert trial ran no e2e case');
+});
+
+test('integration:gate-revert-trial-runs-failing-check — a test check that failed naming no file (a run that died) narrows to nothing, so its revert keeps the diff\'s own checks and is never pushed on the build alone', { timeout: 120_000 }, async t => {
+  // The repository's test check is one command; it dies on tip alone.
+  const w = await revertWorld(t, 'revert-unnamed-test', { plainTestCheck: true, testDiesAt: commit => commit === w.tip });
+  w.record.inFlight = { tip: w.tip, startedAt: new Date(w.yard.now()).toISOString(), files: ['src/core.ts'], checks: ['build', 'test:test'], results: {} };
+
+  const outcome = await runGate(w.ports, w.record);
+  assert.equal(outcome.outcome, 'reverted', `the culprit revert lands: ${JSON.stringify(outcome)}`);
+  assert.equal(w.record.lastOutcome?.reason, 'reverted GY-2 for failing test:test', 'the check names no file');
+  if (outcome.outcome === 'reverted') landedOn(w, outcome);
+  assert.deepEqual(w.revertObs.items, [{ key: 'GY-2', type: undefined, boundOnly: undefined, proofs: [] }], `nothing narrows the trial: it is the plain pseudo-item: ${JSON.stringify(w.revertObs.items)}`);
+  assert.deepEqual(w.revertObs.testRuns, [[]], `the revert trial ran the check itself on the revert commit: ${JSON.stringify(w.revertObs.testRuns)}`);
+  assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
   assert.deepEqual(w.revertObs.e2eRuns, [], 'the revert trial ran no e2e case');
 });
 

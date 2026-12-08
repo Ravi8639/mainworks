@@ -2,11 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { pageShotsTool } from '../src/review-page-shots.js';
+import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const execFileAsync = promisify(execFile);
@@ -33,9 +32,9 @@ fetch('/api/work-snapshot').then(r => r.json()).then(() => {
 </script></body></html>
 `;
 
-test('unit:product-review-whole-page-pinned — product-review-pages waits past Verifying connection… and an empty main before capturing', { timeout: 60_000 }, async () => {
+test('unit:product-review-whole-page-pinned — product-review-pages waits past Verifying connection… and an empty main before capturing', { timeout: 60_000 }, async t => {
   const out = await temporaryDirectory('product-review-whole-page-pinned');
-  const server = createServer((req, res) => {
+  const { url: origin } = await listen((req, res) => {
     if (req.url === '/api/work-snapshot') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ work: [], jobs: [], now: new Date().toISOString() }));
@@ -43,24 +42,18 @@ test('unit:product-review-whole-page-pinned — product-review-pages waits past 
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
-  });
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  try {
-    const { stdout } = await execFileAsync(process.execPath, [
-      pageShotsTool, '--after-url', origin, '--pages', 'home,work', '--out', out, '--widths', '1280',
-    ], { encoding: 'utf8', timeout: 60_000 });
-    const report = JSON.parse(stdout.trim().split('\n').at(-1)!) as { shots: string[]; notLoaded: string[] };
-    assert.deepEqual(report.notLoaded, [], `expected every page to finish loading: ${JSON.stringify(report)}`);
-    assert.deepEqual(report.shots, ['after-home-1280.png', 'after-work-1280.png']);
+  }, t);
+  const { stdout } = await execFileAsync(process.execPath, [
+    pageShotsTool, '--after-url', origin, '--pages', 'home,work', '--out', out, '--widths', '1280',
+  ], { encoding: 'utf8', timeout: 60_000 });
+  const report = JSON.parse(stdout.trim().split('\n').at(-1)!) as { shots: string[]; notLoaded: string[] };
+  assert.deepEqual(report.notLoaded, [], `expected every page to finish loading: ${JSON.stringify(report)}`);
+  assert.deepEqual(report.shots, ['after-home-1280.png', 'after-work-1280.png']);
 
-    const homeText = await readFile(join(out, 'after-home-1280.txt'), 'utf8');
-    assert.match(homeText, /Loaded home after verification/, `captured home before Verifying connection… finished: ${JSON.stringify(homeText)}`);
-    assert.doesNotMatch(homeText, /Verifying connection…/);
+  const homeText = await readFile(join(out, 'after-home-1280.txt'), 'utf8');
+  assert.match(homeText, /Loaded home after verification/, `captured home before Verifying connection… finished: ${JSON.stringify(homeText)}`);
+  assert.doesNotMatch(homeText, /Verifying connection…/);
 
-    const workText = await readFile(join(out, 'after-work-1280.txt'), 'utf8');
-    assert.match(workText, /Loaded work after verification/, `captured work while <main> was still empty: ${JSON.stringify(workText)}`);
-  } finally {
-    await new Promise(done => { server.close(done); server.closeAllConnections(); });
-  }
+  const workText = await readFile(join(out, 'after-work-1280.txt'), 'utf8');
+  assert.match(workText, /Loaded work after verification/, `captured work while <main> was still empty: ${JSON.stringify(workText)}`);
 });

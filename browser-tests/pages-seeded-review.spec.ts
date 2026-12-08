@@ -61,7 +61,7 @@ const seededPlanReview = {
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
-  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['environments', /web · static site in dist/], ['guide', null],
+  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
 ];
 
 async function open(page: Page, id: string) {
@@ -93,7 +93,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
     await serveXterm(page);
     await page.setViewportSize(viewport);
     const map = await seededMap();
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
@@ -121,6 +121,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
         await expect(page.locator('[data-velocity-planned]')).toContainText('3.0 planned/day');
         await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
         await expectStripFits(page, viewport.width);
+      }
+      if (id === 'access') {
+        const panel = page.locator('[data-browser-access]');
+        await expect(panel, `access shows tokenless Settings control at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+        await expect(panel.getByLabel('Require browser token')).not.toBeChecked();
+        await expect(panel).toContainText('alex@example.com');
+        const box = (await panel.boundingBox())!;
+        expect(box.x, `browser-access starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `browser-access ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
       }
       if (id === 'lead') {
         const review = page.locator('[data-plan-review]');

@@ -42,6 +42,8 @@ type Answer = (commit: string, tip: string, verified: string, beforeTip: string)
 interface WorldOptions {
   /** The culprit also added the smoke case and made it a core check, so its revert removes the case (GY-3409). */
   addsSmokeCase?: boolean;
+  /** The culprit also added this test file, so its revert removes the file. */
+  addsTestFile?: string;
   /** The step smoke fails at on `commit` (`step N NAME: reason`), or null where it passes; every other case passes. */
   smokeFailsAt?: (commit: string, tip: string, verified: string, beforeTip: string) => string | null;
   testPassesOn?: (commit: string, files: readonly string[], tip: string, verified: string, beforeTip: string) => boolean;
@@ -94,6 +96,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
   await put('web/app.ts', 'export const app = 2;\n');
   await put('src/core.ts', 'export const core = 2;\n');
   for (const file of manyTestFiles) await put(file, `// ${file} v2\n`);
+  if (options.addsTestFile) await put(options.addsTestFile, `// ${options.addsTestFile}\n`);
   if (options.addsSmokeCase) { await put('e2e/cases/smoke.json', smokeCase); await put('graphyard.json', policy(['smoke'], options.plainTestCheck)); }
   git(yard.pusher, 'add', '.');
   git(yard.pusher, 'commit', '-q', '-m', 'GY-2: large change');
@@ -131,8 +134,9 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
     }
     if (command === 'node' && args[0] === 'scripts/select.mjs') {
       if (revert) revertObs.selectorCalls.push(args.slice(1));
-      // The selector names every test file whenever any src/ or tests/ file changed.
-      return args.length > 1 ? `${manyTestFiles.join('\n')}\n` : '';
+      // The selector names each test file it is given, and the whole suite whenever a src/ file changed.
+      const given = args.slice(1);
+      return `${[...new Set([...given.filter(file => /^tests\/[\w./-]+\.test\.ts$/.test(file)), ...(given.some(file => file.startsWith('src/')) ? manyTestFiles : [])])].join('\n')}\n`;
     }
     if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) {
       const from = args.indexOf('--files-from');
@@ -321,6 +325,28 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   assert.deepEqual(w.revertObs.selectorCalls, [], 'the revert trial never ran test selection');
   assert.deepEqual(w.revertObs.testRuns, [[target]], `the revert trial ran only ${target}: ${JSON.stringify(w.revertObs.testRuns)}`);
   assert.equal(w.revertObs.browserRuns, 0, 'the revert trial did not run browser-tests/');
+});
+
+test('integration:gate-revert-trial-runs-failing-check — a revert that removes the test file it was for (the culprit added the file) trials the build alone, lands, and the next batch run verifies', { timeout: 120_000 }, async t => {
+  const added = 'tests/added.test.ts';
+  // The file GY-2 added fails on tip; it exists on no other commit.
+  const w = await revertWorld(t, 'revert-removed-test', { addsTestFile: added, testPassesOn: (commit, files) => commit !== w.tip || !files.includes(added) });
+  w.record.inFlight = { tip: w.tip, startedAt: new Date(w.yard.now()).toISOString(), files: ['src/core.ts'], checks: ['build', `test:${added}`], results: {} };
+
+  const outcome = await runGate(w.ports, w.record);
+  assert.equal(outcome.outcome, 'reverted', `the revert of the landing that added the failing file lands: ${JSON.stringify(outcome)}`);
+  assert.equal(w.record.lastOutcome?.reason, `reverted GY-2 for failing test:${added}`);
+  const revertSha = outcome.outcome === 'reverted' ? landedOn(w, outcome) : '';
+  assert.deepEqual(w.revertObs.items, [culprit([])], `a revert that removed its file is trialled as a chore bound to nothing but the build: ${JSON.stringify(w.revertObs.items)}`);
+  assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
+  assert.deepEqual(w.revertObs.testRuns, [], 'the revert trial ran no test file: the one it was for is gone');
+  assert.deepEqual(w.revertObs.selectorCalls, [], 'the revert trial never ran test selection');
+  assert.equal(git(w.yard.origin, 'ls-tree', '--name-only', 'main', added), '', 'the file is gone from main');
+
+  const before = w.gateRuns.length;
+  assert.equal((await runGate(w.ports, w.record)).outcome, 'verified', 'the next batch run verifies the reverted tip');
+  assert.equal(w.record.verified, revertSha, 'main is verified at the reverted tip');
+  assert.deepEqual(w.gateRuns.slice(before).find(entry => entry.commit === revertSha)?.proofs, [featureMap, smoke], 'the next batch ran every core case on it');
 });
 
 test('integration:gate-revert-trial-runs-failing-check — reverting a large diff that broke one browser spec runs only the build and the browser suite, the check that spec belongs to (no test selection, test file or e2e)', { timeout: 120_000 }, async t => {

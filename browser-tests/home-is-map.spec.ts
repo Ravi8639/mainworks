@@ -13,7 +13,7 @@ import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-
 import type { Work } from '../src/model';
 import { humanAsk } from '../src/model/human-ask';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
-import { openLivePlane, signInWithLink } from './signed-in';
+import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { noSideScroll } from './map-scene';
 import { encodeLoopCheckoutTrust, loopPresenceHeader, loopStallAlarmHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
@@ -141,8 +141,7 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
     await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.getByLabel('Account menu').click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-    await page.getByLabel('Access token').fill(adminToken);
-    await page.getByRole('button', { name: 'Open control plane' }).click();
+    await signIn(page, null, adminToken);
     await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await expect(brief(page).locator('[data-map-bottleneck]')).toContainText('Work blocked', { timeout: VERIFY_TIMEOUT_MS });
 

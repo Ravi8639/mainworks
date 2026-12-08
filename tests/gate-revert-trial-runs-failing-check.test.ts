@@ -181,12 +181,12 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   assert.equal(first.outcome, 'reverted', `the culprit revert lands: ${JSON.stringify(first)}`);
   assert.equal(first.outcome === 'reverted' && first.culprit, 'GY-2', 'the large merge is the culprit');
   const revertSha = first.outcome === 'reverted' ? landedOn(w, first) : '';
-  assert.deepEqual(w.revertObs.items, [chore([smoke])], `the revert is trialled as a chore bound to its failing check alone: ${JSON.stringify(w.revertObs.items)}`);
-  assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build once: nothing runs the check again on the base tip');
-  assert.deepEqual(w.revertObs.e2eRuns, [[smoke]], `the revert trial ran only the failing check e2e:smoke: ${JSON.stringify(w.revertObs.e2eRuns)}`);
   assert.deepEqual(w.revertObs.selectorCalls, [], `the revert trial never ran test selection for the large diff: ${JSON.stringify(w.revertObs.selectorCalls)}`);
   assert.deepEqual(w.revertObs.testRuns, [], `the revert trial ran no test file of the large diff: ${JSON.stringify(w.revertObs.testRuns)}`);
   assert.equal(w.revertObs.browserRuns, 0, 'the revert trial did not run browser-tests/ for the large diff');
+  assert.deepEqual(w.revertObs.e2eRuns, [[smoke]], `the revert trial ran only the failing check e2e:smoke: ${JSON.stringify(w.revertObs.e2eRuns)}`);
+  assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build once: nothing runs the check again on the base tip');
+  assert.deepEqual(w.revertObs.items, [chore([smoke])], `the revert is trialled as a chore bound to its failing check alone: ${JSON.stringify(w.revertObs.items)}`);
   assert.equal(w.record.verified, w.verified, 'the reverted tip waits for the next run');
 
   // The next batch run tests the reverted tip in full — its build and every core case — and verifies it.

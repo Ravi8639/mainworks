@@ -220,18 +220,39 @@ function App() {
   // GY-5214: which read the history came from, so a page that counts it (Goals) waits for its own read.
   const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`;
   const [historyFrom, setHistoryFrom] = useState<string | null>(null);
+  const historyInFlight = useRef<string | null>(null);
   useEffect(() => {
     if (!connected) return;
-    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view))) { setHistorical([]); setHistoryFrom(null); return; }
+    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view))) { setHistorical([]); setHistoryFrom(null); historyInFlight.current = null; return; }
+    if (historyInFlight.current === historyRead) return;
     let active = true; const epoch = sessionEpoch.current;
-    void api(historyRead).then(result => { if (active && epoch === sessionEpoch.current) { setHistorical(result.work); setHistoryFrom(historyRead); } }, error => {
+    historyInFlight.current = historyRead;
+    const loadHistory = async () => {
+      if (selected) {
+        const result = await api(historyRead);
+        return result.work as Work[];
+      }
+      const all: Work[] = [];
+      let cursor = 0;
+      for (;;) {
+        const result = await api(`${historyRead}&cursor=${cursor}&pageSize=500`);
+        if (!active || epoch !== sessionEpoch.current) return null;
+        if (Array.isArray(result.work)) all.push(...result.work);
+        if (!result.hasMore || typeof result.nextCursor !== 'number' || result.nextCursor <= cursor) break;
+        cursor = result.nextCursor;
+      }
+      return all;
+    };
+    void loadHistory().then(rows => {
+      if (active && epoch === sessionEpoch.current && rows) { setHistorical(rows); setHistoryFrom(historyRead); }
+    }, error => {
       if (!active || epoch !== sessionEpoch.current) return;
       // History reads share the polling connection state; a failed read is not a second banner.
       if (error.status >= 500 || error instanceof TypeError) { setConnected(false); setError(RECONNECTING); }
       else setError(error.message);
-    });
-    return () => { active = false; };
-  }, [view, !!status, connected, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
+    }).finally(() => { if (historyInFlight.current === historyRead) historyInFlight.current = null; });
+    return () => { active = false; if (historyInFlight.current === historyRead) historyInFlight.current = null; };
+  }, [historyRead, view, !!status, connected, api, selected, palette, selected ? observedAt : null]);
   const pageWork = selected && historical.length ? historical : [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }

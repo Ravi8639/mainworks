@@ -256,6 +256,11 @@ export const statusRoutes = defineRoutes('status', [
         demand(dayStart === null || Number.isFinite(Number(dayStart)), 'dayStart must be a timestamp', 400);
         const after = url.searchParams.get('after');
         demand(after === null || Number.isFinite(Date.parse(after)), 'after must be an ISO timestamp', 400);
+        const cursorParam = url.searchParams.get('cursor'), pageSizeParam = url.searchParams.get('pageSize');
+        const cursor = cursorParam === null ? undefined : Number(cursorParam);
+        const pageSize = pageSizeParam === null ? undefined : Number(pageSizeParam);
+        demand(cursor === undefined || (Number.isSafeInteger(cursor) && cursor >= 0), 'cursor must be a work item number', 400);
+        demand(pageSize === undefined || (Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= 500), 'pageSize must be an integer from 1 to 500', 400);
         const liveFor = actor.role === 'operator-agent' ? undefined : async (done: readonly Work[]) => {
           const { servingRoot, read } = servingCheckout(services.engine);
           if (!read) return null;
@@ -265,7 +270,7 @@ export const statusRoutes = defineRoutes('status', [
           if (!live) return null;
           return { commit: live.commit, waiting: new Set(live.waiting), observedAt: serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null) };
         };
-        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', sessions: url.searchParams.get('sessions') === 'recent', after, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
+        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', sessions: url.searchParams.get('sessions') === 'recent', after, cursor, pageSize, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
       }
       // Paging (GY-864): a reader that must still walk every document — an export, a migration —
       // asks for `cursor` (the number of the work item it last saw, the suffix of its key) and

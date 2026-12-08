@@ -2,9 +2,11 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../src/model/registry';
 import { costSummary } from '../src/model/token-costs';
+import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW } from './ui-board';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
 import { openSignedIn } from './signed-in';
+import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
@@ -18,6 +20,24 @@ import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneSt
 // out the body of a closed Details fold, which is where internals belong.
 const internal = /\b(?:trial|epoch|lease)s?\b/i;
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
+
+// GY-5355: the flow Overview's strip reads, from real item histories: five merges in the last 6 hours
+// (0.8 an hour), nine in the last day, three of them for the goal "Ship checkout" (3.0 planned/day),
+// against 17 goal merges over 7 days (2.4 a day), with goal chains taking 2, 3 and 4 hours.
+const minute = 60_000;
+const merged = (n: number, minutesAgo: number, goal: string | null = null, filedMinutesAgo = minutesAgo + 90): FlowItem =>
+  ({ key: `GY-${n}`, title: `Merged change ${n}`, stage: 'done', stageEnteredAt: iso(-minutesAgo * minute), mergedAt: iso(-minutesAgo * minute), createdAt: iso(-filedMinutesAgo * minute),
+    goal, chainStartedAt: iso(-filedMinutesAgo * minute), attempts: [], events: [] });
+const mergedItems: FlowItem[] = [
+  // The last 6 hours: five merges, two for the goal.
+  merged(1, 30, 'Ship checkout', 30 + 180), merged(2, 100), merged(3, 150, 'Ship checkout', 150 + 120), merged(4, 200), merged(5, 300),
+  // The rest of the last day: four more, one for the goal.
+  merged(6, 8 * 60, 'Ship checkout', 8 * 60 + 240), merged(7, 10 * 60), merged(8, 15 * 60), merged(9, 20 * 60),
+  // Earlier in the week: fourteen more goal merges.
+  ...Array.from({ length: 14 }, (_, i) => merged(10 + i, (30 + i * 8) * 60, 'Ship checkout')),
+];
+const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(mergedItems, hours, NOW)]));
+const flow = { ...windows, attention: flowAttention(windows['24h']), asOf: iso(-30_000), ageSeconds: 30 };
 
 const registry = (() => {
   const document = applyRegistryMutation(emptyRegistry(), 'apply', {
@@ -73,7 +93,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
     await serveXterm(page);
     await page.setViewportSize(viewport);
     const map = await seededMap();
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
@@ -96,6 +116,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
           expect(box.x, `stat card starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width, `stat card not right-clipped at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
         }
+        // GY-5355: the strip shows live speed beside planned progress with its change on the week; neither overlaps, leaves the strip or the screen.
+        await expect(page.locator('[data-velocity-speed]')).toContainText('0.8 merges/hr');
+        await expect(page.locator('[data-velocity-planned]')).toContainText('3.0 planned/day');
+        await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
+        await expectStripFits(page, viewport.width);
       }
       if (id === 'lead') {
         const review = page.locator('[data-plan-review]');

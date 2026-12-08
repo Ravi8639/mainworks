@@ -84,9 +84,7 @@ const noHost: Transport = { description: 'no host', exec: async () => ({ code: 1
 
 /** The bootstrap's release step, with real Git and npm ci standing in as a no-op. */
 async function release(directory: string, source: string, commit: string) {
-  return prepareCliRelease(directory, source, commit, async (command: string, words: string[]) => {
-    if (command === 'git') execFileSync('git', words, { stdio: 'ignore' });
-  });
+  return prepareCliRelease(directory, source, commit, (command: string, words: string[]) => command === 'git' ? execFileSync('git', words, { encoding: 'utf8' }) : '');
 }
 
 test('unit:clean-host-npx-up-pinned — a fresh npx install keeps its release under .mainworks, so its first up has nothing to migrate', async () => {

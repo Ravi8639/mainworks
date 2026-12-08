@@ -1,5 +1,7 @@
 // GY-5255: the login-home service, split from src/login-home.ts: the HTTP server that lends logins under one refresh
 // lease per account, and the registry read that widens the homes it serves (GY-5115). The borrow client stays in login-home.ts.
+// GY-5296: while a person's own session on this machine reads a login home directly, nothing lent from it carries a refresh
+// token and no local session holds the lease, so only that session refreshes.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -16,7 +18,8 @@ import { conversationHome, defaultLoginHomeDirs, lendConversation, readLoginFile
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const field = (value: unknown) => String(value ?? '').trim();
 const trimSlash = (url: string) => url.replace(/\/+$/, '');
-type RefreshLease = { leaseId: string; account: string; holder: string; sessionId: string; expiresAt: number };
+/** GY-5296: `remote` marks a lease a session on another host holds; it keeps it while a person's own session reads the home, since that home lends it nothing more. */
+type RefreshLease = { leaseId: string; account: string; home: string; remote: boolean; holder: string; sessionId: string; expiresAt: number };
 type LoginHomeServerOptions = { host: string; token: string; allowedHomes: string[]; bind?: string; port?: number; leaseTtlMs?: number; hostsFile?: string; knownHosts?: string; configHome?: string; home?: string; fetch?: typeof fetch; registryHomes?: () => Promise<string[]>; run?: ChildRun };
 type RouteResult = [number, unknown];
 
@@ -162,11 +165,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
 
   // GY-5114: a session on this machine reading the home outside the lease refreshes on its own, so it would rotate the
   // refresh token under a borrower on another host: while one runs, the login is not lent to another host.
-  const outsideLease = (remote: unknown, account: string, home: string): RouteResult | null => {
-    if (remote !== true) return null;
-    const outside = sessionsOutsideLease(onDisk(home));
-    return outside.length ? [409, { error: `${account} has a live session outside the lease on ${options.host} (pid ${outside.join(', ')}); its login is not lent to another host until that session ends` }] : null;
-  };
+  const outsideLease = (remote: unknown, account: string, home: string, outside = sessionsOutsideLease(onDisk(home))): RouteResult | null =>
+    remote === true && outside.length ? [409, { error: `${account} has a live session outside the lease on ${options.host} (pid ${outside.join(', ')}); its login is not lent to another host until that session ends` }] : null;
   const postRoutes: Record<string, (body: any, req: IncomingMessage, now: number) => Promise<RouteResult> | RouteResult> = {
     '/hosts/join': async (body, req) => {
       const publicKey = field(body.publicKey);
@@ -198,11 +198,13 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       const denied = await forbiddenHome(home);
       if (denied) return denied;
       noteFactory(body.factory ?? req.headers['x-mainworks-factory']);
-      const outside = outsideLease(body.remote, account, home);
-      if (outside) return outside;
+      // GY-5296: while a person's own session reads the home directly, only it refreshes: every lent copy carries the
+      // access token without its refresh token, and each borrower borrows again as that session keeps the home fresh.
+      const readers = sessionsOutsideLease(onDisk(home)), refused = outsideLease(body.remote, account, home, readers);
+      if (refused) return refused;
       const existing = activeLease(account, now);
-      const grant = !existing || existing.sessionId === sessionId
-        ? { leaseId: existing?.leaseId ?? randomUUID(), account, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
+      const grant = readers.length ? null : !existing || existing.sessionId === sessionId
+        ? { leaseId: existing?.leaseId ?? randomUUID(), account, home, remote: body.remote === true, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
         : null;
       if (grant) leases.set(account, grant);
       const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens, body.tokens === true ? tokenFiles : loginFiles);
@@ -211,6 +213,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     },
     '/renew': (body, _req, now) => {
       const existing = matchingLease(field(body.account), field(body.leaseId), now);
+      // GY-5296: a local holder's lease ends once a person's own session reads its home, so it borrows the access token alone from then on.
+      if (existing && !existing.remote && sessionsOutsideLease(onDisk(existing.home)).length) { leases.delete(existing.account); return [409, { ok: false, error: 'refresh lease lost or expired' }]; }
       if (!existing) return [409, { ok: false, error: 'refresh lease lost or expired' }];
       existing.expiresAt = now + clampTtl(body.ttlMs);
       return [200, { ok: true, expiresAt: new Date(existing.expiresAt).toISOString() }];

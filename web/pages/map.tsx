@@ -258,7 +258,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
   useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
 
-  const [webgl] = useState(webglAvailable);
+  const [webgl, setWebgl] = useState(webglAvailable);
   const [view, setView] = useState<'3d' | '2d'>(webgl ? '3d' : '2d');
   const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
   const [note, setNote] = useState('');
@@ -275,6 +275,14 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       module => { if (alive) setScene3D(() => module.default); },
       () => { if (alive) { setView('2d'); setNote('The 3D view could not load, so the map is shown from above. Reload the page to try again.'); } });
     return () => { alive = false; };
+  }, [webgl]);
+  // GY-5293: the browser is asked for WebGL the moment the Map opens, while the page is at its busiest. A browser whose 3D
+  // is not ready at that one ask (its GPU process still starting, on a loaded machine) can draw it a moment later, so a
+  // refused ask is asked again each second until one is answered, and the 2D view shown meanwhile gives way to the 3D scene.
+  useEffect(() => {
+    if (webgl) return;
+    const asks = setInterval(() => { if (webglAvailable()) { setWebgl(true); setView('3d'); setNote(''); } }, 1000);
+    return () => clearInterval(asks);
   }, [webgl]);
   useEffect(() => {
     const update = () => setWide(window.innerWidth >= 900);
@@ -456,7 +464,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
-        onUnavailable={() => { setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
+        onUnavailable={() => { setWebgl(false); setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}/>}
     <LiveLayer train={train} alarm={alarm} night={night} insetRight={wide && panel ? CARD_WIDTH : 0}/>

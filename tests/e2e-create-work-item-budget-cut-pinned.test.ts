@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runCases, type RunOptions } from '../src/e2e/runner.js';
@@ -14,6 +13,7 @@ import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { listen } from './helpers/http-server.js';
 
 // GY-5300: the batch gate on eb5b18730118 failed e2e:create-work-item at step 52 (tests/quick-exit-cools-account.test.ts)
 // with "the command exited by signal" after only "test file started", and the re-run passed. The E2E run's own budget
@@ -28,9 +28,7 @@ test('unit:e2e-create-work-item-pinned — a command step the run\'s own budget 
   await writeFile(join(root, 'create-work-item.json'), JSON.stringify({ id: 'create-work-item', title: 'Create a work item', target: 'any', required: true,
     steps: [{ kind: 'command', name: 'a quick exit cools its account (GY-5069)', run: `echo '${startedLine}'; exec sleep 600`, timeoutSeconds: 660 }] }));
   const entry = await loadCase(root, 'create-work-item.json');
-  const server = createServer((_request, response) => { response.writeHead(404); response.end(); });
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
-  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const { url, close } = await listen((_request, response) => { response.writeHead(404); response.end(); });
   // The seam: the run's budget runs out (its signal aborts) the moment the step's test file has started, on the real process runner.
   const budget = new AbortController();
   let killedBySignal = false;
@@ -44,7 +42,7 @@ test('unit:e2e-create-work-item-pinned — a command step the run\'s own budget 
     const failing = report.cases[0]!.failingStep;
     assert.equal(failing?.index, 0);
     assert.equal(failing?.reason, 'the run was cancelled', `the step is not blamed: ${failing?.reason}`);
-  } finally { await new Promise(done => server.close(done)); }
+  } finally { await close(); }
 });
 
 test('unit:e2e-create-work-item-pinned — a gate trial whose E2E case the run\'s budget cut is a trial timeout, not a failed check the gate re-runs and files as flaky', { timeout: 60_000 }, async () => {

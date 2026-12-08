@@ -49,7 +49,7 @@ async function signedOutMidRun(root: string) {
 test('unit:login-expired-exit-cause-holds-account — a Builder whose ending names a sign-out holds its account, however long its run log or with no screen at all', { timeout: 120_000 }, async () => {
   const root = await temporaryDirectory('login-expired-exit-cause');
   // A pane screen holds the whole run; the run log tail may be cut to 4000 chars; either way past what detectLoggedOut reads, or absent.
-  for (const screenOf of [(session: SessionHandle) => runLogTail(root, session.transcript!.slice(4), 64_000), async () => null]) {
+  for (const screenOf of [(session: { transcript?: string | null }) => runLogTail(root, session.transcript!.slice(4), 64_000), async () => null]) {
     const config = loopConfig(), state = loopState(config);
     const held: string[] = [];
     const effects = loopEffects({ sessionScreen: screenOf, holdSignedOutWorker: async (_session, reason) => { held.push(reason); } });

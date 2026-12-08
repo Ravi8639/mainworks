@@ -1,11 +1,13 @@
 // GY-5254: the two scripts a session on an added host runs, which src/remote-session.ts runOnHost hands over: the
 // container's boot process and the relay its `mainworks` calls go through, with the constants they interpolate.
+import { testCommand } from './master/local-jobs.js';
+
 export const sessionDirectory = '/tmp/mainworks-session', syncSeconds = 5, defaultMaxWorkBundleBytes = 32 * 1024 * 1024;
 /** GY-5122: the words a host's boot says when a lent file is not byte-identical to what the login home sent. */
 export const lentIncomplete = 'lent file arrived incomplete:';
 
 /** Container boot process: installs handed-over files in tmpfs, relays calls/work frames over stderr, and returns changed login files. */
-export const sessionBoot = String.raw`import base64, hashlib, json, os, shutil, subprocess, sys, threading, time
+export const sessionBoot = String.raw`import base64, hashlib, json, os, re, shutil, subprocess, sys, threading, time
 session = '${sessionDirectory}'
 received = bytearray()
 def line():
@@ -180,10 +182,22 @@ def answers():
         os.rename(target + '.part', target)
         pending.discard(reply['id'])
     runtime.terminate()
+# GY-5324: a test run in this checkout changes no file; the Lead cannot see it, so each tick says whether one is live.
+checkout, test_command = os.path.realpath(os.getcwd()), re.compile(${JSON.stringify(testCommand.source)})
+def testing():
+    for pid in filter(str.isdigit, os.listdir('/proc')):
+        try: cwd, words = os.readlink('/proc/%s/cwd' % pid), open('/proc/%s/cmdline' % pid, 'rb').read().decode(errors='replace').split('\0')
+        except OSError: continue
+        if (cwd == checkout or cwd.startswith(checkout + '/')) and test_command.search(' '.join(word for word in words if word and len(word) < 200)): return True
+    return False
 def watch():
+    reported = False
     while True:
         time.sleep(handover.get('syncSeconds', ${syncSeconds}))
         if not pending: sync()
+        live = testing()
+        if live or reported: say('testing', json.dumps(live))
+        reported = live
         refreshed()
 runtime = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
 say('started', '{}')

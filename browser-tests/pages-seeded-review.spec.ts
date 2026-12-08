@@ -65,7 +65,7 @@ const seededMap = async () => {
   };
 };
 
-for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800 }, { width: 390, height: 844 }]) {
   test(`e2e:pages-seeded-review — seeded pages show their items, fit and read plainly at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(180_000);
     await page.clock.setFixedTime(new Date(NOW));
@@ -76,10 +76,27 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
-    for (const [id, seeded] of pages) {
+    const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
+    for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
+      if (id === 'home') {
+        await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
+        for (const control of await page.locator('header.main-top-bar > *').all()) {
+          if (!await control.isVisible()) continue;
+          const box = (await control.boundingBox())!;
+          expect(box.x, `top-bar control starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `top-bar control not right-clipped at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+        }
+        const cards = await page.locator('.overview-stations button').all();
+        expect(cards.length, `home shows all 5 stat cards at ${viewport.width} px`).toBe(5);
+        for (const card of cards) {
+          const box = (await card.boundingBox())!;
+          expect(box.x, `stat card starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `stat card not right-clipped at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+        }
+      }
       if (id === 'lead') {
         const review = page.locator('[data-plan-review]');
         const summary = review.locator('summary');
@@ -104,6 +121,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       }
       const read = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
       expect(read.sideways, `${id} never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      if (id === 'home') {
+        expect(read.text, `home never shows Age unknown at ${viewport.width} px`).not.toContain('Age unknown');
+        expect(read.text, `home never shows stuck Reading goal merges at ${viewport.width} px`).not.toContain('Reading goal merges…');
+      }
       for (const line of read.text.split('\n')) if (internal.test(line)) found.push(`${id}: ${line.trim()}`);
     }
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);

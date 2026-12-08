@@ -7,8 +7,12 @@ import { join, resolve } from 'node:path';
 
 const realPath = path => { try { return realpathSync(path); } catch { return path; } };
 
-// Keep publication inside the checkout already mounted in legacy masked sessions.
-const releaseStore = directory => join(directory, 'deploy', 'build', '.graphyard');
+// Keep publication inside the checkout already mounted in masked sessions. GY-5314: an install that
+// already holds .graphyard (or its link after the old-name migration) keeps it; a fresh one takes .mainworks.
+const releaseStore = directory => {
+  const build = join(directory, 'deploy', 'build');
+  return join(build, existsSync(join(build, '.graphyard')) ? '.graphyard' : '.mainworks');
+};
 export const cliReleasePath = (directory, commit) => join(releaseStore(directory), 'cli-releases', commit);
 export const currentCliPath = directory => join(releaseStore(directory), 'cli-published');
 // The one stable launcher path per install (GY-3337): the loop unit's ExecStart names it, and it

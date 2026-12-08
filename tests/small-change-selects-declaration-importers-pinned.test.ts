@@ -12,7 +12,7 @@ test('unit:small-change-selects-declaration-importers-pinned — the trial reads
   const fakeGit = declarationTrialGit();
   const base = await temporaryDirectory('declaration-importers-pinned');
   const probes: Record<string, boolean> = {};
-  let selectionEnv: Record<string, string | undefined> | null = null, listed: string[] = [];
+  let selectionEnv: Record<string, string | undefined> = {}, listed: string[] = [];
   const run = async (command: string, args: string[], options?: { env?: Record<string, string | undefined> }) => {
     const probe = args.indexOf('cat-file');
     try { await fakeGit(command, args); } catch (error) { if (probe >= 0) probes[args[probe + 2]!.split(':')[1]!] = false; throw error; }
@@ -27,7 +27,7 @@ test('unit:small-change-selects-declaration-importers-pinned — the trial reads
   };
   const outcome = await runMergeTrial({ root: base, base, mergeSha: 'a'.repeat(40), baseTip: 'b'.repeat(40), changedFiles: ['src/common.ts'], proofs: ['unit:widen-proof'], proofFiles: ['tests/proof.test.ts'], timeoutMs: 60_000, key: 'GY-1', temporaryRoots: [await temporaryDirectory('declaration-importers-pinned-tmp')], checkoutRoots: [], run: run as never, remove: async () => {}, cores: 2 });
   assert.deepEqual([probes['mainworks.json'], probes['graphyard.json']], [false, true], 'the checkout holds graphyard.json, not mainworks.json');
-  assert.equal(selectionEnv?.GRAPHYARD_SELECTION_IMPORTERS, '1', "graphyard.json's declared selection ran");
+  assert.equal(selectionEnv.GRAPHYARD_SELECTION_IMPORTERS, '1', "graphyard.json's declared selection ran");
   assert.deepEqual(listed.sort(), ['tests/proof.test.ts', 'tests/widen.test.ts']);
   assert.notEqual((outcome as { status?: string }).status, 'fail', JSON.stringify(outcome).slice(0, 400));
 });

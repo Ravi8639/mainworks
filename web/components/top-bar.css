@@ -111,6 +111,8 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:0;line-height:18px;padding:3px 6px}
   header.main-top-bar .pill-sep{margin:0 3px}
   header.main-top-bar .caretaker-pill .activity-strip{font-size:11px}
+  /* A busier day than the row holds: the activity figures alone trim (they shrink 1000 parts), never a subpixel share of the fault status. */
+  header.main-top-bar .caretaker-faults,header.main-top-bar .caretaker-pill>.caretaker-count{flex-shrink:0}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
   /* GY-5223: a phone keeps the pill to its figures on one line: 'Caretaker:' leaves the line (readers still get it), and a wider day trims with an ellipsis rather than wrapping. */

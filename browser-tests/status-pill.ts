@@ -34,21 +34,26 @@ export function ownerBar(snapshot: () => { work: any[] } = () => boardApi('work-
   };
 }
 
-/**
- * Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control, at
- * `width` px. On a phone (GY-5376) the pill also keeps to one compact line: its content box is one line of its text
- * tall, and its fault status ends with the age's 'ago' ('Caretaker:' alone stays for readers).
- */
-export async function pillWhole(page: Page, id: string, width = 1280) {
-  const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill'), count = pill.locator('.caretaker-count');
+/** The owner's figures once the live poll has grown them: today's merges in the strip, and the Caretaker at twelve faults. */
+export async function liveFigures(page: Page, id: string) {
+  const pill = page.locator('header.main-top-bar .caretaker-pill');
   // Work leaves today's merges to its Shipped today chip (GY-3987), and Home shows no activity strip.
   if (id !== 'home') await expect(pill.locator('.activity-strip'), `${id}: the live figures reach the pill`).toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
   if (id !== 'home' && id !== 'work') await expect(pill.locator('.activity-strip')).toContainText('12 checks · 137 merged');
-  // The pill itself is listed explicitly alongside its strip and count, so its own scrollWidth is always checked.
-  await expect(count, `${id}: the live fault count reaches the pill`).toContainText('12 faults');
+  await expect(pill.locator('.caretaker-count'), `${id}: the live fault count reaches the pill`).toContainText('12 faults', { timeout: 15_000 });
+}
+
+/**
+ * The status pill's text is whole and on one compact line at `width` px: fails on any clipped height or width, a word folded
+ * away, or a box taller than its line, and when it overlaps or pushes off screen another top-bar control. On a phone (GY-5376)
+ * the pill also keeps to one compact line: its content box is one line of its text tall, and its fault status ends with the
+ * age's 'ago' ('Caretaker:' alone stays for readers); `stripWhole` is false where the activity figures give way.
+ */
+export async function pillFits(page: Page, id: string, width: number, stripWhole = true) {
+  const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill'), count = pill.locator('.caretaker-count');
   if (width === 390) await expect(count, `${id}: the fault status ends with its age's 'ago' at 390 px`).toHaveText(/min ago$/);
-  // scrollWidth rounds to whole pixels, so a text a fraction of a pixel wider than its box also counts: Chromium ellipsizes it.
-  for (const part of [pill, ...await pill.locator('.activity-strip, .caretaker-count').all()]) {
+  // The pill itself is listed explicitly alongside its count and (whole) strip, so its own scrollWidth is always checked.
+  for (const part of [pill, count, ...(stripWhole ? await pill.locator('.activity-strip').all() : [])]) {
     const fit = await part.evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -59,7 +64,8 @@ export async function pillWhole(page: Page, id: string, width = 1280) {
     expect(fit.scroll, `${id}: the status pill's ${fit.name} shows its whole text at ${width} px`).toBeLessThanOrEqual(fit.client);
     expect(fit.scrollH, `${id}: the status pill's ${fit.name} shows its whole height at ${width} px`).toBeLessThanOrEqual(fit.clientH);
     // The pill's own range spans its closed fault list; its strip and count hold all its text. A word folded away
-    // (' ago' on a phone) still lays out past its box, so the range names it where the box alone would not.
+    // (' ago' on a phone) or a subpixel share of a shrink still lays out past its box, so the range names it where
+    // the rounded scrollWidth would not.
     if (part !== pill) expect(fit.text, `${id}: the status pill's ${fit.name} text fits its box to the subpixel at ${width} px`).toBeLessThanOrEqual(fit.inner + 0.01);
   }
   // A min-height or padding around one line of text reads as a double-height pill: the content box is the line itself.
@@ -75,4 +81,10 @@ export async function pillWhole(page: Page, id: string, width = 1280) {
     expect(apart, `${id}: the status pill overlaps ${name} at ${width} px`).toBe(true);
     expect(other.x + other.width, `${id}: ${name} stays on screen at ${width} px`).toBeLessThanOrEqual(width);
   }
+}
+
+/** Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control, at `width` px. */
+export async function pillWhole(page: Page, id: string, width = 1280) {
+  await liveFigures(page, id);
+  await pillFits(page, id, width);
 }

@@ -778,7 +778,7 @@ test('integration:e2e-cases — CaseOutcome.durationMs equals the sum of recorde
   assert.equal(retriedRuns.reduce((total, run) => total + run.e2e!.durationMs, 0), retried.durationMs, 'sum of recorded attempt runs equals CaseOutcome.durationMs');
 });
 
-test('unit:e2e-cases-pinned — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {
+test('unit:e2e-cases-scratch-create-work-item — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {
   const dir = await repository({});
   await cp(join(root, caseDirectory, 'create-work-item.json'), join(dir, caseDirectory, 'create-work-item.json'));
   const cases = await loadCases(dir);
@@ -788,7 +788,7 @@ test('unit:e2e-cases-pinned — create-work-item runs in a scratch case-only rep
   assert.equal(report.cases[0].outcome, 'pass', JSON.stringify(report.cases[0].failingStep));
 });
 
-test('unit:e2e-cases-pinned — a case whose <case>.d/ step files take it past the 50 steps one case file holds still syncs as a scenario revision (GY-4435)', async () => {
+test('unit:e2e-cases-dropin-over-50-steps — a case whose <case>.d/ step files take it past the 50 steps one case file holds still syncs as a scenario revision (GY-4435)', async () => {
   const step = (n: number) => ({ kind: 'http', name: `read the tests ${n}`, method: 'GET', path: '/api/tests', status: 200 });
   const dir = await repository({ 'long.json': http200('long', { steps: Array.from({ length: 50 }, (_, n) => step(n)) }) });
   await mkdir(join(dir, caseDirectory, 'long.d'), { recursive: true });

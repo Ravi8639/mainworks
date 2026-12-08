@@ -51,9 +51,11 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
   // A clean exit is read from its last lines only: a sign-out it printed while working stays in its tail.
   const cleanExit = exit?.[2] === '0';
-  if (!cleanExit && isLoginUnavailableMessage(screen)) {
+  // As session-watch reads it, a login the host could not lend is never the account's sign-out, in the screen or the ending.
+  const unavailable = cleanExit ? undefined : [screen, end?.cause ?? ''].find(isLoginUnavailableMessage);
+  if (unavailable) {
     if (epoch === item.epoch) recovered();
-    const refusedHome = extractRefusedLoginHome(screen);
+    const refusedHome = extractRefusedLoginHome(unavailable);
     return refusedHome
       ? `Host fault: login-home refused ${refusedHome}`
       : `The ${runtime ?? 'Builder'} session waited for a usable login`;

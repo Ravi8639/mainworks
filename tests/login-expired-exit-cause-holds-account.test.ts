@@ -27,7 +27,7 @@ const operator = { id: 'operator', role: 'admin', sessionKind: 'human' } as cons
 const worker = { id: 'worker-a', role: 'worker', sessionKind: 'ai' } as const;
 
 /** One Claude attempt replayed: a real claim, a real process that works at length then prints the sign-out and exits 1, and the supervisor's release naming it. */
-async function signedOutMidRun(root: string) {
+async function signedOutMidRun(root: string, line = 'Not logged in · Please run /login') {
   const work = await engine.execute(operator, 'create', null, { title: `Signed out mid-run ${randomUUID()}`, type: 'chore', priority: 2,
     criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:login-expired-exit-cause-holds-account', 'e2e:create-work-item'] }] }, randomUUID());
   await engine.execute(operator, 'ready', work.id, {}, randomUUID());
@@ -35,11 +35,11 @@ async function signedOutMidRun(root: string) {
   const epoch = claimed.lease!.epoch, run = randomUUID(), log = join(workerRunsDirectory(root), run, 'log.jsonl');
   await mkdir(join(workerRunsDirectory(root), run), { recursive: true });
   const startedAt = new Date(Date.now() - 20 * 60_000).toISOString();
-  const script = `for (let n = 0; n < 200; n++) console.log('Edited src/daemon/cycle.ts line ' + n + ' and ran the affected tests.'); console.error('Not logged in · Please run /login'); process.exit(1);`;
+  const script = `for (let n = 0; n < 200; n++) console.log('Edited src/daemon/cycle.ts line ' + n + ' and ran the affected tests.'); console.error(${JSON.stringify(line)}); process.exit(1);`;
   const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
   runLogLines(child.stdout, 'stdout', log); runLogLines(child.stderr, 'stderr', log);
   const [code] = await once(child, 'close');
-  await engine.execute(worker, 'release', work.id, { epoch, cause: `Watch supervisor ended attempt ${epoch}: the agent process exited (code ${code}) while its lease was live: Not logged in · Please run /login` }, randomUUID());
+  await engine.execute(worker, 'release', work.id, { epoch, cause: `Watch supervisor ended attempt ${epoch}: the agent process exited (code ${code}) while its lease was live: ${line}` }, randomUUID());
   const item = coordinationSnapshot({ work: [(await store.workItem(work.id))!] }).work[0]!;
   const session: SessionHandle = { id: `${worker.id}:${epoch}`, kind: 'implementation', principal: worker.id, runtime: 'claude', host: 'machine-a', state: 'finished',
     startedAt, runtimeStartedAt: startedAt, transcript: `run:${run}`, subject: item.title } as SessionHandle;
@@ -62,4 +62,12 @@ test('unit:login-expired-exit-cause-holds-account — a Builder whose ending nam
     assert.equal(state.actions[earlyExitKey(out.item)], undefined, 'no strike is charged to the item');
     assert.equal(launchBackoff(state, 'claude', out.item, Date.now()), null, 'the runtime stays eligible for the item on another account');
   }
+
+  // A login the host could not lend names no sign-out: the account is not held.
+  const config = loopConfig(), state = loopState(config);
+  const held: string[] = [];
+  const effects = loopEffects({ sessionScreen: async () => null, holdSignedOutWorker: async (_session, reason) => { held.push(reason); } });
+  const waited = await signedOutMidRun(root, 'No usable login for claude: not logged in');
+  assert.equal(await workerLaunchHealth({ config, state, effects, clock: Date.now() } as Cycle, waited.item, waited.session), 'The claude session waited for a usable login');
+  assert.deepEqual(held, []);
 });

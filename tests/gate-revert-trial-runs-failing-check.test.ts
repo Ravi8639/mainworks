@@ -166,11 +166,16 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
   return { yard, tip, beforeTip, verified: yard.verified, record, ports, revertObs, gateRuns };
 }
 
-const chore = (proofs: readonly string[]) => ({ key: 'GY-2', type: 'chore', boundOnly: true, proofs: [...proofs] });
-const landedOn = (w: Awaited<ReturnType<typeof revertWorld>>, outcome: { outcome: string; revertSha?: string }) => {
+const chore = (key: string, proofs: readonly string[]) => ({ key, type: 'chore', boundOnly: true, proofs: [...proofs] });
+const culprit = (proofs: readonly string[]) => chore('GY-2', proofs);
+const sameProofs = (got: readonly string[], want: readonly string[]) => JSON.stringify(got) === JSON.stringify(want);
+/** The tree `commit` resolves to in the coordinator's object store, which holds every commit the gate made or fetched. */
+const treeOf = (w: Awaited<ReturnType<typeof revertWorld>>, commit: string) => git(w.yard.coordinator, 'rev-parse', `${commit}^{tree}`).trim();
+/** The revert is on main, `reverts` first-parent commits past the tip it was trialled on; answers main. */
+const landedOn = (w: Awaited<ReturnType<typeof revertWorld>>, outcome: { outcome: string; revertSha?: string }, reverts = 1) => {
   const main = git(w.yard.origin, 'rev-parse', 'main');
   assert.equal(outcome.revertSha, main, 'the revert is pushed onto main');
-  assert.equal(git(w.yard.origin, 'rev-parse', `${main}^`), w.tip, 'on the tip it was trialled on');
+  assert.equal(git(w.yard.origin, 'rev-parse', `${main}~${reverts}`), w.tip, `${reverts} revert commit(s) on the tip it was trialled on`);
   return main;
 };
 
@@ -190,7 +195,7 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   assert.equal(w.revertObs.browserRuns, 0, 'the revert trial did not run browser-tests/ for the large diff');
   assert.deepEqual(w.revertObs.e2eRuns, [[smoke]], `the revert trial ran only the failing check e2e:smoke: ${JSON.stringify(w.revertObs.e2eRuns)}`);
   assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build once: nothing runs the check again on the base tip');
-  assert.deepEqual(w.revertObs.items, [chore([smoke])], `the revert is trialled as a chore bound to its failing check alone: ${JSON.stringify(w.revertObs.items)}`);
+  assert.deepEqual(w.revertObs.items, [culprit([smoke])], `the revert is trialled as a chore bound to its failing check alone: ${JSON.stringify(w.revertObs.items)}`);
   assert.equal(w.record.verified, w.verified, 'the reverted tip waits for the next run');
 
   // The next batch run tests the reverted tip in full — its build and every core case — and verifies it.
@@ -203,19 +208,48 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   assert.equal(w.revertObs.items.length, 1, 'no second revert');
 });
 
-test('integration:gate-revert-trial-runs-failing-check — a revert whose trial still fails the failing check is held and not pushed', { timeout: 120_000 }, async t => {
-  // smoke passes on verified and GY-1, fails on tip and still fails on the revert commit.
-  const w = await revertWorld(t, 'revert-still-fails-smoke', { smokeFailsAt: (commit, _tip, verified, beforeTip) => commit === verified || commit === beforeTip ? null : homeStep });
+test('integration:gate-revert-trial-runs-failing-check — a revert whose trial still fails the failing check is not pushed: the gate bisects the reverted tip, and with every culprit reverted and the check still failing, holds', { timeout: 120_000 }, async t => {
+  // smoke passes on verified and GY-1, and fails everywhere the reverted tree is not the verified one's.
+  const w = await revertWorld(t, 'revert-still-fails-smoke', {
+    smokeFailsAt: (commit, _tip, verified, beforeTip) => commit === verified || commit === beforeTip ? null : homeStep,
+  });
 
   const outcome = await runGate(w.ports, w.record);
-  assert.equal(outcome.outcome, 'held', `a revert still failing the check is held: ${JSON.stringify(outcome)}`);
-  assert.match(outcome.outcome === 'held' ? outcome.reason : '', new RegExp(`the revert of GY-2's merge .* failed its trial: trial failed: e2e case smoke: ${homeStep}`), 'the hold names the check and its failing step');
+  assert.equal(outcome.outcome, 'held', `a revert still failing the check is never pushed: ${JSON.stringify(outcome)}`);
+  assert.match(outcome.outcome === 'held' ? outcome.reason : '', /fails e2e:smoke at a step that passes on \w+ with every culprit reverted/, 'the gate tried every culprit and holds');
   assert.equal(git(w.yard.origin, 'rev-parse', 'main'), w.tip, 'main stays at tip');
-  assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
-  assert.deepEqual(w.revertObs.e2eRuns, [[smoke]], 'the revert trial ran the failing check');
-  assert.deepEqual(w.revertObs.selectorCalls, [], 'the revert trial never ran test selection');
-  assert.deepEqual(w.revertObs.testRuns, [], 'the revert trial ran no test file');
+  assert.deepEqual(w.revertObs.items.map(entry => entry.key), ['GY-2', 'GY-1'], 'each culprit had its revert trialled');
+  assert.ok(w.revertObs.items.every(entry => entry.type === 'chore' && entry.boundOnly && sameProofs(entry.proofs, [smoke])), `each trial ran the failing check alone: ${JSON.stringify(w.revertObs.items)}`);
+  assert.deepEqual(w.revertObs.e2eRuns, [[smoke], [smoke]], 'each revert trial ran the failing check');
+  assert.equal(w.revertObs.builds, 2, 'each revert trial ran the build');
+  assert.deepEqual(w.revertObs.selectorCalls, [], 'no revert trial ran test selection');
+  assert.deepEqual(w.revertObs.testRuns, [], 'no revert trial ran a test file');
+  assert.equal(w.revertObs.browserRuns, 0, 'no revert trial ran browser-tests/');
   assert.equal(w.record.verified, w.verified, 'nothing is verified');
+});
+
+test('integration:gate-revert-trial-runs-failing-check — two culprits for one check: the first revert\'s trial still fails the check, so nothing lands until the gate reverts both and their trial passes', { timeout: 120_000 }, async t => {
+  // Both landings break smoke: it fails everywhere but on verified's tree.
+  const w = await revertWorld(t, 'revert-two-culprits', { smokeFailsAt: commit => treeOf(w, commit) === treeOf(w, w.verified) ? null : homeStep });
+
+  const outcome = await runGate(w.ports, w.record);
+  assert.equal(outcome.outcome, 'reverted', `both culprits are reverted: ${JSON.stringify(outcome)}`);
+  assert.equal(outcome.outcome === 'reverted' && outcome.culprit, 'GY-1, GY-2', 'the outcome names both');
+  const main = outcome.outcome === 'reverted' ? landedOn(w, outcome, 2) : '';
+  assert.equal(treeOf(w, main), treeOf(w, w.verified), 'main is back at the verified tree');
+  assert.deepEqual(git(w.yard.origin, 'log', '--format=%s', `${w.tip}..main`).split('\n'), ['Revert "Merge GY-2: large change"', 'Revert "Merge GY-1: small"'], 'one revert commit per culprit, newest first');
+  assert.deepEqual(w.record.reverts?.map(entry => entry.item), ['GY-1', 'GY-2'], 'both are on the record');
+  assert.deepEqual(w.revertObs.items.map(entry => entry.key), ['GY-1', 'GY-2'], 'the first culprit, then both');
+  assert.ok(w.revertObs.items.every(entry => entry.type === 'chore' && entry.boundOnly && sameProofs(entry.proofs, [smoke])), `each trial ran the failing check alone: ${JSON.stringify(w.revertObs.items)}`);
+  assert.deepEqual(w.revertObs.e2eRuns, [[smoke], [smoke]], 'each revert trial ran the failing check');
+  assert.equal(w.revertObs.builds, 2, 'each revert trial ran the build');
+  assert.deepEqual(w.revertObs.selectorCalls, [], 'no revert trial ran test selection');
+  assert.deepEqual(w.revertObs.testRuns, [], 'no revert trial ran a test file');
+  // The next batch run verifies the reverted tip in full.
+  const before = w.gateRuns.length;
+  assert.equal((await runGate(w.ports, w.record)).outcome, 'verified', 'the next batch run verifies the reverted tip');
+  assert.equal(w.record.verified, main, 'main is verified at the reverted tip');
+  assert.deepEqual(w.gateRuns.slice(before).find(entry => entry.commit === main)?.proofs, [featureMap, smoke], 'the next batch run ran every core case on it');
 });
 
 test('integration:gate-revert-trial-runs-failing-check — with a smoke step the verified commit already fails, a revert that fixes the batch\'s new step lands although the trial still fails at the known step, and one that leaves the new step failing is held', { timeout: 120_000 }, async t => {
@@ -247,7 +281,7 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   const outcome = await runGate(w.ports, w.record);
   assert.equal(outcome.outcome, 'reverted', `the build-breaking culprit revert lands: ${JSON.stringify(outcome)}`);
   if (outcome.outcome === 'reverted') landedOn(w, outcome);
-  assert.deepEqual(w.revertObs.items, [chore([])], 'a build revert is trialled as a chore bound to nothing but the build');
+  assert.deepEqual(w.revertObs.items, [culprit([])], 'a build revert is trialled as a chore bound to nothing but the build');
   assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
   assert.deepEqual(w.revertObs.e2eRuns, [], 'a build revert runs no e2e case');
   assert.deepEqual(w.revertObs.selectorCalls, [], 'a build revert runs no test selection');
@@ -267,7 +301,7 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   const outcome = await runGate(w.ports, w.record);
   assert.equal(outcome.outcome, 'reverted', `the test-breaking culprit revert lands: ${JSON.stringify(outcome)}`);
   if (outcome.outcome === 'reverted') landedOn(w, outcome);
-  assert.deepEqual(w.revertObs.items, [chore([])], 'a test revert is trialled as a chore bound to nothing but its check');
+  assert.deepEqual(w.revertObs.items, [culprit([])], 'a test revert is trialled as a chore bound to nothing but its check');
   assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
   assert.deepEqual(w.revertObs.selectorCalls, [], 'the revert trial never ran test selection');
   assert.deepEqual(w.revertObs.testRuns, [[target]], `the revert trial ran only ${target}: ${JSON.stringify(w.revertObs.testRuns)}`);
@@ -282,7 +316,7 @@ test('integration:gate-revert-trial-runs-failing-check — a revert that removes
   assert.equal(outcome.outcome, 'reverted', `the revert of the landing that added the failing case lands: ${JSON.stringify(outcome)}`);
   assert.equal(outcome.outcome === 'reverted' && outcome.culprit, 'GY-2');
   const revertSha = outcome.outcome === 'reverted' ? landedOn(w, outcome) : '';
-  assert.deepEqual(w.revertObs.items, [chore([])], `a revert that removed its case is trialled as a chore bound to nothing but the build: ${JSON.stringify(w.revertObs.items)}`);
+  assert.deepEqual(w.revertObs.items, [culprit([])], `a revert that removed its case is trialled as a chore bound to nothing but the build: ${JSON.stringify(w.revertObs.items)}`);
   assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
   assert.deepEqual(w.revertObs.e2eRuns, [], 'the revert trial ran no e2e case: the one it was for is gone');
   assert.deepEqual(w.revertObs.selectorCalls, [], 'the revert trial never ran test selection');

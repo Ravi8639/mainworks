@@ -267,6 +267,7 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
      * GY-5058: `check` is the batch gate's bisected check, whose trial (GY-5283) runs the build and that check alone;
      * `knownRed` names which of the trial's failing checks also fail on the verified commit (filing each once), and only those never fail the revert.
      * The check itself is the caller's to judge there: the gate excuses it only as smoke at the step the verified commit already fails (GY-4900).
+     * Failing alone, the check is `baseStillFails` — the gate confirmed it on the base tip — so the gate bisects the reverted tip.
      */
     check?: string; knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]> }): Promise<{ ok: true; knownRed?: string[] } | { held: string } | { retry: string }> {
   const stop = new AbortController(), startMs = input.startMs ?? revertStartMs;
@@ -289,7 +290,13 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
   const known = input.knownRed && failing.length ? await input.knownRed(failing, trialFailureReason({ run }) ?? '') : [];
   const onlyKnown = known.length > 0 && failing.every(check => known.includes(check));
   if (onlyKnown) input.onStep?.(`passed but for ${known.join(', ')}, which fail${known.length === 1 ? 's' : ''} on the verified commit too`);
-  const verdict = onlyKnown ? null : revertTrialVerdict(run);
+  // GY-3629: a trial failing only what the base tip fails too proves nothing yet, and the gate bisects the reverted tip for the next
+  // culprit: the base's own test failures (`failureIsBase`), or — for a trial narrowed to the gate's `check` (GY-5283) — that check
+  // itself, which the gate confirmed on the base tip. Nothing is pushed either way.
+  const check = input.check;
+  const onlyCheck = !!check && failing.length > 0 && failing.every(entry => entry === check)
+    && ((run.e2e ?? []).some(entry => entry.proof === check && entry.failed > 0) || run.tests.failed.some(file => `test:${file}` === check));
+  const verdict = onlyKnown ? null : onlyCheck ? { retry: baseStillFails } : revertTrialVerdict(run);
   if (verdict && 'retry' in verdict) return { retry: verdict.retry };
   if (verdict) return { held: `the revert of ${input.culpritKey}'s merge ${input.mergeSha.slice(0, 12)} failed its trial: ${verdict.held}` };
   if (await ports.push(input.revertSha, input.baseTip) !== 'pushed') return { retry: `the leased push of the revert of ${input.culpritKey}'s merge was rejected; the base moved` };

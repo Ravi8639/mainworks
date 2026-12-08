@@ -119,5 +119,6 @@ test('unit:top-bar-stylesheet — the top bar, status pill, command palette, sho
     assert.match(sheet, rule, `${name} rules live in web/components/top-bar.css`);
     assert.doesNotMatch(shared, rule, `${name} rules left web/style.css`);
   }
-  assert.match(read('web/main.tsx'), /import '\.\/style\.css';\nimport '\.\/components\/top-bar\.css';/, 'the shell imports the top bar sheet right after the shared sheet, the cascade position its rules held');
+  const sheets = read('web/main.tsx').split('\n').filter(line => /^import '.+\.css';$/.test(line)).map(line => line.slice(8, -2));
+  assert.deepEqual(sheets.slice(0, 2), ['./style.css', './components/top-bar.css'], 'the shell imports the top bar sheet right after the shared sheet, the cascade position its rules held');
 });

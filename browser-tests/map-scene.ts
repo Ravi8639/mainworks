@@ -238,6 +238,14 @@ export async function expectBaseClearOfBrief(page: Page, what: string): Promise<
   for (const thing of things) expect(boxesOverlap(thing, brief), `${what}: the status card covers "${thing.name}"`).toBe(false);
   for (const tag of tags) expect(boxesOverlap(tag, brief), `${what}: the status card covers the ${tag.kind} label "${tag.text}"`).toBe(false);
   expect(tags.some(tag => tag.kind === 'factory'), `${what}: the factory's board shows`).toBe(true);
+  // While main is red the gate alarm shares the top left: the status card hides none of it, and it hides no part of the base.
+  const alarm = page.locator('[data-map-gate-alarm]:visible');
+  if (await alarm.count()) {
+    const box = await alarm.evaluate(boxOf);
+    expect(boxesOverlap(box, brief), `${what}: the status card covers the gate alarm`).toBe(false);
+    for (const thing of things) expect(boxesOverlap(thing, box), `${what}: the gate alarm covers "${thing.name}"`).toBe(false);
+    for (const tag of tags) expect(boxesOverlap(tag, box), `${what}: the gate alarm covers the ${tag.kind} label "${tag.text}"`).toBe(false);
+  }
   for (const tag of tags.filter(entry => entry.kind === 'factory' || entry.kind === 'yard')) {
     expect(tag.x >= canvas.x && tag.right <= canvas.right && tag.y >= canvas.y && tag.bottom <= canvas.bottom, `${what}: "${tag.text}" shows whole inside the scene`).toBe(true);
     expect(boxesOverlap(tag, minimap), `${what}: "${tag.text}" is under the minimap`).toBe(false);

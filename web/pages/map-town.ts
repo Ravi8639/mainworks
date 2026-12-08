@@ -363,8 +363,8 @@ export function freeRegion(bounds: Town['bounds'], size: { width: number; height
   return best;
 }
 
-/** The status card the page floats over the scene's top left on a wide screen (GY-5120); on a phone it stacks under the scene. */
-export const statusCardOf = (scene: Element) => scene.closest('[data-map-scene]')?.parentElement?.querySelector('[data-map-brief]') ?? null;
+/** The top left corner the page floats over the scene on a wide screen: the gate alarm while main is red, over the status card (GY-5120, GY-5331); on a phone it stacks under the scene. */
+export const statusCardOf = (scene: Element) => scene.closest('[data-map-scene]')?.parentElement?.querySelector('[data-map-corner]') ?? null;
 
 /** What covers the scene on the page, in `scene`'s own pixels: the minimap and the status card, each where it shows over the scene. */
 export function coversOf(scene: Element, minimap: Element | null | undefined): Box[] {

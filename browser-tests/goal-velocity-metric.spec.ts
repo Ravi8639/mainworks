@@ -103,13 +103,13 @@ for (const width of [390, 1140, 1440]) {
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       release(); flowRead = 'pass';
       // Before any goal merge, the headline says so instead of disappearing.
-      await expect(block).toHaveText('No goal merges in the last 24 hours.', { timeout: 20_000 });
+      await expect(block).toHaveText('No goal merges in the last 24 hours; merges for a goal show here.', { timeout: 20_000 });
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       // A quiet day after a busy week: one line with the week's average, no arrow and no number twice.
       await seed.week(7); forgetFlow(engine.store);
       await page.evaluate(() => { location.hash = 'overview'; });
       await page.reload();
-      await expect(block).toHaveText('No goal merges in the last 24 hours (7-day average 1.0 a day).', { timeout: 20_000 });
+      await expect(block).toHaveText('No goal merges in the last 24 hours; the 7-day average is 1.0 a day.', { timeout: 20_000 });
       await expect(trend).toHaveCount(0);
       await expect(figure).toHaveCount(0);
       await noSideScroll();

@@ -351,11 +351,15 @@ def load_compose_config(run_dir, project_name, file_path):
     return base, config
 if verb in ('receive-pack', 'prepare-run'):
     mirror = os.path.join(mirrors, args[0] + '.git')
-    if not os.path.isfile(os.path.join(mirror, 'HEAD')):
+    # GY-5261: a mirror that is missing or not a valid repository (an empty or half-written directory) is made anew.
+    valid = lambda: quiet('git', '--git-dir=' + mirror, 'rev-parse', '--git-dir')
+    if not valid():
         os.makedirs(mirrors, exist_ok=True)
         with open(mirror + '.lock', 'a') as init_lock:
             fcntl.flock(init_lock, fcntl.LOCK_EX)
-            if not os.path.isfile(os.path.join(mirror, 'HEAD')): subprocess.check_call(['git', 'init', '-q', '--bare', mirror])
+            if not valid():
+                shutil.rmtree(mirror, ignore_errors=True)
+                subprocess.check_call(['git', 'init', '-q', '--bare', mirror])
     def has_commit(sha):
         return quiet('git', '--git-dir=' + mirror, 'cat-file', '-e', sha + '^{commit}')
 if verb == 'receive-pack':

@@ -21,7 +21,7 @@ import { growWorkerPool } from '../master/worker-pool.js';
 import { runCaretaker } from '../master/caretaker.js';
 import { runPlanner } from '../master/planner.js';
 import { testRunIn } from '../master/local-jobs.js';
-import { goalReviewOnInstall } from '../master/goal-review.js';
+import { goalReviewOnInstall, qaWalkOnInstall } from '../master/goal-review.js';
 import { endRegistrySlot, endRegistrySessionById, liveMasterSessions } from '../master/registry-slot.js';
 import { dispatchEffects } from '../dispatch/effects.js';
 import { dispatchReadTimeoutMs, readDispatchCursor, type DispatchCursor } from '../dispatch/cursor.js';
@@ -435,6 +435,14 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       return current().operatorAgent
         ? (input: import('../goal-review.js').GoalReviewInput) => goalReviewOnInstall(root, current(), input, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, mutate,
             createWork: async (body, key) => asOperatorAgent('work', body, key) as Promise<{ key: string }> })
+        : undefined;
+    },
+    // GY-5267: the read-only QA walk after deploys that changed web/; its defects are filed as the operator-agent identity, repeats noted as the coordinator.
+    get qaWalk() {
+      return current().operatorAgent
+        ? (input: import('../qa-walk.js').QaWalkInput) => qaWalkOnInstall(root, current(), input, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot,
+            createWork: async (body, key) => asOperatorAgent('work', body, key) as Promise<{ key: string }>,
+            note: (item, text, key) => mutate(`work/${item.id}/request`, { type: 'note', reason: text }, key) })
         : undefined;
     },
     growWorkers: (config, allowed) => growWorkerPool(root, config, allowed, id => fleetRequest(config as Parameters<typeof fleetRequest>[0], 'worker-identities', { body: { id } })),

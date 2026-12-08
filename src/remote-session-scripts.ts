@@ -83,18 +83,21 @@ def unbundle(name, data):
     path = os.path.join(session, name)
     open(path, 'wb').write(base64.b64decode(data))
     return out('bundle', 'unbundle', path).split()
-prior = handover.get('priorAttempts')
-if prior:
-    if prior.get('bundle'): unbundle('prior.bundle', prior['bundle'])
-    for ref, oid in prior.get('refs', {}).items(): git('update-ref', ref, oid)
-source = handover.get('sourceRefs')
-if source:
-    # GY-5185: the commits of the refs the item names, as one pack against the base; each under refs/graphyard/source/.
-    if source.get('pack'):
-        path = os.path.join(session, 'source.pack')
-        open(path, 'wb').write(base64.b64decode(source['pack']))
-        subprocess.run(['git', 'index-pack', '--stdin'], stdin=open(path, 'rb'), capture_output=True, check=True)
-    for ref, oid in source.get('refs', {}).items(): git('update-ref', ref, oid)
+# GY-5185, GY-5261: the commits of earlier attempts' branches and of the refs the item names (under refs/graphyard/source/), as one bundle against the base.
+commits = handover.get('commits')
+if commits:
+    if commits.get('bundle'):
+        path = os.path.join(session, 'commits.bundle')
+        open(path, 'wb').write(base64.b64decode(commits['bundle']))
+        res = git('bundle', 'unbundle', path)
+        if res.returncode != 0:
+            sys.stderr.write('could not unbundle session commits: %s\n' % (res.stderr.decode(errors='replace').strip() or 'git bundle unbundle failed'))
+            sys.exit(1)
+    for ref, oid in commits.get('refs', {}).items():
+        res = git('update-ref', ref, oid)
+        if res.returncode != 0:
+            sys.stderr.write('could not resolve %s (%s): %s\n' % (ref, oid, res.stderr.decode(errors='replace').strip() or 'git update-ref failed'))
+            sys.exit(1)
 def sync():
     try: send()
     except Exception: pass

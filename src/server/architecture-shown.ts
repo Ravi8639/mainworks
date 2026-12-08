@@ -30,20 +30,22 @@ export async function shownArchitecture(services: Services, repository: string) 
   const served = serving?.commit ?? (watched?.observedAt && !watched.error ? watched.serving ?? null : null);
   const target = served ?? serving?.main ?? null;
   const pool = engine.store.pool;
-  let row: { revision: string; document: ArchitectureDocument | null; same_as: string | null } | undefined;
+  // GY-5166: pick the graph by revision alone and load only its document; reading every stored document in the window
+  // to pick one made each Map read take seconds per few hundred merges, so on the live install it never answered.
+  let row: { revision: string; same_as: string | null } | undefined;
   let ancestors: string[] = [];
   if (target && read) {
     ancestors = (await read(['rev-list', `--max-count=${ancestorWindow}`, target]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
     if (ancestors.length) {
-      const rows = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 AND revision = ANY($2)', [repository, ancestors])).rows;
+      const rows = (await pool.query('SELECT revision, same_as FROM architecture_graphs WHERE repository = $1 AND revision = ANY($2)', [repository, ancestors])).rows;
       const byRevision = new Map(rows.map(entry => [entry.revision, entry]));
       row = ancestors.map(revision => byRevision.get(revision)).find(Boolean);
     }
   }
   if (!row && (!served || !ancestors.length)) {
-    row = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 ORDER BY created_at DESC LIMIT 1', [repository])).rows[0];
+    row = (await pool.query('SELECT revision, same_as FROM architecture_graphs WHERE repository = $1 ORDER BY created_at DESC LIMIT 1', [repository])).rows[0];
   }
-  const graph: ArchitectureDocument | null = row ? row.document ?? (await pool.query('SELECT document FROM architecture_graphs WHERE repository = $1 AND revision = $2', [repository, row.same_as])).rows[0]?.document ?? null : null;
+  const graph: ArchitectureDocument | null = row ? (await pool.query('SELECT document FROM architecture_graphs WHERE repository = $1 AND revision = $2', [repository, row.same_as ?? row.revision])).rows[0]?.document ?? null : null;
   return { own, servingRoot, read, serving, served, target, ancestors, row, graph };
 }
 

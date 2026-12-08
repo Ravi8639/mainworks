@@ -115,7 +115,7 @@ async function tailnetFront(socketPath: string, login: string) {
       const end = head.indexOf('\r\n\r\n');
       if (end < 0) return;
       sent = true;
-      const lines = head.subarray(0, end).toString('latin1').replace(/^Connection: keep-alive\r?$/im, 'Connection: close');
+      const lines = head.subarray(0, end).toString('latin1').split('\r\n').map(line => /^connection: keep-alive/i.test(line) ? 'Connection: close' : line).join('\r\n');
       upstream.write(Buffer.concat([Buffer.from(lines, 'latin1'), Buffer.from(`\r\nTailscale-User-Login: ${login}`), head.subarray(end)]));
     });
     upstream.pipe(client);
@@ -129,7 +129,6 @@ test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in wi
   const restoreEnv = patchEnv(unset);
   try {
     const browser = { Host: `127.0.0.1:${plane.port}`, Origin: plane.url, 'Sec-Fetch-Site': 'same-origin', Authorization: 'Bearer' };
-    const local = { Host: browser.Host, Origin: plane.url, 'Sec-Fetch-Site': 'same-origin' }, tailnet = { Host: 'mainworks.tailnet.ts.net', 'Sec-Fetch-Site': 'same-origin' };
 
     // The owner on the tailnet is the owner admin; an invited tailnet user reads.
     const ownerTailnet = await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': ownerLogin, 'Sec-Fetch-Site': 'none' });
@@ -147,11 +146,14 @@ test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in wi
     assert.equal(ownerWrite.status, 200, JSON.stringify(ownerWrite.body));
     assert.equal((await socketRequest(plane.socketPath, '/api/owner', { 'Tailscale-User-Login': guestLogin, 'Sec-Fetch-Site': 'same-origin' }, 'POST', { name: 'Friend', email: guestLogin })).status, 403);
 
-    // The Lead's terminal (it shows credentials) opens by the same rule, before any token is asked for.
+    // The Lead's terminal (it shows credentials) opens by the same rule, before any token is asked for. A browser's
+    // WebSocket handshake carries Origin and no Sec-Fetch-Site, as Chromium sends it.
+    const handshake = { Host: browser.Host, Origin: plane.url }, tailnet = { Host: 'mainworks.tailnet.ts.net', Origin: 'http://mainworks.tailnet.ts.net' };
     assert.equal(await upgradeStatus({ socketPath: plane.socketPath }, { ...tailnet, 'Tailscale-User-Login': ownerLogin }), 101, 'the owner on the tailnet opens the terminal');
     assert.equal(await upgradeStatus({ socketPath: plane.socketPath }, { ...tailnet, 'Tailscale-User-Login': guestLogin }), 403, 'a guest on the tailnet never opens it');
-    assert.equal(await upgradeStatus({ port: plane.port }, local), 101, 'a browser on this machine opens the terminal');
-    assert.equal(await upgradeStatus({ port: plane.port }, { Host: browser.Host }), 403, 'a headerless local client never opens it');
+    assert.equal(await upgradeStatus({ port: plane.port }, handshake), 101, 'a browser on this machine opens the terminal');
+    assert.equal(await upgradeStatus({ port: plane.port }, { Host: browser.Host }), 403, 'a local client that is no browser never opens it');
+    assert.equal(await upgradeStatus({ port: plane.port }, { ...handshake, Origin: 'http://evil.example' }), 401, 'nor does a page from another site');
 
     // A browser on this machine is the owner admin by default, for reads and writes alike.
     const localStatus = await localRequest(plane.url, '/api/status', { headers: browser });
@@ -179,13 +181,13 @@ test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in wi
     assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': ownerLogin })).status, 401);
     assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': guestLogin })).status, 401);
     assert.equal((await localRequest(plane.url, '/api/status', { headers: { ...browser, 'Sec-Fetch-Site': 'none' } })).status, 401, 'a typed address too');
-    assert.equal(await upgradeStatus({ port: plane.port }, local), 401, 'the tokenless terminal too');
+    assert.equal(await upgradeStatus({ port: plane.port }, handshake), 401, 'the tokenless terminal too');
     assert.equal(await upgradeStatus({ socketPath: plane.socketPath }, { ...tailnet, 'Tailscale-User-Login': ownerLogin }), 401, 'on the tailnet too');
     const headerless = await localRequest(plane.url, '/api/status');
     assert.deepEqual([headerless.status, headerless.body.actor?.role], [200, 'reader'], 'a local agent read is unchanged');
     const withToken = await localRequest(plane.url, '/api/status', { headers: { ...browser, Authorization: `Bearer ${adminToken}` } });
     assert.deepEqual([withToken.status, withToken.body.actor.role], [200, 'admin']);
-    assert.equal(await upgradeStatus({ port: plane.port }, { ...local, 'Sec-WebSocket-Protocol': `graphyard, ${adminToken}` }), 101, 'a token still opens the terminal');
+    assert.equal(await upgradeStatus({ port: plane.port }, { ...handshake, 'Sec-WebSocket-Protocol': `graphyard, ${adminToken}` }), 101, 'a token still opens the terminal');
   } finally {
     restoreEnv();
     await plane.close();
@@ -293,11 +295,11 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     await guest.page.evaluate(() => { location.hash = '#look'; });
     await themeRow(guest.page).locator('.settings-body').waitFor({ timeout: 10_000 });
     assert.equal(await sessionButtons(guest.page, themeRow(guest.page)).innerText(), 'Sign in', 'Settings offers it too');
-    // Signing in with a token gives a session, and that session signs out.
+    // Signing in with a token gives a session, and that session signs out. (The page stays on Settings.)
     await sessionButtons(guest.page, themeRow(guest.page)).click();
     await guest.page.getByLabel('Access token').fill(plane.adminToken);
     await guest.page.getByRole('button', { name: 'Open control plane' }).click();
-    await lead(guest.page);
+    await guest.page.locator('header.main-top-bar').waitFor({ state: 'visible', timeout: 20_000 });
     assert.match(await account(guest.page), /Owner$/);
     assert.equal(await sessionButtons(guest.page).innerText(), 'Sign out');
     await sessionButtons(guest.page).click();

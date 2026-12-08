@@ -144,14 +144,21 @@ const ownerActor = (services: Services): Principal => services.principals.find(p
   ?? { id: 'owner', role: 'admin', sessionKind: 'human', displayName: 'Owner' };
 
 /**
+ * A browser's request: its fetches and navigations carry Sec-Fetch-Site, and its WebSocket handshakes (the
+ * Lead's terminal) carry Origin instead; agents' clients send neither.
+ */
+const fromBrowser = (req: IncomingMessage) => req.headers['sec-fetch-site'] !== undefined
+  || (String(req.headers.upgrade ?? '').toLowerCase() === 'websocket' && req.headers.origin !== undefined);
+
+/**
  * GY-5349: who a tokenless request is. Mainworks serves only this machine and its owner's tailnet, so a
  * person's browser needs no token: on the serve socket Tailscale-User-Login names them (the owner's login,
  * their `config owner` email, is the owner; anyone else on the tailnet reads), and a browser on this machine
- * (it sends Sec-Fetch-Site; agent clients do not) is the owner. requireBrowserToken in settings turns both
- * off for browsers. A headerless local read stays the local viewer.
+ * is the owner. requireBrowserToken in settings turns both off for browsers. A headerless local read stays
+ * the local viewer.
  */
 export async function browserActor(services: Services, req: IncomingMessage): Promise<Principal | null> {
-  const browser = req.headers['sec-fetch-site'] !== undefined;
+  const browser = fromBrowser(req);
   if (/^(?:1|true|on|yes)$/i.test(setting('REQUIRE_BROWSER_TOKEN') ?? '')) return !browser && localRead(req) ? localViewer : null;
   const login = viaTailscale.has(req) ? req.headers['tailscale-user-login'] : undefined;
   if (typeof login === 'string' && login) {

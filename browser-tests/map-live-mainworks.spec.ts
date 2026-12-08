@@ -157,6 +157,7 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     await plane.engine.observe(shipped.id, shipped.revision, itemObservation(shipped, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: ['src/merge-writer/executor.ts'] }));
     const mergeSha = inClone(clone, 'commit-tree', `${served}^{tree}`, '-p', served, '-m', `Merge ${shipped.key}: Show the line on the Map`);
     inClone(clone, 'update-ref', 'HEAD', mergeSha);
+    inClone(clone, 'update-ref', 'refs/remotes/origin/main', mergeSha);
     // Its proof passes on its head, as a producer records it, so the merge writer may land it.
     const proof = 'e2e:map-live-mainworks', observed = (await plane.store.workItem(shipped.id))!;
     await plane.engine.execute({ id: 'map-live-producer', role: 'producer', proofs: [proof] }, 'evidence', shipped.id, { proof, sha: observed.candidate!.sha, baseSha: observed.candidate!.baseSha,

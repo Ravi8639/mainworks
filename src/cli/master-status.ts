@@ -6,6 +6,7 @@ import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
 import { observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreenOrError } from '../master/prompt-delivery.js';
+import { detectPaneLoggedOut } from '../master/runtime-prompt.js';
 import type { Work } from '../model/work.js';
 import { type ChildRun, defaultChildRun } from '../child-runner.js';
 import { daemonSummary, pinnedCliLine } from '../daemon/run.js';
@@ -15,7 +16,7 @@ import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction }
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures } from '../daemon/cycle.js';
 import { testQueueStatus, workerGrowthKey } from '../daemon/cycle-dispatch.js';
-import { masterLaunchKey, masterLaunchBackoffAfter, nextHeartbeatLine } from '../daemon/cycle-master.js';
+import { masterLaunchKey, masterLaunchBackoffAfter, trustHoldLine, trustHoldNext, nextHeartbeatLine } from '../daemon/cycle-master.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
 import { cpuPerMergedItem, cpuWaiting } from '../daemon/cpu-pressure.js';
 import { heatReading } from '../merge-writer/trial-load.js';
@@ -35,6 +36,7 @@ import { deployLines } from '../deploy-commands.js';
 import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, readGateRecord } from '../batch-gate.js';
 import { readLoopBehind } from '../daemon/host-diagnostics.js';
 import { thisWeekReport } from '../project-memory.js';
+import { qaFigures } from '../model/qa-walk.js';
 import { trialTestGateStatus } from '../merge-writer/trial-environment.js';
 import { benchedHostAttention, connectionResetAttention, heatFallbacksInLastHour, outdatedShimAttention, readHeatFallbacks, readRemoteShardRuns, remoteShardSummary, zeroRemoteShareAttention } from '../merge-writer/remote-shards.js';
 import { attemptLabel, readAttemptLaunch, type AttemptLaunch } from '../master/session-resume.js';
@@ -219,6 +221,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const session = master.forPerson ? state?.personalMasters[master.forPerson] : state?.master;
   const masterAgent = session?.agentName ? runtime.agents.find(agent => agent.name === session.agentName || (!!session.pane && agent.pane_id === session.pane)) : undefined;
   const { screen: masterScreen, error: screenError } = session?.agentName ? await readSessionScreenOrError(masterAgent?.pane_id ?? session.agentName, run) : { screen: undefined, error: null };
+  // GY-5304: a Lead whose pane shows its runtime's login refusal, or whose account the registry already holds as not logged in, says so until the loop relaunches it.
+  const loginExpired = (!!masterScreen && !!detectPaneLoggedOut(masterScreen)) || fleet?.accounts?.find(account => account.name === session?.account)?.loggedIn === false;
   const loop = state ? daemonSummary(state, now, master.run.intervalSeconds * 1000, master.hostId, masterAgent) : null;
   const sessions = snapshot.work.flatMap(item => (item.sessions ?? []).filter(session => session.state === 'running')
     .map(session => ({ work: item.key, id: session.id, kind: session.kind, pane: session.pane, live: runtime.available ? runtime.agents.some(agent => !!session.pane && agent.pane_id === session.pane) : null,
@@ -318,8 +322,11 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const fetchRefused = state?.actions[fetchRefusalKey]?.state === 'failed' ? [{ subject: 'the repository', text: state.actions[fetchRefusalKey]!.detail, next: 'Fix what the line names; the loop fetches again once its backoff passes and clears this' }] : [];
   // GY-3336: the master session's launch failing the same way three times — one line while the
   // loop's backoff stands, instead of a failed pane per cycle.
+  // GY-5246: a Lead launch held on the folder-trust prompt for a settings file — one line until the file changes.
   const launchRefused = state?.actions[masterLaunchKey];
-  const launchBackoff = launchRefused?.state === 'failed' && launchRefused.attempts >= masterLaunchBackoffAfter
+  const trustHold = session?.trustHold;
+  const launchBackoff = trustHold ? [{ subject: 'the Lead', text: trustHoldLine(trustHold.file), next: trustHoldNext(trustHold.file, trustHold.leadRules) }]
+    : launchRefused?.state === 'failed' && launchRefused.attempts >= masterLaunchBackoffAfter
     ? [{ subject: 'the master session', text: launchRefused.detail, next: 'Repair the cause the failure names; the loop launches the master again once its backoff passes' }] : [];
   // GY-3293: a cycle step failing the same way ten consecutive cycles — attention naming the step
   // and the error, raised by the loop itself (the same line the dashboard's Setup page carries as
@@ -476,7 +483,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     loop: loop ? { state: loop.liveness.state, detail: loop.liveness.detail, cycle: loop.cycle, steps: loop.metrics?.steps ?? null } : { state: 'absent', detail: 'The loop cursor cannot be read' },
     // The loop's own master session (GY-2949): working / idle / `limited until T` while the account hold stands / absent.
     // GY-4194: nextHeartbeat shows the next Lead heartbeat time (or paused when no work can move) in one line.
-    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now), screenError,
+    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now),
+      screenError: loginExpired ? 'login expired' : screenError,
       // GY-4899: whether the running Lead is sandboxed, and what its next launch changes.
       ...((sandbox) => sandbox ? { sandbox } : {})(leadSandboxLine(root, master.run.leadSandbox)) },
     delivery: stalled.length ? { state: 'stalled', reason: stalled.map(cause => cause.detail).join('\n'), nextAction: stalledDeliveryAction }
@@ -485,6 +493,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
         nextAction: 'Wait: the revert lands on its own and the held items resume after it' }
       : { state: state?.mergeWriter.inFlight ? 'validating' : 'no shared base failure', reason: null, nextAction: null },
     deliverySpeed: deliverySpeed(merged, open, now),
+    // GY-5267: bugs the owner found this week, and the share of the QA walk's settled filings that merged as fixes.
+    qa: qaFigures(snapshot.work, now).line,
     flow: flow ? {
       '6h': { ...flow['6h'], starvedShare: starvedShare(state?.supplyHistory ?? [], 6, now) },
       '24h': { ...flow['24h'], starvedShare: starvedShare(state?.supplyHistory ?? [], 24, now) },

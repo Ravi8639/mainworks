@@ -141,6 +141,8 @@ const masterSessionRecordSchema = z.object({
   launchFailures: z.record(z.string().max(200), z.object({ reason: z.string().max(500), count: z.number().int().min(1), at: z.string() }).strict()).default({}),
   /** Accounts temporarily unusable for master launches after repeated identical launch failures (GY-3519). */
   unusableAccounts: z.record(z.string().max(200), z.object({ until: z.string(), reason: z.string().max(500) }).strict()).default({}),
+  /** GY-5246: the settings file whose folder-trust prompt stopped the last launch, its stamp then, and whether it holds the Lead's own rules (written back at each launch); no launch while the stamp is unchanged. */
+  trustHold: z.object({ file: z.string().max(1000), stamp: z.string().max(100), leadRules: z.boolean() }).strict().nullable().default(null),
 }).strict();
 export const masterSessionSchema = masterSessionRecordSchema.extend({
   /** Unread histories remain addressable with their original session and delivery provenance. */
@@ -316,6 +318,9 @@ export const daemonStateSchema = z.object({
   deliveryAlerts: z.object({ served: z.string().max(64).nullable().default(null), uatFailed: z.string().max(64).nullable().default(null) }).strict().default({ served: null, uatFailed: null }),
   /** GY-5104: the served commit the goal review last read, and the goals a deploy made live whose review has not settled. */
   goalReview: z.object({ served: z.string().max(64).nullable().default(null), pending: z.array(z.string().max(120)).max(100).default([]) }).strict().default({ served: null, pending: [] }),
+  /** GY-5267: the served commit the QA walk last read; the routes deploys since its last walk changed (since `since`), whether a walk is owed, and when the last one ran. */
+  qaWalk: z.object({ served: z.string().max(64).nullable().default(null), since: z.string().max(64).nullable().default(null), pages: z.array(z.string().max(40)).max(50).default([]), owed: z.boolean().default(false), lastAt: z.string().max(64).nullable().default(null), walks: z.number().int().min(0).default(0) }).strict()
+    .default({ served: null, since: null, pages: [], owed: false, lastAt: null, walks: 0 }),
   /** Shared project memory (GY-1125): recent decisions and merges. */
   projectMemory: projectMemorySchema.default(() => emptyProjectMemory(new Date().toISOString())),
   /** GY-4070: the GitHub API calls the loop made in the last hour, by source, and the share its observation polling stays under. */

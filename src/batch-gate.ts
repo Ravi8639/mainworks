@@ -23,6 +23,7 @@ import { failingStepName, judgeSmoke, type SmokeFailure } from './model/smoke-fa
 import type { Work } from './model.js';
 import { baseStillFails, type ServeLanding } from './merge-writer/serve-revert.js';
 import type { PreviewCaseRun } from './merge-writer/served-previews.js';
+import { neverRan } from './merge-writer/e2e-trial.js';
 import { onboardingFailure, type OnboardingRun } from './onboarding-time.js';
 import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js';
 import { hostCause } from './dispatch/host-cause.js';
@@ -436,7 +437,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       }) : []];
       // A test file's assertion, else an E2E case's failing step on the tip (GY-5085), is the text that names a failure the host's.
       const seenAssertion = (check: string) => ports.seen?.assertions[check] ?? (check.startsWith('test:') ? ports.seen?.assertions[check.slice(5)] : stepAt(tip, check)) ?? '';
-      flakes = rerun.filter(check => !again.includes(check));
+      // GY-5301: a case the first run never started (its budget ran out, or another required case stopped it) failed nothing of its own, so passing its re-run is no flake.
+      flakes = rerun.filter(check => !again.includes(check) && !neverRan(ports.seen?.failures?.[`${tip} ${check}`]?.detail));
       for (const check of flakes) if (check.startsWith('test:')) noteFlake(check.slice(5));
       await fileWithHostCauses(ports, record, at, flakes, seenAssertion, `The batch gate on ${short(tip)}`, rest => {
         const machines = rest.length >= flakeBurstThreshold ? ports.machines?.() : undefined;

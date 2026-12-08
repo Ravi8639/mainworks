@@ -43,10 +43,12 @@ const dueAt = `(SELECT MIN(COALESCE(GREATEST(
 const number = (path: string) => `graphyard_number(${path})`;
 /**
  * GY-3764: the item's attempts, only the fields the flow reads (GY-5019: with the cause the watch
- * supervisor recorded), and the latest time any of them was claimed or ended, so the flow reads the
+ * supervisor recorded; GY-5287: with the ending the attempt bound wrote on its capacity record), and the latest time any of them was claimed or ended, so the flow reads the
  * index alone and never a whole document.
  */
-const attempts = `SELECT jsonb_agg(jsonb_build_object('claimedAt', a->'claimedAt', 'endedAt', a->'endedAt', 'end', a->'end') || jsonb_strip_nulls(jsonb_build_object('cause', a->'cause'))) AS attempts,
+const attempts = `SELECT jsonb_agg(jsonb_build_object('claimedAt', a->'claimedAt', 'endedAt', a->'endedAt', 'end', a->'end') || jsonb_strip_nulls(jsonb_build_object('cause', a->'cause',
+      'ending', (SELECT e->'ending' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.document->'capacity'->'exhaustions') = 'array' THEN d.document->'capacity'->'exhaustions' ELSE '[]'::jsonb END) WITH ORDINALITY x(e, n)
+        WHERE e->>'role' = 'worker' AND e->'epoch' = a->'epoch' AND jsonb_typeof(e->'ending') = 'string' ORDER BY n DESC LIMIT 1)))) AS attempts,
     GREATEST(MAX(graphyard_timestamptz(a->>'claimedAt')), MAX(graphyard_timestamptz(a->>'endedAt'))) AS touched_at
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.document->'pipeline'->'attempts') = 'array' THEN d.document->'pipeline'->'attempts' ELSE '[]'::jsonb END) a`;
 

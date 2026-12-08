@@ -441,11 +441,11 @@ export function freeRegion(bounds: Town['bounds'], size: { width: number; height
 /** The top left corner the page floats over the scene on a wide screen: the gate alarm while main is red, over the status card (GY-5120, GY-5331); on a phone it stacks under the scene. */
 export const statusCardOf = (scene: Element) => scene.closest('[data-map-scene]')?.parentElement?.querySelector('[data-map-corner]') ?? null;
 
-/** What covers the scene on the page, in `scene`'s own pixels: the minimap and the status card, each where it shows over the scene. */
+/** What covers the scene on the page, in `scene`'s own pixels: the minimap, the status card and the railway along the bottom, each where it shows over the scene. */
 export function coversOf(scene: Element, minimap: Element | null | undefined): Box[] {
   const here = scene.getBoundingClientRect();
   if (!here.height) return [];
-  return [minimap, statusCardOf(scene)].flatMap(element => {
+  return [minimap, statusCardOf(scene), scene.closest('[data-map-scene]')?.querySelector('[data-map-rail]')].flatMap(element => {
     const rect = element?.getBoundingClientRect();
     if (!rect?.height || rect.right <= here.left || rect.left >= here.right || rect.bottom <= here.top || rect.top >= here.bottom) return [];
     return [{ left: rect.left - here.left, top: rect.top - here.top, width: rect.width, height: rect.height }];

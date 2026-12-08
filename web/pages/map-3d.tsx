@@ -385,6 +385,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       });
       roads.instanceMatrix.needsUpdate = true;
       if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
+      // An instanced mesh is culled by the sphere it had when first drawn: refit it, or roads shown later vanish at the view's edge.
+      roads.computeBoundingSphere();
     };
     paintRoads([]);
     roads.count = town.roads.length;
@@ -437,6 +439,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         chevrons.setMatrixAt(index * CHEVRON_STEPS.length + step, matrix);
       }));
       chevrons.instanceMatrix.needsUpdate = true;
+      chevrons.computeBoundingSphere();
     };
     /** A faint line's chevrons are pale and light to their kind's colour as the pulse passes; a solid line's are its colour and flash white. */
     const glowChevrons = (time: number, on: boolean) => {
@@ -510,7 +513,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       });
       pose();
       botBody.count = botHead.count = crowd.length;
-      for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
+      for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; mesh.computeBoundingSphere(); }
       requestRender();
       if (crateCount === Math.min(12, waitingCount)) return;
       crateCount = Math.min(12, waitingCount);

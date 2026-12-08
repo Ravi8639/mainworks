@@ -80,6 +80,11 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
   const previousRoot = process.env.MAINWORKS_REPOSITORY_ROOT;
   process.env.MAINWORKS_REPOSITORY_ROOT = root;
   try {
+    // An empty ledger in a checkout that declares no features answers an empty map, not an error.
+    process.env.MAINWORKS_REPOSITORY_ROOT = await temporaryDirectory('feature-map-empty');
+    const empty = await apiOk(url, token(reader), 'feature-map') as FeatureMapDocument;
+    assert.deepEqual([empty.schema, empty.pillars, empty.omittedFeatures], [featureMapSchema, [], 0]);
+    process.env.MAINWORKS_REPOSITORY_ROOT = root;
     const first = await delivered({ goal: 'Bet 2: Feature Map', title: 'Feature Map 1/3: Build the living Feature Map model and the bounded endpoint that serves it', slice: 'product' });
     const second = await delivered({ goal: 'Feature Map', title: 'Feature Map 2/3: Draw the map', slice: 'product' });
     const filed = (await api(url, token(admin), 'work', { body: { why: 'Owners see infra.', simplest: 'One item.', title: 'Map the machines', goal: 'Fleet view', slice: 'infrastructure', type: 'chore', criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['e2e:fixture'] }] } })) as { status: number; body: Work };

@@ -223,8 +223,11 @@ test('e2e:ui-overview — a real human decision opens for both roles and only th
         await expect(page.getByRole('button', { name: /Approve the paid plan$/ })).toHaveCount(0);
         expect((await api(plane.url, token, `work/${item.id}/answer`, { body: { request: parked.humanRequest!.id, choice: 'upgrade' } })).status).toBe(403);
       } else {
+        // GY-5277: on a loaded host the answer's write outlasted the 5 s a poll allows; wait for its response from before the click.
+        const written = answered(page, `work/${item.id}/answer`);
         await page.getByRole('button', { name: /Approve the paid plan$/ }).click();
-        await expect.poll(async () => (await plane.store.workItem(item.id))?.humanRequest ?? null).toBeNull();
+        await written;
+        expect((await plane.store.workItem(item.id))?.humanRequest ?? null).toBeNull();
         expect((await plane.store.workItem(item.id))?.humanRequests?.at(-1)?.answer?.outcome).toBe('provided');
       }
       await page.getByLabel('Account menu').click();

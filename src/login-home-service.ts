@@ -1,5 +1,7 @@
 // GY-5255: the login-home service, split from src/login-home.ts: the HTTP server that lends logins under one refresh
 // lease per account, and the registry read that widens the homes it serves (GY-5115). The borrow client stays in login-home.ts.
+// GY-5296: while a person's own session on this machine reads a login home directly, nothing lent from it carries a refresh
+// token and no local session holds the lease, so only that session refreshes.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';

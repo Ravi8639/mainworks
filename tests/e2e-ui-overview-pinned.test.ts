@@ -33,12 +33,13 @@ test("unit:e2e-ui-overview-pinned — each recheck of the onboarding test waits,
   assert.doesNotMatch(body, /name: '(?:Check connection|Refresh status)', exact: true \}\)\.click\(\)/, 'no recheck button is clicked without waiting for its reads');
 });
 
-// GY-5277: the post-verify sweep failed e2e:ui-overview's human-decision test on main twice. After the
-// operator's click it read the store for the answer inside the 5 s an expect allows, while the suite is
-// fullyParallel and the 4,000-item workload test ran beside it; the answer is one transaction
-// (answerHumanDecision in src/server/waits.ts) with no 5 s contract, and on the loaded host it outlasted the
-// poll. The test now waits, from before its click, for the response of the write the page sends, and then
-// reads the store once: the same signal the rechecks above wait for.
+// GY-5277: the post-verify sweep failed e2e:ui-overview's human-decision test on main twice, on two hosts
+// under load. After the operator's click it read the store for the answer inside the 5 s an expect allows;
+// the suite is fullyParallel, so that click's write shares the host (and the run's Postgres cluster) with
+// the 4,000-item workload test, and the answer is one transaction (answerHumanDecision in
+// src/server/waits.ts) with no 5 s contract: on the loaded host it outlasted the poll. The test now waits,
+// from before its click, for the response of the write the page sends, and then reads the store once: the
+// same signal the rechecks above wait for.
 const decisionStart = spec.indexOf("test('e2e:ui-overview — a real human decision");
 const decision = decisionStart < 0 ? '' : spec.slice(decisionStart, spec.indexOf('\nimport { loopPresenceHeader', decisionStart));
 // The page posts the operator's answer to work/<item id>/<the open request row's command> (openHumanRequests in src/model/human-request.ts).
@@ -48,6 +49,6 @@ test('unit:e2e-ui-overview-pinned — the operator answer waits, from before its
   assert.ok(decision && answerCommand, 'the human-decision test is in browser-tests/ui-overview.spec.ts, and the open request row names the command the page posts');
   const waited = new RegExp(`const written = answered\\(page, \`work\\/\\$\\{item\\.id\\}\\/${answerCommand}\`\\);\\s*await page\\.getByRole\\('button', \\{ name: \\/Approve the paid plan\\$\\/ \\}\\)\\.click\\(\\);\\s*await written;`);
   assert.match(decision, waited, `the operator answer waits, from before its click, for the response of the page's work/<item id>/${answerCommand} write`);
-  assert.doesNotMatch(decision, /expect\.poll\(/, 'the answer is not read from the store inside the 5 s an expect allows');
+  assert.doesNotMatch(decision, /expect\.poll\(/, 'the human-decision test has no expect.poll: each is bounded by the 5 s an expect allows, which a loaded host outlasts');
   assert.match(decision, /\?\.humanRequest \?\? null\)\.toBeNull\(\);\s*expect\(\(await plane\.store\.workItem\(item\.id\)\)\?\.humanRequests\?\.at\(-1\)\?\.answer\?\.outcome\)\.toBe\('provided'\);/, 'once the write has answered, the request is cleared and the answer is recorded as provided');
 });

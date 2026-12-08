@@ -16,7 +16,8 @@ import { conversationHome, defaultLoginHomeDirs, lendConversation, readLoginFile
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const field = (value: unknown) => String(value ?? '').trim();
 const trimSlash = (url: string) => url.replace(/\/+$/, '');
-type RefreshLease = { leaseId: string; account: string; home: string; holder: string; sessionId: string; expiresAt: number };
+/** GY-5296: `remote` marks a lease a session on another host holds; it keeps it while a person's own session reads the home, since that home lends it nothing more. */
+type RefreshLease = { leaseId: string; account: string; home: string; remote: boolean; holder: string; sessionId: string; expiresAt: number };
 type LoginHomeServerOptions = { host: string; token: string; allowedHomes: string[]; bind?: string; port?: number; leaseTtlMs?: number; hostsFile?: string; knownHosts?: string; configHome?: string; home?: string; fetch?: typeof fetch; registryHomes?: () => Promise<string[]>; run?: ChildRun };
 type RouteResult = [number, unknown];
 
@@ -201,7 +202,7 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       if (refused) return refused;
       const existing = activeLease(account, now);
       const grant = readers.length ? null : !existing || existing.sessionId === sessionId
-        ? { leaseId: existing?.leaseId ?? randomUUID(), account, home, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
+        ? { leaseId: existing?.leaseId ?? randomUUID(), account, home, remote: body.remote === true, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }
         : null;
       if (grant) leases.set(account, grant);
       const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens, body.tokens === true ? tokenFiles : loginFiles);
@@ -210,9 +211,9 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     },
     '/renew': (body, _req, now) => {
       const existing = matchingLease(field(body.account), field(body.leaseId), now);
-      // GY-5296: a lease ends once a person's own session reads its home, so its holder borrows the access token alone from then on.
-      if (existing && sessionsOutsideLease(onDisk(existing.home)).length) leases.delete(existing.account);
-      if (!existing || !leases.has(existing.account)) return [409, { ok: false, error: 'refresh lease lost or expired' }];
+      // GY-5296: a local holder's lease ends once a person's own session reads its home, so it borrows the access token alone from then on.
+      if (existing && !existing.remote && sessionsOutsideLease(onDisk(existing.home)).length) { leases.delete(existing.account); return [409, { ok: false, error: 'refresh lease lost or expired' }]; }
+      if (!existing) return [409, { ok: false, error: 'refresh lease lost or expired' }];
       existing.expiresAt = now + clampTtl(body.ttlMs);
       return [200, { ok: true, expiresAt: new Date(existing.expiresAt).toISOString() }];
     },
@@ -226,11 +227,6 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
         writeConversationFiles(conversationHome(onDisk(home), body.conversation), body.conversationFiles, true);
       }
       if (!matchingLease(account, field(body.leaseId), now)) return [200, { ok: true, accepted: false, written: [], reason: 'another session holds the refresh lease' } satisfies ReturnResponse];
-      // GY-5296: if a person's own session started reading the home since the lease was granted, never overwrite its login file.
-      if (sessionsOutsideLease(onDisk(home)).length) {
-        leases.delete(account);
-        return [200, { ok: true, accepted: false, written: [], reason: 'a session outside the lease reads this home' } satisfies ReturnResponse];
-      }
       const allowedPaths = new Set(loginFiles.map(name => join(home, name))), written: string[] = [];
       for (const [path, base64] of Object.entries((body.files && typeof body.files === 'object' ? body.files : {}) as Record<string, string>)) {
         if (allowedPaths.has(path) && typeof base64 === 'string') { writePrivateFile(join(onDisk(home), path.slice(home.length)), base64); written.push(path); }

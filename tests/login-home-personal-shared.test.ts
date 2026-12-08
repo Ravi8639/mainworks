@@ -78,8 +78,8 @@ await post('/bye');
 async function startTokenServer(initial: { accessToken: string; refreshToken: string; expiresAt: number }) {
   let now = start, stop = false, version = 1, current = initial.refreshToken;
   const expires = new Map([[initial.accessToken, initial.expiresAt]]), live = new Set<string>(), seen = new Map<string, number>();
-  const sessions = new Map<string, { apiOk: number; apiFailed: string[]; invalidGrant: number; refreshes: number; refreshToken: boolean }>();
-  const of = (name: string) => sessions.get(name) ?? sessions.set(name, { apiOk: 0, apiFailed: [], invalidGrant: 0, refreshes: 0, refreshToken: false }).get(name)!;
+  const sessions = new Map<string, { apiOk: number; apiFailed: string[]; invalidGrant: number; refreshes: number; refreshToken: boolean; refreshTokenAt: number | null }>();
+  const of = (name: string) => sessions.get(name) ?? sessions.set(name, { apiOk: 0, apiFailed: [], invalidGrant: 0, refreshes: 0, refreshToken: false, refreshTokenAt: null }).get(name)!;
   const srv = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -88,7 +88,8 @@ async function startTokenServer(initial: { accessToken: string; refreshToken: st
     if (req.url === '/clock') { live.add(body.name); return send(200, { now, stop }); }
     if (req.url === '/seen') { seen.set(body.name, body.now); return send(200, {}); }
     if (req.url === '/bye') { live.delete(body.name); return send(200, {}); }
-    if (req.url === '/report') { session.refreshToken = true; return send(200, {}); }
+    // When a session last read a copy holding a refresh token, on the clock the day runs on.
+    if (req.url === '/report') { session.refreshToken = true; session.refreshTokenAt = now; return send(200, {}); }
     if (req.url === '/api') {
       const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '', expiresAt = expires.get(token);
       if (expiresAt !== undefined && expiresAt > body.at) { session.apiOk++; return send(200, {}); }
@@ -138,6 +139,11 @@ const sessionEnv = (extra: Record<string, string>) => {
   return env as NodeJS.ProcessEnv;
 };
 const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null ? Promise.resolve(child.exitCode) : once(child, 'exit').then(([code]) => code as number | null);
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const until = async (condition: () => unknown, what: string, output: () => string = () => '', ms = 60_000) => {
+  const end = Date.now() + ms;
+  while (!condition()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${output().slice(-1500)}`); await sleep(10); }
+};
 
 test(`${proof} — over a simulated day of builders borrowing the account the person's own Claude Code reads through ~/.claude, only it refreshes, it never gets invalid_grant, no lent copy holds a refresh token and every builder keeps a valid access token`, { timeout: 300_000 }, async () => {
   const initial = { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: start + hour };
@@ -219,8 +225,69 @@ test(`${proof} — Settings › Agents shows the account once, as shared with yo
     const page = renderToStaticMarkup(createElement(FleetOverview, { fleet: current }));
     assert.equal(page.split(`data-account-row="${ACCOUNT}"`).length - 1, 1, 'the account appears once');
     assert.equal(page.split('Shared with your own sign-in').length - 1, 1, 'the page says once that it is shared with your own sign-in');
-  } finally {
+    // The person's own session ends: the machine's next report drops the mark, and the page stops saying it.
     person.kill('SIGTERM');
     await ended(person);
+    await fleetRoleHealth(executor, 'no-such-role' as never, { logins, cacheMs: 0 });
+    const after = await view();
+    assert.deepEqual(after.accounts.map(account => [account.name, account.ownSignIn]), [[ACCOUNT, undefined]], 'the account is no longer marked shared');
+    assert.equal(renderToStaticMarkup(createElement(FleetOverview, { fleet: after })).includes('Shared with your own sign-in'), false, 'the page no longer says it is shared');
+  } finally {
+    if (person.exitCode === null && person.signalCode === null) person.kill('SIGTERM');
+    await ended(person);
+  }
+});
+
+test(`${proof} — a builder holding the refresh lease gives it up once the person's own session starts reading the home, and the lease returns when that session ends`, { timeout: 180_000 }, async () => {
+  const initial = { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: start + hour };
+  await writeFile(join(accountHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: initial }), { mode: 0o600 });
+  const tokens = await startTokenServer(initial);
+  const tokenFile = join(dir, 'login-home.token'), { token } = ensureLoginHomeTokenFile(tokenFile);
+  const loginHome = await startLoginHomeServer({ host: MACHINE, token, allowedHomes: [accountHome], home: personHome, leaseTtlMs: 60_000 });
+  const children: ChildProcess[] = [], output = new Map<string, string>();
+  const launch = (name: string, env: Record<string, string>) => {
+    const child = spawn(process.execPath, name === 'person' ? [join(bin, 'claude')] : [realCli, 'host', 'login-home', 'run', '--url', loginHome.url, '--host', MACHINE, '--account', ACCOUNT, '--home', accountHome,
+      '--token-file', tokenFile, '--session-id', name, '--holder', MACHINE, '--home-var', 'CLAUDE_CONFIG_DIR', '--', process.execPath, join(bin, 'claude')],
+    { cwd: dir, env: sessionEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+    output.set(name, '');
+    for (const stream of [child.stdout, child.stderr]) stream?.on('data', chunk => output.set(name, output.get(name)! + String(chunk)));
+    children.push(child);
+    return { child, exit: ended(child) };
+  };
+  const run = (name: string) => tokens.sessions.get(name)!;
+  const home = async () => JSON.parse(await readFile(join(accountHome, '.credentials.json'), 'utf8')).claudeAiOauth as { accessToken: string; refreshToken: string; expiresAt: number };
+  try {
+    // The builder runs first, as builders do overnight: it borrows the account through the lease, refresh token and all.
+    const builder = launch('builder', { TAG: 'builder', SESSION_NAME: 'builder', TOKEN_SERVER_URL: tokens.url, DURATION_MS: String(5 * hour), MAINWORKS_SESSION_SYNC_SECONDS: '0.05' });
+    await until(() => loginHome.activeLease(ACCOUNT) && tokens.sessions.get('builder')?.refreshToken, 'the builder to borrow the account through the lease', () => output.get('builder')!);
+    // The person's own Claude Code starts reading ~/.claude while the builder holds the lease.
+    const person = launch('person', { TAG: 'person', SESSION_NAME: 'person', TOKEN_SERVER_URL: tokens.url });
+    await until(() => loginHome.activeLease(ACCOUNT) === null, 'the builder to give up the lease', () => output.get('builder')!);
+    const sharedSince = tokens.now();
+    await tokens.advance(0);
+    while (tokens.now() < start + 4 * hour) { await tokens.advance(2 * minute); await sleep(40); }
+    assert.equal(run('person').invalidGrant, 0, `the person's session never receives invalid_grant: ${JSON.stringify(run('person'))}`);
+    assert.ok(run('person').refreshes >= 3, `the person's session refreshed each hour: ${run('person').refreshes}`);
+    assert.deepEqual(run('person').apiFailed, [], 'the person\'s session stays signed in');
+    assert.equal(run('builder').refreshes, 0, 'the builder holding the lease never refreshed the account once the person\'s session read the home');
+    assert.ok(run('builder').refreshTokenAt! < sharedSince, 'the builder\'s copy has held no refresh token since the person\'s session started');
+    assert.deepEqual(run('builder').apiFailed, [], 'the builder kept a valid access token');
+    assert.equal((await home()).refreshToken, tokens.current(), 'the login home holds the newest login, written by the person\'s session');
+    // The person's own session ends: the builder borrows through the lease again and keeps the login fresh itself.
+    person.child.kill('SIGTERM');
+    await person.exit;
+    const ownEndedAt = tokens.now();
+    await until(() => loginHome.activeLease(ACCOUNT) && run('builder').refreshTokenAt! >= ownEndedAt, 'the builder to borrow through the lease again', () => output.get('builder')!);
+    while (tokens.now() < start + 5 * hour) { await tokens.advance(2 * minute); await sleep(40); }
+    tokens.end();
+    assert.equal(await builder.exit, 0, `the builder ended cleanly: ${output.get('builder')?.slice(-1500)}`);
+    assert.equal(run('builder').refreshes, 1, 'the builder refreshed the account once it held the lease again');
+    assert.equal((await home()).refreshToken, tokens.current(), 'the builder handed its refresh back to the login home');
+    assert.equal(loginHome.activeLease(ACCOUNT), null, 'the ended builder released the lease');
+  } finally {
+    tokens.end();
+    for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await Promise.all(children.map(ended));
+    await loginHome.close(); await tokens.close();
   }
 });

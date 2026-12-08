@@ -401,6 +401,12 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   header.main-top-bar .caretaker-pill,header.main-top-bar .open-app,header.main-top-bar .pause-team-btn,header.main-top-bar .delegate-goal{padding:0 10px}
   header.main-top-bar .palette-button{padding:2px 6px}
 }
+/* Flex shrinks every shrinkable item at once, so even a subpixel share clips the pill's figures to an ellipsis ('137 merg…'):
+   where the bar has room the pill holds its width and only the repository name gives way. */
+@media(min-width:1181px) and (max-width:1439px){
+  header.main-top-bar .repo-pill{min-width:0}
+  header.main-top-bar .caretaker-pill{flex-shrink:0}
+}
 @media(max-width:1180px){header.main-top-bar .brand-name{display:none}}
 @media(max-width:650px){
   header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}

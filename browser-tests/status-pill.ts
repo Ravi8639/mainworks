@@ -15,11 +15,12 @@ export function ownerBar(snapshot: () => { work: any[] } = () => boardApi('work-
     status: () => ({
       repository: 'northwind-retail/storefront', production: { observedAt: iso(-60_000), serving: '3f9c2a1be07d4c55a1f0e2b6c9d84a7e5b1c3d20' },
       app: { url: 'https://shop.example.com', machine: 'web-1', commit: '3f9c2a1be07d4c55a1f0e2b6c9d84a7e5b1c3d20', deployedAt: iso(-20 * 60_000) },
+      // The live poll also takes the Caretaker from three faults to twelve, so the pill grows a digit mid-view.
       caretaker: { checkedAt: iso(-12 * 60_000), faults: [
         { view: 'setup', summary: 'The remote refused the fetch of main: Repository not found.' },
         { view: 'setup', summary: 'Cycle step dispatch failed the same way ten cycles running.' },
         { view: 'agents', summary: 'The worker pool cannot grow: every account is held.' },
-      ] },
+      ].concat(live() ? Array.from({ length: 9 }, (_, n) => ({ view: 'lead', summary: `Job ${n + 1} starved for an hour.` })) : []) },
       checksRunning: live() ? 12 : 1,
     }),
     onRoute: (route: Route, path: string, url: URL, fallback: () => Promise<void>) => {
@@ -38,9 +39,19 @@ export async function pillWhole(page: Page, id: string) {
   if (id !== 'home') await expect(pill.locator('.activity-strip'), `${id}: the live figures reach the pill`).toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
   if (id !== 'home' && id !== 'work') await expect(pill.locator('.activity-strip')).toContainText('12 checks · 137 merged');
   // The pill itself is listed explicitly alongside its strip and count, so its own scrollWidth is always checked.
+  await expect(pill.locator('.caretaker-count'), `${id}: the live fault count reaches the pill`).toContainText('12 faults');
+  // scrollWidth rounds to whole pixels, so a text a fraction of a pixel wider than its box also counts: Chromium ellipsizes it.
   for (const part of [pill, ...await pill.locator('.activity-strip, .caretaker-count').all()]) {
-    const fit = await part.evaluate(node => ({ name: node.className, scroll: node.scrollWidth, client: node.clientWidth }));
+    const fit = await part.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = node.getBoundingClientRect(), style = getComputedStyle(node);
+      const inner = box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+      return { name: node.className, scroll: node.scrollWidth, client: node.clientWidth, text: range.getBoundingClientRect().width, inner };
+    });
     expect(fit.scroll, `${id}: the status pill's ${fit.name} shows its whole text at 1280 px`).toBeLessThanOrEqual(fit.client);
+    // The pill's own range spans its closed fault list; its strip and count hold all its text.
+    if (part !== pill) expect(fit.text, `${id}: the status pill's ${fit.name} text fits its box to the subpixel at 1280 px`).toBeLessThanOrEqual(fit.inner + 0.01);
   }
   const box = (await pill.boundingBox())!;
   expect(box.height, `${id}: the status pill is one row at 1280 px`).toBeLessThan(40);

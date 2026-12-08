@@ -42,11 +42,19 @@
 .map-road{stroke:var(--map-road);stroke-opacity:.82;stroke-linecap:round}
 .map-road-inferred{stroke:var(--map-road-inferred);stroke-dasharray:1.1 .9}
 /* Flow lines: every link faint; a hovered or selected building's own solid, its dashes running from user to used while the base may move. */
-.map-flow{fill:none;stroke-width:.35;opacity:.3;stroke-linecap:round;pointer-events:none}
-.map-flow:not([data-state=faint]){stroke-width:.8;opacity:1;stroke-dasharray:2.2 1}
-.map-page[data-motion=on] .map-flow:not([data-state=faint]){animation:map-flow-run .8s linear infinite}
+/* Chevrons along every line point the way it flows; with motion on, dashes run every line and a pulse lights the chevrons from source to target (paused or reduced motion: still). */
+.map-flow{fill:none;stroke-width:.35;opacity:.35;stroke-linecap:round;pointer-events:none;stroke-dasharray:2.2 1}
+.map-flow:not([data-state=faint]){stroke-width:.8;opacity:1}
+.map-page[data-motion=on] .map-flow{animation:map-flow-run 1.6s linear infinite}
+.map-page[data-motion=on] .map-flow:not([data-state=faint]){animation-duration:.8s}
 @keyframes map-flow-run{to{stroke-dashoffset:-3.2}}
-@media (prefers-reduced-motion:reduce){.map-flow{animation:none!important}}
+.map-chevron{fill:none;stroke-width:.45;stroke-linecap:round;stroke-linejoin:round;opacity:.55;pointer-events:none}
+.map-flow-line:not([data-state=faint]) .map-chevron{stroke-width:.8;opacity:1}
+.map-page[data-motion=on] .map-chevron{animation:map-chevron-pulse 1.6s linear infinite}
+@keyframes map-chevron-pulse{0%{opacity:1;stroke:#fff}30%{opacity:.55}100%{opacity:.55}}
+.map-page[data-motion=on] .map-flow-line:not([data-state=faint]) .map-chevron{animation-name:map-chevron-flash}
+@keyframes map-chevron-flash{0%{opacity:1;stroke:#fff}30%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.map-flow,.map-chevron{animation:none!important}}
 /* Who is changing a building, by item, beside its bots in the 3D view. */
 .map-figure-pin{position:absolute;left:100%;top:20%;display:flex;flex-direction:column;gap:2px;margin-left:6px;pointer-events:none}
 .map-figure-pin>span{background:var(--map-accent);color:var(--map-on-accent);font:700 11px/18px var(--font-sans);border-radius:999px;padding:0 .55em;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3)}

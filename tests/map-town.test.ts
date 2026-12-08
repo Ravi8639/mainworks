@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
 import { extractArchitecture, type Component, type Edge } from '../src/architecture/extract.js';
 import { spiralCoord } from '../src/architecture/layout.js';
-import { FLOW_COLOURS, OWN_BUILDINGS, SLOT, buildTown, buildingSize, flowState, largestModuleLines, linksOf, placeLabels, shapeOf, frameBounds, freeRegion, type Box, type Shape, type TagLabel } from '../web/pages/map-town.js';
+import { CHEVRON_STEPS, FLOW_COLOURS, OWN_BUILDINGS, PULSE_SECONDS, SLOT, buildTown, buildingSize, chevronGlow, flowArc, flowState, largestModuleLines, linksOf, placeLabels, shapeOf, frameBounds, freeRegion, type Box, type Shape, type TagLabel } from '../web/pages/map-town.js';
 
 /** The shapes design/map/README.md gives the roles. */
 const shapes: readonly Shape[] = ['tower', 'warehouse', 'tanks', 'plant', 'depot', 'office', 'hut'];
@@ -167,6 +167,20 @@ test('unit:map-town — links are flow lines too: one per direction and kind bet
   const edges = knowledge([api, store, jobs], [link(api, store), link(store, api), link(jobs, store)]).edges;
   const split = linksOf(edges, store.id);
   assert.deepEqual([split.uses.map(edge => edge.to), split.usedBy.map(edge => edge.from)], [[api.id], [api.id, jobs.id]]);
+});
+
+test('unit:map-town — chevrons along a flow line point from source to target, and its pulse lights them one after another in that direction', () => {
+  const flow = { x: { from: 0, to: 40 }, z: { from: 0, to: 0 } };
+  const { chevrons } = flowArc(flow);
+  assert.equal(chevrons.length, CHEVRON_STEPS.length);
+  for (let index = 1; index < chevrons.length; index++) assert.ok(chevrons[index]!.x > chevrons[index - 1]!.x, 'chevrons stand in order from source to target');
+  for (const chevron of chevrons) assert.ok(Math.abs(chevron.angle) < 60, `each points toward the target (heading ${chevron.angle})`);
+  assert.ok(Math.abs(flowArc({ x: { from: 40, to: 0 }, z: { from: 0, to: 0 } }).chevrons[1]!.angle) > 120, 'the reverse line points the other way');
+  // The brightest chevron moves from the source end toward the target end as time passes.
+  const brightest = (time: number) => CHEVRON_STEPS.map(t => chevronGlow(time, t)).reduce((best, glow, index, all) => glow > all[best]! ? index : best, 0);
+  const order = CHEVRON_STEPS.map(t => brightest(t * PULSE_SECONDS));
+  assert.deepEqual(order, CHEVRON_STEPS.map((_, index) => index));
+  for (const t of CHEVRON_STEPS) for (const time of [0, 0.4, 1.1, 7.3]) assert.ok(chevronGlow(time, t, 0.37) >= 0 && chevronGlow(time, t, 0.37) <= 1);
 });
 
 test('unit:map-town — the base takes the larger of the room beside the minimap and the room above it, and fits whole inside it', () => {

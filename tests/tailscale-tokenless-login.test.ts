@@ -271,7 +271,6 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     const reported = local.page.waitForResponse(response => new URL(response.url()).pathname === '/api/caretaker/faults' && response.request().method() === 'POST', { timeout: 10_000 });
     await local.page.evaluate(() => { setTimeout(() => { throw new Error('tokenless crash'); }, 0); });
     assert.equal((await reported).status(), 200, 'a tokenless owner\'s fault report is taken');
-    await local.context.close();
 
     // On the tailnet, behind `tailscale serve`: the owner's Tailscale login is the owner.
     const away = await open(ownerFront.url);
@@ -306,8 +305,13 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     await guest.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 10_000 });
     await guest.context.close();
 
-    // requireBrowserToken in settings: a browser with no token gets the sign-in form, here and on the tailnet.
+    // requireBrowserToken in settings: the owner's open tab is asked to sign in at its next read, and a browser
+    // with no token gets the sign-in form at once, here and on the tailnet.
     process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN = 'true';
+    await local.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 20_000 });
+    await local.page.getByRole('alert').filter({ hasText: 'Sign in to do that.' }).waitFor({ timeout: 10_000 });
+    assert.equal(await local.page.locator('header.main-top-bar').count(), 0, 'the open tab leaves the dashboard');
+    await local.context.close();
     for (const address of [plane.url, ownerFront.url]) {
       const { context, page } = await open(address, '');
       await page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 20_000 });

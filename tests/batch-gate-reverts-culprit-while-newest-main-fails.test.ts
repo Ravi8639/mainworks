@@ -24,7 +24,7 @@ function world(check: string, breaks: number, options: { newestPasses?: boolean;
   const batch = [2, 3, 4].map(n => landing(n, options.owned ?? true));
   let fetches = 0;
   const main: ServeLanding[] = [...batch], runs: { commit: string; checks: string[] }[] = [], reverts: string[] = [], logs: string[] = [];
-  const steps: Record<string, string | null> = {};
+  const steps: Record<string, string | null> = {}, filed: string[] = [];
   const failing = (commit: string) => {
     const n = Number(commit[0]);
     if (n === 1) return !!options.verifiedFails;
@@ -47,10 +47,10 @@ function world(check: string, breaks: number, options: { newestPasses?: boolean;
     },
     seen: { assertions: {}, flaked: new Set(), steps },
     revert: async target => { reverts.push(target.item.key); return { revertSha: 'a'.repeat(40) }; },
-    file: async () => ({ item: 'GY-900' }),
+    file: async input => { filed.push(input.key); return { item: 'GY-900' }; },
     log: line => { logs.push(line); },
   });
-  return { ports, runs, reverts, logs, record: gateRecord(sha(1), { repository: 'acme/app' }) };
+  return { ports, runs, reverts, logs, filed, record: gateRecord(sha(1), { repository: 'acme/app' }) };
 }
 
 test('unit:batch-gate-reverts-culprit-while-newest-main-fails — newest main failing on every re-check keeps the bisect going to the culprit and reverts it; a passing newest main or a bisect that cannot advance still ends at once', async () => {
@@ -64,6 +64,8 @@ test('unit:batch-gate-reverts-culprit-while-newest-main-fails — newest main fa
     assert.equal(outcome.outcome, 'reverted', check);
     assert.equal((outcome as { culprit: string }).culprit, 'GY-3');
     assert.equal(gate.record.verified, sha(1), `${check}: the failing batch is never verified`);
+    assert.equal(gate.record.inFlight, null, `${check}: the run frees its trial slots`);
+    assert.deepEqual(gate.filed, [], `${check}: a culprit's failure is never filed as flaky`);
   }
 
   // AC-2: a check that passes on newest main switches the gate to newest main, which it verifies.

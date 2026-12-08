@@ -114,7 +114,7 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     const flat = await withoutWebGL.newContext({ baseURL: baseURL!, viewport: { width: 1280, height: 800 } });
     const flatPage = await flat.newPage();
     // Its reads go to the same control plane, as the first browser's do.
-    proxyApi(flat, plane.url);
+    await proxyApi(flat, plane.url);
     expect(await flatPage.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') ?? document.createElement('canvas').getContext('webgl'))), 'this browser has no WebGL').toBe(false);
     await signInWithLink(flatPage, plane.url, 'map');
     await expect(flatPage.locator('[data-map-canvas][data-view="2d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });

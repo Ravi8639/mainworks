@@ -11,7 +11,7 @@ import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, mapPreferenceSchema, 
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
-  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, webglAvailable,
+  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, linksOf, navigationFor, webglAvailable,
   type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
 } from './map-town';
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
@@ -395,6 +395,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     const component = componentOf(knowledge, selection.id);
     if (!panelData || !component) return missing;
     const edges = edgesOf(knowledge, selection.id);
+    const { uses, usedBy } = linksOf(edges, selection.id);
     const ruledOut = knowledge.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
     const rev = reply.shown!;
     const names = new Map((overlays?.buildings ?? []).map(entry => [entry.id, entry.name]));
@@ -437,7 +438,10 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       <section aria-label="Links"><h3>Links</h3>
         {investigateError && <p className="error" role="alert">{investigateError}</p>}
         {!edges.length && <p className="muted">No edges.</p>}
-        <FirstFive items={edges} className="map-edges" data="data-edges">{edge => {
+        {/* What it uses, then what uses it: the flow lines the scene lights for this building, each direction with its count. */}
+        {([['out', `Uses → · ${uses.length}`, uses], ['in', `← Used by · ${usedBy.length}`, usedBy]] as const).map(([direction, heading, list]) => list.length > 0 && <div key={direction} data-links={direction}>
+        <h4 className="map-links-dir" data-links-count={list.length}>{heading}</h4>
+        <FirstFive items={list} className="map-edges" data="data-edges">{edge => {
           const otherId = edge.from === selection.id ? edge.to : edge.from;
           const other = componentOf(knowledge, otherId);
           const evidence = edge.evidence[0];
@@ -455,6 +459,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
             {evidence && <small className="mono" data-evidence>{evidence.path}:{evidence.line}</small>}
           </li>;
         }}</FirstFive>
+        </div>)}
       </section>
       {ruledOut.length > 0 && <section aria-label="Ruled out" data-ruled-out><h3>Ruled out ({ruledOut.length})</h3>
         <FirstFive items={ruledOut} className="map-edges" data="data-ruled-out-edges">{edge => {

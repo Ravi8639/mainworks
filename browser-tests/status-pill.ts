@@ -37,7 +37,8 @@ export async function pillWhole(page: Page, id: string) {
   // Work leaves today's merges to its Shipped today chip (GY-3987), and Home shows no activity strip.
   if (id !== 'home') await expect(pill.locator('.activity-strip'), `${id}: the live figures reach the pill`).toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
   if (id !== 'home' && id !== 'work') await expect(pill.locator('.activity-strip')).toContainText('12 checks · 137 merged');
-  for (const part of await pill.locator(':scope, .activity-strip, .caretaker-count').all()) {
+  // The pill itself is listed explicitly alongside its strip and count, so its own scrollWidth is always checked.
+  for (const part of [pill, ...await pill.locator('.activity-strip, .caretaker-count').all()]) {
     const fit = await part.evaluate(node => ({ name: node.className, scroll: node.scrollWidth, client: node.clientWidth }));
     expect(fit.scroll, `${id}: the status pill's ${fit.name} shows its whole text at 1280 px`).toBeLessThanOrEqual(fit.client);
   }

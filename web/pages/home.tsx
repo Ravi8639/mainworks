@@ -38,7 +38,7 @@ export default function HomePage(dashboard: Dashboard) {
   const [detail, setDetail] = useState<string | null>(() => checklistShown() && ((dashboard.counts?.delivered ?? 0) > 0 || hasMergedWork(work)) ? 'Guide' : null);
   const [closed, setClosed] = useState<Work[]>([]);
   const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
-  const [flow, setFlow] = useState<FlowReport | null>(null);
+  const [flow, setFlow] = useState<FlowReport | null | 'loading' | 'failed'>('loading');
   const [moreOpen, setMoreOpen] = useState(false);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
@@ -83,17 +83,25 @@ export default function HomePage(dashboard: Dashboard) {
   }, [detail, api, dashboard.counts?.delivered]);
   useEffect(() => {
     let active = true;
-    void api('flow').then(value => { if (active) setFlow(value); }, () => {});
+    void api('flow').then(value => { if (active) setFlow(value ?? null); }, () => { if (active) setFlow(current => current === 'loading' ? 'failed' : current); });
     return () => { active = false; };
   }, [api]);
-  // GY-5236: goal velocity leads the page: goal-linked, non-reactive merges in the last day and how long their chains took.
-  const day = flow?.['24h'];
-  const velocity = day ? `${day.goalMergesPerDay.toFixed(1)} goal merges a day${day.goalChainLeadMinutes === null ? '' : ` · goal chains take ${plainDuration(day.goalChainLeadMinutes)}`}` : '';
+  // GY-5303: goal velocity is Overview's headline: goal-linked, non-reactive merges in the last day, against the 7-day average.
+  const read = flow === 'loading' || flow === 'failed' ? null : flow, day = read?.['24h'], week = read?.['7d'];
+  // Judged on the rounded change, so no arrow reads "0.0".
+  const change = day && week ? Math.round((day.goalMergesPerDay - week.goalMergesPerDay) * 10) / 10 : 0;
   const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
   const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal && goalName(item.goal) === detail.slice(5) && !isClosed(item)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
-    <PageHeader title="Overview" fact={velocity}/>
+    <button type="button" className="overview-velocity" data-velocity onClick={() => setView('goals')}>
+      {flow === 'loading' || flow === 'failed' ? <span>{flow === 'failed' ? 'Could not read goal merges. Reload to retry.' : 'Reading goal merges…'}</span> : <>
+        {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> goal merges a day</span> : <span className="overview-velocity-headline">No goal merges in the last 24 hours; {week?.goalMergesPerDay ? `the 7-day average is ${week.goalMergesPerDay.toFixed(1)} a day` : 'merges for a goal show here'}.</span>}
+        {day?.goalMergesPerDay && week?.goalMergesPerDay ? <span data-velocity-trend>{change > 0 ? `↑ ${change.toFixed(1)} above` : change < 0 ? `↓ ${(-change).toFixed(1)} below` : '→ level with'} the 7-day average of {week.goalMergesPerDay.toFixed(1)}</span> : null}
+        {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Goal chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
+      </>}
+    </button>
+    <PageHeader title="Overview" fact=""/>
     {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneckLine(bottleneck, now)}</span><span>{owner} · {bottleneck.count} affected ›</span></button></div>}
     <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
     <section aria-label="Human decisions" className="overview-decisions">
@@ -110,7 +118,7 @@ export default function HomePage(dashboard: Dashboard) {
     <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2>}
       {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
       {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
-      {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>}
+      {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={read} setView={setView} setSelected={setSelected}/>}
       {detail === 'Work' && <><div className="overview-actions"><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button></div>{itemRows(open)}</>}
       {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}
       {detail === 'Guide' && <FirstTimeChecklist force/>}

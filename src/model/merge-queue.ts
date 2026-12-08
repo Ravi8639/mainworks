@@ -100,13 +100,14 @@ function dependencyOnMain(dep: Work, work: readonly Work[], forKey: string, seen
 }
 
 /**
- * GY-5282: the key of a dependency of `item` that is not on main: open, or delivered by a merge a
- * revert took back out whose re-land has not merged. The re-land itself does not wait on it.
+ * GY-5282: the key of a dependency of `item` delivered by a merge a revert took back out whose re-land
+ * has not merged. The re-land itself does not wait on it. An open dependency is left to merge admission,
+ * which records the refusal on the item (GY-4688).
  */
 export function revertedDependency(item: Pick<Work, 'key' | 'dependencies'>, work: readonly Work[]): string | null {
   for (const id of item.dependencies ?? []) {
     const dep = work.find(entry => entry.id === id);
-    if (dep && !dependencyOnMain(dep, work, item.key)) return dep.key;
+    if (dep?.stage === 'done' && !dependencyOnMain(dep, work, item.key)) return dep.key;
   }
   return null;
 }

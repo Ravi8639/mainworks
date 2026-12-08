@@ -375,8 +375,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     const ruledOut = knowledge.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
     const rev = reply.shown!;
     const names = new Map((overlays?.buildings ?? []).map(entry => [entry.id, entry.name]));
-    const working = overlays?.figures.filter(figure => figure.counts.some(entry => entry.building === selection.id)) ?? [];
-    const changed = overlays?.changed.filter(entry => entry.buildings.includes(selection.id)) ?? [];
+    const working = (overlays?.figures ?? []).filter(figure => figure.counts.some(entry => entry.building === selection.id));
+    const changed = (overlays?.changed ?? []).filter(entry => entry.buildings.includes(selection.id));
     return <aside className="panel map-panel" data-map-panel="building" data-building={selection.id} aria-label={component.name}>
       <h2 data-building-name>{component.name}</h2>
       <p className="page-fact" data-size-class={panelData.size_class}>{panelData.size_summary}</p>
@@ -503,8 +503,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       {panel}
       {brief}
     </div>
-    {knowledge && overlays && overlays.lobby.length > 0 && selection?.kind !== 'yard' && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
-      <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
+    {knowledge && (overlays?.lobby?.length ?? 0) > 0 && selection?.kind !== 'yard' && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays!.lobby.length}</h2>
+      <FirstFive items={overlays!.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
     </section>}
     {reply?.shown && knowledge && <MoreDetails summary="Details" className="map-details">
       <dl className="facts" data-map-revision-details>
@@ -574,10 +574,10 @@ export default function MapPage(dashboard: Dashboard) {
         body => { if (active) keep(body); },
         (err: Error) => { if (active) fail(err.message); },
       );
-    const map = poll(read<ArchitectureReply>('architecture', body => { setReply(body); setError(''); },
+    const map = poll(read<ArchitectureReply>('architecture', body => { if (body && !Array.isArray(body) && typeof body === 'object') { setReply(body); setError(''); } },
       message => setError(`The map could not be read (${message}); it retries every 5 seconds.`), setWaiting), 5000);
     const who = poll(read<Overlays>('architecture/overlays', body => {
-      if (body && Array.isArray(body.figures) && Array.isArray(body.lobby)) setOverlays(body);
+      if (body && Array.isArray(body.figures) && Array.isArray(body.lobby) && Array.isArray(body.changed) && Array.isArray(body.buildings)) setOverlays(body);
       setOverlaysError('');
     }, message => setOverlaysError(`Who is working could not be read (${message}); it retries every 5 seconds.`)), 5000);
     const stuck = poll(read<{ notMoving?: { key: string; ageMs: number }[] }>('not-moving', body => setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : [])), 5000);

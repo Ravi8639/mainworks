@@ -258,8 +258,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
   useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
 
-  const [webgl, setWebgl] = useState(webglAvailable);
-  const [view, setView] = useState<'3d' | '2d'>(webgl ? '3d' : '2d');
+  const [webgl, setWebgl] = useState<'available' | 'pending' | 'failed'>(() => webglAvailable() ? 'available' : 'pending');
+  const [view, setView] = useState<'3d' | '2d'>(webgl === 'available' ? '3d' : '2d');
   const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
   const [note, setNote] = useState('');
   const [wide, setWide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
@@ -269,7 +269,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
 
   // The 3D scene is a chunk of the dashboard's own bundle: it loads from the same server, only when a browser can draw it.
   useEffect(() => {
-    if (!webgl) { setNote('This browser cannot draw 3D, so the map is shown from above.'); return; }
+    if (webgl !== 'available') { setNote('This browser cannot draw 3D, so the map is shown from above.'); return; }
     let alive = true;
     import('./map-3d').then(
       module => { if (alive) setScene3D(() => module.default); },
@@ -278,10 +278,11 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   }, [webgl]);
   // GY-5293: the browser is asked for WebGL the moment the Map opens, while the page is at its busiest. A browser whose 3D
   // is not ready at that one ask (its GPU process still starting, on a loaded machine) can draw it a moment later, so a
-  // refused ask is asked again each second until one is answered, and the 2D view shown meanwhile gives way to the 3D scene.
+  // refused initial ask is asked again each second until one is answered, and the 2D view shown meanwhile gives way to 3D.
+  // Once the 3D scene itself reports it cannot draw (renderer error or lost context), stop retrying so 2D stays stable.
   useEffect(() => {
-    if (webgl) return;
-    const asks = setInterval(() => { if (webglAvailable()) { setWebgl(true); setView('3d'); setNote(''); } }, 1000);
+    if (webgl !== 'pending') return;
+    const asks = setInterval(() => { if (webglAvailable()) { setWebgl('available'); setView('3d'); setNote(''); } }, 1000);
     return () => clearInterval(asks);
   }, [webgl]);
   useEffect(() => {
@@ -464,7 +465,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
-        onUnavailable={() => { setWebgl(false); setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
+        onUnavailable={() => { setWebgl('failed'); setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}/>}
     <LiveLayer train={train} alarm={alarm} night={night} insetRight={wide && panel ? CARD_WIDTH : 0}/>
@@ -476,7 +477,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       actions={town && <>
         <div className="map-views" role="group" aria-label="View">
           <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => setView('2d')}>2D</button>
-          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!webgl} title={webgl ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => setView('3d')}>3D</button>
+          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={webgl !== 'available'} title={webgl === 'available' ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => setView('3d')}>3D</button>
         </div>
         <button type="button" data-map-trace-button disabled={!traced} title={traced ? undefined : 'Nothing has merged yet'} onClick={() => { void stepTrace(); }}>
           {!trace ? 'Trace an item' : trace.index === trace.steps.length - 1 ? 'Finish trace' : 'Next step'}</button>

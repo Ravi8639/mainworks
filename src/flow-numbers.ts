@@ -30,8 +30,8 @@ export interface FlowItem {
   goal?: string | null;
   reactive?: boolean;
   chainStartedAt?: string | null;
-  /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt. */
-  attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string }[];
+  /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt; GY-5287: `ending` the attempt bound's, which the supervisor's signal precedes. */
+  attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string; ending?: string }[];
   events: FlowEvent[];
 }
 /** GY-4069: `lastFailedAt` is kept for the planner prompt, which prints it as an age. */
@@ -174,8 +174,8 @@ function visits(item: FlowItem, now: number): Visit[] {
 
 /** GY-5019: the cause the watch supervisor recorded on an attempt, without its attempt number, so the same cause on other attempts groups together. */
 export const supervisorCause = (cause: string) => cause.replace(/^Watch supervisor ended attempt \d+: /, '');
-/** GY-5019: why an attempt was released or lapsed. */
-const endingReason = (attempt: FlowItem['attempts'][number]) => (attempt.cause ? supervisorCause(attempt.cause) : null)
+/** GY-5019: why an attempt was released or lapsed; GY-5287: the bound that stopped it ahead of the signal its supervisor received. */
+const endingReason = (attempt: FlowItem['attempts'][number]) => attempt.ending ?? (attempt.cause ? supervisorCause(attempt.cause) : null)
   ?? (attempt.end === 'expired' ? 'the lease lapsed' : 'released with no recorded reason');
 
 /** How each attempt ended, and when: reworked (with the cause), abandoned (with its reason), merged, or not yet. */

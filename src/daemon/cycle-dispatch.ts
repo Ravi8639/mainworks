@@ -273,13 +273,13 @@ async function dispatchScope(cycle: Cycle) {
   const tick = ticking.has(state) ? undefined : effects.dispatchTick?.(snapshot, cpuWaitingLine)?.finally(() => ticking.delete(state));
   if (tick) ticking.add(state);
   try { if (tick) await Promise.race([tick, new Promise(resolve => { timer = setTimeout(resolve, tickWaitMs); })]); }
-  finally { clearTimeout(timer); await tendMaster(cycle, open); }
+  finally { clearTimeout(timer); await tendMaster(cycle, open, registry); }
 }
 const ticking = new WeakSet<DaemonState>();
 const tending = new WeakMap<DaemonState['actions'], Map<string, number>>();
 
-/** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. */
-async function tendMaster(cycle: Cycle, open: Work[]) {
+/** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. GY-5304: it judges the Lead's account against `registry`, the document this scope already read. */
+async function tendMaster(cycle: Cycle, open: Work[], registry: Parameters<typeof masterSession>[2]) {
   const { state, config } = cycle, scope = config.forPerson ?? '';
   const running = tending.get(state.actions) ?? new Map<string, number>();
   tending.set(state.actions, running);
@@ -287,7 +287,7 @@ async function tendMaster(cycle: Cycle, open: Work[]) {
   if (since !== undefined) { cycle.log(`[mainworks-master] cycle ${state.cycle}: the Lead session upkeep is still running since ${iso(since)}; skipping it until it settles`); return; }
   running.set(scope, cycle.now());
   let timer: NodeJS.Timeout | undefined, late = false;
-  const upkeep = masterSession(cycle, open).finally(() => running.delete(scope));
+  const upkeep = masterSession(cycle, open, registry).finally(() => running.delete(scope));
   upkeep.catch(error => { if (late) cycle.log(`[mainworks-master] cycle ${state.cycle}: the Lead session upkeep failed and runs again next cycle: ${message(error)}`); });
   try { await Promise.race([upkeep, new Promise(resolve => { timer = setTimeout(() => { late = true; resolve(undefined); }, masterWaitMs); })]); }
   finally { clearTimeout(timer); }

@@ -2,7 +2,7 @@
 import { WorkerSandboxError } from '../worker-sandbox.js';
 import type { Work } from '../model/work.js';
 import { workersAllowed } from '../master/worker-pool.js';
-import { assertDispatchable, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
+import { assertDispatchable, CliServerSkewError, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
 import { BaseFetchError } from '../master/worktrees.js';
 import { checkoutTrustLine } from '../harness.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
@@ -226,6 +226,7 @@ async function dispatchScope(cycle: Cycle) {
           if (error instanceof WorkerSandboxError) { sink.push(await entry('done', `Blocked ${item.key} until its sandbox is repaired: ${message(error)}`)); return; }
           // GY-5105: a failed fetch of origin/main is the host's step; it backs off no runtime or account.
           if (error instanceof BaseFetchError) { sink.push(await entry('failed', `Dispatch of ${item.key} failed before launch: ${message(error)}; it is retried next cycle on any eligible account`)); return; }
+          if (error instanceof CliServerSkewError) { sink.push(await entry('failed', `Host fault: dispatch of ${item.key} to ${profile.name} met a CLI/server commit skew: ${message(error)}; the item takes no strike and is retried next cycle`)); return; }
           // GY-5069: a worker that exited at once with no commit and no Mainworks call fails its account on this host, which cools down; the item keeps no strike, wakes nobody and is relaunched elsewhere.
           const launchFailure = error instanceof HeadlessWorkerExit ? await launchObservationExit(cycle, item, error, profile.environment) : null;
           if (launchFailure) { sink.push(await entry('done', `Dispatch of ${item.key} to ${profile.name} ended at once: ${launchFailure}; the account is cooled down on this host and the item is relaunched off it`)); return; }

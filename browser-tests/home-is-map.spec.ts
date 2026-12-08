@@ -1,10 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { apiOk } from '../tests/helpers/api';
-import { git } from '../tests/helpers/git-repo';
+import { servedClone } from '../tests/helpers/served-clone';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { loopConfig, loopEffects, loopState } from '../tests/helpers/loop-fixture';
 import { servingFixture } from '../tests/helpers/architecture-serve';
@@ -39,13 +38,8 @@ const brief = (page: Page) => page.locator('[data-map-brief]');
 test('e2e:home-is-map — signing in lands on the Map with the bottleneck and the owner\'s decisions over it, and the Overview one click away', async ({ page, context }) => {
   test.setTimeout(480_000);
   mkdirSync(shots, { recursive: true });
-  const checkout = process.cwd();
-  const served = git(checkout, 'rev-parse', 'HEAD');
   const scratch = await temporaryDirectory('home-is-map');
-  const clone = join(scratch, 'repository');
-  const trust = join(scratch, 'gitconfig');
-  writeFileSync(trust, '[safe]\n\tdirectory = *\n');
-  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone], { env: { ...process.env, GIT_CONFIG_GLOBAL: trust } });
+  const { clone, served } = await servedClone(process.cwd(), scratch);
 
   const plane = await openLivePlane(context, `home_is_map_${Date.now()}`, { repository, gitRunner: 'default', principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },

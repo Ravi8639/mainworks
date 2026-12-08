@@ -13,7 +13,7 @@ import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
 import { checkBuilderList } from './builder-ui-preflight';
 import { saveMasterState } from './master-state';
-import { encodeLoopCheckoutTrust, encodeLoopPanes, loopFetchRefusalHeader, loopPanesHeader, loopPresenceHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervisionHeader, loopWorkerGrowthHeader, loopCheckoutTrustHeader } from '../src/model/loop-presence';
+import { encodeLoopCheckoutTrust, encodeLoopLastReview, encodeLoopPanes, loopFetchRefusalHeader, loopLastReviewHeader, loopPanesHeader, loopPresenceHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervisionHeader, loopWorkerGrowthHeader, loopCheckoutTrustHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
 import { lifecycle } from '../tests/helpers/work-lifecycle';
 import { itemObservation } from '../tests/helpers/observation-fixture';
@@ -764,5 +764,113 @@ test('e2e:ui-lead — a release check waiting most of its run for test slots say
   } finally {
     restore();
     await plane.close();
+  }
+});
+
+// GY-5320 AC-1: when master.lastReview is recorded (completed goal, stalled goal, or reactive-fix spike),
+// the Lead page Conversation tab displays a compact Plan review summary with when it ran, a short summary,
+// and click-to-expand details for the full cause, fitting 1280px and 390px with no horizontal scroll or overlap.
+test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summary with expandable cause at 1280 and 390 px', async ({ page, context }, testInfo) => {
+  test.setTimeout(180_000);
+  const { url, store, close } = await openLivePlane(context, 'ui_lead_plan_review', {
+    principals: [
+      { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+      { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: 'test-loop' },
+    ],
+  });
+  const pollLoop = async (review: { at: string; cause: string } | null) => {
+    const response = await fetch(`${url}/api/work-snapshot`, {
+      headers: {
+        Authorization: 'Bearer test-loop',
+        [coordinationViewHeader]: 'coordination',
+        [loopPresenceHeader]: '900',
+        [loopSupervisionHeader]: 'autonomous',
+        [loopLastReviewHeader]: review ? encodeLoopLastReview(review) : 'off',
+      },
+    });
+    expect(response.status).toBe(200);
+  };
+  try {
+    await serveXterm(context);
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, '#lead', 'test-human-operator');
+    const conversation = page.getByRole('region', { name: 'Conversation with the Lead' });
+    await expect(conversation).toBeVisible(settled);
+
+    // Without a recorded plan review, no Plan review line renders.
+    await expect(conversation.locator('[data-plan-review]')).toHaveCount(0);
+
+    const serverNow = (await store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+    const cases = [
+      {
+        label: 'completed goal',
+        at: new Date(serverNow.getTime() - 25 * minute).toISOString(),
+        age: /2[56]m ago/,
+        short: 'Goal "Readable map" finished',
+        cause: 'Goal "Readable map" is done: its last item GY-42 merged. Review the plan: check what shipped against the goal\'s outcome, close stale items, and file what the goal still needs or set the next goal.',
+        detailText: 'check what shipped against the goal\'s outcome',
+      },
+      {
+        label: 'stalled goal',
+        at: new Date(serverNow.getTime() - 2 * hour).toISOString(),
+        age: /2h( 1m)? ago/,
+        short: 'Goal "Quiet alerts" stalled (2 open)',
+        cause: `Goal "Quiet alerts" has 2 open item(s) and none could move since ${new Date(serverNow.getTime() - 3 * hour).toISOString()}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
+        detailText: 'unblock, split, reorder or drop items so the goal moves',
+      },
+      {
+        label: 'reactive-fix spike',
+        at: new Date(serverNow.getTime() - 10 * minute).toISOString(),
+        age: /1[01]m ago/,
+        short: 'Reactive fixes 60% (3 of 5)',
+        cause: 'Reactive fixes are 3 of 5 merges in the last 24 hours (60%, over 30%). Review the plan: find what keeps breaking and file its root fix ahead of new features.',
+        detailText: 'find what keeps breaking and file its root fix ahead of new features',
+      },
+    ];
+
+    for (const entry of cases) {
+      await pollLoop({ at: entry.at, cause: entry.cause });
+      await page.reload();
+      await expect(conversation).toBeVisible(settled);
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport);
+        const review = conversation.locator('[data-plan-review]');
+        const summary = review.locator('summary');
+        const detail = review.locator('.lead-plan-review-cause');
+        await expect(summary, `${entry.label} summary visible at ${viewport.width} px`).toBeVisible(settled);
+        await expect(summary).toContainText('Plan review');
+        await expect(summary).toContainText(entry.age);
+        await expect(summary).toContainText(entry.short);
+        await expect(detail, `${entry.label} cause collapsed by default at ${viewport.width} px`).toBeHidden();
+
+        const box = (await summary.boundingBox())!;
+        expect(box.height, `${entry.label} summary is one compact line at ${viewport.width} px`).toBeLessThan(40);
+        expect(box.x, `${entry.label} starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `${entry.label} ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
+        const composer = (await page.locator('#lead-message').boundingBox())!;
+        expect(box.y, `${entry.label} does not overlap composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+        expect(await sideways(page), `${entry.label} collapsed no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
+
+        await summary.click();
+        await expect(detail, `${entry.label} expands on click at ${viewport.width} px`).toBeVisible();
+        await expect(detail).toContainText(entry.detailText);
+        expect(await sideways(page), `${entry.label} expanded no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
+        if (entry.label === 'stalled goal') {
+          await page.screenshot({ path: testInfo.outputPath(`plan-review-${viewport.width}.png`), fullPage: true });
+        }
+        await summary.click();
+        await expect(detail).toBeHidden();
+      }
+    }
+
+    // Clearing lastReview via 'off' hides the Plan review line again.
+    await pollLoop(null);
+    await page.reload();
+    await expect(conversation).toBeVisible(settled);
+    await expect(conversation.locator('[data-plan-review]')).toHaveCount(0);
+  } finally {
+    await page.close();
+    await close();
   }
 });

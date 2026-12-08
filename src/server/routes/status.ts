@@ -37,7 +37,7 @@ import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
 import { releaseCheckSince } from '../../model/incidents.js';
-import { readFlow, sharedFlow, sharedNotMoving } from '../flow.js';
+import { readFlow, readNotMoving, sharedFlow, sharedNotMoving } from '../flow.js';
 import { boundedHistoryRead } from '../history-reads.js';
 import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
@@ -62,7 +62,11 @@ export const statusRoutes = defineRoutes('status', [
   // GY-3763: computed at most once a minute and served from memory with its age.
   ...((computeFlow) => [
     { method: 'GET' as const, path: '/api/flow', handle: ({ services, operatorVisible }: any) => sharedFlow(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
-    { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
+    // GY-5329: its own read, of only the items the alarm judges, not the flow's whole 7-day ledger.
+    { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), async now => {
+      const work = await services.engine.store.fleet();
+      return { at: now, work, stall: await readNotMoving(services.engine.store.pool, work, now) };
+    }, operatorVisible) },
   ])(async (services: any, now: number) => {
     const { engine, repository } = services;
     const { servingRoot, read } = servingCheckout(engine);

@@ -368,10 +368,12 @@ header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
 header.main-top-bar .caretaker-pill{flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px}
 header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
 header.main-top-bar .pill-sep{margin:0 6px}
-.caretaker-pill .activity-strip{display:inline;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
+.caretaker-pill .activity-strip{display:inline;flex-shrink:1000;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
 .caretaker-pill .activity-strip .beacon{margin-right:6px}
-/* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first; the count stays whole. */
-.caretaker-faults,.caretaker-pill>.caretaker-count{flex-shrink:0}
+/* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first;
+   GY-5263: then the count trims to an ellipsis inside the pill, so its text never paints over Pause team or ⌘K. */
+.caretaker-faults{min-width:0}
+.caretaker-pill>.caretaker-count{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .caretaker-faults>summary{display:block;overflow:hidden;text-overflow:ellipsis;list-style:none;cursor:pointer}
 .caretaker-faults>summary::-webkit-details-marker{display:none}
 .caretaker-count{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}

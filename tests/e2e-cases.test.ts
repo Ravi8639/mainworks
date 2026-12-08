@@ -229,11 +229,13 @@ test('unit:e2e-runner-results — browser steps open, fill, click and expect tex
   const launcher = (missing: string): E2eLauncher => ({ launch: async () => { launches++; return { newPage: async () => page(missing), close: async () => {} }; } });
   const signIn = (await loadCases(root)).filter(entry => entry.definition.id === 'sign-in');
   const health = (async () => new Response('{}')) as typeof fetch;
-  const ok = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('nothing'), fetcher: health });
+  // GY-5173 added a command step to sign-in; stub command execution alongside the fake browser and fetcher.
+  const processRunner = async () => ({ code: 0, output: '', timedOut: false });
+  const ok = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('nothing'), fetcher: health, processRunner });
   assert.equal(ok.cases[0].outcome, 'pass', JSON.stringify(ok.cases[0].failingStep));
   assert.deepEqual(actions, ['open https://uat.example.test/?sign-in#work', 'fill Access token=uat-token', 'click button:Open control plane:false', 'see navigation:Main:true', 'see heading:Work:true']);
   assert.equal(launches, 1);
-  const bad = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('heading:Work'), fetcher: health });
+  const bad = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('heading:Work'), fetcher: health, processRunner });
   assert.deepEqual(bad.cases[0].failingStep, { index: 4, name: 'expect heading "Work"', reason: 'Timeout waiting for heading:Work:true' });
 });
 
@@ -447,8 +449,8 @@ test('unit:e2e-command-and-agent-steps — a case accepts command and agent step
   assert.match(refusal(file, { ...http200('general'), steps: [{ kind: 'shell', run: 'true' }] })!, /steps\.0\.kind: /);
   assert.match(refusal(file, { ...http200('general'), steps: [{ kind: 'browser', action: 'click', role: 'button' }, { kind: 'http', method: 'GET', path: '/', status: 200 }] })!, /steps\.0\.text: a browser click step needs text/);
   const shipped = await loadCases(root);
-  // Contract UI cases stay http|browser-only; GY-1708's capacity-limit-redispatch and GY-3692's create-work-item may use command.
-  const contractIds = new Set(['sign-in', 'board', 'work-item-detail', 'tests-page']);
+  // Contract UI cases stay http|browser-only; GY-1708's capacity-limit-redispatch, GY-3692's create-work-item and GY-5173's sign-in may use command.
+  const contractIds = new Set(['board', 'work-item-detail', 'tests-page']);
   assert.ok(shipped.filter(entry => contractIds.has(entry.definition.id)).every(entry =>
     entry.definition.secrets.length === 0 && entry.definition.steps.every(step => step.kind === 'http' || step.kind === 'browser')),
   'the contract UI cases are untouched');

@@ -15,7 +15,7 @@ import { baseStillFails, relandItemFor, revertMergeCommit, serveLandings, serveR
 import { gateTrialKey as gateKey, trialStartOwner, trialStartWaiting } from '../merge-writer/trial-load.js';
 import { caseDetails, caseFailed, caseOutputs, lines, outputLines, recordGateE2eRuns, shardedCatalog, type CatalogRun } from './catalog-shards.js';
 import { heavyTrial, oweServeRevertRecord, sharedTurns, trialShareAllowance, type MergeWriterReads } from './cycle-merge-writer.js';
-import { criterionProofs, e2eProofsOf, openFlakyItem } from '../merge-writer/executor.js';
+import { criterionProofs, e2eProofsOf, openFlakyItem, type MergeTrialRun } from '../merge-writer/executor.js';
 import type { Cycle } from './cycle.js';
 import { actionLine } from './run.js';
 import { actionDetailMax, message, storeAction, type DaemonState } from './state.js';
@@ -105,23 +105,9 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
     const e2eOnly = cases.length > 0 && !checks.includes('affected') && tests.length === 0;
     return reads.trial(commit, tests, { key: gateKey, type: 'chore', criteria: proofs.length ? [{ id: 'AC-1', text: 'The batch gate cases pass', proofs }] as Work['criteria'] : [], ...(Object.keys(origins).length ? { environments: origins } : {}), ...(localOnly ? { localOnly: true } : {}), ...(rerun ? { rerun: true } : {}), ...(e2eOnly ? { boundOnly: true } : {}) }, trusted() ?? undefined, onStep, undefined, undefined, undefined, signal, timeoutMs);
   };
-  // GY-3296: each named environment is provisioned around the one trial, its URL handed to its cases.
-  // An environment wait or fault throws for the gate, which retries; the diagnostics (`skipFaults`)
+  // GY-3296: an environment wait or fault throws for the gate, which retries; the diagnostics (`skipFaults`)
   // leave that environment's cases out and run the rest, so an outage never reruns the whole suite.
-  const named = [...environments.named];
-  const nest = async (index: number, origins: Record<string, string>, skipped: readonly string[]): ReturnType<typeof trial> => {
-    if (index === named.length) return trial(origins, skipped);
-    const [name, proofs] = named[index]!;
-    try {
-      return await environments.lifecycle!.use(name, environments.definitions[name]!, commit, environments.cwd!,
-        url => nest(index + 1, { ...origins, ...Object.fromEntries(proofs.map(proof => [proof.slice(4), url])) }, skipped),
-        run => !(run.e2e ?? []).some(entry => proofs.includes(entry.proof) && (entry.failed > 0 || entry.executed === 0)));
-    } catch (error) {
-      if (!skipFaults || !(error instanceof EnvironmentFault) || error.environment !== name) throw error;
-      return nest(index + 1, origins, [...skipped, ...proofs]);
-    }
-  };
-  const run = await nest(0, {}, []);
+  const run = await inNamedEnvironments(environments, commit, skipFaults, trial);
   await recordGateE2eRuns(reads, commit, run.e2e);
   const failed = [...Object.keys(environments.unknown), ...(run.build === 'fail' ? ['build'] : []), ...(run.e2e ?? []).filter(caseFailed).map(entry => entry.proof), ...run.tests.failed.map(file => `test:${file}`)];
   // GY-3305: a failing test check keeps its own identity in the record's detail — the browser
@@ -176,6 +162,30 @@ async function gateEnvironments(reads: MergeWriterReads, commit: string, cases: 
     result.lifecycle = gate.environments ?? loopLifecycle(environmentStatePath(gate.root), () => join(installSecretsDirectory(gate.root), environmentSecretsFile));
   }
   return result;
+}
+
+/**
+ * GY-3296: each named environment `gateEnvironments` resolved for `commit` is provisioned around
+ * `trial`, the next inside the one before, each handing its URL to its own cases (`origins`, by case
+ * id) and torn down after. An environment wait or fault throws; with `skipFaults` (the diagnostics)
+ * that environment's cases are left out instead (`skipped`) and the rest run.
+ */
+async function inNamedEnvironments(environments: Awaited<ReturnType<typeof gateEnvironments>>, commit: string, skipFaults: boolean,
+  trial: (origins: Record<string, string>, skipped: readonly string[]) => Promise<MergeTrialRun>): Promise<MergeTrialRun> {
+  const named = [...environments.named];
+  const nest = async (index: number, origins: Record<string, string>, skipped: readonly string[]): Promise<MergeTrialRun> => {
+    if (index === named.length) return trial(origins, skipped);
+    const [name, proofs] = named[index]!;
+    try {
+      return await environments.lifecycle!.use(name, environments.definitions[name]!, commit, environments.cwd!,
+        url => nest(index + 1, { ...origins, ...Object.fromEntries(proofs.map(proof => [proof.slice(4), url])) }, skipped),
+        run => !(run.e2e ?? []).some(entry => proofs.includes(entry.proof) && (entry.failed > 0 || entry.executed === 0)));
+    } catch (error) {
+      if (!skipFaults || !(error instanceof EnvironmentFault) || error.environment !== name) throw error;
+      return nest(index + 1, origins, [...skipped, ...proofs]);
+    }
+  };
+  return nest(0, {}, []);
 }
 
 /** Attest outstanding repair proofs once per candidate head, only after a verified outcome (GY-3443). */
@@ -308,13 +318,13 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       const all = [...prior, landing], applied = await revertOnto(git, tip, all);
       if (!('sha' in applied)) return { held: `the revert of ${applied.entry.item.key}'s merge ${applied.entry.sha.slice(0, 12)} does not apply cleanly on ${applied.at.slice(0, 12)}: ${applied.conflict.slice(0, 20).join(', ')}` };
       const current = applied.sha;
-      // GY-5283: trial only the build and the failing check instead of the revert diff's selection; if reverting
-      // the culprit removed a newly-added e2e case (GY-3409) or test file, trial the build alone so it never fails as missing.
-      const caseId = check.startsWith('e2e:') ? check.slice(4) : null;
-      const testFile = check.startsWith('test:') ? check.slice(5) : null;
-      const missingCase = !!caseId && caseId !== featureMapCaseId && !(await catalog(current)).includes(caseId);
-      const missingTest = !!testFile && !(await git(['cat-file', '-e', `${current}:${testFile}`]).then(() => true, () => false));
-      const trialCheck = missingCase || missingTest ? 'build' : check;
+      // GY-5283: the revert's trial runs the build and the failing check alone, never the revert diff's test selection (on 12-07 one such trial
+      // ran over 1 h 40 min holding every merge push); the next batch run verifies the reverted tip in full. A revert that removed what the
+      // check tests — a case or test file the culprit added (GY-3409) — trials the build alone, so it never fails as missing.
+      const caseId = check.startsWith('e2e:') ? check.slice(4) : null, testFile = check.startsWith('test:') ? check.slice(5) : null;
+      const gone = caseId ? caseId !== featureMapCaseId && !(await catalog(current)).includes(caseId)
+        : !!testFile && !(await git(['cat-file', '-e', `${current}:${testFile}`]).then(() => true, () => false));
+      const trialCheck = gone ? 'build' : check;
       const stop = new AbortController(), watchMs = reads.revertWatchMs ?? 20_000;
       let yielded: { alreadyRevertedAt: string } | null = null;
       const watch = (async () => {
@@ -335,21 +345,12 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       })();
       let pushed: Awaited<ReturnType<typeof trialAndPushRevert>>;
       try {
+        // A case of the check that names a declared environment runs against one the gate provisions around the trial, as in its own runs (GY-3296).
         const trial: ServeRevertPorts['trial'] = async (sha, changed, item, options) => {
           const signal = options?.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
-          const runWith = (origins?: Record<string, string>) => reads.trial(sha, changed, origins && Object.keys(origins).length ? { ...item, environments: origins } : item, undefined, options?.onStep, undefined, undefined, undefined, signal);
-          const cases = e2eProofsOf(item);
-          if (!cases.length) return runWith();
-          const environments = await gateEnvironments(reads, sha, cases, trusted());
-          const named = [...environments.named];
-          const nest = async (index: number, origins: Record<string, string>): ReturnType<typeof runWith> => {
-            if (index === named.length) return runWith(origins);
-            const [name, proofs] = named[index]!;
-            return environments.lifecycle!.use(name, environments.definitions[name]!, sha, environments.cwd!,
-              url => nest(index + 1, { ...origins, ...Object.fromEntries(proofs.map(proof => [proof.slice(4), url])) }),
-              run => !(run.e2e ?? []).some(entry => proofs.includes(entry.proof) && (entry.failed > 0 || entry.executed === 0)));
-          };
-          return nest(0, {});
+          const environments = await gateEnvironments(reads, sha, e2eProofsOf(item), trusted());
+          return inNamedEnvironments(environments, sha, false, origins =>
+            reads.trial(sha, changed, Object.keys(origins).length ? { ...item, environments: origins } : item, undefined, options?.onStep, undefined, undefined, undefined, signal));
         };
         pushed = await trialAndPushRevert({
           trial,
@@ -360,7 +361,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
             stop.abort();
             return reads.push(sha, baseTip);
           },
-        }, { revertSha: current, files: [], baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check: trialCheck, ...(knownRed ? { knownRed } : {}) });
+        }, { revertSha: current, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check: trialCheck, ...(knownRed ? { knownRed } : {}) });
       } catch (error) {
         stop.abort();
         await watch.catch(() => undefined);

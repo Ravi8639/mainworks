@@ -434,6 +434,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const failServices = (name: string, why: string) => { checkResults[name] = 'fail'; failed.push(name); detail = { failingCase: why }; runnerExit = null; };
     for (const check of checks) {
       if (check.paths && !touchesPaths(input.changedFiles, check.paths) && !requestedChecks.has(check.check)) continue;
+      // A bound-only trial (GY-5144, GY-5283) runs a check that covers or is touched by its bound files alone: never the selection over its diff.
       if (input.boundOnly && !requestedChecks.has(check.check) && !covers(check) && !(check.paths && touchesPaths(boundFiles, check.paths)) && !(viaRunner && !check.selection && (check.check === 'test' || check.argv.includes('test')))) continue;
       if (check.selection) {
         const selected = await withServices(check, () => runSelected(check, localOnly));
@@ -521,6 +522,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       if (cached.size) { log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`); selected = selected.filter(file => !cached.has(file)); }
       return { selected, cached };
     };
+    // The files given for this check run as they are, with no selection: a rerun's (`files`), or a bound-only trial's changed files (GY-5283).
     const explicit = input.files ?? (input.boundOnly ? input.changedFiles : undefined);
     const given = explicit?.filter(file => pattern.test(file));
     const reruns = given && (given.length || !explicit!.length);

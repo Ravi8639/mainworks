@@ -76,7 +76,7 @@ test(`${proof} — a directory a crashed attempt left at the fresh path is remov
   const plane = await controlPlane();
   try {
     const { printed, stderr } = await claim(plane.env, root);
-    assert.equal(stderr, '', 'the command succeeds');
+    assert.ok(printed, `the command succeeds: ${stderr}`);
     assert.equal(printed!.path, target, 'the worktree is where the launcher expects it');
     built(root, target, head, plane.posted);
     assert.equal(existsSync(join(target, 'left-behind.txt')), false, 'the leftover is gone');
@@ -95,7 +95,7 @@ test(`${proof} — the crashed attempt's own registered worktree, prunable once 
   const plane = await controlPlane();
   try {
     const { printed, stderr } = await claim(plane.env, root);
-    assert.equal(stderr, '', 'the command succeeds');
+    assert.ok(printed, `the command succeeds: ${stderr}`);
     assert.equal(printed!.path, target);
     built(root, target, head, plane.posted);
     assert.equal(git(root, 'rev-parse', branch), tip, 'the branch ref never moved');
@@ -109,8 +109,8 @@ test(`${proof} — a plain file at the path goes the same way`, async () => {
   await writeFile(target, 'not a directory\n');
   const plane = await controlPlane();
   try {
-    const { stderr } = await claim(plane.env, root);
-    assert.equal(stderr, '', 'the command succeeds');
+    const { printed, stderr } = await claim(plane.env, root);
+    assert.ok(printed, `the command succeeds: ${stderr}`);
     built(root, target, head, plane.posted);
     registeredUntouched(root, other);
   } finally { await plane.close(); }

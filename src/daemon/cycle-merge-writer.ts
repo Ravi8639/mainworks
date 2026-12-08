@@ -208,9 +208,11 @@ const gateFailureHolds = (reads: MergeWriterReads, due: readonly Work[]): Promis
 };
 
 /** A revert running beside the cycle: a serve revert (GY-2990) or a base-failure revert (GY-4779). */
-/** GY-4802: how long the merge writer step waits on synchronous landings before letting them finish beside the cycle. */
+/** GY-4802, GY-5294: how long the merge writer step waits on synchronous reconciliation/landings and item previews before letting them finish beside the cycle. */
 export const mergeLandingWaitMs = 10_000;
+export const itemPreviewWaitMs = 5_000;
 const landingFlights = new WeakMap<DaemonState, Promise<void>>();
+const previewFlights = new WeakMap<DaemonState, Promise<void>>();
 const flights = new WeakMap<DaemonState, Set<Flight>>();
 export const flightsOf = (state: DaemonState) => { let live = flights.get(state); if (!live) flights.set(state, live = new Set()); return live; };
 export const flying = (state: DaemonState) => (flights.get(state)?.size ?? 0) > 0 || landingFlights.has(state);
@@ -242,7 +244,7 @@ const stepAge = (position: { startedAt: string; stepStartedAt?: string; step?: s
 };
 
 const itemPreviews = new WeakMap<DaemonState, Map<string, LivePreview>>();
-export const mergeWriterInFlight = (state: DaemonState) => [...flights.get(state) ?? []].some(flight => !flight.settled) || landingFlights.has(state);
+export const mergeWriterInFlight = (state: DaemonState) => [...flights.get(state) ?? []].some(flight => !flight.settled) || landingFlights.has(state) || previewFlights.has(state);
 export const mergeWriterIdle = async (state: DaemonState) => {
   const deadline = Date.now() + 600_000;
   while (mergeWriterInFlight(state)) {
@@ -251,6 +253,7 @@ export const mergeWriterIdle = async (state: DaemonState) => {
     const pending = [
       ...[...flights.get(state) ?? []].filter(flight => !flight.settled && flight.done).map(flight => flight.done!),
       ...(landingFlights.get(state) ? [landingFlights.get(state)!] : []),
+      ...(previewFlights.get(state) ? [previewFlights.get(state)!] : []),
     ];
     if (pending.length) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -501,10 +504,20 @@ export async function mergeWriterStep(cycle: Cycle) {
   const reads = sharedTurns(state, effects.mergeWriter), writer = state.mergeWriter, at = () => nowIso(cycle);
   noteGithubCycle(state.github);
   await refreshGithubRateLimit(cycle, reads);
-  if (reads.itemPreviews) {
+  if (reads.itemPreviews && !previewFlights.has(state)) {
     const live = itemPreviews.get(state) ?? new Map<string, LivePreview>();
     itemPreviews.set(state, live);
-    try { await itemPreviewStep(live, snapshot.work, reads.itemPreviews); } catch (error) { console.error(`The item preview step failed: ${errorText(error)}`); }
+    const preview = itemPreviewStep(live, snapshot.work, reads.itemPreviews)
+      .then(() => {}, error => { console.error(`The item preview step failed: ${errorText(error)}`); })
+      .finally(() => { previewFlights.delete(state); });
+    previewFlights.set(state, preview);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        preview,
+        new Promise<void>(resolve => { timer = setTimeout(resolve, itemPreviewWaitMs); timer.unref?.(); }),
+      ]);
+    } finally { clearTimeout(timer); }
   }
   await syncServeRevertLedger(state, snapshot, reads);
   writer.refusals = snapshot.work.flatMap(item => item.mergeLedger?.state === 'refused' && item.mergeLedger.head && item.mergeLedger.refusal
@@ -531,77 +544,75 @@ export async function mergeWriterStep(cycle: Cycle) {
     const ledger = snapshotLedger(free);
     const attempts = new Map<string, MergePorts['record']>();
     const record: MergePorts['record'] = (item, event) => { const recorder = attempts.get(item.id) ?? attemptRecorder(writer, reads.record, randomUUID(), at); attempts.set(item.id, recorder); return recorder(item, event); };
-    const reconciled = await reconcileIntents({ ...reads, record }, free, ledger).catch(persistUnconfirmed);
-    for (const entry of reconciled) {
-      if (entry.outcome === 'reconciled') writer.lastMergeAt = at();
-      const heldItem = entry.outcome === 'held' ? free.find(item => item.key === entry.key) : undefined;
-      if (entry.outcome === 'held' && heldItem?.candidate) keepRefusal(writer, { key: heldItem.key, id: heldItem.id, head: heldItem.candidate.sha.toLowerCase(), reason: entry.reason, cause: 'stale' }, at(), false);
-      recordAction(cycle, `merge-writer-reconcile:${entry.key}:${entry.mergeSha}`, entry.key, entry.outcome === 'held' ? 'failed' : 'done', entry.outcome === 'held'
-        ? `Recovery of ${entry.key} for ${entry.mergeSha} remains held: ${entry.reason}; original intent retained, head excluded from fresh merges`
-        : entry.outcome === 'reconciled' ? `Reconciled an open intent of ${entry.key}: ${reads.baseBranch} holds ${entry.mergeSha}, so it is recorded pushed and reconciled and the item delivered without a second push`
-        : `Settled an open intent of ${entry.key} for ${entry.mergeSha}: it is refused and the current head queued again`, 1);
-      changed = true;
-    }
-    if (reconciled.every(entry => entry.outcome === 'held')) {
-      const held = new Set(reconciled.map(entry => entry.key)), closed = Object.fromEntries(Object.entries(ledger).filter(([key]) => !held.has(key)));
-      const queue = mergeQueue(free.filter(item => !held.has(item.key)), closed, now());
-      const gateHolding = await gateFailureHolds(reads, queue.due);
-      const summary = queue.queue.slice(0, mergeWriterKeptQueue).map(entry =>
-        gateHolding.held.has(entry.id) ? { ...entry, waiting: `the batch gate on ${reads.baseBranch}: ${gateHolding.reason}`.slice(0, 500) } : entry);
-      if (JSON.stringify(summary) !== JSON.stringify(writer.queue)) { writer.queue = summary; changed = true; }
-      const toLand: Work[] = [];
-      for (const item of queue.due) {
-        if (gateHolding.held.has(item.id)) continue;
-        if (gatePushHold(state)) { notePushHeld(state, item.key); continue; }
-        toLand.push(item);
-      }
-      if (toLand.length) {
-        let inCycle = true, timer: NodeJS.Timeout | undefined;
-        const landing = (async () => {
-          let landedChanged = false;
-          try {
-            for (const item of toLand) {
-              if (gatePushHold(state)) { notePushHeld(state, item.key); continue; }
-              const sink = inCycle ? cycle : { ...cycle, performed: [] };
-              let outcome: MergeOutcome;
-              try { outcome = await mergeOne({ ...reads, record: attemptRecorder(writer, reads.record, randomUUID(), at) }, item); }
-              catch (error) {
-                if (writer.unconfirmed?.length) await effects.persist(state);
-                const head = item.candidate!.sha.toLowerCase(), refused = mergeRecordStatus(error) === 409 && !keyReusedRefusal(error);
-                // GY-4688: merge admission refused this item; the refusal is kept on it and the other due items still land.
-                if (refused) { keepRefusal(writer, { key: item.key, id: item.id, head, reason: errorText(error), cause: 'stale' }, at(), false); writer.queue = writer.queue.filter(entry => entry.key !== item.key); }
-                recordAction(sink, mergeWriterActionKey(item.key, head), item.key, 'failed', keyReusedRefusal(error)
-                  ? `Merge of ${item.key} head ${head} was refused a record key reused with different input; that key is never sent again: the item's merge ledger is adopted and the head is tried again under a new attempt id`
-                  : refused ? `Merge of ${item.key} head ${head} was refused admission: ${errorText(error)}; dropped from this cycle so other items proceed`
-                  : `Merge of ${item.key} head ${head} failed before it was recorded, so the head stays queued and is tried again: ${errorText(error)}`);
-                landedChanged = true;
-                continue;
-              }
-              await settleLanding(sink, reads, item, outcome);
-              writer.queue = writer.queue.filter(entry => entry.key !== item.key);
-              landedChanged = true;
-            }
-          } catch (error) {
-            if (inCycle) throw error;
-            cycle.log?.(`[mainworks-master] the background merge landing failed: ${errorText(error)}`);
-          } finally {
-            try {
-              if (landedChanged) {
-                if (inCycle) changed = true;
-                else await effects.persist(state).catch(() => {});
-              }
-            } finally { landingFlights.delete(state); }
+    let inCycle = true, timer: NodeJS.Timeout | undefined;
+    const sink = () => (inCycle ? cycle : { ...cycle, performed: [] });
+    const landing = (async () => {
+      let landedChanged = false;
+      try {
+        const reconciled = await reconcileIntents({ ...reads, record }, free, ledger).catch(persistUnconfirmed);
+        for (const entry of reconciled) {
+          if (entry.outcome === 'reconciled') writer.lastMergeAt = at();
+          const heldItem = entry.outcome === 'held' ? free.find(item => item.key === entry.key) : undefined;
+          if (entry.outcome === 'held' && heldItem?.candidate) keepRefusal(writer, { key: heldItem.key, id: heldItem.id, head: heldItem.candidate.sha.toLowerCase(), reason: entry.reason, cause: 'stale' }, at(), false);
+          recordAction(sink(), `merge-writer-reconcile:${entry.key}:${entry.mergeSha}`, entry.key, entry.outcome === 'held' ? 'failed' : 'done', entry.outcome === 'held'
+            ? `Recovery of ${entry.key} for ${entry.mergeSha} remains held: ${entry.reason}; original intent retained, head excluded from fresh merges`
+            : entry.outcome === 'reconciled' ? `Reconciled an open intent of ${entry.key}: ${reads.baseBranch} holds ${entry.mergeSha}, so it is recorded pushed and reconciled and the item delivered without a second push`
+            : `Settled an open intent of ${entry.key} for ${entry.mergeSha}: it is refused and the current head queued again`, 1);
+          landedChanged = true;
+        }
+        if (reconciled.every(entry => entry.outcome === 'held')) {
+          const held = new Set(reconciled.map(entry => entry.key)), closed = Object.fromEntries(Object.entries(ledger).filter(([key]) => !held.has(key)));
+          const queue = mergeQueue(free.filter(item => !held.has(item.key)), closed, now());
+          const gateHolding = await gateFailureHolds(reads, queue.due);
+          const summary = queue.queue.slice(0, mergeWriterKeptQueue).map(entry =>
+            gateHolding.held.has(entry.id) ? { ...entry, waiting: `the batch gate on ${reads.baseBranch}: ${gateHolding.reason}`.slice(0, 500) } : entry);
+          if (JSON.stringify(summary) !== JSON.stringify(writer.queue)) { writer.queue = summary; landedChanged = true; }
+          const toLand: Work[] = [];
+          for (const item of queue.due) {
+            if (gateHolding.held.has(item.id)) continue;
+            if (gatePushHold(state)) { notePushHeld(state, item.key); continue; }
+            toLand.push(item);
           }
-        })();
-        landingFlights.set(state, landing);
+          for (const item of toLand) {
+            if (gatePushHold(state)) { notePushHeld(state, item.key); continue; }
+            let outcome: MergeOutcome;
+            try { outcome = await mergeOne({ ...reads, record: attemptRecorder(writer, reads.record, randomUUID(), at) }, item); }
+            catch (error) {
+              if (writer.unconfirmed?.length) await effects.persist(state);
+              const head = item.candidate!.sha.toLowerCase(), refused = mergeRecordStatus(error) === 409 && !keyReusedRefusal(error);
+              // GY-4688: merge admission refused this item; the refusal is kept on it and the other due items still land.
+              if (refused) { keepRefusal(writer, { key: item.key, id: item.id, head, reason: errorText(error), cause: 'stale' }, at(), false); writer.queue = writer.queue.filter(entry => entry.key !== item.key); }
+              recordAction(sink(), mergeWriterActionKey(item.key, head), item.key, 'failed', keyReusedRefusal(error)
+                ? `Merge of ${item.key} head ${head} was refused a record key reused with different input; that key is never sent again: the item's merge ledger is adopted and the head is tried again under a new attempt id`
+                : refused ? `Merge of ${item.key} head ${head} was refused admission: ${errorText(error)}; dropped from this cycle so other items proceed`
+                : `Merge of ${item.key} head ${head} failed before it was recorded, so the head stays queued and is tried again: ${errorText(error)}`);
+              landedChanged = true;
+              continue;
+            }
+            await settleLanding(sink(), reads, item, outcome);
+            writer.queue = writer.queue.filter(entry => entry.key !== item.key);
+            landedChanged = true;
+          }
+        }
+      } catch (error) {
+        if (inCycle) throw error;
+        cycle.log?.(`[mainworks-master] the background merge landing failed: ${errorText(error)}`);
+      } finally {
         try {
-          await Promise.race([
-            landing,
-            new Promise<void>(resolve => { timer = setTimeout(() => { inCycle = false; resolve(); }, mergeLandingWaitMs); timer.unref?.(); }),
-          ]);
-        } finally { clearTimeout(timer); }
+          if (landedChanged) {
+            if (inCycle) changed = true;
+            else await effects.persist(state).catch(() => {});
+          }
+        } finally { landingFlights.delete(state); }
       }
-    }
+    })();
+    landingFlights.set(state, landing);
+    try {
+      await Promise.race([
+        landing,
+        new Promise<void>(resolve => { timer = setTimeout(() => { inCycle = false; resolve(); }, mergeLandingWaitMs); timer.unref?.(); }),
+      ]);
+    } finally { clearTimeout(timer); }
   }
   // GY-4779: after the landings, so the bisect takes main as it stands.
   if (await baseRevertAttempt(cycle, reads)) changed = true;

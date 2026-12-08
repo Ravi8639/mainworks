@@ -2,7 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../src/model/registry';
 import { costSummary } from '../src/model/token-costs';
-import { NOW } from './ui-board';
+import { NOW, boardApi, boardWork } from './ui-board';
+import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
@@ -53,6 +54,40 @@ async function open(page: Page, id: string) {
   await expect(fact, `${id} finishes reading`).not.toHaveText(/…$/, { timeout: 15_000 });
 }
 
+// GY-5369: the top bar as the owner's install fills it — a full repository name with its live commit, Open app, and a
+// status pill with real-sized figures (137 merged today, 12 checks running, three caretaker faults checked 12 min ago)
+// that arrive by the live poll after the first read showed smaller ones — reads whole at 1280 px.
+const ownerBar = {
+  repository: 'northwind-retail/storefront', production: { observedAt: iso(-60_000), serving: '3f9c2a1be07d4c55a1f0e2b6c9d84a7e5b1c3d20' },
+  app: { url: 'https://shop.example.com', machine: 'web-1', commit: '3f9c2a1be07d4c55a1f0e2b6c9d84a7e5b1c3d20', deployedAt: iso(-20 * 60_000) },
+  caretaker: { checkedAt: iso(-12 * 60_000), faults: [
+    { view: 'setup', summary: 'The remote refused the fetch of main: Repository not found.' },
+    { view: 'setup', summary: 'Cycle step dispatch failed the same way ten cycles running.' },
+    { view: 'agents', summary: 'The worker pool cannot grow: every account is held.' },
+  ] },
+};
+const merges = (reads: number) => reads > 1 ? 137 : 9;
+const snapshotCounts = (reads: number) => ({ ...dashboardCounts(boardWork(), NOW, new Date(NOW).setHours(0, 0, 0, 0)), mergedToday: merges(reads) });
+async function pillWhole(page: Page, id: string) {
+  const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill');
+  // Work leaves today's merges to its Shipped today chip (GY-3987), and Home shows no activity strip.
+  if (id !== 'home') await expect(pill.locator('.activity-strip'), `${id}: the live figures reach the pill`).toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
+  if (id !== 'home' && id !== 'work') await expect(pill.locator('.activity-strip')).toContainText('12 checks · 137 merged');
+  for (const part of await pill.locator(':scope, .activity-strip, .caretaker-count').all()) {
+    const fit = await part.evaluate(node => ({ name: node.className, scroll: node.scrollWidth, client: node.clientWidth }));
+    expect(fit.scroll, `${id}: the status pill's ${fit.name} shows its whole text at 1280 px`).toBeLessThanOrEqual(fit.client);
+  }
+  const box = (await pill.boundingBox())!;
+  expect(box.height, `${id}: the status pill is one row at 1280 px`).toBeLessThan(40);
+  for (const control of await bar.locator(':scope > *:not(.caretaker-pill)').all()) {
+    if (!await control.isVisible()) continue;
+    const other = (await control.boundingBox())!;
+    const apart = other.x >= box.x + box.width || other.x + other.width <= box.x;
+    expect(apart, `${id}: the status pill overlaps ${await control.evaluate(node => node.className)} at 1280 px`).toBe(true);
+    expect(other.x + other.width, `${id}: ${await control.evaluate(node => node.className)} stays on screen at 1280 px`).toBeLessThanOrEqual(1280);
+  }
+}
+
 // GY-5330: the seeded Map — a 36-package repository whose links would tangle the base if all were drawn.
 const seededMap = async () => {
   const { repo, document } = await knowledgeOf(tangledRepository(), 'pages-seeded-map');
@@ -64,7 +99,7 @@ const seededMap = async () => {
   };
 };
 
-for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test(`e2e:pages-seeded-review — seeded pages show their items, fit and read plainly at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(180_000);
     await page.clock.setFixedTime(new Date(NOW));
@@ -72,12 +107,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await serveXterm(page);
     await page.setViewportSize(viewport);
     const map = await seededMap();
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+    let reads = 0;
+    await openSignedIn(page, { board: true, hash: '', status: () => ({ ...ownerBar, project: { delivery }, setup: { lastReview: seededPlanReview }, checksRunning: reads > 1 ? 12 : 1 }),
+      onRoute: (route, path, url, fallback) => path === 'work-snapshot' && !url.searchParams.has('view')
+        ? route.fulfill({ json: { ...boardApi(url.pathname + url.search), counts: snapshotCounts(++reads) } }) : fallback(), routes: { 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     for (const [id, seeded] of pages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
+      if (viewport.width === 1280) await pillWhole(page, id);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'lead') {
         const review = page.locator('[data-plan-review]');

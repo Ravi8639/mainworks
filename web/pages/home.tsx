@@ -96,8 +96,8 @@ export default function HomePage(dashboard: Dashboard) {
   return <div className="overview-console">
     <button type="button" className="overview-velocity" data-velocity onClick={() => setView('goals')}>
       {flow === 'loading' || flow === 'failed' ? <span>{flow === 'failed' ? 'Could not read goal merges. Reload to retry.' : 'Reading goal merges…'}</span> : <>
-        {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> goal merges a day</span> : <span className="overview-velocity-headline">No goal merges in the last 24 hours; merges for a goal show here.</span>}
-        {week?.goalMergesPerDay ? <span data-velocity-trend>{change > 0 ? `↑ ${change} above` : change < 0 ? `↓ ${-change} below` : '→ level with'} the 7-day average of {week.goalMergesPerDay.toFixed(1)}</span> : null}
+        {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> goal merges a day</span> : <span className="overview-velocity-headline">No goal merges in the last 24 hours{week?.goalMergesPerDay ? ` (7-day average ${week.goalMergesPerDay.toFixed(1)} a day)` : ''}.</span>}
+        {day?.goalMergesPerDay && week?.goalMergesPerDay ? <span data-velocity-trend>{change > 0 ? `↑ ${change.toFixed(1)} above` : change < 0 ? `↓ ${(-change).toFixed(1)} below` : '→ level with'} the 7-day average of {week.goalMergesPerDay.toFixed(1)}</span> : null}
         {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Goal chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
       </>}
     </button>

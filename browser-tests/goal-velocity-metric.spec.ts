@@ -103,8 +103,15 @@ for (const width of [390, 1140, 1440]) {
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       release(); flowRead = 'pass';
       // Before any goal merge, the headline says so instead of disappearing.
-      await expect(block).toHaveText('No goal merges in the last 24 hours; merges for a goal show here.', { timeout: 20_000 });
+      await expect(block).toHaveText('No goal merges in the last 24 hours.', { timeout: 20_000 });
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
+      // A quiet day after a busy week: one line with the week's average, no arrow and no number twice.
+      await seed.week(7); forgetFlow(engine.store);
+      await page.evaluate(() => { location.hash = 'overview'; });
+      await page.reload();
+      await expect(block).toHaveText('No goal merges in the last 24 hours (7-day average 1.0 a day).', { timeout: 20_000 });
+      await expect(trend).toHaveCount(0);
+      await expect(figure).toHaveCount(0);
 
       await seed.goalMerges();
       forgetFlow(engine.store); // the server reads flow at most once a minute; this test reads again at once
@@ -130,8 +137,8 @@ for (const width of [390, 1140, 1440]) {
       await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible({ timeout: 20_000 });
       await expect(figure).toHaveText('3.0', { timeout: 20_000 });
       await expect(block).toContainText('goal merges a day');
-      // Three goal merges in 7 days average 0.4 a day; the last day is 2.6 above that.
-      await expect(trend).toHaveText('↑ 2.6 above the 7-day average of 0.4');
+      // Ten goal merges in 7 days average 1.4 a day; the last day is 1.6 above that.
+      await expect(trend).toHaveText('↑ 1.6 above the 7-day average of 1.4');
       await expect(page.locator('[data-velocity-lead]')).toHaveText('Goal chains take 3 h');
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       const sizes = await page.evaluate(fontSizes, '[data-velocity-figure]');
@@ -148,8 +155,8 @@ for (const width of [390, 1140, 1440]) {
       expect((await throughput.boundingBox())!.y).toBeGreaterThan(blockBox.y);
       await noSideScroll();
 
-      // The arrow follows the week: eighteen more goal merges make 3.0 a day over 7 days, level with today; three more, 3.4.
-      await seed.week(18); forgetFlow(engine.store);
+      // The arrow follows the week: eleven more goal merges make 3.0 a day over 7 days, level with today; three more, 3.4.
+      await seed.week(11); forgetFlow(engine.store);
       await page.reload();
       await expect(trend).toHaveText('→ level with the 7-day average of 3.0', { timeout: 20_000 });
       await seed.week(3); forgetFlow(engine.store);

@@ -28,9 +28,10 @@ const failureOf = (run: OnboardingRun, merge: string): string | null => {
   return run.minutes > onboardingLimitMinutes ? `${merge} took ${run.minutes} minutes, over ${onboardingLimitMinutes}` : null;
 };
 
-/** Why a daily run files an item — the stand-in's, else the real Builder's (GY-5337) — or null when it needs none. */
+/** Why a daily run files an item — the stand-in's and the real Builder's (GY-5337), whichever failed — or null when it needs none. */
 export function onboardingFailure(run: OnboardingRun): string | null {
-  return failureOf(run, 'the first merge') ?? (run.realBuilder ? failureOf(run.realBuilder, "the real Builder's first merge") : null);
+  const reasons = [failureOf(run, 'the first merge'), run.realBuilder && failureOf(run.realBuilder, "the real Builder's first merge")].filter(reason => reason);
+  return reasons.length ? reasons.join('; ') : null;
 }
 
 /**

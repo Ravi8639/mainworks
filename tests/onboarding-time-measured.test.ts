@@ -18,8 +18,8 @@ import { gitRepo } from './helpers/git-repo.js';
 const own = 'integration:onboarding-time-measured';
 const commit = 'a'.repeat(40), at = '2026-11-23T00:00:00.000Z';
 const run = (minutes: number, handFixes: string[] = [], result: OnboardingRun['result'] = handFixes.length ? 'failed' : 'passed'): OnboardingRun => ({ at, commit, minutes, result, handFixes });
-/** One daily run whose stand-in passed, beside the real Builder's own run. */
-const withBuilder = (realBuilder: OnboardingRun): OnboardingRun => ({ ...run(3), realBuilder });
+/** One daily run whose stand-in took 3 minutes, or `standIn` minutes, beside the real Builder's own run. */
+const withBuilder = (realBuilder: OnboardingRun, standIn = 3): OnboardingRun => ({ ...run(standIn), realBuilder });
 
 const diagnosed = async (onboarding: OnboardingRun, record: GateRecord = bootstrapGate('o/r', commit)) => {
   const filed: { key: string; description: string }[] = [];
@@ -76,6 +76,9 @@ test(`${own} — master status shows the last run's minutes, result and date; a 
   const realFailed = await diagnosed(withBuilder(run(3, [], 'failed')));
   assert.deepEqual(realFailed.failed, ['onboarding:first-merge']);
   assert.match(realFailed.filed[0]!.description, /the real Builder's first merge failed/);
+  // Both runs failing name both reasons.
+  const both = await diagnosed(withBuilder(run(12), 14));
+  assert.match(both.filed[0]!.description, /the first merge took 14 minutes, over 10; the real Builder's first merge took 12 minutes, over 10/);
 });
 
 test(`${own} — the daily diagnostics of a repository holding the case run it on the verified commit; a catalog without it runs none`, async () => {

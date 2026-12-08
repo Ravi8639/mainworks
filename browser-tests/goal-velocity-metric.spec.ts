@@ -112,6 +112,7 @@ for (const width of [390, 1140, 1440]) {
       await expect(block).toHaveText('No goal merges in the last 24 hours (7-day average 1.0 a day).', { timeout: 20_000 });
       await expect(trend).toHaveCount(0);
       await expect(figure).toHaveCount(0);
+      await noSideScroll();
 
       await seed.goalMerges();
       forgetFlow(engine.store); // the server reads flow at most once a minute; this test reads again at once

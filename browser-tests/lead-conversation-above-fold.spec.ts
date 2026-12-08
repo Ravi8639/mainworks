@@ -105,7 +105,7 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
         await held;
         console.log(`lead-conversation-above-fold: stalled status read ${stall} ms (${width}px)`);
       }
-      // GY-5290: never behavior 'wait': it waits on a route handler in flight with no timeout, so one stalled read ran out the 900 s test timeout.
+      // GY-5290: a waiting unrouteAll has no timeout: one stalled route handler in flight held the old teardown until the 900 s test timeout.
       await page.unrouteAll({ behavior: 'ignoreErrors' });
       await page.close();
     }

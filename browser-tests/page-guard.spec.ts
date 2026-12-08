@@ -210,7 +210,6 @@ function checkLayoutInPage(): LayoutReport {
     const ownerStyle = style(owner);
     const ownerRect = owner.getBoundingClientRect();
     const ownerClipsX = ownerStyle.overflowX !== 'visible';
-    const ownerClipsY = ownerStyle.overflowY !== 'visible';
 
     const ctx = stackingContext(el);
     const inScroller = inHorizontalScroller(el);

@@ -40,7 +40,7 @@ export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boole
       const after = options.after ? Date.parse(options.after) : Number.NaN;
       const work = slice.map(r => r.document).filter(w => !Number.isFinite(after) || Date.parse(w.delivery?.mergedAt ?? w.closure?.at ?? w.updatedAt) >= after);
       const nextCursor = slice.length ? Number(slice.at(-1)!.number) : cursor;
-      return { work, now: now.toISOString(), jobs: [], cursor: now.toISOString(), nextCursor, hasMore, view: 'closed' };
+      return { work, counts: dashboardCounts(work, now.getTime(), options.dayStart ?? new Date(now).setUTCHours(0, 0, 0, 0), options.release ?? noRelease), now: now.toISOString(), jobs: [], cursor: now.toISOString(), nextCursor, hasMore, view: 'closed' };
     }
     const closed = (await client.query(closedSql(!!options.sessions, false), [visible])).rows.map(r => r.document as Work);
     const open = options.closed ? [] : (await client.query(`SELECT w.document FROM work_index i JOIN work_items w ON w.id = i.id

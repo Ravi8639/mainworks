@@ -285,7 +285,8 @@ export async function containerTrialE2e(input: {
       const lanes = join(directory, 'lanes'), stepHosts = input.stepHosts ?? [];
       if (stepHosts.length) await mkdir(lanes, { recursive: true });
       const innerBudgetMs = Math.max(1_000, left() - (left() > 30_000 ? 15_000 : 0));
-      const data = { worktree: input.worktree, mergeSha: input.mergeSha, env: input.env, scratch: directory, budgetMs: innerBudgetMs, ...(stepHosts.length ? { relay: { directory: lanes, hosts: stepHosts.map(({ name, slots }) => ({ name, slots })) } } : {}) };
+      // GY-5280: pass the absolute end time alongside budgetMs so a wait on the machine-wide cap before the container starts comes out of the cases' budget, not past the trial's deadline.
+      const data = { worktree: input.worktree, mergeSha: input.mergeSha, env: input.env, scratch: directory, budgetMs: innerBudgetMs, endsAt: Date.now() + innerBudgetMs, ...(stepHosts.length ? { relay: { directory: lanes, hosts: stepHosts.map(({ name, slots }) => ({ name, slots })) } } : {}) };
       // GY-3914: the nonce travels on stdin only (never in candidate env or files) and the harness reports its verdict on stdout; any result file the candidate writes is ignored.
       await writeFile(script, `
 import { readFileSync } from 'node:fs';

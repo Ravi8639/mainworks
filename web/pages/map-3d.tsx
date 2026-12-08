@@ -135,7 +135,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     const canvas = renderer.domElement;
-    canvas.setAttribute('aria-label', 'The base in 3D: drag to turn it, scroll to zoom, double-click a building to fly to it');
+    canvas.setAttribute('aria-label', 'The base in 3D: drag or use the arrow keys to move it, right-drag or Shift-drag to turn it, scroll to zoom, double-click a building to fly to it');
+    canvas.tabIndex = 0;
     container.appendChild(canvas);
     const disposables: { dispose(): void }[] = [];
     const track = <T extends { dispose(): void }>(value: T): T => { disposables.push(value); return value; };
@@ -154,7 +155,23 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     controls.maxPolarAngle = 1.12;
     controls.screenSpacePanning = false;
     controls.minDistance = 8;
+    // Map-style dragging: the left button (one finger) slides the base across the ground, the right
+    // button, Ctrl/Shift-drag or two fingers turn it; the wheel zooms. Arrow keys slide it too.
+    controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+    controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    controls.panSpeed = 1.2;
+    controls.keyPanSpeed = 20;
+    controls.listenToKeyEvents(canvas);
     const bounds = town.bounds, span = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
+    // Keep the point the camera looks at over the base (with a margin), so dragging never loses it.
+    const margin = span * 0.6;
+    const keepOverBase = () => {
+      const target = controls.target, x = Math.min(bounds.maxX + margin, Math.max(bounds.minX - margin, target.x)), z = Math.min(bounds.maxZ + margin, Math.max(bounds.minZ - margin, target.z));
+      if (x === target.x && z === target.z) return;
+      camera.position.x += x - target.x; camera.position.z += z - target.z;
+      target.x = x; target.z = z;
+    };
+    controls.addEventListener('change', keepOverBase);
     const lotOf = new Map(town.districts.map(lot => [lot.id, lot]));
     const reachable = new Map(things.map(thing => [thing.id, thing]));
 

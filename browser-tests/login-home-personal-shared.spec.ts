@@ -47,6 +47,13 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(table.locator('[data-account-row="claude-a"]')).toContainText('Shared with your own sign-in');
     await expect(table.locator('[data-account-row="claude-b"]')).not.toContainText('Shared with your own sign-in');
     await expect(page.getByRole('main').getByText('Shared with your own sign-in')).toHaveCount(1);
+    // The account's Details and the page's Advanced disclosure open under the label, and it is still said once with them open.
+    const main = page.getByRole('main');
+    await main.locator('[data-account-details-toggle="claude-a"]').click();
+    await expect(main.locator('[data-account-details="claude-a"]')).toBeVisible();
+    await main.locator('details.advanced summary').click();
+    await expect(main.locator('details.advanced')).toHaveAttribute('open', '');
+    await expect(main.getByText('Shared with your own sign-in')).toHaveCount(1);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     expect(fits, `no horizontal scroll at ${viewport.width}px`).toBe(true);
   });

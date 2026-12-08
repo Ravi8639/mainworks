@@ -29,6 +29,9 @@ import { createInProcessHerdrStream } from './helpers/master-ux-harness.js';
 // Tailscale-User-Login names the person (the owner is admin, anyone else on the tailnet reads); a
 // browser on this machine is the owner. requireBrowserToken in settings turns both off.
 // Agent clients send no browser headers, so they still need their own scoped tokens.
+// The first test asks the real server over both sockets, the terminal's WebSocket included; the
+// last drives a real browser through a stand-in for `tailscale serve`, the built dashboard and a
+// real control plane whose Lead pane answers.
 const ownerLogin = 'owner@example.com', guestLogin = 'friend@example.com';
 const adminToken = `owner-${'x'.repeat(32)}`, loopToken = `loop-${'x'.repeat(32)}`;
 const owner: Principal = { id: 'owner-admin', role: 'admin', sessionKind: 'human', displayName: 'Owner' };
@@ -273,10 +276,10 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
       assert.ok(await page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth), `no horizontal scroll at ${width} px, the account menu open`);
       locals.push({ context, page });
     }
-    const local = { page: locals[0]!.page };
-    // A fault this browser sees still reaches the Caretaker (GY-5269).
-    const reported = local.page.waitForResponse(response => new URL(response.url()).pathname === '/api/caretaker/faults' && response.request().method() === 'POST', { timeout: 10_000 });
-    await local.page.evaluate(() => { setTimeout(() => { throw new Error('tokenless crash'); }, 0); });
+    // A fault the wide tab's browser sees still reaches the Caretaker (GY-5269).
+    const wide = locals[0]!.page;
+    const reported = wide.waitForResponse(response => new URL(response.url()).pathname === '/api/caretaker/faults' && response.request().method() === 'POST', { timeout: 10_000 });
+    await wide.evaluate(() => { setTimeout(() => { throw new Error('tokenless crash'); }, 0); });
     assert.equal((await reported).status(), 200, 'a tokenless owner\'s fault report is taken');
 
     // On the tailnet, behind `tailscale serve`: the owner's Tailscale login is the owner.

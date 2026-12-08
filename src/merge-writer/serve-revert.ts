@@ -263,7 +263,11 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
   input: { revertSha: string; baseTip: string; culpritKey: string; mergeSha: string; onStep?: (step: string) => void; startMs?: number;
     /** The revert diff's files, the trial's test selection when no `check` narrows it. */
     files?: readonly string[];
-    /** GY-5058: the batch gate's bisected check, and which of the trial's failing checks also fail on the verified commit (filing each once). GY-5283: with `check` the trial runs the build and that check alone. */
+    /**
+     * GY-5058: `check` is the batch gate's bisected check, whose trial (GY-5283) runs the build and that check alone;
+     * `knownRed` names which of the trial's failing checks also fail on the verified commit (filing each once), and only those never fail the revert.
+     * The check itself is the caller's to judge there: the gate excuses it only as smoke at the step the verified commit already fails (GY-4900).
+     */
     check?: string; knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]> }): Promise<{ ok: true; knownRed?: string[] } | { held: string } | { retry: string }> {
   const stop = new AbortController(), startMs = input.startMs ?? revertStartMs;
   let timer: ReturnType<typeof setTimeout> | undefined, started = false, settled = false;
@@ -280,9 +284,9 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
   const trial = ports.trial(input.revertSha, target.files, target.item, { onStep, signal: stop.signal });
   const run = await Promise.race([trial, stuck]).finally(() => { settled = true; clearTimeout(timer); });
   if ('retry' in run) { input.onStep?.(`gave its heavy-job slot back: its trial was still creating its checkout after ${Math.round(startMs / 1000)} s`); return run; }
-  // GY-5058: a revert fails only on a check that passes on the verified commit, or on the check it was for.
+  // GY-5058: a revert fails only on a check that passes on the verified commit; each `knownRed` names is excused and reported beside it.
   const failing = run.build === 'pass' ? [...(run.e2e ?? []).filter(entry => entry.failed > 0 || entry.missing || entry.executed === 0).map(entry => entry.proof), ...run.tests.failed.map(file => `test:${file}`)] : [];
-  const known = input.knownRed && failing.length && !failing.includes(input.check ?? '') ? await input.knownRed(failing, trialFailureReason({ run }) ?? '') : [];
+  const known = input.knownRed && failing.length ? await input.knownRed(failing, trialFailureReason({ run }) ?? '') : [];
   const onlyKnown = known.length > 0 && failing.every(check => known.includes(check));
   if (onlyKnown) input.onStep?.(`passed but for ${known.join(', ')}, which fail${known.length === 1 ? 's' : ''} on the verified commit too`);
   const verdict = onlyKnown ? null : revertTrialVerdict(run);

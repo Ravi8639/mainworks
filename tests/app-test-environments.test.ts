@@ -149,11 +149,11 @@ test('e2e:app-test-environments — a culprit revert for a case of a declared en
   const out = await ports.revert({ sha: fx.candidate, before: fx.base, subject: 'Merge GY-1', item }, fx.candidate, 'e2e:staged-app', [], undefined, undefined);
   assert.ok('revertSha' in out, `the revert lands once its trial passed: ${JSON.stringify(out)}`);
   assert.deepEqual(pushes, [out.revertSha], 'the revert is pushed once');
-  const [trial] = trials;
-  assert.deepEqual({ key: trial.item.key, type: trial.item.type, boundOnly: (trial.item as { boundOnly?: boolean }).boundOnly, proofs: trial.item.criteria.flatMap((criterion: { proofs: string[] }) => criterion.proofs) },
+  const trial = trials[0]!.item as { key: string; type?: string; boundOnly?: boolean; criteria: { proofs: string[] }[]; environments?: Record<string, string> };
+  assert.deepEqual({ key: trial.key, type: trial.type, boundOnly: trial.boundOnly, proofs: trial.criteria.flatMap(criterion => criterion.proofs) },
     { key: 'GY-1', type: 'chore', boundOnly: true, proofs: ['e2e:staged-app'] }, 'the revert is trialled as a chore bound to its failing check alone');
-  assert.deepEqual((trial.item as { environments: Record<string, string> }).environments, { 'staged-app': fx.url }, 'the provisioned URL is handed to the revert trial');
-  assert.deepEqual(trial.groups, [{ target: 'environment', origin: fx.url, proofs: ['e2e:staged-app'] }], 'the case ran against the provisioned environment, not left out');
+  assert.deepEqual(trial.environments, { 'staged-app': fx.url }, 'the provisioned URL is handed to the revert trial');
+  assert.deepEqual(trials[0]!.groups, [{ target: 'environment', origin: fx.url, proofs: ['e2e:staged-app'] }], 'the case ran against the provisioned environment, not left out');
   assert.ok(fx.app.hits >= 1, 'the case reached the app at the URL up printed');
   const [up, down, ...rest] = await fx.calls();
   assert.equal(rest.length, 0, 'one up and one down');

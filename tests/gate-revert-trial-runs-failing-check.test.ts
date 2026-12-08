@@ -32,14 +32,15 @@ const manyTestFiles = Array.from({ length: 10 }, (_, i) => `tests/suite-${i + 1}
 const policy = (core: readonly string[]) => mergeGateConfigFixture([
   { check: 'browser-tests/', command: 'npm run test:browser', paths: ['web/', 'browser-tests/'] },
   { check: 'test', command: 'node --import tsx tests/helpers/run-tests.ts', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } },
-], { top: { gate: { core }, e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } } });
+], { top: { gate: { core }, featureMap: [{ name: 'Home', url: '/', traps: [] }], e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } } });
 
 /** How a stand-in command answers at `commit`: `tip` is main's tip before the revert, `beforeTip` the commit before it (GY-1's merge). */
 type Answer = (commit: string, tip: string, verified: string, beforeTip: string) => boolean;
 interface WorldOptions {
   /** The culprit also added the smoke case and made it a core check, so its revert removes the case (GY-3409). */
   addsSmokeCase?: boolean;
-  e2ePassesOn?: Answer;
+  /** The step smoke fails at on `commit` (`step N NAME: reason`), or null where it passes; every other case passes. */
+  smokeFailsAt?: (commit: string, tip: string, verified: string, beforeTip: string) => string | null;
   testPassesOn?: (commit: string, files: readonly string[], tip: string, verified: string, beforeTip: string) => boolean;
   buildPassesOn?: Answer;
 }
@@ -96,12 +97,12 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
   const state = daemonStateSchema.parse({ version: 1, url: 'https://graphyard.example', repository: yard.repository });
   const revertObs: RevertObservation = { items: [], builds: 0, selectorCalls: [], testRuns: [], browserRuns: 0, e2eRuns: [] };
   const gateRuns: GateRun[] = [];
-  /** The trial a child belongs to: the gate's own (`run` the gate trial it is under) or the revert's. */
-  let active: { commit: string; item: Parameters<MergeWriterReads['trial']>[2]; run?: GateRun } | null = null;
+  /** The trial a child belongs to: the gate's own or the revert's. */
+  let active: { commit: string; item: Parameters<MergeWriterReads['trial']>[2] } | null = null;
 
   const run: ChildRun = async (command, args, runOptions) => {
     const uncontained = () => defaultChildRun(command, args, { ...runOptions, wrapper: undefined });
-    const own = active, revert = !!own && !own.run;
+    const own = active, revert = !!own && own.item.key !== gateTrialKey;
     if (command === 'npm' && args[0] === 'run' && args[1] === 'build') {
       if (revert) revertObs.builds++;
       if (own && options.buildPassesOn && !options.buildPassesOn(own.commit, tip, yard.verified, beforeTip)) {
@@ -135,10 +136,10 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
     if (command === 'node' && (args.at(-1) ?? '').endsWith('/run.mjs')) {
       const proofs = own ? e2eProofsOf(own.item) : [];
       if (revert) revertObs.e2eRuns.push(proofs);
-      const passes = !own || !options.e2ePassesOn || options.e2ePassesOn(own.commit, tip, yard.verified, beforeTip);
-      const entries = proofs.map(proof => passes
+      const step = own && options.smokeFailsAt ? options.smokeFailsAt(own.commit, tip, yard.verified, beforeTip) : null;
+      const entries = proofs.map(proof => proof !== smoke || !step
         ? { proof, case: proof.slice(4), executed: 1, failed: 0 }
-        : { proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: 'GET / returned 500' });
+        : { proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: step });
       return `mainworks-verdict:${(runOptions?.input ?? '').trim()} ${JSON.stringify(entries)}\n`;
     }
     return uncontained();
@@ -157,7 +158,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
     const gate = args[2].key === gateTrialKey ? { commit: args[0], proofs: e2eProofsOf(args[2]) } : null;
     if (gate) gateRuns.push(gate);
     else revertObs.items.push({ key: args[2].key, type: args[2].type, boundOnly: args[2].boundOnly, proofs: e2eProofsOf(args[2]) });
-    active = { commit: args[0], item: args[2], ...(gate ? { run: gate } : {}) };
+    active = { commit: args[0], item: args[2] };
     try { return await trial(...args); } finally { active = null; }
   };
   const record: GateRecord = yard.bootstrap();
@@ -173,13 +174,16 @@ const landedOn = (w: Awaited<ReturnType<typeof revertWorld>>, outcome: { outcome
   return main;
 };
 
+const homeStep = 'step 1 Home answers: expected 200, got 500', boardStep = 'step 2 Board lists the work: expected 1 item, got 0';
+
 test('integration:gate-revert-trial-runs-failing-check — reverting a large diff that broke e2e:smoke trials only the build and e2e:smoke (no test selection, test run or browser suite), pushes it, and the next batch run verifies the reverted tip in full', { timeout: 120_000 }, async t => {
   // smoke fails only on tip (GY-2's merge); it passes on verified, GY-1 and the revert commit.
-  const w = await revertWorld(t, 'revert-smoke-only', { e2ePassesOn: commit => commit !== w.tip });
+  const w = await revertWorld(t, 'revert-smoke-only', { smokeFailsAt: commit => commit === w.tip ? homeStep : null });
 
   const first = await runGate(w.ports, w.record);
   assert.equal(first.outcome, 'reverted', `the culprit revert lands: ${JSON.stringify(first)}`);
   assert.equal(first.outcome === 'reverted' && first.culprit, 'GY-2', 'the large merge is the culprit');
+  assert.equal(first.outcome === 'reverted' && first.knownRed, undefined, 'the revert reports no known red');
   const revertSha = first.outcome === 'reverted' ? landedOn(w, first) : '';
   assert.deepEqual(w.revertObs.selectorCalls, [], `the revert trial never ran test selection for the large diff: ${JSON.stringify(w.revertObs.selectorCalls)}`);
   assert.deepEqual(w.revertObs.testRuns, [], `the revert trial ran no test file of the large diff: ${JSON.stringify(w.revertObs.testRuns)}`);
@@ -201,11 +205,11 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
 
 test('integration:gate-revert-trial-runs-failing-check — a revert whose trial still fails the failing check is held and not pushed', { timeout: 120_000 }, async t => {
   // smoke passes on verified and GY-1, fails on tip and still fails on the revert commit.
-  const w = await revertWorld(t, 'revert-still-fails-smoke', { e2ePassesOn: (commit, _tip, verified, beforeTip) => commit === verified || commit === beforeTip });
+  const w = await revertWorld(t, 'revert-still-fails-smoke', { smokeFailsAt: (commit, _tip, verified, beforeTip) => commit === verified || commit === beforeTip ? null : homeStep });
 
   const outcome = await runGate(w.ports, w.record);
   assert.equal(outcome.outcome, 'held', `a revert still failing the check is held: ${JSON.stringify(outcome)}`);
-  assert.match(outcome.outcome === 'held' ? outcome.reason : '', /the revert of GY-2's merge .* failed its trial: trial failed: e2e case smoke: GET \/ returned 500/, 'the hold names the check and its failing step');
+  assert.match(outcome.outcome === 'held' ? outcome.reason : '', new RegExp(`the revert of GY-2's merge .* failed its trial: trial failed: e2e case smoke: ${homeStep}`), 'the hold names the check and its failing step');
   assert.equal(git(w.yard.origin, 'rev-parse', 'main'), w.tip, 'main stays at tip');
   assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
   assert.deepEqual(w.revertObs.e2eRuns, [[smoke]], 'the revert trial ran the failing check');
@@ -214,8 +218,31 @@ test('integration:gate-revert-trial-runs-failing-check — a revert whose trial 
   assert.equal(w.record.verified, w.verified, 'nothing is verified');
 });
 
+test('integration:gate-revert-trial-runs-failing-check — with a smoke step the verified commit already fails, a revert that fixes the batch\'s new step lands although the trial still fails at the known step, and one that leaves the new step failing is held', { timeout: 120_000 }, async t => {
+  // The verified commit fails smoke's second step (a known red); GY-2's merge breaks the first. A case stops at its first failing step.
+  const steps = (commit: string, tip: string) => commit === tip ? homeStep : boardStep;
+  const fixed = await revertWorld(t, 'revert-known-step-fixed', { smokeFailsAt: (commit, tip) => steps(commit, tip) });
+  const outcome = await runGate(fixed.ports, fixed.record);
+  assert.equal(outcome.outcome, 'reverted', `the revert that fixes the new step lands: ${JSON.stringify(outcome)}`);
+  assert.equal(fixed.record.lastOutcome?.reason, 'reverted GY-2 for failing e2e:smoke', 'the revert is read as the batch\'s own break being answered');
+  const revertSha = outcome.outcome === 'reverted' ? landedOn(fixed, outcome) : '';
+  assert.deepEqual(fixed.revertObs.e2eRuns, [[smoke]], 'the revert trial ran smoke, and saw it fail at the known step');
+  // The recut batch fails the known step alone and verifies, as before the revert.
+  const recut = await runGate(fixed.ports, fixed.record);
+  assert.equal(recut.outcome, 'verified', `the recut batch verifies on the known red: ${JSON.stringify(recut)}`);
+  assert.equal(fixed.record.verified, revertSha, 'main is verified at the reverted tip');
+
+  // The same batch, but the revert leaves the first step failing: the batch's break stands, so the revert is held.
+  const unfixed = await revertWorld(t, 'revert-known-step-unfixed', {
+    smokeFailsAt: (commit, tip, verified, beforeTip) => commit === verified || commit === beforeTip ? boardStep : homeStep,
+  });
+  const held = await runGate(unfixed.ports, unfixed.record);
+  assert.equal(held.outcome, 'held', `a revert leaving the new step failing is held: ${JSON.stringify(held)}`);
+  assert.equal(git(unfixed.yard.origin, 'rev-parse', 'main'), unfixed.tip, 'nothing is pushed');
+});
+
 test('integration:gate-revert-trial-runs-failing-check — reverting a large diff that broke the build runs only the build (no test selection, test run, browser suite or e2e)', { timeout: 120_000 }, async t => {
-  const w = await revertWorld(t, 'revert-build-only', { e2ePassesOn: () => true, buildPassesOn: (commit, tip) => commit !== tip });
+  const w = await revertWorld(t, 'revert-build-only', { buildPassesOn: (commit, tip) => commit !== tip });
 
   const outcome = await runGate(w.ports, w.record);
   assert.equal(outcome.outcome, 'reverted', `the build-breaking culprit revert lands: ${JSON.stringify(outcome)}`);
@@ -231,7 +258,6 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
 test('integration:gate-revert-trial-runs-failing-check — reverting a large diff that broke one test file trials only the build and that test file', { timeout: 120_000 }, async t => {
   const target = manyTestFiles[0]!, check = `test:${target}`;
   const w = await revertWorld(t, 'revert-single-test', {
-    e2ePassesOn: () => true,
     // The file fails on tip and passes everywhere else, the revert commit included.
     testPassesOn: (commit, files, tip) => commit !== tip || !files.includes(target),
   });
@@ -250,7 +276,7 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
 
 test('integration:gate-revert-trial-runs-failing-check — a revert that removes the case it was for (the culprit added the case) trials the build alone and lands', { timeout: 120_000 }, async t => {
   // smoke, which GY-2 added, fails on tip; the revert removes the case, so there is nothing to run for it.
-  const w = await revertWorld(t, 'revert-removed-case', { addsSmokeCase: true, e2ePassesOn: commit => commit !== w.tip });
+  const w = await revertWorld(t, 'revert-removed-case', { addsSmokeCase: true, smokeFailsAt: commit => commit === w.tip ? homeStep : null });
 
   const outcome = await runGate(w.ports, w.record);
   assert.equal(outcome.outcome, 'reverted', `the revert of the landing that added the failing case lands: ${JSON.stringify(outcome)}`);

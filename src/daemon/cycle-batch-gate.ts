@@ -2,6 +2,8 @@
 import { schedulesPaused } from '../master/profiles.js';
 import { configFile, readConfig, readConfigWithName } from '../model/repository-policy.js';
 import { featureMapCaseId } from '../app-feature-check.js';
+import { smokeProof } from '../model/proof.js';
+import { judgeSmoke } from '../model/smoke-failure.js';
 import type { Work } from '../model.js';
 import { bootstrapGate, clearGateNote, gateFailedNamingNoTest, gateLimitMs, type DiagnosePort, gateOutcomeReason, gateRecordPath, hostLoadFor, type HostLoad, mergeFilings, mergeFlakes, readGateRecord, runDiagnostics, runGate, writeGateRecord, type CheckFailure, type GatePorts, type GateRecord } from '../batch-gate.js';
 import type { FlakeBurstMachine } from '../model/flake-burst.js';
@@ -344,13 +346,20 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
         }
       })();
       let pushed: Awaited<ReturnType<typeof trialAndPushRevert>>;
+      // GY-5283: the trial runs the check itself, so it judges the reverted tip as the gate judged the batch (GY-4900): smoke failing there only at the
+      // step the verified commit already fails is that known red — the one the batch was excused — not a break the revert missed.
+      let trialled: MergeTrialRun | null = null;
+      const atKnownStep = (entry: string) => entry === smokeProof
+        && judgeSmoke(seen.steps?.[`${trusted()} ${smokeProof}`] ?? null, trialled?.e2e?.find(proof => proof.proof === entry)?.failingStep).known;
+      const reportKnownRed = knownRed && (async (failing: readonly string[], output: string) => knownRed(failing.filter(entry => entry !== trialCheck || atKnownStep(entry)), output));
       try {
         // A case of the check that names a declared environment runs against one the gate provisions around the trial, as in its own runs (GY-3296).
         const trial: ServeRevertPorts['trial'] = async (sha, changed, item, options) => {
           const signal = options?.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
           const environments = await gateEnvironments(reads, sha, e2eProofsOf(item), trusted());
-          return inNamedEnvironments(environments, sha, false, origins =>
+          trialled = await inNamedEnvironments(environments, sha, false, origins =>
             reads.trial(sha, changed, Object.keys(origins).length ? { ...item, environments: origins } : item, undefined, options?.onStep, undefined, undefined, undefined, signal));
+          return trialled;
         };
         pushed = await trialAndPushRevert({
           trial,
@@ -361,7 +370,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
             stop.abort();
             return reads.push(sha, baseTip);
           },
-        }, { revertSha: current, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check: trialCheck, ...(knownRed ? { knownRed } : {}) });
+        }, { revertSha: current, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check: trialCheck, ...(reportKnownRed ? { knownRed: reportKnownRed } : {}) });
       } catch (error) {
         stop.abort();
         await watch.catch(() => undefined);
@@ -389,7 +398,9 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
         // The push already stands, so the run goes on whatever the control plane answers; a record it does not take is owed to the loop, which writes it again.
         await reads.record(entry.item, { kind: 'serve-revert', outcome: 'reverted', reason: null, ...receipt }).catch(() => oweServeRevertRecord(state, { culprit: entry.item.key, ...receipt }));
       }
-      return { revertSha: current, ...('knownRed' in pushed && pushed.knownRed ? { knownRed: pushed.knownRed } : {}) };
+      // The check itself is no known red to report: the batch's break was the gate's verdict, and this revert answered it.
+      const reported = 'knownRed' in pushed ? pushed.knownRed?.filter(entry => entry !== trialCheck) : undefined;
+      return { revertSha: current, ...(reported?.length ? { knownRed: reported } : {}) };
     }),
     file,
     // GY-5085: a host cause sent upstream, or raised as a line, is reported on each run that hits it: the reporter's standing row keeps it to one.

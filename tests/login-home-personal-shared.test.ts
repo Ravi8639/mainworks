@@ -322,3 +322,42 @@ test(`${proof} — a session on another host that already holds the refresh leas
     await loginHome.close();
   }
 });
+
+test(`${proof} — a refresh a builder made just before the person's own session started reading the home still goes home when it gives up its lease`, { timeout: 120_000 }, async () => {
+  const initial = { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: start + hour };
+  const file = join(accountHome, '.credentials.json');
+  const home = async () => (JSON.parse(await readFile(file, 'utf8')).claudeAiOauth as { refreshToken: string }).refreshToken;
+  await writeFile(file, JSON.stringify({ claudeAiOauth: initial }), { mode: 0o600 });
+  const tokens = await startTokenServer(initial);
+  const tokenFile = join(dir, 'login-home.token'), { token } = ensureLoginHomeTokenFile(tokenFile);
+  const loginHome = await startLoginHomeServer({ host: MACHINE, token, allowedHomes: [accountHome], home: personHome, leaseTtlMs: 60_000 });
+  // The builder hands back on a slow tick, so the person's session starts between its refresh and its next hand-back.
+  const builder = spawn(process.execPath, [realCli, 'host', 'login-home', 'run', '--url', loginHome.url, '--host', MACHINE, '--account', ACCOUNT, '--home', accountHome,
+    '--token-file', tokenFile, '--session-id', 'builder', '--holder', MACHINE, '--home-var', 'CLAUDE_CONFIG_DIR', '--', process.execPath, join(bin, 'claude')],
+  { cwd: dir, env: sessionEnv({ TAG: 'builder', SESSION_NAME: 'builder', TOKEN_SERVER_URL: tokens.url, MAINWORKS_SESSION_SYNC_SECONDS: '3' }), stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '';
+  for (const stream of [builder.stdout, builder.stderr]) stream?.on('data', chunk => { said += String(chunk); });
+  const builderExit = ended(builder), run = () => tokens.sessions.get('builder')!;
+  const started: ChildProcess[] = [];
+  try {
+    await until(() => loginHome.activeLease(ACCOUNT) && run()?.refreshToken, 'the builder to borrow the account through the lease', () => said);
+    // The builder's runtime refreshes the account 25 minutes before its access token expires.
+    while (!run().refreshes) { await tokens.advance(2 * minute); await sleep(20); }
+    const refreshedAt = tokens.now();
+    // The person's own Claude Code starts reading ~/.claude before the builder's next hand-back.
+    const person = spawn(process.execPath, [join(bin, 'claude')], { env: sessionEnv({ TAG: 'hold' }), stdio: 'ignore' });
+    started.push(person);
+    await until(() => sessionsOutsideLease(accountHome).length, 'the person\'s session to read the home');
+    await until(() => loginHome.activeLease(ACCOUNT) === null, 'the builder to give up the lease', () => said);
+    assert.equal(await home(), tokens.current(), 'the refresh the builder made before the person\'s session started is in the login home, not lost with its lease');
+    await tokens.advance(2 * minute);
+    assert.ok(run().refreshTokenAt! <= refreshedAt, 'the builder\'s copy has held no refresh token since');
+    tokens.end();
+    assert.equal(await builderExit, 0, `the builder ended cleanly: ${said.slice(-1500)}`);
+  } finally {
+    tokens.end();
+    for (const child of [builder, ...started]) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await Promise.all([builderExit, ...started.map(ended)]);
+    await loginHome.close(); await tokens.close();
+  }
+});

@@ -87,6 +87,18 @@ export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLed
   return !(state && state.head === candidate.sha.toLowerCase() && state.state === 'reconciled');
 }
 
+/** Whether `dep` currently stands on main (done, and if reverted, its re-land stands on main; `forKey` being that re-land does not wait on it). */
+function dependencyOnMain(dep: Work, work: readonly Work[], forKey: string, seen = new Set<string>()): boolean {
+  if (dep.stage !== 'done') return false;
+  if (seen.has(dep.id)) return true;
+  seen.add(dep.id);
+  const mergeSha = dep.delivery?.mergeSha.toLowerCase();
+  const revert = mergeSha && dep.mergeLedger?.serveReverts?.find(entry => entry.outcome === 'reverted' && entry.mergeSha.toLowerCase() === mergeSha);
+  if (!revert || revert.reland === forKey) return true;
+  const reland = revert.reland ? work.find(entry => entry.key === revert.reland) : undefined;
+  return !!reland && dependencyOnMain(reland, work, forKey, seen);
+}
+
 /**
  * GY-5282: the key of a dependency of `item` that is not on main: open, or delivered by a merge a
  * revert took back out whose re-land has not merged. The re-land itself does not wait on it.
@@ -94,10 +106,7 @@ export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLed
 export function revertedDependency(item: Pick<Work, 'key' | 'dependencies'>, work: readonly Work[]): string | null {
   for (const id of item.dependencies ?? []) {
     const dep = work.find(entry => entry.id === id);
-    if (!dep) continue;
-    if (dep.stage !== 'done') return dep.key;
-    const revert = dep.mergeLedger?.serveReverts?.find(entry => entry.outcome === 'reverted' && entry.mergeSha === dep.delivery?.mergeSha.toLowerCase());
-    if (revert && revert.reland !== item.key && work.find(entry => entry.key === revert.reland)?.stage !== 'done') return dep.key;
+    if (dep && !dependencyOnMain(dep, work, item.key)) return dep.key;
   }
   return null;
 }

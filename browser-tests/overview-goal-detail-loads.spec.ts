@@ -87,6 +87,8 @@ test('e2e:overview-goal-detail-loads — opening a goal lists open items within 
     // Track full closed-work requests (view=closed without after=).
     let closedFetchMode: 'normal' | 'slow' | 'hang' = 'normal';
     let fullClosedRequests = 0;
+    let lastDeliveredCount = 0;
+    let releaseSlow: (() => void) | null = null;
     await page.route('**/api/work-snapshot*', async route => {
       const url = new URL(route.request().url());
       const isFullClosed = url.searchParams.get('view') === 'closed' && !url.searchParams.has('after');
@@ -97,11 +99,25 @@ test('e2e:overview-goal-detail-loads — opening a goal lists open items within 
           return;
         }
         if (closedFetchMode === 'slow') {
-          await new Promise(resolve => setTimeout(resolve, 6_500));
+          // Hold until a real poll observes a higher delivered count (proving a merge arrived mid-flight), capped at 6 s.
+          await new Promise<void>(resolve => {
+            const cap = setTimeout(resolve, 6_000);
+            releaseSlow = () => { clearTimeout(cap); resolve(); };
+          });
+          releaseSlow = null;
         }
       }
       const response = await route.fetch({ url: plane.url + url.pathname + url.search }).catch(() => null);
       if (!response) return route.abort('connectionrefused').catch(() => {});
+      if (!url.searchParams.has('view')) {
+        const body = await response.json().catch(() => null);
+        const delivered = body?.counts?.delivered;
+        if (typeof delivered === 'number') {
+          if (delivered > lastDeliveredCount && releaseSlow) releaseSlow();
+          lastDeliveredCount = Math.max(lastDeliveredCount, delivered);
+        }
+        if (body) return route.fulfill({ response, json: body }).catch(() => {});
+      }
       await route.fulfill({ response }).catch(() => {});
     });
 

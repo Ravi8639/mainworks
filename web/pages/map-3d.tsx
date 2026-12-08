@@ -396,10 +396,10 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     // a hovered or selected building's own are drawn solid, and dots run along them from the building that uses to the one used.
     const flowSkins = new Map(Object.entries(FLOW_COLOURS).map(([kind, tint]) => [kind, {
       faint: track(new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.22, depthWrite: false })),
-      strong: track(new THREE.MeshBasicMaterial({ color: tint })),
+      strong: track(new THREE.MeshBasicMaterial({ color: tint, fog: false })),
     }]));
     const white = new THREE.Color('#ffffff');
-    const arrowShape = geometry(new THREE.ConeGeometry(0.9, 2.4, 10));
+    const arrowShape = geometry(new THREE.ConeGeometry(0.75, 2, 10));
     const kinds = Object.keys(FLOW_COLOURS);
     const flowLines = town.flows.map(flow => {
       const start = reachable.get(flow.from), end = reachable.get(flow.to);
@@ -411,14 +411,14 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       control.y = Math.max(a.y, b.y) + 3 + distance * 0.18 + kinds.indexOf(flow.kind) * 1.4;
       const curve = new THREE.QuadraticBezierCurve3(a, control, b);
       const skin = flowSkins.get(flow.kind)!;
-      const tube = new THREE.Mesh(geometry(new THREE.TubeGeometry(curve, 32, 0.24, 5, false)), skin.faint);
+      const tube = new THREE.Mesh(geometry(new THREE.TubeGeometry(curve, 32, 0.17, 5, false)), skin.faint);
       const arrow = new THREE.Mesh(arrowShape, skin.faint);
       arrow.position.copy(curve.getPoint(0.9));
       arrow.quaternion.setFromUnitVectors(up, curve.getTangent(0.9));
       scene.add(tube, arrow);
       return { flow, curve, tube, arrow, skin };
     });
-    const dots = new THREE.InstancedMesh(geometry(new THREE.SphereGeometry(0.55, 10, 8)), track(new THREE.MeshBasicMaterial({ color: '#ffffff' })), DOT_CAPACITY);
+    const dots = new THREE.InstancedMesh(geometry(new THREE.SphereGeometry(0.45, 10, 8)), track(new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false })), DOT_CAPACITY);
     dots.count = 0;
     scene.add(dots);
     let lit: typeof flowLines = [];

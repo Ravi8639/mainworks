@@ -43,6 +43,8 @@ interface WorldOptions {
   smokeFailsAt?: (commit: string, tip: string, verified: string, beforeTip: string) => string | null;
   testPassesOn?: (commit: string, files: readonly string[], tip: string, verified: string, beforeTip: string) => boolean;
   buildPassesOn?: Answer;
+  /** The browser suite fails at `commit` on its one spec, and passes everywhere else. */
+  browserFailsAt?: Answer;
 }
 
 /** What the revert's trial ran, as its children asked for it: the item it was trialled as, the build, the selector, a test run, the browser suite and an e2e run. */
@@ -71,6 +73,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
     'graphyard.json': policy(options.addsSmokeCase ? [] : ['smoke']),
     'web/app.ts': 'export const app = 1;\n',
     'src/core.ts': 'export const core = 1;\n',
+    'browser-tests/home.spec.ts': '// home.spec.ts\n',
     ...Object.fromEntries(manyTestFiles.map(file => [file, `// ${file}\n`])),
     ...(options.addsSmokeCase ? {} : { 'e2e/cases/smoke.json': smokeCase }),
   };
@@ -113,6 +116,10 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
     if (command === 'npm' && (args[0] === 'ci' || args[0] === 'install')) return '';
     if (command === 'npm' && args[0] === 'run' && args[1] === 'test:browser') {
       if (revert) revertObs.browserRuns++;
+      // The suite's own summary of its one failing spec, as Playwright prints it.
+      if (own && options.browserFailsAt?.(own.commit, tip, yard.verified, beforeTip)) {
+        throw Object.assign(new Error('browser tests failed'), { status: 1, stdout: `  1) [chromium] › browser-tests/home.spec.ts:3:1 › home answers ──────\n\n    Error: expect(received).toBe(200)\n\n  1 failed\n`, stderr: '' });
+      }
       return '';
     }
     if (command === 'node' && args[0] === 'scripts/select.mjs') {
@@ -306,6 +313,25 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   assert.deepEqual(w.revertObs.selectorCalls, [], 'the revert trial never ran test selection');
   assert.deepEqual(w.revertObs.testRuns, [[target]], `the revert trial ran only ${target}: ${JSON.stringify(w.revertObs.testRuns)}`);
   assert.equal(w.revertObs.browserRuns, 0, 'the revert trial did not run browser-tests/');
+});
+
+test('integration:gate-revert-trial-runs-failing-check — reverting a large diff that broke one browser spec runs only the build and the browser suite, the check that spec belongs to (no test selection, test file or e2e)', { timeout: 120_000 }, async t => {
+  const spec = 'browser-tests/home.spec.ts';
+  // The suite fails on tip alone: on verified, GY-1 and the revert commit it passes.
+  const w = await revertWorld(t, 'revert-browser-spec', { browserFailsAt: commit => commit === w.tip });
+  // A batch cut before the verdict stopped waiting for the browser suite, adopted after a restart, keeps its check (as a rerun batch does).
+  w.record.inFlight = { tip: w.tip, startedAt: new Date(w.yard.now()).toISOString(), files: ['web/app.ts'], checks: ['build', `test:${spec}`], results: {} };
+
+  const outcome = await runGate(w.ports, w.record);
+  assert.equal(outcome.outcome, 'reverted', `the culprit revert lands: ${JSON.stringify(outcome)}`);
+  assert.equal(w.record.lastOutcome?.reason, `reverted GY-2 for failing test:${spec}`, 'the spec is the check the culprit was reverted for');
+  if (outcome.outcome === 'reverted') landedOn(w, outcome);
+  assert.deepEqual(w.revertObs.items, [culprit([])], `the revert is trialled as a chore bound to its spec's check alone: ${JSON.stringify(w.revertObs.items)}`);
+  assert.equal(w.revertObs.builds, 1, 'the revert trial ran the build');
+  assert.equal(w.revertObs.browserRuns, 1, `the revert trial ran the browser suite for the spec: nothing else judged the check it failed (${w.revertObs.browserRuns} runs)`);
+  assert.deepEqual(w.revertObs.selectorCalls, [], `the revert trial never ran test selection: ${JSON.stringify(w.revertObs.selectorCalls)}`);
+  assert.deepEqual(w.revertObs.testRuns, [], `the revert trial ran no unit test file: ${JSON.stringify(w.revertObs.testRuns)}`);
+  assert.deepEqual(w.revertObs.e2eRuns, [], 'the revert trial ran no e2e case');
 });
 
 test('integration:gate-revert-trial-runs-failing-check — a revert that removes the case it was for (the culprit added the case) trials the build alone and lands', { timeout: 120_000 }, async t => {

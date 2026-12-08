@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runRemoteSession } from '../src/remote-session.js';
-import { readWorktreeState } from '../src/daemon/effects-production.js';
+import { readWorktreeState } from '../src/daemon/effects-session-endings.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import type { Principal, Work } from '../src/model.js';

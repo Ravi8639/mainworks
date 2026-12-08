@@ -16,7 +16,7 @@ for (const role of ['reader', 'admin']) for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     const goal = longGoalBoard();
-    await openSignedIn(page, { board: role, routes: goal.routes, ...(width === 1280 ? ownerBar() : {}) });
+    await openSignedIn(page, { board: role, routes: goal.routes, ...(width === 1280 ? ownerBar(goal.routes['work-snapshot']) : {}) });
     await expect(page.getByRole('main').getByRole('heading', { level: 1 }).first()).toBeVisible();
     const wide: string[] = [];
     for (const target of [...routes, 'GY-13']) {

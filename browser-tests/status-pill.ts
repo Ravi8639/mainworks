@@ -1,14 +1,14 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
-import { NOW, boardApi, boardWork } from './ui-board';
+import { NOW, boardApi } from './ui-board';
 
 // GY-5369: the top bar as the owner's install fills it — a full repository name with its live commit, Open app, and a
 // status pill with real-sized figures (137 merged today, 12 checks running, three caretaker faults checked 12 min ago)
 // that arrive by the live poll after the first read showed smaller ones — reads whole at 1280 px.
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
 
-/** Seeds the owner's top bar; spread `status()` into the fixture's status and pass `onRoute` to it. */
-export function ownerBar() {
+/** Seeds the owner's top bar over `snapshot` (the seeded board by default); spread `status()` into the fixture's status and pass `onRoute` to it. */
+export function ownerBar(snapshot: () => { work: any[] } = () => boardApi('work-snapshot') as { work: any[] }) {
   let reads = 0;
   const live = () => reads > 1;
   return {
@@ -25,8 +25,8 @@ export function ownerBar() {
     onRoute: (route: Route, path: string, url: URL, fallback: () => Promise<void>) => {
       if (path !== 'work-snapshot' || url.searchParams.has('view')) return fallback();
       reads++;
-      const counts = { ...dashboardCounts(boardWork(), NOW, new Date(NOW).setHours(0, 0, 0, 0)), mergedToday: live() ? 137 : 9 };
-      return route.fulfill({ json: { ...boardApi(url.pathname + url.search), counts } });
+      const json = snapshot();
+      return route.fulfill({ json: { ...json, counts: { ...dashboardCounts(json.work, NOW, new Date(NOW).setHours(0, 0, 0, 0)), mergedToday: live() ? 137 : 9 } } });
     },
   };
 }

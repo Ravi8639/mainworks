@@ -164,9 +164,10 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
     return uncontained();
   };
 
+  const trialBase = await temporaryDirectory(`${label}-trial-base`);
   const reads = {
     ...mergeWriterReads(loopConfig({ repository: yard.repository, run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } }), yard.coordinator, run, {
-      base: await temporaryDirectory(`${label}-trial-base`), record: async () => undefined, now: yard.now,
+      base: trialBase, record: async () => undefined, now: yard.now,
       environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
     }),
     gate: { root: yard.coordinator, repository: yard.repository, slots: yard.trialSlots },
@@ -182,7 +183,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
   };
   const record: GateRecord = yard.bootstrap();
   const ports = { ...batchGatePorts(reads as typeof reads & { git: NonNullable<MergeWriterReads['git']> }, work, () => record.verified, state), checkpoint: async () => {} };
-  return { yard, tip, beforeTip, verified: yard.verified, record, ports, revertObs, gateRuns };
+  return { yard, trialBase, run, tip, beforeTip, verified: yard.verified, record, ports, revertObs, gateRuns };
 }
 
 const chore = (key: string, proofs: readonly string[]) => ({ key, type: 'chore', boundOnly: true, proofs: [...proofs] });
@@ -366,6 +367,33 @@ test('integration:gate-revert-trial-runs-failing-check — reverting a large dif
   assert.deepEqual(w.revertObs.selectorCalls, [], `the revert trial never ran test selection: ${JSON.stringify(w.revertObs.selectorCalls)}`);
   assert.deepEqual(w.revertObs.testRuns, [], `the revert trial ran no unit test file: ${JSON.stringify(w.revertObs.testRuns)}`);
   assert.deepEqual(w.revertObs.e2eRuns, [], 'the revert trial ran no e2e case');
+});
+
+test('integration:gate-revert-trial-runs-failing-check — a bound rerun, as the base reproduction is, keeps to the check that covers its files: a browser spec among them never starts the whole suite', { timeout: 120_000 }, async t => {
+  const w = await revertWorld(t, 'rerun-browser-bound');
+  const { runMergeTrial } = await import('../src/merge-writer/executor.js');
+  const bound = ['browser-tests/home.spec.ts', manyTestFiles[0]!];
+  const suite: string[][] = [], testRuns: string[] = [];
+  const run: ChildRun = async (command, args, options) => {
+    if (command === 'npm' && (args[0] === 'ci' || args[0] === 'install' || (args[0] === 'run' && args[1] === 'build'))) return '';
+    if (command === 'npm' && args[0] === 'run' && args[1] === 'test:browser') { suite.push(args); return ''; }
+    if (command === 'node' && args[0] === 'scripts/select.mjs') throw new Error('a rerun of given files selects nothing');
+    if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) {
+      const from = args.indexOf('--files-from');
+      const files = (await readFile(args[from + 1]!, 'utf8')).split('\n').map(line => line.trim()).filter(Boolean);
+      testRuns.push(...files);
+      return `TAP version 13\n${files.map((file, at) => `ok ${at + 1} - ${file}`).join('\n')}\n1..${files.length}\n`;
+    }
+    return defaultChildRun(command, args, { ...options, wrapper: undefined });
+  };
+  // The executor's counting rerun: bound to the files it was given, as a base reproduction of an item's proofs is.
+  const verdict = await runMergeTrial({ root: w.yard.coordinator, base: w.trialBase, caches: true, mergeSha: w.tip, changedFiles: bound, proofs: [], e2eProofs: [], checkProofs: [],
+    reproduce: false, boundOnly: 'tests', proofFiles: [], discoverProofFiles: async () => [], key: 'rerun-proof', run, environment: { PATH: process.env.PATH!, HOME: process.env.HOME! },
+    timeoutMs: 60_000, rerun: true, files: bound });
+  assert.deepEqual(suite, [], `the rerun never started the browser suite for the spec it was bound to: ${JSON.stringify(suite)}`);
+  // The covering selection runs the file its pattern takes; the spec is left to the suite, which a bound rerun does not start.
+  assert.deepEqual(testRuns, [manyTestFiles[0]], `the rerun ran the file the covering check selects: ${JSON.stringify(testRuns)}`);
+  assert.equal(verdict.build, 'pass', `the rerun reached its verdict: ${JSON.stringify(verdict)}`);
 });
 
 test('integration:gate-revert-trial-runs-failing-check — a test check that failed naming no file (a run that died) narrows to nothing, so its revert keeps the diff\'s own checks and is never pushed on the build alone', { timeout: 120_000 }, async t => {

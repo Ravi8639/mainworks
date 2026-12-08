@@ -438,7 +438,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     for (const check of checks) {
       if (check.paths && !touchesPaths(input.changedFiles, check.paths) && !requestedChecks.has(check.check)) continue;
       // A bound-only trial (GY-5144, GY-5283) runs a check that covers or is touched by its bound files alone: never the selection over its diff.
-      if (input.boundOnly && !requestedChecks.has(check.check) && !covers(check) && !(check.paths && touchesPaths(boundFiles, check.paths)) && !(viaRunner && !check.selection && (check.check === 'test' || check.argv.includes('test')))) continue;
+      // Only a first run — a gate revert's narrowed trial — runs a check for its bound files touching the check's paths; a rerun keeps to what covers them (GY-4417).
+      if (input.boundOnly && !requestedChecks.has(check.check) && !covers(check) && !(!input.rerun && check.paths && touchesPaths(boundFiles, check.paths)) && !(viaRunner && !check.selection && (check.check === 'test' || check.argv.includes('test')))) continue;
       if (check.selection) {
         const selected = await withServices(check, () => runSelected(check, localOnly));
         if ('services' in selected) { failServices(check.check, selected.services); break; }

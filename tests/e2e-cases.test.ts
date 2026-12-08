@@ -72,6 +72,11 @@ test('unit:e2e-case-format — a case is a JSON file under e2e/cases/ with id, t
   for (const entry of shipped) if (!entry.definition.tags.includes('dashboard')) assert.ok(!dashboardIds.includes(entry.definition.id), `the untagged ${entry.definition.id} case is not selected`);
   assert.equal(selectCases(shipped, { id: 'board' }).length, 1);
   assert.throws(() => selectCases(shipped, { id: 'missing' }), /No E2E case missing/);
+  // GY-5286: create-work-item's own file holds only its own steps; each item's proof step is its own create-work-item.d/GY-N.json, as the proof guide tells Builders.
+  const ownSteps = parseCase('e2e/cases/create-work-item.json', await readFile(join(root, caseDirectory, 'create-work-item.json'), 'utf8')).steps;
+  assert.deepEqual(ownSteps.filter(step => /GY-\d+/.test(step.name ?? '')), [], 'no item proof step lives in create-work-item.json');
+  assert.ok(ownSteps.filter(step => step.kind === 'http').length === 4 && ownSteps.length === 5, 'the case keeps its four http steps and its seed check');
+  assert.match((await import('../src/guide/proof.js')).default, /e2e\/cases\/create-work-item\.d\/GY-N\.json[^.]*never by editing/);
 
   const file = 'e2e/cases/broken.json';
   assert.match(refusal(file, { ...http200('broken'), steps: [{ kind: 'http', method: 'GET', path: '/api/tests' }] })!, /^e2e\/cases\/broken\.json: steps\.0\.status: /);
@@ -780,7 +785,7 @@ test('integration:e2e-cases — CaseOutcome.durationMs equals the sum of recorde
 
 test('unit:e2e-cases-scratch-create-work-item — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {
   const dir = await repository({});
-  await cp(join(root, caseDirectory, 'create-work-item.json'), join(dir, caseDirectory, 'create-work-item.json'));
+  for (const name of ['create-work-item.json', 'create-work-item.d']) await cp(join(root, caseDirectory, name), join(dir, caseDirectory, name), { recursive: true });
   const cases = await loadCases(dir);
   const step = cases[0].definition.steps.find(s => s.kind === 'command' && s.run.includes('tests/managed-worktree-root.test.ts'));
   assert.ok(step, 'create-work-item still runs the GY-3773 test in a real checkout');

@@ -15,8 +15,7 @@ export function configuredLedgerRetentionMs(env: NodeJS.ProcessEnv = process.env
   const days = Number(setting('LEDGER_RETENTION_DAYS', env));
   return Number.isFinite(days) && days >= 1 ? Math.floor(days * 24 * 60 * 60 * 1000) : ledgerRetentionMs;
 }
-// GY-5346: a batch holds its items' row locks until it commits, and a reconcile write waits on them; 250 rows keep that well under a second.
-export const ledgerCompactionBatch = 250;
+export const ledgerCompactionBatch = 2_000;
 export const ledgerCompactionIntervalMs = 10 * 60_000;
 export const ledgerCompactedKind = 'ledger.compacted';
 export const expiringKinds = ['agent-registry.observed', 'agent-registry.session-ended', 'agent-registry.sessions-settled'] as const;

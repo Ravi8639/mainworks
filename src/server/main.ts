@@ -239,6 +239,9 @@ export function startReconciliation(tick: (step: ReconciliationStep) => Promise<
   return { stop: () => clearInterval(timer) };
 }
 
+/** A compaction batch holds its items' row locks until it commits and reconcile writes wait on them; 250 rows keep that well under a second. */
+export const housekeepingBatch = 250;
+
 /**
  * Ledger housekeeping on its own timer, never as a reconciliation step (GY-5346): once after each start
  * the bounded online vacuum returns what earlier rounds deleted below their thresholds (GY-4491), then
@@ -250,7 +253,7 @@ export function startLedgerHousekeeping(pool: Store['pool'], intervalMs = ledger
   const round = async (first: boolean) => {
     if (first) await vacuumEvents(pool);
     if (stopped) return;
-    await compactLedger(pool, { retentionMs: configuredLedgerRetentionMs() }).catch(error => { if (!stopped) console.error('ledger compaction failed', error instanceof Error ? error.message : 'unknown'); });
+    await compactLedger(pool, { retentionMs: configuredLedgerRetentionMs(), batch: housekeepingBatch }).catch(error => { if (!stopped) console.error('ledger compaction failed', error instanceof Error ? error.message : 'unknown'); });
     if (!stopped) { timer = setTimeout(() => void round(false), intervalMs); timer.unref(); }
   };
   void round(true);

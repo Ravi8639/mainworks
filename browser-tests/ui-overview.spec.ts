@@ -491,10 +491,11 @@ test('e2e:ui-overview — a verified deploy waiting in the deploy watch is what 
       await expect(details).not.toContainText('Fix the release check');
       await widthsFit(token);
     }
-    // The check ends and the tip deploys: the release check is still trying, so the line asks for it again.
+    // The check ends and the tip deploys: the release check is still running the next batch, so the line says so (GY-5388).
     check.release();
     expect(await pass()).toBe('deployed');
-    await expect(await openRecovery('test-human-operator')).toHaveText('Fix the release check on main so finished work can go live');
+    await expect(await openRecovery('test-human-operator')).toHaveText('The release check is still running; finished work goes live once it passes');
+    await expect(page.locator('[data-overview-alert]')).toContainText('Release delayed: release check still running');
     await widthsFit('deployed');
   } finally { check.release(); await plane.close(); restore(); }
 });

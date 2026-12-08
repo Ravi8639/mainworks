@@ -268,7 +268,7 @@ const homes = override ? [resolve(override)] : [join(home, '.config', 'mainworks
 const git = (...a) => { try { return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
 
 function cliInInstall(dir) {
-  for (const f of ['deploy/build/.graphyard/cli-published/bin/graphyard.mjs', 'bin/graphyard.mjs', 'bin/mainworks.mjs']) {
+  for (const f of ['deploy/build/.mainworks/cli-published/bin/graphyard.mjs', 'deploy/build/.graphyard/cli-published/bin/graphyard.mjs', 'bin/graphyard.mjs', 'bin/mainworks.mjs']) {
     if (existsSync(join(dir, f))) return realpathSync(join(dir, f));
   }
   try { const p = readFileSync(join(dir, 'cli-path'), 'utf8').trim(); return p && existsSync(p) ? p : null; } catch { return null; }

@@ -11,7 +11,7 @@ import { serveReviewHead } from '../src/review-serve.js';
 import { reviewSnapshotTool } from '../src/review-snapshot.js';
 import { launchReview, serveStarter } from '../src/reviewer.js';
 import { freePort } from '../src/serve-app.js';
-import { gitRepo } from './helpers/git-repo.js';
+import { git, gitRepo } from './helpers/git-repo.js';
 import { now, runGitOrNode, useProductReviewFixture } from './helpers/product-review-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
@@ -128,13 +128,14 @@ test('integration:mainworks-e2e-serve-env — a product review of a head declare
   const record = await fx.settledRecord(launched.review, 60_000);
   assert.equal(record.verdict?.state, 'APPROVED', JSON.stringify(record));
 
-  assert.ok(!existsSync(join(fx.root, 'graphyard.json')) && existsSync(join(fx.root, 'mainworks.json')), 'the head declares its serve in mainworks.json alone');
+  const headFiles = git(fx.root, 'ls-tree', '-r', '--name-only', fx.head);
+  assert.ok(headFiles.includes('mainworks.json') && !headFiles.includes('graphyard.json'), 'the head declares its serve in mainworks.json alone');
   assert.ok(served, 'the reviewer walked the served head');
   assert.equal(served.bound, Number(new URL(servedUrl).port), 'the head bound the port it was handed as MAINWORKS_E2E_SERVE_PORT');
   beside(served.given);
   assert.equal(served.given.MAINWORKS_E2E_SNAPSHOT, snapshot, 'the head was handed the snapshot the launcher took');
   assert.equal(served.given.MAINWORKS_E2E_REPOSITORY_ROOT, fx.root, 'the head was handed the install’s own repository checkout');
-  await until(() => !answers(servedUrl), 'the served head to stop once the review ended', 10_000, 25);
+  await until(async () => !(await answers(servedUrl)), 'the served head to stop once the review ended', 10_000, 25);
 });
 
 // The product review's serve on a session host: src/reviewer.ts hands the reviewer this same shell prefix.

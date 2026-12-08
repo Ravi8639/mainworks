@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { request } from 'node:http';
-import { createConnection, createServer, type AddressInfo, type Socket } from 'node:net';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -123,8 +123,8 @@ async function tailnetFront(socketPath: string, login: string) {
     });
     upstream.pipe(client);
   });
-  await new Promise<void>(resolve => front.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${(front.address() as AddressInfo).port}`, close: () => new Promise<void>(resolve => { for (const socket of live) socket.destroy(); front.close(() => resolve()); }) };
+  const { url, close } = await listen(front);
+  return { url, close: async () => { for (const socket of live) socket.destroy(); await close(); } };
 }
 
 test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in without a token unless requireBrowserToken is on; agents keep their tokens', async () => {

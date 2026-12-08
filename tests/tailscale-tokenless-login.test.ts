@@ -6,7 +6,7 @@ import { createConnection, createServer, type AddressInfo, type Socket } from 'n
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { chromium, type Page } from '@playwright/test';
+import { chromium, type BrowserContext, type Page } from '@playwright/test';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import type { Principal } from '../src/model.js';
@@ -221,7 +221,7 @@ test('e2e:tailscale-tokenless-login — upgrade points the tailnet mapping at th
   assert.match(refused ?? '', /did not finish \(Access denied: serve config denied\)/);
 });
 
-test('e2e:tailscale-tokenless-login — in a real browser with no token the owner opens the dashboard and types into the Lead terminal, on this machine and on the tailnet, with nothing to sign in to or out of; a tailnet guest reads and is offered Sign in; requireBrowserToken shows the sign-in form', async () => {
+test('e2e:tailscale-tokenless-login — in a real browser with no token the owner opens the dashboard and types into the Lead terminal at 1280 and 390 px, on this machine and on the tailnet, with nothing to sign in to or out of; a tailnet guest reads and is offered Sign in; requireBrowserToken shows the sign-in form', async () => {
   await ensureDashboardBuilt(process.cwd());
   setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   const plane = await terminalPlane('tokenless-browser');
@@ -229,9 +229,9 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
   const restoreEnv = patchEnv(unset);
   const browser = await chromium.launch();
   try {
-    /** A browser with no stored token opens ADDRESS, xterm.js served from the pinned package. */
-    const open = async (address: string, hash = '#master/live') => {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    /** A browser with no stored token, WIDTH px wide, opens ADDRESS, xterm.js served from the pinned package. */
+    const open = async (address: string, hash = '#master/live', width = 1280) => {
+      const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 } });
       await serveXterm(context);
       const page = await context.newPage();
       await page.goto(`${address}/${hash}`);
@@ -239,7 +239,7 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     };
     const lead = (page: Page) => page.getByRole('heading', { name: 'Lead', exact: true }).waitFor({ state: 'visible', timeout: 20_000 });
     const type = async (page: Page, text: string) => {
-      await page.locator('.terminal-host').click();
+      await page.locator('.terminal-host').click({ timeout: 10_000 });
       await page.keyboard.type(text);
       for (let wait = 0; wait < 100 && !(await plane.typed()).includes(text); wait++) await new Promise(done => setTimeout(done, 50));
       assert.ok((await plane.typed()).includes(text), `"${text}" reaches the Lead pane: ${await plane.typed()}`);
@@ -255,18 +255,25 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     const sessionButtons = (page: Page, scope = panel(page)) => scope.getByRole('button', { name: /^Sign (in|out)$/ });
     const themeRow = (page: Page) => page.locator('details.settings-row[data-setting="look"]');
 
-    // On this machine the browser is the owner: the Lead page's terminal takes its typing.
-    const local = await open(plane.url);
-    await lead(local.page);
-    await local.page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 20_000 });
-    assert.equal(await local.page.getByText('Sign in to see the terminal.').count(), 0, 'no false refusal on the Lead page');
-    await type(local.page, 'typed on this machine with no token');
-    assert.match(await account(local.page), /Owner$/, 'the account menu names the owner');
-    assert.equal(await sessionButtons(local.page).count(), 0, 'and offers nothing to sign in to or out of');
-    await local.page.evaluate(() => { location.hash = '#look'; });
-    await themeRow(local.page).locator('.settings-body').waitFor({ timeout: 10_000 });
-    assert.equal(await themeRow(local.page).getByRole('button', { name: /^Switch theme/ }).count(), 1, 'Settings keeps the theme switch');
-    assert.equal(await sessionButtons(local.page, themeRow(local.page)).count(), 0, 'and offers nothing to sign in to or out of');
+    // On this machine the browser is the owner, at 1280 px and on a phone: the Lead page's terminal takes its
+    // typing, nothing overflows, and nothing asks for a sign-in or offers a sign-out.
+    const locals: { context: BrowserContext; page: Page }[] = [];
+    for (const width of [1280, 390]) {
+      const { context, page } = await open(plane.url, '#master/live', width);
+      await lead(page);
+      await page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 20_000 });
+      assert.equal(await page.getByText('Sign in to see the terminal.').count(), 0, 'no false refusal on the Lead page');
+      await type(page, `typed on this machine at ${width} px with no token`);
+      assert.match(await account(page), /Owner$/, 'the account menu names the owner');
+      assert.equal(await sessionButtons(page).count(), 0, 'and offers nothing to sign in to or out of');
+      await page.evaluate(() => { location.hash = '#look'; });
+      await themeRow(page).locator('.settings-body').waitFor({ timeout: 10_000 });
+      assert.equal(await themeRow(page).getByRole('button', { name: /^Switch theme/ }).count(), 1, 'Settings keeps the theme switch');
+      assert.equal(await sessionButtons(page, themeRow(page)).count(), 0, 'and offers nothing to sign in to or out of');
+      assert.ok(await page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth), `no horizontal scroll at ${width} px, the account menu open`);
+      locals.push({ context, page });
+    }
+    const local = { page: locals[0]!.page };
     // A fault this browser sees still reaches the Caretaker (GY-5269).
     const reported = local.page.waitForResponse(response => new URL(response.url()).pathname === '/api/caretaker/faults' && response.request().method() === 'POST', { timeout: 10_000 });
     await local.page.evaluate(() => { setTimeout(() => { throw new Error('tokenless crash'); }, 0); });
@@ -305,13 +312,15 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     await guest.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 10_000 });
     await guest.context.close();
 
-    // requireBrowserToken in settings: the owner's open tab is asked to sign in at its next read, and a browser
-    // with no token gets the sign-in form at once, here and on the tailnet.
+    // requireBrowserToken in settings: each of the owner's open tabs is asked to sign in at its next read, and a
+    // browser with no token gets the sign-in form at once, here and on the tailnet.
     process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN = 'true';
-    await local.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 20_000 });
-    await local.page.getByRole('alert').filter({ hasText: 'Sign in to do that.' }).waitFor({ timeout: 10_000 });
-    assert.equal(await local.page.locator('header.main-top-bar').count(), 0, 'the open tab leaves the dashboard');
-    await local.context.close();
+    for (const { context, page } of locals) {
+      await page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 20_000 });
+      await page.getByRole('alert').filter({ hasText: 'Sign in to do that.' }).waitFor({ timeout: 10_000 });
+      assert.equal(await page.locator('header.main-top-bar').count(), 0, 'the open tab leaves the dashboard');
+      await context.close();
+    }
     for (const address of [plane.url, ownerFront.url]) {
       const { context, page } = await open(address, '');
       await page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 20_000 });

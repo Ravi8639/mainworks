@@ -86,7 +86,7 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
       />
       Require browser token
     </label>
-    <p className="muted">
+    <p className="browser-access-note">
       {access.requireBrowserToken
         ? access.envLocked
           ? 'On in server configuration. Every browser must sign in with a token.'
@@ -100,7 +100,7 @@ export function BrowserAccess({ api, status }: Pick<Dashboard, 'api' | 'status'>
             <span>{login}</span>
             {canEdit && <button type="button" className="text-button" disabled={saving} onClick={() => update({ invitedTailnetUsers: access.invitedTailnetUsers.filter(u => u !== login) })}>Remove</button>}
           </li>)}</ul>
-        : <p className="muted">Anyone on your tailnet can view. Add a login to limit who can open without a token.</p>}
+        : <p className="browser-access-note">Anyone on your tailnet can view. Add a login to limit who can open without a token.</p>}
       {canEdit && <form className="grant-form browser-access-add" aria-label="Invite a tailnet user" onSubmit={addUser}>
         <label>Tailnet login<input name="login" required value={draft} onChange={event => setDraft(event.target.value)} placeholder="name@example.com"/></label>
         <button type="submit" disabled={saving}>Add</button>

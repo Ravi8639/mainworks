@@ -133,11 +133,30 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
       if (id === 'access') {
         const panel = page.locator('[data-browser-access]');
         await expect(panel, `access shows tokenless Settings control at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
-        await expect(panel.getByLabel('Require browser token')).not.toBeChecked();
+        const toggle = panel.locator('.browser-access-toggle');
+        const checkbox = panel.getByLabel('Require browser token');
+        await expect(checkbox).not.toBeChecked();
         await expect(panel).toContainText('alex@example.com');
         const box = (await panel.boundingBox())!;
         expect(box.x, `browser-access starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `browser-access ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+        const toggleBox = (await toggle.boundingBox())!;
+        const checkboxBox = (await checkbox.boundingBox())!;
+        expect(checkboxBox.width, `checkbox is intrinsic width at ${viewport.width} px`).toBeLessThanOrEqual(28);
+        const labelRect = await toggle.evaluate(el => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            if (node.textContent?.trim()) { range.selectNodeContents(node); break; }
+          }
+          const rect = range.getBoundingClientRect();
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+        });
+        expect(labelRect.x - (checkboxBox.x + checkboxBox.width), `label sits right beside checkbox at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(labelRect.x - (checkboxBox.x + checkboxBox.width), `label is not pushed away from checkbox at ${viewport.width} px`).toBeLessThanOrEqual(20);
+        expect(Math.abs((labelRect.y + labelRect.height / 2) - (checkboxBox.y + checkboxBox.height / 2)), `checkbox and label align vertically at ${viewport.width} px`).toBeLessThanOrEqual(8);
+        expect(toggleBox.height, `toggle label stays on one line at ${viewport.width} px`).toBeLessThanOrEqual(36);
       }
       if (id === 'lead') {
         const review = page.locator('[data-plan-review]');

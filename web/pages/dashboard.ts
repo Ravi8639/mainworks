@@ -37,7 +37,7 @@ export interface Dashboard {
   editingRequirements: boolean; setEditingRequirements(value: boolean | ((value: boolean) => boolean)): void;
   /** Bumped on sign-out so a stale response never lands in a newer session. */
   sessionEpoch: RefObject<number>;
-  api(path: string, data?: unknown): Promise<any>;
+  api(path: string, data?: unknown, signal?: AbortSignal): Promise<any>;
   refresh(epoch: number): Promise<void>;
   action(id: string, command: string, data?: unknown): Promise<void>;
   setError(message: string): void;

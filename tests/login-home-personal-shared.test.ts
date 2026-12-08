@@ -2,8 +2,9 @@
 // link to a fleet account's login home, and the owner's own Claude Code reads it there, outside the login-home lease.
 // Over a simulated day with builders borrowing the account and access tokens expiring every hour, only the owner's
 // session refreshes: no lent copy carries a refresh token, so the owner's session is never signed out by a spent one,
-// and each builder borrows again as the owner's session keeps the home fresh. Settings › Agents shows the account once,
-// as shared with your own sign-in.
+// and each builder borrows again as the owner's session keeps the home fresh. A builder that held the lease gives it
+// up, a refresh it made before still goes home, a holder on another host keeps its lease, and the lease returns once
+// the owner's session ends. Settings › Agents shows the account once, as shared with your own sign-in.
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';

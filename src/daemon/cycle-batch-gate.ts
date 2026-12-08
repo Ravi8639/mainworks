@@ -94,7 +94,7 @@ export function fetchRefusalLine(repository: string, baseBranch: string, error: 
 }
 
 /** Run checks under the gate deadline, retaining failing case details and output (GY-3142, GY-3265). */
-async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[]): Promise<{ failed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad> }> {
+async function trialFailures(reads: MergeWriterReads, commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, trusted: () => string | null = () => null, skipFaults = false, signal?: AbortSignal, onStep?: (step: string) => void, localOnly = false, rerun = false, machines?: () => readonly FlakeBurstMachine[]): Promise<{ failed: string[]; passed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; assertions: Record<string, string>; flaked: string[]; loads: Record<string, HostLoad> }> {
   const cases = checks.filter(check => check.startsWith('e2e:'));
   const tests = checks.includes('affected') ? files : checks.filter(check => check.startsWith('test:')).map(check => check.slice(5));
   const environments = await gateEnvironments(reads, commit, cases, trusted());
@@ -140,7 +140,10 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
   const matchingFailed = failed.filter(check => checks.includes(check) || (check.startsWith('test:') && checks.includes('affected')));
   const currentMachines = machines?.(), caseHosts = new Map((run.e2e ?? []).map(entry => [entry.proof, entry.host]));
   const loads = Object.fromEntries(matchingFailed.map(check => [check, hostLoadFor(check.startsWith('e2e:') ? caseHosts.get(check) : undefined, currentMachines)]));
-  return { failed: matchingFailed, details, outputs,
+  // GY-5289: the cases and test files this run executed and passed; a crashed test group names none.
+  const passed = [...(run.build === 'pass' && checks.includes('build') ? ['build'] : []), ...(run.e2e ?? []).filter(entry => !caseFailed(entry)).map(entry => entry.proof),
+    ...(run.groups ?? []).filter(group => group.status === 0 || (group.failed.length && !group.signal)).flatMap(group => group.files).filter(file => !run.tests.failed.includes(file)).map(file => `test:${file}`)];
+  return { failed: matchingFailed, passed: passed.filter(check => !failed.includes(check)), details, outputs,
     assertions: run.assertions ?? {}, flaked: run.flaked?.files ?? [], loads };
 }
 
@@ -387,8 +390,8 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted, false, undefined, undefined, false, false, machines));
       const held = await catalog(commit), cases = held.map(id => `e2e:${id}`), started = reads.now();
       // GY-3874: the whole catalog, sharded across the ready test machines and this one, within the 45-minute limit.
-      const { failed, details, outputs, loads, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
-        group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, undefined, undefined, true, false, machines)), machines) : { failed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
+      const { failed, passed = [], details, outputs, loads, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
+        group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, undefined, undefined, true, false, machines)), machines) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
       const previews = reads.gate?.previews;
       const previewCases = since || !servedPreviewCases.some(id => held.includes(id)) ? []
         : previews ? await previews(commit) : notCovered(commit, new Date(reads.now()).toISOString(), 'this loop runs no served preview cases');
@@ -396,7 +399,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       const onboarding = !since && held.includes(onboardingCase) ? await reads.gate?.onboarding?.(commit) : undefined;
       // GY-3305: the suite trial's details ride with the catalog's — a failing test check (the browser
       // suite among them) keeps its identity whichever trial named it.
-      return { failed: [...new Set([...suite.failed, ...failed])], catalogMs, shards, previewCases, ...(onboarding ? { onboarding } : {}), details: { ...suite.details, ...details }, outputs: { ...suite.outputs, ...outputs }, loads: { ...suite.loads, ...loads } };
+      return { failed: [...new Set([...suite.failed, ...failed])], passed: [...suite.passed ?? [], ...passed], catalogMs, shards, previewCases, ...(onboarding ? { onboarding } : {}), details: { ...suite.details, ...details }, outputs: { ...suite.outputs, ...outputs }, loads: { ...suite.loads, ...loads } };
     },
   };
 }

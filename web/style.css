@@ -378,7 +378,7 @@ header.main-top-bar .pill-sep{margin:0 6px}
 .caretaker-faults>summary::-webkit-details-marker{display:none}
 .caretaker-count{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
 .caretaker-count:hover,.caretaker-count:focus-visible{text-decoration-color:currentColor}
-.caretaker-faults-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:40;max-height:min(60vh,420px);overflow:auto;padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text);font-weight:400;line-height:1.5;white-space:normal;text-align:left}
+.caretaker-faults-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;min-width:min(320px,calc(100vw - 28px));z-index:40;max-height:min(60vh,420px);overflow:auto;padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text);font-weight:400;line-height:1.5;white-space:normal;text-align:left}
 .caretaker-faults-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-size:var(--type-small)}
 .caretaker-faults-panel a{display:block;padding:6px 8px;border-radius:6px;color:var(--text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--text-3) 70%,transparent);text-underline-offset:3px;overflow-wrap:anywhere}
 .caretaker-faults-panel a:hover,.caretaker-faults-panel a:focus-visible{background:var(--bg)}

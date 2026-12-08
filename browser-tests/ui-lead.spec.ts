@@ -662,6 +662,16 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
       expect(await topBarApart(bar), `at ${label}`).toEqual([]);
       expect(await sideways(page), `at ${label}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
       await page.screenshot({ path: `${shots}/top-bar-${width}.png` });
+      // The trimmed count still opens the whole list of five, on screen.
+      await count.click();
+      await expect(links).toHaveCount(5);
+      const opened = (await pill.locator('.caretaker-faults-panel').boundingBox())!;
+      expect(opened.x, `at ${label}: the list starts on screen`).toBeGreaterThanOrEqual(0);
+      expect(opened.x + opened.width, `at ${label}: the list ends on screen`).toBeLessThanOrEqual(width);
+      expect(opened.width, `at ${label}: the list is wide enough to read`).toBeGreaterThanOrEqual(Math.min(320, width - 40));
+      await page.screenshot({ path: `${shots}/top-bar-faults-${width}.png` });
+      await count.click();
+      await expect(list).toBeHidden();
     }
 
     // Back on the phone, three Builders stand blocked for the Lead to clear: the count reads 8, still on one line, and its list starts with five rows.

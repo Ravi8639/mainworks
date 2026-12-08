@@ -50,11 +50,10 @@ createServer((request, response) => {
 }).listen(port, '127.0.0.1');
 `;
 
-/** A repository's `e2e.serve` declaration, in the file it declares it in. */
-const declaration = (file: 'mainworks.json' | 'graphyard.json') =>
-  JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: 'http://127.0.0.1:{port}/healthz', readySeconds: 30 } } }, null, 2);
+/** A repository's `e2e.serve` declaration: the command above, on a free port per launch. */
+const declaration = JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: 'http://127.0.0.1:{port}/healthz', readySeconds: 30 } } }, null, 2);
 
-const servedAt = async (origin: string): Promise<Served> => await fetch(`${origin}/healthz`).then(response => response.json());
+const servedAt = (origin: string): Promise<Served> => fetch(`${origin}/healthz`).then(response => response.json());
 const answers = (origin: string) => fetch(`${origin}/healthz`, { signal: AbortSignal.timeout(2_000) }).then(response => response.ok, () => false);
 
 /** Every variable rides beside its older name: the same value under MAINWORKS_ as under GRAPHYARD_. */
@@ -69,7 +68,7 @@ test('integration:mainworks-e2e-serve-env — an e2e trial serves a head declare
     const label = prefix.toLowerCase();
     const scratch = await temporaryDirectory(`mainworks-e2e-serve-env-trial-${label}`);
     const repo = await gitRepo({ label: `mainworks-e2e-serve-env-head-${label}`, files: {
-      [file]: declaration(file),
+      [file]: declaration,
       'serve.mjs': candidateServe(prefix),
       'e2e/cases/served-head.json': JSON.stringify({ id: 'served-head', title: 'The served head answers where it was launched, to the token its cases carry', target: 'any', required: true, steps: [
         { kind: 'http', name: 'the head answers where it was launched', method: 'GET', path: '/healthz', status: 200, expect: [{ path: 'bound', type: 'number' }] },
@@ -86,7 +85,7 @@ test('integration:mainworks-e2e-serve-env — an e2e trial serves a head declare
 // The product review's serve on this machine: src/review-serve.ts, on a {port} address and on a declared one.
 test('integration:mainworks-e2e-serve-env — a review serve hands the head MAINWORKS_E2E_SERVE_PORT on a {port} address and on a declared one, beside the older name', { timeout: 60_000 }, async () => {
   const root = await temporaryDirectory('mainworks-e2e-serve-env-review-serve');
-  const repo = await gitRepo({ label: 'mainworks-e2e-serve-env-review-serve-head', files: { 'mainworks.json': declaration('mainworks.json'), 'serve.mjs': candidateServe('MAINWORKS') } });
+  const repo = await gitRepo({ label: 'mainworks-e2e-serve-env-review-serve-head', files: { 'mainworks.json': declaration, 'serve.mjs': candidateServe('MAINWORKS') } });
   const declared = `http://127.0.0.1:${await freePort()}/healthz`;
   for (const [index, url] of ['http://127.0.0.1:{port}/healthz', declared].entries()) {
     const served = await serveReviewHead({ root, id: `mainworks-e2e-serve-env-${index}`, worktree: repo.root, serve: { command: 'node serve.mjs', url, readySeconds: 30 },
@@ -106,7 +105,7 @@ const fx = useProductReviewFixture('mainworks-e2e-serve-env-reviewer', {
   files: { 'README.md': 'project\n' },
   file: 'src/server/routes/work.ts', fileStatus: 'added',
   worktreeRoot: 'graphyard',
-  headFiles: { 'mainworks.json': declaration('mainworks.json'), 'serve.mjs': candidateServe('MAINWORKS') },
+  headFiles: { 'mainworks.json': declaration, 'serve.mjs': candidateServe('MAINWORKS') },
 });
 
 test('integration:mainworks-e2e-serve-env — a product review of a head declared in mainworks.json alone serves it with MAINWORKS_E2E_SERVE_PORT, MAINWORKS_E2E_SNAPSHOT and MAINWORKS_E2E_REPOSITORY_ROOT, and its verdict is recorded', { timeout: 120_000 }, async () => {
@@ -118,10 +117,11 @@ test('integration:mainworks-e2e-serve-env — a product review of a head declare
     ? `${JSON.stringify({ directory: snapshot, takenAt: new Date().toISOString() })}\n`
     : runGitOrNode(command, args, options);
   const work = await fx.insert('GY-5333', fx.head);
-  let servedUrl = '', served: Served | null = null;
+  /** What the reviewer read of the served head from inside its session: where it was served, and what the serve answers it was handed. */
+  const seen: { url: string; served: Served | null } = { url: '', served: null };
   const exec: HeadlessExec = async (_command, args) => {
-    servedUrl = /served for this review at (http:\/\/127\.0\.0\.1:\d+)/.exec(args.at(-1)!)![1]!;
-    served = await servedAt(servedUrl);
+    seen.url = /served for this review at (http:\/\/127\.0\.0\.1:\d+)/.exec(args.at(-1)!)![1]!;
+    seen.served = await servedAt(seen.url);
     return `Walked it.\n{"verdict": "APPROVE", "body": "Product reviewed head ${fx.head} against base ${fx.base}.", "findings": []}`;
   };
   const launched = await launchReview(fx.root, work, 'product-claude', [], now(), { run, headless: exec, product: true });
@@ -130,6 +130,7 @@ test('integration:mainworks-e2e-serve-env — a product review of a head declare
 
   const headFiles = git(fx.root, 'ls-tree', '-r', '--name-only', fx.head);
   assert.ok(headFiles.includes('mainworks.json') && !headFiles.includes('graphyard.json'), 'the head declares its serve in mainworks.json alone');
+  const { url: servedUrl, served } = seen;
   assert.ok(served, 'the reviewer walked the served head');
   assert.equal(served.bound, Number(new URL(servedUrl).port), 'the head bound the port it was handed as MAINWORKS_E2E_SERVE_PORT');
   beside(served.given);

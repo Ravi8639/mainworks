@@ -11,6 +11,7 @@ import { signInDatabase } from './helpers/sign-in-database.js';
 import { localRequest } from './helpers/local-request.js';
 import { listen } from './helpers/http-server.js';
 import { patchEnv } from './helpers/env.js';
+import { pointServeAtSocket, type ServeStatus } from '../src/tailnet.js';
 
 // GY-5349: a human browser needs no token. On the serve socket only tailscaled reaches, its
 // Tailscale-User-Login names the person (the owner is admin, anyone else on the tailnet reads); a
@@ -95,4 +96,31 @@ test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in wi
     await database.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('e2e:tailscale-tokenless-login — upgrade points the tailnet mapping at the serve socket, once, and leaves other ports alone', async () => {
+  const socket = '/install/compose/serve/serve.sock';
+  const status: ServeStatus = { TCP: { '4310': {}, '8080': {} }, Web: {
+    'host.tailnet.ts.net:4310': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4310' } } },
+    'host.tailnet.ts.net:8080': { Handlers: { '/': { Proxy: 'http://127.0.0.1:8080' } } },
+  } };
+  const calls: string[][] = [];
+  // A stand-in tailscale CLI that applies serve commands to its status, as tailscaled does.
+  const tailscale = async (args: string[]) => {
+    calls.push(args);
+    if (args[1] === 'status') return JSON.stringify(status);
+    const port = args[2].replace(/^--https?=/, '');
+    status.Web![`host.tailnet.ts.net:${port}`] = { Handlers: { '/': { Proxy: args[3] } } };
+    return '';
+  };
+  assert.match(await pointServeAtSocket('4310', socket, tailscale) ?? '', /serve socket \(port 4310\)/);
+  assert.deepEqual(calls[1], ['serve', '--bg', '--http=4310', `unix:${socket}`]);
+  assert.equal(status.Web!['host.tailnet.ts.net:8080'].Handlers!['/'].Proxy, 'http://127.0.0.1:8080', 'another app keeps its mapping');
+  // A second upgrade finds it already on the socket and changes nothing.
+  assert.equal(await pointServeAtSocket('4310', socket, tailscale), null);
+  assert.equal(calls.length, 3);
+  // A refused serve says what to run.
+  status.Web!['host.tailnet.ts.net:4310'] = { Handlers: { '/': { Proxy: 'http://127.0.0.1:4310' } } };
+  const refused = await pointServeAtSocket('4310', socket, async args => { if (args[1] === 'status') return JSON.stringify(status); throw Object.assign(new Error('x'), { stderr: 'Access denied: serve config denied' }); });
+  assert.match(refused ?? '', /did not finish \(Access denied: serve config denied\)/);
 });

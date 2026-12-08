@@ -63,7 +63,7 @@ export async function architectureWorld(context: BrowserContext, label: string, 
   const revision = git(world.checkout, 'rev-parse', 'main');
   const posted = await post(revision, document ?? await extractArchitecture({ repo: world.checkout, revision }));
   if (!posted.ok) throw new Error(`posting the graph answered ${posted.status}: ${await posted.text()}`);
-  proxyApi(context, world.url);
+  await proxyApi(context, world.url);
   const run = (actor: Principal, command: string, item: Work, data: Record<string, unknown>) => world.engine.execute(actor, command as never, item.id, data, randomUUID());
   /** The loop sees `who`'s session on the item working, as its session report records it. */
   const working = async (item: Work, handle: { id: string; kind: 'implementation' | 'review' | 'proof'; principal?: string; head?: string }) =>

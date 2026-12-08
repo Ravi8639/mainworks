@@ -308,7 +308,9 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       const all = [...prior, landing], applied = await revertOnto(git, tip, all);
       if (!('sha' in applied)) return { held: `the revert of ${applied.entry.item.key}'s merge ${applied.entry.sha.slice(0, 12)} does not apply cleanly on ${applied.at.slice(0, 12)}: ${applied.conflict.slice(0, 20).join(', ')}` };
       const current = applied.sha;
-      const files = lines(await git(['diff', '--name-only', tip, current]));
+      // GY-5283: trial only the build and the failing check instead of the revert diff's selection; if reverting
+      // the culprit removed a newly-added e2e case (GY-3409), trial the build alone so it never fails as missing.
+      const trialCheck = check.startsWith('e2e:') && !(await catalog(current)).includes(check.slice(4)) ? 'build' : check;
       const stop = new AbortController(), watchMs = reads.revertWatchMs ?? 20_000;
       let yielded: { alreadyRevertedAt: string } | null = null;
       const watch = (async () => {
@@ -329,9 +331,22 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       })();
       let pushed: Awaited<ReturnType<typeof trialAndPushRevert>>;
       try {
-        const trial: ServeRevertPorts['trial'] = (sha, changed, item, options) =>
-          reads.trial(sha, changed, item, undefined, options?.onStep, undefined, undefined, undefined,
-            options?.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal);
+        const trial: ServeRevertPorts['trial'] = async (sha, changed, item, options) => {
+          const signal = options?.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
+          const runWith = (origins?: Record<string, string>) => reads.trial(sha, changed, origins && Object.keys(origins).length ? { ...item, environments: origins } : item, undefined, options?.onStep, undefined, undefined, undefined, signal);
+          const cases = e2eProofsOf(item);
+          if (!cases.length) return runWith();
+          const environments = await gateEnvironments(reads, sha, cases, trusted());
+          const named = [...environments.named];
+          const nest = async (index: number, origins: Record<string, string>): ReturnType<typeof runWith> => {
+            if (index === named.length) return runWith(origins);
+            const [name, proofs] = named[index]!;
+            return environments.lifecycle!.use(name, environments.definitions[name]!, sha, environments.cwd!,
+              url => nest(index + 1, { ...origins, ...Object.fromEntries(proofs.map(proof => [proof.slice(4), url])) }),
+              run => !(run.e2e ?? []).some(entry => proofs.includes(entry.proof) && (entry.failed > 0 || entry.executed === 0)));
+          };
+          return nest(0, {});
+        };
         pushed = await trialAndPushRevert({
           trial,
           push: async (sha, baseTip) => {
@@ -341,7 +356,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
             stop.abort();
             return reads.push(sha, baseTip);
           },
-        }, { revertSha: current, files, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check, ...(knownRed ? { knownRed } : {}) });
+        }, { revertSha: current, files: [], baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check: trialCheck, ...(knownRed ? { knownRed } : {}) });
       } catch (error) {
         stop.abort();
         await watch.catch(() => undefined);

@@ -189,7 +189,7 @@ export interface ServeRevertPorts {
    * case that is failing on the served app, so trialling the revert as the culprit's head would
    * hold every real revert (a case the revert removes reads as missing; one it keeps still fails).
    */
-  trial(revertSha: string, files: readonly string[], item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type'] }, options?: { onStep?: (step: string) => void; signal?: AbortSignal }): Promise<MergeTrialRun>;
+  trial(revertSha: string, files: readonly string[], item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; boundOnly?: boolean }, options?: { onStep?: (step: string) => void; signal?: AbortSignal }): Promise<MergeTrialRun>;
   /** The leased push of the revert commit onto the tip it was trialled on. */
   push(revertSha: string, baseTip: string): Promise<'pushed' | 'rejected'>;
   /** Files the re-land item; answers what the control plane filed, or null when this loop cannot file. */
@@ -230,9 +230,15 @@ export const baseStillFails = 'the base tip fails the same checks, so the revert
  * What the revert is trialled as: a proofless pseudo-item under the culprit's key, with no bug
  * type — so the trial judges the revert on the repository's own checks (build plus the affected
  * and required tests), without the culprit's proofs, bound cases or bug-reproduction check.
+ * GY-5283: when a batch-gate `check` is named, narrow the trial to the build and that check alone
+ * (never the revert diff's test selection); the next batch run verifies the reverted tip in full.
  */
-const revertTrialItem = (culpritKey: string): Pick<Work, 'key' | 'criteria'> & { type?: Work['type'] } =>
-  ({ key: culpritKey, criteria: [] });
+const revertTrialTarget = (culpritKey: string, files: readonly string[], check?: string): { files: readonly string[]; item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; boundOnly?: boolean } } => {
+  if (!check) return { files, item: { key: culpritKey, criteria: [] } };
+  if (check.startsWith('e2e:')) return { files: [], item: { key: culpritKey, criteria: [{ id: 'AC-1', text: `The batch gate check ${check} passes`, proofs: [check] }], boundOnly: true } };
+  if (check.startsWith('test:')) return { files: [check.slice(5)], item: { key: culpritKey, criteria: [], boundOnly: true } };
+  return { files: [], item: { key: culpritKey, criteria: [], boundOnly: true } };
+};
 
 /** GY-3802: a revert's trial creates its run this soon after taking its heavy-job slot, or gives the slot back. */
 const revertStartMs = 60_000;
@@ -258,7 +264,8 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
     if (step === 'checkout') timer ??= setTimeout(() => stop.abort(), startMs);
     else { started = true; clearTimeout(timer); }
   };
-  const trial = ports.trial(input.revertSha, input.files, revertTrialItem(input.culpritKey), { onStep, signal: stop.signal });
+  const target = revertTrialTarget(input.culpritKey, input.files, input.check);
+  const trial = ports.trial(input.revertSha, target.files, target.item, { onStep, signal: stop.signal });
   const run = await Promise.race([trial, stuck]).finally(() => { settled = true; clearTimeout(timer); });
   if ('retry' in run) { input.onStep?.(`gave its heavy-job slot back: its trial was still creating its checkout after ${Math.round(startMs / 1000)} s`); return run; }
   // GY-5058: a revert fails only on a check that passes on the verified commit, or on the check it was for.

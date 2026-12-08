@@ -434,7 +434,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const failServices = (name: string, why: string) => { checkResults[name] = 'fail'; failed.push(name); detail = { failingCase: why }; runnerExit = null; };
     for (const check of checks) {
       if (check.paths && !touchesPaths(input.changedFiles, check.paths) && !requestedChecks.has(check.check)) continue;
-      if (input.boundOnly && !requestedChecks.has(check.check) && !covers(check) && !(viaRunner && !check.selection && (check.check === 'test' || check.argv.includes('test')))) continue;
+      if (input.boundOnly && !requestedChecks.has(check.check) && !covers(check) && !(check.paths && touchesPaths(boundFiles, check.paths)) && !(viaRunner && !check.selection && (check.check === 'test' || check.argv.includes('test')))) continue;
       if (check.selection) {
         const selected = await withServices(check, () => runSelected(check, localOnly));
         if ('services' in selected) { failServices(check.check, selected.services); break; }
@@ -521,8 +521,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       if (cached.size) { log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`); selected = selected.filter(file => !cached.has(file)); }
       return { selected, cached };
     };
-    const given = input.files?.filter(file => pattern.test(file));
-    const reruns = given && (given.length || !input.files!.length);
+    const explicit = input.files ?? (input.boundOnly ? input.changedFiles : undefined);
+    const given = explicit?.filter(file => pattern.test(file));
+    const reruns = given && (given.length || !explicit!.length);
     let chosen = reruns ? { selected: given, cached: new Set<string>() } : input.selections?.get(check.check);
     if (!chosen) {
       enter('selection'); enterStep(stepLabelFor('selection'));

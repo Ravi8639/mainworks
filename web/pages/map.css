@@ -144,8 +144,9 @@
 .map-figure.stuck .map-figure-line{opacity:.6}
 .map-stuck-pin{position:absolute;left:50%;top:-20px;transform:translateX(-50%);font:700 11px/18px var(--font-sans);pointer-events:none}
 .map-live{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.map-night{position:absolute;inset:0;background:#141a36;opacity:.42;mix-blend-mode:multiply}
-.map-storm{position:absolute;inset:0;background:linear-gradient(180deg,rgba(40,44,52,.55),rgba(40,44,52,.25)),repeating-linear-gradient(105deg,transparent 0 14px,rgba(220,230,240,.28) 14px 15px);background-size:100% 100%,60px 60px;animation:map-rain .5s linear infinite}
+/* Night is a light blue tint, not a scrim: the base must still read clearly after 19:00. */
+.map-night{position:absolute;inset:0;background:#141a36;opacity:.12;mix-blend-mode:multiply}
+.map-storm{position:absolute;inset:0;background:linear-gradient(180deg,rgba(40,44,52,.28),rgba(40,44,52,.1)),repeating-linear-gradient(105deg,transparent 0 14px,rgba(220,230,240,.28) 14px 15px);background-size:100% 100%,60px 60px;animation:map-rain .5s linear infinite}
 @keyframes map-rain{to{background-position:0 0,-16px 60px}}
 .map-alarm{position:absolute;top:12px;left:12px;max-width:min(420px,calc(100% - 24px - var(--map-inset)));margin:0;padding:6px 12px;border-radius:10px;background:#c92a2a;color:#fff;font:600 13px/1.35 var(--font-sans);box-shadow:0 0 0 0 rgba(255,58,42,.7);animation:map-alarm 1s ease-in-out infinite;overflow-wrap:anywhere}
 @keyframes map-alarm{50%{box-shadow:0 0 0 8px rgba(255,58,42,0)}}
@@ -161,3 +162,10 @@
 @media(prefers-reduced-motion:reduce){.map-storm,.map-alarm,.map-train{animation:none}.map-train{left:calc(100% - 46px - 84px)}}
 .map-live[data-motion=off] .map-storm,.map-page[data-motion=off] .map-alarm{animation:none}
 .map-trace{margin:0;font-size:var(--type-small);color:var(--amber, #c88a12)}
+/* Minimise: the status card and the side card fold to a pill each, kept per browser; the base takes the room they leave. */
+.map-brief{position:relative}
+.map-minimise{position:absolute;top:6px;right:6px;z-index:2;min-width:26px;min-height:26px;padding:0 6px;border-radius:8px;border:1px solid var(--map-edge);background:color-mix(in srgb,var(--surface) 70%,transparent);color:var(--map-ink);font:700 16px/1 var(--font-sans);cursor:pointer}
+.map-panel-minimise{top:18px;right:20px}
+.map-brief-pill,.map-panel-pill{min-height:32px;padding:4px 12px;border-radius:999px;border:1px solid var(--map-edge);background:color-mix(in srgb,var(--surface) 82%,transparent);color:var(--map-ink);font:600 var(--type-small)/1.2 var(--font-sans);backdrop-filter:blur(10px);box-shadow:0 6px 18px rgba(0,0,0,.3);cursor:pointer;align-self:flex-start}
+.map-panel-pill{position:absolute;top:12px;right:12px;z-index:2}
+@media(max-width:899px){.map-panel-pill,.map-panel-minimise{position:static;align-self:flex-end}}

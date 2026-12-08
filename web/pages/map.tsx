@@ -17,6 +17,7 @@ import {
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
 import MapScene2D from './map-2d';
 import { GateAlarm, LiveLayer } from './map-parts';
+import { COLLAPSE_KEYS, useCollapsed } from './map-collapse';
 import { gateAlarm, isNight, mergeArrival, stuckTags, traceItem, traceLine, traceSteps, type GateCheck, type MergeTrain, type TraceStep } from './map-live';
 
 export { lineStations };
@@ -350,6 +351,11 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     if (source) sourceRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [source?.path, source?.revision]);
 
+  // The side card can be minimised to a Details pill, kept in this browser; choosing something new opens it again.
+  const [panelCollapsed, setPanelCollapsed] = useCollapsed(COLLAPSE_KEYS.panel);
+  const selectionKey = selection ? JSON.stringify(selection) : '';
+  const lastChosen = useRef(selectionKey);
+  useEffect(() => { if (selectionKey && selectionKey !== lastChosen.current && panelCollapsed) setPanelCollapsed(false); lastChosen.current = selectionKey; }, [selectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = onNavigate;
   const panel: ReactNode = (() => {
     if (!knowledge || !reply || !layout || !town) return null;
@@ -480,14 +486,16 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     </aside>;
   })();
 
+  const panelShown = Boolean(panel) && !panelCollapsed;
+  const inset = wide && panelShown ? CARD_WIDTH : 0;
   const scene = town && knowledge && layout && <div className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
-        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={inset} onNavigate={go}
         theme={tokens} motion={motion} onUnavailable={() => { setWebgl('pending'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
-        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go} motion={motion}/>}
-    <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={wide && panel ? CARD_WIDTH : 0} alarmElsewhere={wide}/>
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={inset} onNavigate={go} motion={motion}/>}
+    <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={inset} alarmElsewhere={wide}/>
     <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
@@ -512,7 +520,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     {trace && <p className="map-trace" data-map-trace={trace.item.key} data-trace-station={trace.steps[trace.index]!.station} data-trace-place={trace.steps[trace.index]!.place}
       data-trace-reached={trace.steps[trace.index]!.reached ? 'true' : 'false'}>{traceLine(trace.item, trace.steps, trace.index)}</p>}
     {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
-    <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
+    <div className={panelShown ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
       {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
         <p data-map-progress-text>The map appears here automatically once all files are read.</p>
         <progress className="map-progress" data-map-progress value={reply.progress.read} max={Math.max(1, reply.progress.blobs)}/>
@@ -533,7 +541,9 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
         })()}
       </div>}
       {scene}
-      {panel}
+      {panel && (panelCollapsed
+        ? <button type="button" className="map-panel-pill" aria-expanded={false} data-map-panel-toggle onClick={() => setPanelCollapsed(false)}>Details ›</button>
+        : <>{panel}<button type="button" className="map-minimise map-panel-minimise" aria-expanded={true} aria-label="Minimise details" title="Minimise" data-map-panel-toggle onClick={() => setPanelCollapsed(true)}>–</button></>)}
       {/* GY-5331: the top left corner holds the gate alarm on a wide screen while main is red; the base is framed clear of it. */}
       {scene && wide && alarm && <div className="map-corner" data-map-corner><GateAlarm alarm={alarm}/></div>}
     </div>

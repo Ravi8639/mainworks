@@ -4,7 +4,6 @@ import type { Work } from '../model/work.js';
 import { workersAllowed } from '../master/worker-pool.js';
 import { assertDispatchable, HeadlessWorkerExit, workerRunHandle, type WorkerRun } from '../master/dispatch.js';
 import { BaseFetchError } from '../master/worktrees.js';
-import { providerLimit, type ExhaustionSignal } from '../model/capacity.js';
 import { checkoutTrustLine } from '../harness.js';
 import { dispatchSort, inPipeline, resourceConflicts, sharedPlannedTestFiles, sharedResources } from '../coordination.js';
 import { capacityRefusal, capacityWaitHint } from '../fleet.js';
@@ -17,15 +16,13 @@ import { dispatchKey } from './reconcile.js';
 import { neededRework, reworkKey } from './rework.js';
 import { dueHumanProofs } from '../model/human-proof.js';
 import { hotspots } from './hotspots.js';
-import { hostCauseRefusal, loopOwnedRefusal, ownerHoldRefusal } from '../model/loop-owned.js';
 import { actionStallDelay, actionStallThreshold } from '../model/action-progress.js';
 import { backedOffAccounts, canaryOffer, canaryVerdict, profileHealth, recordLaunchFailure } from './sessions.js';
 import { lastIdleStoppedOwner } from '../model/attempt-bound.js';
 import { pinnedInstall, repinRuntime, type CanaryOffer } from '../model/registry.js';
 import { snapshotLedger } from './cycle-merge-writer.js';
-import type { MergeWriterState } from './merge-writer-state.js';
 import { awaitsMerge } from '../model/merge-queue.js';
-import { heavyJobLimit, heavyJobsDirectory, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
+import { heavyJobsDirectory, reclaimIdleHostSlots, currentSlotHolders } from '../master/verification-slots.js';
 import { earlyExitKey, launchObservationExit } from './worker-launch-health.js';
 import { cpuWaiting } from './cpu-pressure.js';
 import { clearedHolds } from './hold-release.js';
@@ -36,6 +33,7 @@ import { recordStallAlarm, stallAlarm } from './stall-alarm.js';
 import { emptyMasterSession, message, touchStanding, type DaemonAction, type DaemonState } from './state.js';
 import { iso, note, recordAction, tryNote } from './cycle-actions.js';
 import { masterSession } from './cycle-master.js';
+import { activeMergeEntries, failCanary, releasableBacklog, testQueueStatus } from './dispatch-queue.js';
 import type { Cycle } from './cycle.js';
 
 /** GY-3605: how long the dispatch step waits the dispatcher's tick out; a slower tick runs on beside the cycle. */
@@ -352,43 +350,4 @@ async function dispatchWrites(cycle: Cycle, allowed: number, identity: { id: str
       return `Returned ${item.key} to a worker: ${rework.reason}`;
     }, `Could not return ${item.key} to a worker`, null, true);
   }
-}
-
-type MergeWriterQueue = Pick<MergeWriterState, 'queue' | 'inFlight' | 'inFlights'> | null | undefined;
-function activeMergeEntries(work: readonly Work[], mergeWriter: MergeWriterQueue, excludeId?: string) {
-  const byKey = new Map(work.map(item => [item.key, item]));
-  const flying = mergeWriter?.inFlights ?? (mergeWriter?.inFlight && !mergeWriter.inFlight.revert ? [mergeWriter.inFlight] : []);
-  return [...flying, ...(mergeWriter?.queue ?? [])].filter(entry => {
-    const item = byKey.get(entry.key);
-    return !item || (item.id !== excludeId && item.stage !== 'done' && !item.reworkRequested);
-  });
-}
-/** GY-3694: current test-queue count beside its limit (twice the available trial slots). */
-export function testQueueStatus(work: readonly Work[], mergeWriter: MergeWriterQueue, hosts: readonly { local?: boolean; away: boolean }[] = [], now: number = Date.now(), localLimit: number = heavyJobLimit(heavyJobsDirectory())) {
-  const slots = localLimit + hosts.filter(host => !host.local && !host.away).length, ledger = snapshotLedger(work);
-  const keys = new Set(work.filter(item => awaitsMerge(item, ledger)).map(item => item.key));
-  for (const entry of activeMergeEntries(work, mergeWriter)) keys.add(entry.key);
-  return { count: keys.size, limit: slots * 2, slots };
-}
-
-/** GY-2991, GY-3694, GY-3102: backlog items eligible for auto-release, ordered by yardRepair, priority, then age. */
-function releasableBacklog(work: readonly Work[], identity?: { id: string; role: 'operator-agent' }): Work[] {
-  return work
-    .filter(item => item.criteria.length > 0 && item.stage !== 'done' && !item.ready && (item.horizon ?? 'now') === 'now' && !item.hold && !item.blocker && !loopOwnedRefusal(item) && !ownerHoldRefusal(item, identity) && !hostCauseRefusal(item)
-      && item.dependencies.every(dep => work.find(entry => entry.id === dep)?.stage === 'done'))
-    .sort((a, b) => Number(!!b.yardRepair) - Number(!!a.yardRepair) || a.priority - b.priority || Date.parse(a.createdAt) - Date.parse(b.createdAt));
-}
-
-/** GY-3883: provider-limit canary stops are inconclusive and retried; real failures keep the runtime pinned. */
-async function failCanary(cycle: Cycle, runtime: string, error: string, spent?: ExhaustionSignal | null) {
-  const canary = cycle.state.canaries[runtime];
-  if (!canary) return;
-  const notice = spent ?? providerLimit(error, cycle.clock);
-  if (notice) {
-    Object.assign(canary, { epoch: null, startedAt: null, inconclusive: { notice: notice.reason.slice(0, 500), resetsAt: notice.resetsAt } });
-    await note(cycle, `runtime-canary:${runtime}`, 'judgement', canary.work, 'waiting', `The canary of ${runtime} ${canary.version} stopped on its provider's limit notice, so it is inconclusive: retried on another ${runtime} account or after ${notice.resetsAt ?? 'the reset'}. ${notice.reason}`);
-    return;
-  }
-  canary.failed = error.slice(0, 500);
-  await note(cycle, `runtime-canary:${runtime}`, 'judgement', canary.work, 'failed', `The canary of ${runtime} ${canary.version} failed, so ${runtime} stays on its pinned version: ${error}`);
 }

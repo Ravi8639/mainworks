@@ -624,8 +624,8 @@ export default function MapPage(dashboard: Dashboard) {
   const choose = (next: MapPreference) => {
     setPreference(next);
     setSaveError('');
-    // The local viewer only reads: their look lasts this visit.
-    if (!token) return;
+    // A viewer only reads: their look lasts this visit. A tokenless owner (GY-5349) keeps theirs as a signed-in one does.
+    if (!token && status?.actor?.role !== 'admin') return;
     const save = saving.current.then(() => api('map-preferences', next));
     // A save that lands clears an earlier one's notice; the last choice's own answer is the one left showing.
     saving.current = save.then(() => setSaveError(''), () => setSaveError('Your choice could not be saved, so it lasts this visit only. Choose it again to retry.'));

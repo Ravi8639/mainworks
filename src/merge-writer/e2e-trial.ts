@@ -116,6 +116,8 @@ export async function runTrialE2eCases(input: {
   env: Record<string, string>; scratch: string;
   /** The trial's remaining budget in milliseconds: the serve and the run stay within it. */
   budgetMs: number;
+  /** GY-5280: wall-clock end time (ms) for this group so any wait before the runner starts comes out of its budget. */
+  endsAt?: number;
   holds: (path: string) => Promise<boolean>;
   log: (line: string) => void;
   /** GY-2997: the trial's confinement words the serve command runs under. */
@@ -203,7 +205,7 @@ export async function runTrialE2eCases(input: {
     group.proofs.push(proof);
     groups.set(id!, group);
   }
-  const deadline = Date.now() + input.budgetMs;
+  const deadline = input.endsAt ?? Date.now() + input.budgetMs;
   for (const group of groups.values()) cases.push(...await (input.runGroup ?? runTrialE2eGroup)(group.target, group.proofs, { ...input, budgetMs: Math.max(1_000, deadline - Date.now()) }, group.origin));
   return cases;
 }
@@ -211,6 +213,8 @@ export async function runTrialE2eCases(input: {
 /** `proofs` run against `target` served from the head; every case comes back, failed naming why when it could not run. */
 export async function runTrialE2eGroup(target: ServedApplication, proofs: readonly string[], input: Parameters<typeof runTrialE2eCases>[0], origin?: string): Promise<TrialE2eCase[]> {
   const cases: TrialE2eCase[] = [];
+  const endsAt = input.endsAt ?? Date.now() + input.budgetMs;
+  const left = () => Math.max(1_000, endsAt - Date.now());
   const loadBefore = loadavg()[0] ?? 0;
   let served: Served | null = null;
   // The cases' bearer token, handed to a serve command as GRAPHYARD_E2E_TOKEN so the head it serves can accept it.
@@ -219,7 +223,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
     if (origin) served = { origin, close: async () => {} };
     else {
       // The cases' token reaches the head's processes, so a serve command's application can accept it.
-      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, GRAPHYARD_E2E_TOKEN: token }, budgetMs: input.budgetMs, wrapper: input.wrapper, log: input.log,
+      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, GRAPHYARD_E2E_TOKEN: token }, budgetMs: left(), wrapper: input.wrapper, log: input.log,
         outputFile: join(input.scratch, serveOutputName(target.id, input.mergeSha)), scratch: join(input.scratch, `compose-${target.id}`), project: composeProjectName(`trial-e2e-${target.id}`, input.mergeSha) });
       // Whatever started is closed whatever happened while it came up: `served` holds it first.
       served = { origin: '', close: serving.close, ended: serving.ended };
@@ -245,7 +249,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         cases: loaded.map(entry => entry.caseFile),
         // The cases come from the head itself, so they never read the install's secrets; agent-step screenshots stay in the trial's scratch, which the trial removes.
         // GY-2997: command and agent steps run under the same confinement as the serve and static build.
-        select: () => true, hostEnvironment: input.env, withholdSecrets: true, artifactsDirectory: join(input.scratch, 'e2e-artifacts'), signal: AbortSignal.timeout(Math.max(1_000, input.budgetMs)),
+        select: () => true, hostEnvironment: input.env, withholdSecrets: true, artifactsDirectory: join(input.scratch, 'e2e-artifacts'), signal: AbortSignal.timeout(left()),
         processRunner: steps.run, versionPath: target.kind === 'command' ? undefined : target.versionPath,
         ...(input.relay?.hosts.length ? { lanes: [...defaultStepLanes(steps.run, input.env), ...input.relay.hosts.map(host => relayLane(input.relay!.directory, host.name, host.slots, input.log))] } : {}),
         // GY-3246: the budget above bounds the run; a release run's shared wait budget would leave a case late in a

@@ -309,8 +309,12 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
       if (!('sha' in applied)) return { held: `the revert of ${applied.entry.item.key}'s merge ${applied.entry.sha.slice(0, 12)} does not apply cleanly on ${applied.at.slice(0, 12)}: ${applied.conflict.slice(0, 20).join(', ')}` };
       const current = applied.sha;
       // GY-5283: trial only the build and the failing check instead of the revert diff's selection; if reverting
-      // the culprit removed a newly-added e2e case (GY-3409), trial the build alone so it never fails as missing.
-      const trialCheck = check.startsWith('e2e:') && !(await catalog(current)).includes(check.slice(4)) ? 'build' : check;
+      // the culprit removed a newly-added e2e case (GY-3409) or test file, trial the build alone so it never fails as missing.
+      const caseId = check.startsWith('e2e:') ? check.slice(4) : null;
+      const testFile = check.startsWith('test:') ? check.slice(5) : null;
+      const missingCase = !!caseId && caseId !== featureMapCaseId && !(await catalog(current)).includes(caseId);
+      const missingTest = !!testFile && !(await git(['cat-file', '-e', `${current}:${testFile}`]).then(() => true, () => false));
+      const trialCheck = missingCase || missingTest ? 'build' : check;
       const stop = new AbortController(), watchMs = reads.revertWatchMs ?? 20_000;
       let yielded: { alreadyRevertedAt: string } | null = null;
       const watch = (async () => {

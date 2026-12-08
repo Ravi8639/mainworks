@@ -306,7 +306,7 @@ html:not([data-theme='daylight']) .task-row.glitch{animation:gy-glitch 2.2s infi
 @media(max-width:650px){.sessions-table.figures .detail{display:none}.sessions-table.figures th,.sessions-table.figures td{padding-left:var(--space-2);padding-right:var(--space-2)}}
 .task-key{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;min-height:0;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:var(--raised);color:var(--text-2);font-size:var(--type-tiny);line-height:1.4;cursor:pointer;vertical-align:baseline}
 .task-key:hover{border-color:var(--accent);color:var(--text)}.task-key.copied{border-color:var(--shipped);color:var(--shipped)}
-/* GY-3598: Redesign 1 — the shell's column, the places' links and main's padding. The top bar's own rules (the bar, the Caretaker pill, Pause team, the account menu) live in web/components/top-bar.css (GY-5352). */
+/* GY-3598: Redesign 1 — the shell's column under the top bar, the places' links, main's padding and the page header's tabs. The top bar's own rules (the bar, the Caretaker pill, Pause team, the account menu) live in web/components/top-bar.css (GY-5352). */
 .shell{display:flex;flex-direction:column;min-height:100vh;background:var(--bg)}
 .main-nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .nav-link{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:10px;color:var(--text-2);font-weight:500;text-decoration:none;white-space:nowrap}

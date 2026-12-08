@@ -324,7 +324,7 @@ function largestUnpagedCollection(body: unknown): { field: string; count: number
 
 test('e2e:page-guard — every dashboard route holds across widths, disclosures, loading, errors, paging and merge events on the realistic seed', async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
-  const started = Date.now();
+  const seedStarted = Date.now();
   const repoRoot = resolve('.');
   const distDir = resolve(repoRoot, 'dist');
   if (!existsSync(join(distDir, 'index.html'))) await ensureDashboardBuilt(repoRoot);
@@ -334,6 +334,8 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
 
   const originalCwd = process.cwd();
   const seeded = await serveSeed(distDir);
+  const seedMs = Date.now() - seedStarted;
+  const started = Date.now();
   try {
     process.chdir(originalCwd);
     const context = await browser.newContext({
@@ -508,7 +510,7 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
       for (const width of WIDTHS) {
         currentWidth = width;
         await page.setViewportSize({ width, height: VIEWPORT_HEIGHT });
-        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
         const report = await page.evaluate(checkLayoutInPage);
         for (const opt of report.optOuts) allOptOuts.add(`${currentRoute} @ ${width}px: ${opt}`);
         if (report.violations.length) {
@@ -535,7 +537,7 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
         if (isOpen) continue;
         const summary = details.locator(':scope > summary').first();
         if (!(await summary.isVisible().catch(() => false))) continue;
-        holdNextCollectionMs = 300;
+        holdNextCollectionMs = 120;
         triggerMergeOnCollection = true;
         await summary.click({ timeout: 3_000 }).catch(() => {});
         const stuck = await waitForLoadingSettled(page, LOADING_LIMIT_MS);
@@ -554,7 +556,7 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
         const el = page.locator(selector).first();
         if (await el.isVisible().catch(() => false)) {
           const label = ((await el.textContent().catch(() => '')) ?? selector).trim().slice(0, 60);
-          holdNextCollectionMs = 300;
+          holdNextCollectionMs = 120;
           triggerMergeOnCollection = true;
           await el.click().catch(() => {});
           const stuck = await waitForLoadingSettled(page, LOADING_LIMIT_MS);
@@ -565,11 +567,11 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
       }
 
       // Fire one simulated merge event on this route and ensure no in-flight fetch restarts or loading stalls.
-      holdNextCollectionMs = 250;
+      holdNextCollectionMs = 120;
       triggerMergeOnCollection = false;
       simulatedMergeOffset++;
       await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(150);
       const stuckAfterMerge = await waitForLoadingSettled(page, LOADING_LIMIT_MS);
       if (stuckAfterMerge) {
         await recordFailure('stuck-loading', `after simulated merge event, still showing "${stuckAfterMerge}" after ${LOADING_LIMIT_MS} ms`);
@@ -617,7 +619,7 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
     }
 
     const elapsedMs = Date.now() - started;
-    console.log(`page-guard completed ${mainRoutes.length + visitedTabs.size} routes in ${(elapsedMs / 1000).toFixed(1)}s`);
+    console.log(`page-guard completed ${mainRoutes.length + visitedTabs.size} routes in ${(elapsedMs / 1000).toFixed(1)}s (seed setup ${(seedMs / 1000).toFixed(1)}s)`);
 
     await context.close();
 

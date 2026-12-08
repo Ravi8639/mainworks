@@ -7,6 +7,7 @@ import { newestVersion, pinnedInstall, versionEntry, versionName, type AgentRegi
 import { resumeExitWindowMs } from '../master/session-resume.js';
 import { lastIdleStoppedAccount } from '../model/attempt-bound.js';
 import { type WorkerProfile } from '../master/profiles.js';
+import { liveRun } from '../runner/registry.js';
 import type { DaemonState } from './state.js';
 
 export interface ProfileHealth { profile: WorkerProfile; healthy: boolean; busy: boolean; reason: string | null }
@@ -20,7 +21,8 @@ export interface ProfileHealth { profile: WorkerProfile; healthy: boolean; busy:
 export function profileHealth(profiles: WorkerProfile[], credentials: Record<string, { available: boolean; reason: string | null }>, agents: RuntimeSession[], _state: DaemonState, _now: number, _work: readonly Work[] = []): ProfileHealth[] {
   return profiles.map(profile => {
     const credential = credentials[profile.name] ?? { available: true, reason: null };
-    const agent = agents.find(candidate => candidate.name === profile.agentName);
+    // GY-5295: a live run under the agent name is the same refusal dispatchWork makes, so the loop skips it.
+    const agent = agents.find(candidate => candidate.name === profile.agentName) ?? liveRun(profile.agentName);
     const busy = profile.mode === 'launch' && credential.available && !!agent;
     const reason = profile.mode !== 'launch' ? 'Existing sessions are observed only; Mainworks will not inject new work into an unsupervised process'
       : !credential.available ? credential.reason ?? 'Worker credential is unavailable'

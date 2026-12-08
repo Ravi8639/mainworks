@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
+import { checkBuilderList } from './builder-ui-preflight';
 import { LONG_GOAL, NOW, longGoalTitles, longGoalWork } from './ui-board';
 
 /**
@@ -20,7 +21,7 @@ export function longGoalBoard() {
 export async function expectGoalTitlesRead(page: Page, width: number, when: string) {
   const items = page.getByRole('region', { name: 'Goal items' });
   if (!await items.isVisible()) await page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`).click({ timeout: 15_000 });
-  await expect(items.locator('.goal-name')).toHaveCount(longGoalTitles.length, { timeout: 15_000 });
+  await checkBuilderList(items, '.goal-name', longGoalTitles.length, 15_000);
   for (const title of longGoalTitles) {
     const name = items.locator('.goal-name', { hasText: title.slice(0, 40) });
     await expect(name, `${title} is listed ${when}`).toHaveText(title);

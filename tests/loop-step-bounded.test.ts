@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep, verifiedPushWaitMs } from '../src/daemon/cycle-batch-gate.js';
-import { mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
+import { itemPreviewWaitMs, mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
 import { Launcher, runCycle } from '../src/daemon/cycle.js';
 import { masterWaitMs, tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
 import { diskHeadroomKey, reclaimWaitMs } from '../src/daemon/disk-headroom.js';
@@ -12,6 +12,7 @@ import { gateFixture } from './helpers/publish-tag-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { loopConfig, loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { base, mergePortsFixture, mergeWriterReadsFixture, sha, testStageItem, workLedger } from './helpers/merge-writer-cycle.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3397: removing an ended attempt's worktree (its dependency install included) can outlast the
@@ -630,4 +631,173 @@ test('unit:loop-step-bounded — a slow attempt-bound stop runs beside the cycle
   const next = await cycle();
   assert.ok(next.actions.some(action => action.kind === 'close' && action.detail.startsWith('Ended w:1')), 'the settled stop is reported with the next cycle');
   assert.equal(stops.length, 1, 'a stopped attempt is not stopped again');
+});
+
+// GY-5294: reconciling an open merge intent (`reconcileIntents` -> remote `git fetch` / `holds` /
+// control-plane ledger writes) was awaited unbounded before `landingFlights` in mergeWriterStep, so
+// a slow fetch or contended ref turn took the merge writer step past its 60 s timeout. It now runs
+// inside the bounded landing flight beside the cycle, one pass at a time.
+test('unit:loop-step-bounded — a slow open-intent reconciliation runs beside the cycle: the merge writer step settles, reconciliation is not started twice, and its outcome is recorded when it ends', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.parse('2030-04-02T12:00:00Z');
+  const item = testStageItem('GY-1', 1, now);
+  const head = item.candidate!.sha.toLowerCase();
+  const mergeSha = sha('open-intent:GY-1');
+  item.mergeLedger = {
+    state: 'intent', key: 'GY-1', head, mergeSha, baseTip: base,
+    updatedAt: new Date(now - 30_000).toISOString(),
+  } as never;
+  const work = [item];
+  const ledger = workLedger(work);
+  let fetches = 0, persisted = 0;
+  let finishFetch!: (tip: string) => void;
+  const reads = mergeWriterReadsFixture({
+    ...mergePortsFixture({
+      now: () => now,
+      fetch: () => { fetches++; return new Promise<string>(resolve => { finishFetch = resolve; }); },
+      holds: async candidate => candidate === mergeSha,
+      record: ledger.record,
+    }),
+  });
+  const effects = loopEffects({
+    snapshot: async () => ({ work, now: new Date(now).toISOString() }),
+    persist: async () => { persisted++; },
+    mergeWriter: reads,
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  let firstDone = false;
+  const first = runCycle(config, state, effects, () => now, launcher, line => lines.push(line)).finally(() => { firstDone = true; });
+  await settle();
+  assert.equal(fetches, 1, 'open-intent reconciliation started');
+  assert.equal(firstDone, false, 'the cycle gives a fast reconciliation its bounded wait first');
+  t.mock.timers.tick(mergeLandingWaitMs);
+  await settle();
+  assert.ok(firstDone, 'the cycle settled once the landing wait expired, long before the 60 s step timeout');
+  await first;
+  assert.ok(!lines.some(line => line.includes('the merge writer step failed')), lines.join('\n'));
+
+  // A second cycle while reconciliation is still running settles immediately and does not start another.
+  let secondDone = false;
+  const second = runCycle(config, state, effects, () => now + 20_000, launcher, line => lines.push(line)).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while reconciliation is already running settles without waiting');
+  await second;
+  assert.equal(fetches, 1, 'a reconciliation still running is not started again');
+
+  // When the background fetch finishes, reconciliation delivers the item, updates state and persists.
+  const beforeFinish = persisted;
+  finishFetch(base);
+  await mergeWriterIdle(state);
+  assert.equal(item.stage, 'done', 'the item delivered once its background reconciliation settled');
+  assert.ok(state.mergeWriter.lastMergeAt, 'lastMergeAt is recorded when background reconciliation delivers');
+  assert.equal(state.actions[`merge-writer-reconcile:GY-1:${mergeSha}`]?.state, 'done');
+  assert.ok(persisted > beforeFinish, 'the settled reconciliation outcome is persisted');
+
+  // A background reconciliation that fails logs its error and releases the guard so the next cycle retries.
+  const item2 = testStageItem('GY-2', 1, now + 40_000);
+  const mergeSha2 = sha('open-intent:GY-2');
+  item2.mergeLedger = {
+    state: 'intent', key: 'GY-2', head: item2.candidate!.sha.toLowerCase(), mergeSha: mergeSha2, baseTip: base,
+    updatedAt: new Date(now + 10_000).toISOString(),
+  } as never;
+  work.push(item2);
+  let failFetch!: (error: Error) => void;
+  reads.fetch = () => { fetches++; return new Promise<string>((_, reject) => { failFetch = reject; }); };
+  reads.holds = async candidate => candidate === mergeSha2;
+  const third = runCycle(config, state, effects, () => now + 40_000, launcher, line => lines.push(line));
+  await settle();
+  t.mock.timers.tick(mergeLandingWaitMs);
+  await third;
+  assert.equal(fetches, 2);
+  failFetch(new Error('remote fetch hangup'));
+  await mergeWriterIdle(state);
+  assert.ok(lines.some(line => line.includes('the background merge landing failed: remote fetch hangup')), lines.join('\n'));
+  reads.fetch = async () => { fetches++; return base; };
+  await runCycle(config, state, effects, () => now + 60_000, launcher, line => lines.push(line));
+  await mergeWriterIdle(state);
+  assert.equal(fetches, 3, 'a failed background reconciliation releases the guard for the next cycle');
+  assert.equal(item2.stage, 'done');
+});
+
+// GY-5294: `itemPreviewStep` (which runs Compose preview sweeps and idle-stack stops, holding the
+// host image lock and invoking `docker` with 120 s timeouts) was awaited unbounded inside
+// mergeWriterStep, stalling the step past its 60 s timeout. It now waits out its short bound and
+// finishes beside the cycle, one pass at a time.
+test('unit:loop-step-bounded — a slow item preview step runs beside the cycle: the merge writer step settles, the preview pass is not started twice, and the next cycle runs it again once it ends', async t => {
+  const lockRoot = await temporaryDirectory('gy5294-locks-');
+  const previousLockRoot = process.env.MAINWORKS_LOCK_ROOT;
+  process.env.MAINWORKS_LOCK_ROOT = lockRoot;
+  t.after(() => { if (previousLockRoot === undefined) delete process.env.MAINWORKS_LOCK_ROOT; else process.env.MAINWORKS_LOCK_ROOT = previousLockRoot; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.parse('2030-04-02T12:00:00Z');
+  let dockerCalls = 0;
+  let signalStarted!: () => void;
+  const dockerStarted = new Promise<void>(resolve => { signalStarted = resolve; });
+  let finishDocker!: (out: string) => void;
+  const delivery = {
+    mode: 'local' as const,
+    previews: 'local' as const,
+    candidateMaxChanges: null,
+    productionVerification: false,
+    applications: [{ id: 'app', kind: 'compose' as const, file: 'compose.yml', service: 'web', port: 8080 }],
+    cases: {},
+    source: 'default' as const,
+  };
+  const reads = mergeWriterReadsFixture({
+    ...mergePortsFixture({ now: () => now }),
+    itemPreviews: {
+      root: '/repo',
+      base: '/tmp/previews',
+      timeoutMs: 30_000,
+      now: () => now,
+      delivery: () => delivery,
+      baseTip: async () => base,
+      record: async () => {},
+      docker: (args) => {
+        if (args[0] === 'ps' || args[0] === 'image') {
+          dockerCalls++;
+          if (dockerCalls === 1) {
+            signalStarted();
+            return new Promise<string>(resolve => { finishDocker = resolve; });
+          }
+        }
+        return Promise.resolve('');
+      },
+    },
+  });
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [], now: new Date(now).toISOString() }),
+    mergeWriter: reads,
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  let firstDone = false;
+  const first = runCycle(config, state, effects, () => now, launcher, line => lines.push(line)).finally(() => { firstDone = true; });
+  await dockerStarted;
+  await settle();
+  assert.equal(dockerCalls, 1, 'the item preview step started');
+  assert.equal(firstDone, false, 'the cycle gives a fast preview step its bounded wait first');
+  t.mock.timers.tick(itemPreviewWaitMs);
+  await settle();
+  assert.ok(firstDone, 'the cycle settled once the preview wait expired, long before the 60 s step timeout');
+  await first;
+  assert.ok(!lines.some(line => line.includes('the merge writer step failed')), lines.join('\n'));
+
+  // A second cycle while the preview step is still running settles immediately and does not start another.
+  let secondDone = false;
+  const second = runCycle(config, state, effects, () => now + 70_000, launcher, line => lines.push(line)).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while the preview step is still running settles without waiting');
+  await second;
+  assert.equal(dockerCalls, 1, 'a preview step still running is not started again');
+
+  // Once the slow docker call finishes, the guard releases and the next cycle past the 60 s reconcile interval runs again.
+  finishDocker('');
+  await mergeWriterIdle(state);
+  const beforeNext = dockerCalls;
+  reads.itemPreviews!.now = () => now + 130_000;
+  await runCycle(config, state, effects, () => now + 130_000, launcher, line => lines.push(line));
+  await mergeWriterIdle(state);
+  assert.ok(dockerCalls > beforeNext, 'once the slow preview step ended, the next cycle runs itemPreviewStep again');
 });

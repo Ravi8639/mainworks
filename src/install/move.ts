@@ -388,7 +388,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
   const summary = (next: string) => [next, ...warnings].join('\n');
 
   const serverImage = local ? null : (composeServerImage(composeFile) ?? existingRecord?.deployment?.image ?? `mainworks-local:${installId}`);
-  const serverImageSource = [join(directory, 'deploy', 'build', '.graphyard', 'cli-published'), join(directory, 'deploy', 'build'), root, dirname(dirname(config.cliPath))].find(c => existsSync(join(c, 'Dockerfile')));
+  const serverImageSource = [join(directory, 'deploy', 'build', '.mainworks', 'cli-published'), join(directory, 'deploy', 'build', '.graphyard', 'cli-published'), join(directory, 'deploy', 'build'), root, dirname(dirname(config.cliPath))].find(c => existsSync(join(c, 'Dockerfile')));
   const mappedServerImageSource = serverImageSource ? mapPath(serverImageSource) : root;
   const database = local ? { kind: 'directory' as const, path: postgres } : { kind: 'volume' as const, volume, archive: volumeArchive };
   const published = publishedSourceImages(root)?.trial ?? null, trialImage = trialImagePlan({ sourceRoot: root }, published);

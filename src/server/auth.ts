@@ -148,17 +148,18 @@ const ownerActor = (services: Services): Principal => services.principals.find(p
  * person's browser needs no token: on the serve socket Tailscale-User-Login names them (the owner's login,
  * their `config owner` email, is the owner; anyone else on the tailnet reads), and a browser on this machine
  * (it sends Sec-Fetch-Site; agent clients do not) is the owner. requireBrowserToken in settings turns both
- * off. A headerless local read stays the local viewer.
+ * off for browsers. A headerless local read stays the local viewer.
  */
 export async function browserActor(services: Services, req: IncomingMessage): Promise<Principal | null> {
-  if (/^(?:1|true|on|yes)$/i.test(setting('REQUIRE_BROWSER_TOKEN') ?? '')) return null;
+  const browser = req.headers['sec-fetch-site'] !== undefined;
+  if (/^(?:1|true|on|yes)$/i.test(setting('REQUIRE_BROWSER_TOKEN') ?? '')) return !browser && localRead(req) ? localViewer : null;
   const login = viaTailscale.has(req) ? req.headers['tailscale-user-login'] : undefined;
   if (typeof login === 'string' && login) {
     if (!sameOrigin(req)) return null;
     const owner = ownerActor(services), email = (await checkInOwner(services.engine.store.pool))?.email;
     return [owner.id, email].some(name => name?.toLowerCase() === login.toLowerCase()) ? owner : { id: login, role: 'reader', displayName: login, sessionKind: 'human' };
   }
-  if (localBrowser(req) && req.headers['sec-fetch-site'] !== undefined) return ownerActor(services);
+  if (browser && localBrowser(req)) return ownerActor(services);
   return localRead(req) ? localViewer : null;
 }
 

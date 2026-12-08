@@ -87,6 +87,9 @@ test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in wi
     assert.equal((await localRequest(url, '/api/status', { headers: browser })).status, 401);
     assert.equal((await socketRequest(socketPath, '/api/status', { 'Tailscale-User-Login': 'owner@example.com' })).status, 401);
     assert.equal((await socketRequest(socketPath, '/api/status', { 'Tailscale-User-Login': 'friend@example.com' })).status, 401);
+    assert.equal((await localRequest(url, '/api/status', { headers: { ...browser, 'Sec-Fetch-Site': 'none' } })).status, 401, 'a typed address too');
+    const headerless = await localRequest(url, '/api/status');
+    assert.deepEqual([headerless.status, headerless.body.actor?.role], [200, 'reader'], 'a local agent read is unchanged');
     const withToken = await localRequest(url, '/api/status', { headers: { ...browser, Authorization: `Bearer ${adminToken}` } });
     assert.deepEqual([withToken.status, withToken.body.actor.role], [200, 'admin']);
   } finally {

@@ -187,7 +187,7 @@ test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in wi
     assert.deepEqual([headerless.status, headerless.body.actor?.role], [200, 'reader'], 'a local agent read is unchanged');
     const withToken = await localRequest(plane.url, '/api/status', { headers: { ...browser, Authorization: `Bearer ${adminToken}` } });
     assert.deepEqual([withToken.status, withToken.body.actor.role], [200, 'admin']);
-    assert.equal(await upgradeStatus({ port: plane.port }, { ...handshake, 'Sec-WebSocket-Protocol': `graphyard, ${adminToken}` }), 101, 'a token still opens the terminal');
+    assert.equal(await upgradeStatus({ port: plane.port }, { ...handshake, 'Sec-WebSocket-Protocol': `mainworks, ${adminToken}` }), 101, 'a token still opens the terminal');
   } finally {
     restoreEnv();
     await plane.close();

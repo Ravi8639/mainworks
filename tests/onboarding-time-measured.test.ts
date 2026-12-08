@@ -17,7 +17,7 @@ import { gitRepo } from './helpers/git-repo.js';
 
 const own = 'integration:onboarding-time-measured';
 const commit = 'a'.repeat(40), at = '2026-11-23T00:00:00.000Z';
-const run = (minutes: number, handFixes: string[] = [], result = handFixes.length ? 'failed' : 'passed'): OnboardingRun => ({ at, commit, minutes, result, handFixes });
+const run = (minutes: number, handFixes: string[] = [], result: OnboardingRun['result'] = handFixes.length ? 'failed' : 'passed'): OnboardingRun => ({ at, commit, minutes, result, handFixes });
 /** One daily run whose stand-in passed, beside the real Builder's own run. */
 const withBuilder = (realBuilder: OnboardingRun): OnboardingRun => ({ ...run(3), realBuilder });
 

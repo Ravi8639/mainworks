@@ -141,6 +141,8 @@ const masterSessionRecordSchema = z.object({
   launchFailures: z.record(z.string().max(200), z.object({ reason: z.string().max(500), count: z.number().int().min(1), at: z.string() }).strict()).default({}),
   /** Accounts temporarily unusable for master launches after repeated identical launch failures (GY-3519). */
   unusableAccounts: z.record(z.string().max(200), z.object({ until: z.string(), reason: z.string().max(500) }).strict()).default({}),
+  /** GY-5246: the settings file whose folder-trust prompt stopped the last launch, its stamp then, and whether it holds the Lead's own rules (written back at each launch); no launch while the stamp is unchanged. */
+  trustHold: z.object({ file: z.string().max(1000), stamp: z.string().max(100), leadRules: z.boolean() }).strict().nullable().default(null),
 }).strict();
 export const masterSessionSchema = masterSessionRecordSchema.extend({
   /** Unread histories remain addressable with their original session and delivery provenance. */

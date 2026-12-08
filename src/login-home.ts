@@ -4,6 +4,8 @@
 // GY-5114 — the lease holder hands each refresh back while it runs and a session without the lease
 // borrows again for it, so a login lent to a remote session never goes stale because a session on the
 // login home refreshed it; an account a session there reads outside the lease is not lent to another host.
+// GY-5296 — while a person's own session reads a login home directly, every lent copy carries the access
+// token alone and borrows again for each new one, so only that session refreshes.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -196,11 +198,13 @@ export function sessionsOutsideLease(home: string): number[] {
       const variable = runtimeAdapter(kind)!.home!.variable, named = value(variable);
       // A session borrowing through the lease reads the in-memory copy the login home lent it, never the home itself.
       if (named?.includes('/mainworks-login-')) continue;
-      // A session names the home it reads, or reads its runtime's default under its own user.
+      // A session names the home it reads, or reads its runtime's default under its own user. GY-5296: that default may
+      // be a link to the home (~/.claude linked to a fleet account), so the folder it reads is compared, not its name.
       const fallback = runtimeDefaultHome(kind), userHome = value('HOME');
-      if (!words.some(word => word.slice(word.indexOf('=') + 1) === home) && !(named === undefined && fallback && userHome && expandLoginHome(fallback, userHome) === home)) continue;
+      const reads = words.some(word => word.slice(word.indexOf('=') + 1) === home) ? home : named ?? (fallback && userHome ? expandLoginHome(fallback, userHome) : null);
+      if (!reads) continue;
       // The same folder as this machine sees it: a sandbox's or container's folder of that name is its own copy.
-      const seen = statSync(`/proc/${entry}/root${home}`);
+      const seen = statSync(`/proc/${entry}/root${reads}`);
       if (seen.dev === own.dev && seen.ino === own.ino) pids.push(Number(entry));
     } catch { /* gone, or another user's process */ }
   }
@@ -312,14 +316,16 @@ export async function withBorrowedLogin<T>(
   // further apart than a third of the lease, so the renewal keeps it.
   const tick = async () => {
     if (leaseId) {
-      await client.renew({ account: request.account, leaseId, ttlMs: request.ttlMs }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
-      if (!leaseId) return;
+      // GY-5296: a refresh goes home before the lease is renewed, so a person's own session that starts reading the home meanwhile finds the newest login there.
       const refreshed = refreshedSince(seen);
       if (Object.keys(refreshed).length) {
         if ((await client.returnFiles({ account: request.account, home: request.home, leaseId, files: refreshed, keep: true })).accepted) seen = { ...seen, ...refreshed };
         else leaseId = null;
       }
-      return;
+      if (leaseId) {
+        await client.renew({ account: request.account, leaseId, ttlMs: request.ttlMs }).catch((error: Error) => { if (/refresh lease lost/.test(error.message)) leaseId = null; });
+        if (leaseId) return;
+      }
     }
     const again = await client.lend({ ...request, conversation: undefined, tokens: true });
     for (const name of tokenFiles) {

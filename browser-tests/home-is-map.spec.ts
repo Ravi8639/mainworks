@@ -114,7 +114,6 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
         // 'Waiting · N' and the factory's board show whole, in front of the base.
         await expect(page.locator('[data-map-canvas] [data-tag="yard"]')).toHaveText(/^Waiting · \d+$/, { timeout: VERIFY_TIMEOUT_MS });
         await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: VERIFY_TIMEOUT_MS });
-        await page.screenshot({ path: `test-results/dbg-home-${width}.png` });
         await expect(async () => { await expectBaseClearOfBrief(page, `the Map at ${width}`); }).toPass({ timeout: 10_000 });
       } else {
         // On a phone the panel stacks under the view.

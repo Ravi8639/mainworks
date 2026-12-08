@@ -86,10 +86,15 @@ export default function HomePage(dashboard: Dashboard) {
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [detail, api]);
   useEffect(() => {
+    if (!dashboard.connected) return;
     let active = true;
-    void api('flow').then(value => { if (active) setFlow(value ?? null); }, () => { if (active) setFlow(current => current === 'loading' ? 'failed' : current); });
-    return () => { active = false; };
-  }, [api]);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    void api('flow', undefined, controller.signal)
+      .then(value => { if (active) setFlow(value ?? null); }, () => { if (active) setFlow(current => current === 'loading' ? 'failed' : current); })
+      .finally(() => clearTimeout(timer));
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [api, dashboard.connected]);
   // GY-5303: goal velocity is Overview's headline: goal-linked, non-reactive merges in the last day, against the 7-day average.
   const read = flow === 'loading' || flow === 'failed' ? null : flow, day = read?.['24h'], week = read?.['7d'];
   // Judged on the rounded change, so no arrow reads "0.0".

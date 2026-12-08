@@ -40,14 +40,14 @@ export async function liveFigures(page: Page, id: string) {
   // Work leaves today's merges to its Shipped today chip (GY-3987), and Home shows no activity strip.
   if (id !== 'home') await expect(pill.locator('.activity-strip'), `${id}: the live figures reach the pill`).toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
   if (id !== 'home' && id !== 'work') await expect(pill.locator('.activity-strip')).toContainText('12 checks · 137 merged');
-  await expect(pill.locator('.caretaker-count'), `${id}: the live fault count reaches the pill`).toContainText('12 faults', { timeout: 15_000 });
+  await expect(pill.locator('.caretaker-count'), `${id}: the live fault count reaches the pill`).toContainText('12 faults');
 }
 
 /**
  * The status pill's text is whole and on one compact line at `width` px: fails on any clipped height or width, a word folded
- * away, or a box taller than its line, and when it overlaps or pushes off screen another top-bar control. On a phone (GY-5376)
- * the pill also keeps to one compact line: its content box is one line of its text tall, and its fault status ends with the
- * age's 'ago' ('Caretaker:' alone stays for readers); `stripWhole` is false where the activity figures give way.
+ * away, or a box taller than its line, and when it overlaps or pushes off screen another top-bar control. At 390 px (GY-5376)
+ * the fault status ends with the age's 'ago' ('Caretaker:' alone stays for readers); `stripWhole` is false where the
+ * activity figures give way.
  */
 export async function pillFits(page: Page, id: string, width: number, stripWhole = true) {
   const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill'), count = pill.locator('.caretaker-count');

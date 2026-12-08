@@ -16,7 +16,7 @@ import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction }
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures } from '../daemon/cycle.js';
 import { testQueueStatus, workerGrowthKey } from '../daemon/cycle-dispatch.js';
-import { masterLaunchKey, masterLaunchBackoffAfter, nextHeartbeatLine } from '../daemon/cycle-master.js';
+import { masterLaunchKey, masterLaunchBackoffAfter, trustHoldLine, trustHoldNext, nextHeartbeatLine } from '../daemon/cycle-master.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
 import { cpuPerMergedItem, cpuWaiting } from '../daemon/cpu-pressure.js';
 import { heatReading } from '../merge-writer/trial-load.js';
@@ -322,8 +322,11 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const fetchRefused = state?.actions[fetchRefusalKey]?.state === 'failed' ? [{ subject: 'the repository', text: state.actions[fetchRefusalKey]!.detail, next: 'Fix what the line names; the loop fetches again once its backoff passes and clears this' }] : [];
   // GY-3336: the master session's launch failing the same way three times — one line while the
   // loop's backoff stands, instead of a failed pane per cycle.
+  // GY-5246: a Lead launch held on the folder-trust prompt for a settings file — one line until the file changes.
   const launchRefused = state?.actions[masterLaunchKey];
-  const launchBackoff = launchRefused?.state === 'failed' && launchRefused.attempts >= masterLaunchBackoffAfter
+  const trustHold = session?.trustHold;
+  const launchBackoff = trustHold ? [{ subject: 'the Lead', text: trustHoldLine(trustHold.file), next: trustHoldNext(trustHold.file, trustHold.leadRules) }]
+    : launchRefused?.state === 'failed' && launchRefused.attempts >= masterLaunchBackoffAfter
     ? [{ subject: 'the master session', text: launchRefused.detail, next: 'Repair the cause the failure names; the loop launches the master again once its backoff passes' }] : [];
   // GY-3293: a cycle step failing the same way ten consecutive cycles — attention naming the step
   // and the error, raised by the loop itself (the same line the dashboard's Setup page carries as

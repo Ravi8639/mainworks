@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../src/model/registry';
 import { costSummary } from '../src/model/token-costs';
+import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW } from './ui-board';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
@@ -58,6 +59,10 @@ const seededPlanReview = {
   cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(-90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
 };
 
+// GY-5388: a release check bisecting e2e:smoke for 47 minutes, as /api/status serves it; the Overview banner names that, not bare 'Release delayed'.
+const releaseCheck = { since: iso(-47 * 60_000), startedAt: iso(-47 * 60_000), waitedMs: 0, step: "bisecting e2e:smoke over the batch's prefixes", failing: ['e2e:smoke'] };
+const releaseDelay = { releaseCheck, bottleneck: overviewBottleneck({ releaseCheck }, [], NOW) };
+
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
@@ -93,7 +98,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
     await serveXterm(page);
     await page.setViewportSize(viewport);
     const map = await seededMap();
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
@@ -109,6 +114,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
           expect(box.x, `top-bar control starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width, `top-bar control not right-clipped at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
         }
+        const banner = page.locator('[data-overview-alert]');
+        await expect(banner, `home names what delays release at ${viewport.width} px`).toContainText('Release delayed: bisecting e2e:smoke · 47m');
+        await expect(banner).not.toHaveText(/^Release delayed ·/);
         const cards = await page.locator('.overview-stations button').all();
         expect(cards.length, `home shows all 5 stat cards at ${viewport.width} px`).toBe(5);
         for (const card of cards) {

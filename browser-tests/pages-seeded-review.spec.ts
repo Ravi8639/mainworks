@@ -12,7 +12,7 @@ import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
-import { expectBaseClearOfBrief, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads } from './map-scene';
+import { expectBaseClearOfBrief, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -112,6 +112,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     await serveXterm(page);
     await page.setViewportSize(viewport);
+    // Proof seam (GY-5398): under PAGES_SEEDED_REVIEW_RENDERER_REFUSED the browser refuses the 3D Map's first renderer context.
+    if (process.env.PAGES_SEEDED_REVIEW_RENDERER_REFUSED && viewport.width === 1440) {
+      await rendererRefusedOnce(page.context());
+      console.log("pages-seeded-review: the browser refused the 3D Map's first renderer context");
+    }
     const map = await seededMap();
     // GY-5331: main turns red once the Map opens, with a reason long enough to wrap the gate alarm over several lines.
     let red = false;

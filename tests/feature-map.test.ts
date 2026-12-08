@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,7 +70,9 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
   assertBounded(big);
   assert.equal(big.pillars.flatMap(pillar => pillar.features).length, featureMapLimits.features);
   assert.equal(big.omittedFeatures, 90 + 20 - 60, 'what the budget leaves out is counted');
-  const newest = big.pillars.flatMap(pillar => pillar.features).sort((a, b) => b.updatedAt!.localeCompare(a.updatedAt!))[0]!;
+  const bigApps = big.pillars.find(pillar => pillar.name === 'Application')?.features ?? [];
+  assert.deepEqual(bigApps.map(feature => feature.name), Array.from({ length: 20 }, (_, i) => `App ${i}`), 'declared onboarding features survive the 60-feature budget even when goals exceed 60');
+  const newest = big.pillars.flatMap(pillar => pillar.features).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0]!;
   assert.deepEqual(newest.recentChanges.map(change => change.key), ['GY-900', 'GY-810', 'GY-720'], 'newest delivered changes first');
   assert.equal(newest.capabilities[0]!.e2e, 'board', 'a capability names the E2E case that proves it');
   assert.equal(concise('one two three four', 10), 'one two…');
@@ -110,4 +113,29 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
       [['Board', 'live', 'graphyard-feature-map'], ['Command line', 'live', 'graphyard-feature-map']]);
   }
   assert.equal((await api(url, 'forged-token-'.padEnd(44, 'z'), 'feature-map')).status, 401, 'a credential the plane does not know reads nothing');
+
+  // A bare repository checkout (as on a live install) has no working-tree graphyard.json; GET /api/feature-map reads it from git main.
+  const seed = await temporaryDirectory('feature-map-seed');
+  const bare = await temporaryDirectory('feature-map-bare');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' });
+  git(bare, 'init', '--bare');
+  git(seed, 'init', '-b', 'main');
+  git(seed, 'config', 'user.name', 'Test');
+  git(seed, 'config', 'user.email', 'test@example.com');
+  writeFileSync(join(seed, 'graphyard.json'), JSON.stringify({
+    e2e: { serve: { command: 'npm run serve', url: 'http://127.0.0.1:4000', readySeconds: 30 } },
+    featureMap: [{ name: 'Dashboard', url: '/', traps: [] }, { name: 'Work', url: '/work', traps: [] }],
+  }));
+  git(seed, 'add', 'graphyard.json');
+  git(seed, 'commit', '-m', 'Add onboarding config');
+  git(seed, 'push', bare, 'main:refs/heads/main');
+  process.env.MAINWORKS_REPOSITORY_ROOT = bare;
+  engine.gitRunner = undefined;
+  const bareMap = await apiOk(url, token(reader), 'feature-map') as FeatureMapDocument;
+  assertBounded(bareMap);
+  assert.deepEqual(
+    bareMap.pillars.find(pillar => pillar.name === 'Application')?.features.map(f => [f.name, f.status, f.capabilities[0]!.e2e]),
+    [['Dashboard', 'live', 'graphyard-feature-map'], ['Work', 'live', 'graphyard-feature-map']],
+    'bare repository checkout reads declared onboarding features from git main',
+  );
 });

@@ -19,8 +19,9 @@ const deliveredAt = (work: MapWork) => work.delivery?.mergedAt ?? work.updatedAt
 /**
  * The bounded pillar → feature → capability tree. A goal is a feature, its pillar the slice most of
  * its items belong to; its capabilities and recent changes are its delivered items, newest first.
- * Closed items count for nothing. Declared application features form the Application pillar.
- * The newest features fill the feature budget, and the largest pillars the pillar budget.
+ * Closed items count for nothing. Declared application features form the Application pillar and
+ * stay within the feature budget; the newest goal features fill the rest, and the largest pillars
+ * the pillar budget.
  */
 export function extractFeatureMap(input: { work: readonly MapWork[]; appFeatures: readonly AppFeature[]; now: Date }): FeatureMapDocument {
   const goals = new Map<string, MapWork[]>();
@@ -50,20 +51,21 @@ export function extractFeatureMap(input: { work: readonly MapWork[]; appFeatures
     } });
   }
   features.sort((a, b) => (b.feature.updatedAt ?? '').localeCompare(a.feature.updatedAt ?? '') || a.feature.name.localeCompare(b.feature.name));
-  for (const app of input.appFeatures) {
+  const appEntries: { pillar: string; feature: Feature }[] = input.appFeatures.map(app => {
     const reach = app.url ?? app.command ?? '';
-    features.push({ pillar: 'Application', feature: {
+    return { pillar: 'Application', feature: {
       name: concise(app.name, limit.label), summary: concise(reach, limit.summary), status: 'live', updatedAt: null,
       capabilities: [{ label: concise(reach, limit.label), key: null, e2e: appCase }], recentChanges: [],
-    } });
-  }
+    } };
+  });
+  const ordered = [...appEntries, ...features];
   const pillars = new Map<string, Feature[]>();
-  for (const { pillar, feature } of features.slice(0, limit.features)) pillars.set(pillar, [...pillars.get(pillar) ?? [], feature]);
+  for (const { pillar, feature } of ordered.slice(0, limit.features)) pillars.set(pillar, [...pillars.get(pillar) ?? [], feature]);
   const kept = [...pillars].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).slice(0, limit.pillars);
   const shown = kept.reduce((sum, [, list]) => sum + list.length, 0);
   return {
     schema: featureMapSchema, generatedAt: input.now.toISOString(),
     pillars: kept.map(([name, list]) => ({ name, features: list })),
-    omittedFeatures: features.length - shown,
+    omittedFeatures: ordered.length - shown,
   };
 }

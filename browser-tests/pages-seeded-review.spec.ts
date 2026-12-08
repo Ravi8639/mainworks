@@ -4,15 +4,18 @@ import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW } from './ui-board';
+import { NOW, boardWork, realDeliveredWork } from './ui-board';
+import { dashboardWork } from '../src/store/dashboard-snapshot';
+import { dashboardCounts } from '../src/model/dashboard-snapshot';
+import { goalName } from '../src/model/project-memory';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
-import { openSignedIn } from './signed-in';
+import { installApiFixture, openSignedIn, signIn } from './signed-in';
 import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
-import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads } from './map-scene';
+import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -50,6 +53,21 @@ const registry = (() => {
   }, { actor: 'coordinator', at: iso(-3_600_000) }).registry;
   foldObservation(document.accounts[0], { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null }, { actor: 'coordinator', at: iso(-60_000) });
   return document;
+})();
+// GY-5378: Builder accounts the probe found signed out and out of quota, as `/api/status` serves them with its banner.
+const unavailableFleet = (() => {
+  const names = ['claude-a', 'claude-b', 'claude-c'];
+  const document = applyRegistryMutation(emptyRegistry(), 'apply', {
+    runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'),
+    models: [{ name: 'opus', id: 'claude-opus-5' }],
+    accounts: names.map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: 'build-1', home: `/home/agent/.coding_agents/${name}` } })),
+    roles: [{ name: 'worker', accounts: names, concurrency: 2 }],
+    reason: 'pages seeded review',
+  }, { actor: 'coordinator', at: iso(-3_600_000) }).registry;
+  foldObservation(document.accounts[0], { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null }, { actor: 'coordinator', at: iso(-60_000) });
+  foldObservation(document.accounts[1], { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: 'Not logged in · Please run /login' }, { actor: 'coordinator', at: iso(-40 * 60_000) });
+  foldObservation(document.accounts[2], { loggedIn: true, state: 'exhausted', usage: [], resetsAt: iso(3_600_000), reason: "You've hit your usage limit", session: 'named', since: iso(-50 * 60_000) }, { actor: 'coordinator', at: iso(-50 * 60_000) });
+  return fleetView(document, NOW);
 })();
 const costs = costSummary([{ id: 'w', work: 'GY-18', role: 'worker', account: 'claude-a', runtime: 'claude', model: 'claude-fable-5-2', reported: true, input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0, at: iso(-3_600_000) }],
   registry, new Set(['GY-18']), NOW);
@@ -97,6 +115,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     await serveXterm(page);
     await page.setViewportSize(viewport);
+    // Proof seam (GY-5398): under PAGES_SEEDED_REVIEW_RENDERER_REFUSED the browser refuses the 3D Map's first renderer context.
+    if (process.env.PAGES_SEEDED_REVIEW_RENDERER_REFUSED && viewport.width === 1440) {
+      await rendererRefusedOnce(page.context());
+      console.log("pages-seeded-review: the browser refused the 3D Map's first renderer context");
+    }
     const map = await seededMap();
     await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
@@ -209,6 +232,82 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
   });
 }
 
+// GY-5348: every work snapshot the owner's pages read stays within a per-item budget, and the first
+// load of Overview and Goals carries no done item. The seed's board plus 600 deliveries under a goal
+// with open items, served as the control plane serves them: the default read is the open items in
+// their board fields (dashboardWork) with counts over every item; view=closed is the done items,
+// narrowed by after= and goal= as the server narrows them.
+const perItemBytes = 8_192, envelopeBytes = 16_384;
+test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map read work snapshots within a per-item budget, and Overview and Goals read no done item', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await serveXterm(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const template = realDeliveredWork()[0];
+  const board = boardWork().map((w, n) => w.stage === 'done' ? w : { ...w, goal: n % 2 ? 'Ship checkout' : 'Calm orders' });
+  const crowd = Array.from({ length: 600 }, (_, n) => ({ ...template, id: `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`, key: `GY-${2000 + n}`, title: `Delivered change ${n}`, goal: n % 2 ? 'Ship checkout' : 'Calm orders' }));
+  const all = [...board, ...crowd];
+  const counts = dashboardCounts(all, NOW, new Date(NOW).setHours(0, 0, 0, 0));
+  let current = 'work';
+  const reads: { page: string; query: string; bytes: number; items: number; done: number }[] = [];
+  page.on('response', async response => {
+    const url = new URL(response.url());
+    if (url.pathname !== '/api/work-snapshot') return;
+    const text = await response.text().catch(() => ''), body = JSON.parse(text || '{}') as { work?: { stage: string }[] };
+    reads.push({ page: current, query: url.search, bytes: Buffer.byteLength(text), items: body.work?.length ?? 0, done: body.work?.filter(w => w.stage === 'done').length ?? 0 });
+  });
+  await installApiFixture(page, { board: true, status: { project: { delivery } }, routes: { 'agent-registry': fleetView(registry, NOW), costs }, onRoute: (route, path, url, fallback) => {
+    if (path !== 'work-snapshot') return fallback();
+    const view = url.searchParams.get('view'), after = url.searchParams.get('after'), goal = url.searchParams.get('goal');
+    const work = view === 'closed'
+      ? all.filter(w => w.stage === 'done' && (!after || Date.parse(w.delivery?.mergedAt ?? w.updatedAt) >= Date.parse(after)) && (!goal || (!!w.goal && goalName(w.goal) === goal)))
+      : all.filter(w => w.stage !== 'done').map(w => dashboardWork(w));
+    return route.fulfill({ json: { work, counts, now: new Date(NOW).toISOString(), cursor: new Date(NOW).toISOString(), jobs: [], view: view ?? 'dashboard' } });
+  } });
+  const landmarks: Record<string, () => ReturnType<Page['locator']>> = {
+    home: () => page.getByRole('region', { name: 'Changes by state' }),
+    goals: () => page.locator('.goal-row[data-goal="Ship checkout"]'),
+    work: () => page.getByRole('heading', { name: 'Work', level: 1 }),
+    lead: () => page.locator('#lead-message'),
+    map: () => page.locator('main .page-fact').first(),
+  };
+  // Each page's first load: the dashboard opened at its address, signed in afresh.
+  for (const [id, landmark] of Object.entries(landmarks)) {
+    current = id;
+    if (page.url().startsWith('http')) { await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); }); await page.goto('about:blank'); }
+    await signIn(page, `#${id}`);
+    await expect(landmark(), `${id} shows`).toBeVisible({ timeout: 15_000 });
+    // The page's own reads, answered, before the next page opens.
+    await page.waitForLoadState('networkidle');
+  }
+  expect(new Set(reads.map(read => read.page)), 'every page read the snapshot on its first load').toEqual(new Set(Object.keys(landmarks)));
+  for (const read of reads) {
+    const budget = envelopeBytes + perItemBytes * read.items;
+    expect(read.bytes, `${read.page} ${read.query || 'snapshot'}: ${read.bytes} bytes for ${read.items} items, over ${perItemBytes} bytes an item`).toBeLessThanOrEqual(budget);
+    if (read.page === 'home' || read.page === 'goals') expect(read.done, `${read.page} ${read.query || 'snapshot'} carried done items on its first load`).toBe(0);
+  }
+  expect(reads.filter(read => read.page === 'lead' && read.done > 0).length, 'Lead still reads its history').toBeGreaterThan(0);
+});
+
+// GY-5378 AC-2: the Overview banner names the states Settings › Agents shows for those accounts, with their age.
+for (const width of [1440, 390]) {
+  test(`e2e:pages-seeded-review — the Overview account banner names signed-out and out-of-quota accounts at ${width} px`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.setViewportSize({ width, height: 900 });
+    const status = { now: iso(0), fleet: unavailableFleet };
+    await openSignedIn(page, { now: iso(0), hash: '#overview', status: { ...status, bottleneck: overviewBottleneck(status as never, [], NOW) } });
+    const alert = page.locator('[data-overview-alert]');
+    await expect(alert).toContainText('Builder accounts unavailable · 50m', { timeout: 15_000 });
+    const text = await page.locator('main').innerText();
+    expect(text).not.toContain('Builder accounts held');
+    expect(text).not.toContain('Age unknown');
+    await alert.click();
+    await expect(page.locator('[data-bottleneck-next]')).toHaveText('2 of 3 Builder accounts are unavailable (1 signed out, 1 quota exhausted), so the team runs slower.');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
 // GY-5375: on the Goal page every item title wraps between words and shows its whole text at 1280 and 390 px,
 // before and after a live poll moves the goal's items on.
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
@@ -225,3 +324,92 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expectGoalTitlesRead(page, viewport.width, 'after a live update');
   });
 }
+
+// GY-5360 AC-1: Command Palette click-to-run, ⌘K+Esc keeps an open item open, all 7 destinations rank ahead of matching task titles, g-key chords, and / focuses Work search.
+test('e2e:pages-seeded-review — command palette click-to-run, open item preserved on Cmd/Ctrl+K, 7 destinations ranked first, chords and / search focus', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await serveXterm(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const map = await seededMap();
+  await openSignedIn(page, { board: true, hash: '#work', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+  await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-row]').first()).toBeVisible({ timeout: 15_000 });
+
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  const search = palette.getByLabel('Search commands');
+  const options = palette.getByRole('option');
+
+  // All 7 destinations rank ahead of matching task titles (seeded board has GY-22 "Show the delivery date…" and GY-15 "Add dark mode to settings").
+  await page.keyboard.press('Control+k');
+  await expect(palette).toBeVisible();
+  for (const destination of ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']) {
+    await search.fill(destination);
+    await expect(options.first(), `${destination} ranks first in Command Palette`).toContainText(destination);
+    await expect(options.first(), `${destination} is a navigation command`).toContainText('Go');
+  }
+  await search.fill('Delivery');
+  await expect(options.nth(1), 'matching task ranks after Delivery destination').toContainText('Show the delivery date on each order');
+  await search.fill('Settings');
+  await expect(options.nth(1), 'matching task ranks after Settings destination').toContainText('Add dark mode to settings');
+
+  // Clicking a Command Palette destination executes it and closes the palette.
+  await search.fill('Delivery');
+  await options.first().click();
+  await expect(palette).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+
+  // Clicking a Command Palette work item opens that item.
+  await page.keyboard.press('Control+k');
+  await expect(palette).toBeVisible();
+  await search.fill('GY-15');
+  await options.first().click();
+  await expect(palette).toHaveCount(0);
+  await expect(page.locator('article.item-page')).toContainText('Add dark mode to settings');
+
+  // Pressing Cmd/Ctrl+K then Esc on an open item keeps the item open.
+  await page.keyboard.press('Control+k');
+  await expect(palette).toBeVisible();
+  await expect(page.locator('article.item-page')).toContainText('Add dark mode to settings');
+  await page.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+  await expect(page.locator('article.item-page')).toContainText('Add dark mode to settings');
+
+  // g-key nav chords reach the destinations.
+  await page.keyboard.press('g');
+  await page.keyboard.press('o');
+  await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('g');
+  await page.keyboard.press('g');
+  await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('g');
+  await page.keyboard.press('d');
+  await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('g');
+  await page.keyboard.press('p');
+  await expect(page.getByRole('heading', { name: 'Map', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('g');
+  await page.keyboard.press('m');
+  await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('g');
+  await page.keyboard.press(',');
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('g');
+  await page.keyboard.press('w');
+  await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+
+  // / focuses Work search on Work and from another page without typing '/'.
+  const workSearch = page.getByLabel('Search work');
+  await page.keyboard.press('/');
+  await expect(workSearch).toBeFocused();
+  await expect(workSearch).toHaveValue('');
+  await workSearch.evaluate(element => (element as HTMLElement).blur());
+  await page.keyboard.press('g');
+  await page.keyboard.press('m');
+  await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('/');
+  await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(workSearch).toBeFocused();
+  await expect(workSearch).toHaveValue('');
+});

@@ -9,7 +9,7 @@ import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
-import { cleanupSshSession, coolSessionHost, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
+import { cleanupSshSession, coolSessionHost, errorHeadAndTail, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
 import { defaultMaxWorkBundleBytes, lentIncomplete, sessionBoot, sessionRelay, syncSeconds } from './remote-session-scripts.js';
@@ -167,30 +167,37 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     };
     const priorAttempts = async () => {
       const match = /^graphyard\/(.+)-(\d+)$/.exec(await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => ''));
-      const epoch = match ? Number(match[2]) : 0;
-      if (!match || epoch <= 1) return undefined;
-      const refs: Record<string, string> = {};
+      const epoch = match ? Number(match[2]) : 0, refs: Record<string, string> = {};
+      if (!match || epoch <= 1) return refs;
       for (const line of (await git('for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/graphyard/${match[1]}-*`).catch(() => '')).split('\n')) {
         const [ref, oid] = line.split(' '), prior = ref && /^refs\/heads\/graphyard\/(.+)-(\d+)$/.exec(ref);
         if (prior && prior[1] === match[1] && oid && Number(prior[2]) >= 1 && Number(prior[2]) < epoch) refs[ref] = oid;
       }
-      const names = Object.keys(refs);
-      if (!names.length) return undefined;
-      const bundle = await git('rev-list', '-n', '1', ...names, '--not', sha).catch(() => '') ? await bundleToBase64('prior', names, sha) : null;
-      return { refs, bundle };
-    };
-    // GY-5185: the commits the item's source refs add over the base, as one pack; `git bundle` takes only tips that are refs, and an item may name a bare commit.
-    const packToBase64 = async (name: string, tips: readonly string[]) => {
-      const path = join(scratch, `${name}.pack`);
-      try {
-        await run('sh', ['-c', 'git pack-objects --stdout --revs -q > "$1"', 'sh', path], { cwd: input.worktree, input: [...tips, `^${sha}`].join('\n') + '\n' });
-        return readFileSync(path).toString('base64');
-      } finally { await rm(path, { force: true }); }
+      return refs;
     };
     const sourceRefs = async (names: readonly string[]) => {
       const refs: Record<string, string> = {};
       for (const name of names) refs[sourceSessionRef(name)] = await sourceCommit(run, input.worktree, name);
-      return { refs, pack: await packToBase64('source', Object.values(refs)) };
+      return refs;
+    };
+    // GY-5185, GY-5261: the commits earlier attempts' branches and the item's source refs add over the base, as the one bundle the session
+    // receives. `git bundle` takes only refs as tips and an item may name a bare commit, so a scratch repository borrowing this one's objects
+    // holds them, and the coordinator's own refs are untouched. A bundle that cannot be made names the refs: the session starts on this machine.
+    const commitsBundle = async (refs: Record<string, string>, named: readonly string[]) => {
+      if (!Object.keys(refs).length) return undefined;
+      if (!await git('rev-list', '-n', '1', ...Object.values(refs), '--not', sha).catch(() => '')) return { refs, bundle: null };
+      const held = join(scratch, 'commits.git'), path = join(scratch, 'commits.bundle');
+      try {
+        await run('git', ['init', '-q', '--bare', held]);
+        await writeFile(join(held, 'objects', 'info', 'alternates'), `${join(await git('rev-parse', '--path-format=absolute', '--git-common-dir'), 'objects')}\n`);
+        for (const [ref, oid] of Object.entries(refs)) await run('git', ['--git-dir', held, 'update-ref', ref, oid]);
+        await run('git', ['--git-dir', held, 'bundle', 'create', path, ...Object.keys(refs), `^${sha}`]);
+        return { refs, bundle: readFileSync(path).toString('base64') };
+      } catch (error) {
+        // What git said, not the invocation it was asked to run; a git that did not start says so in its error.
+        const reason = String((error as { stderr?: unknown } | null)?.stderr ?? '').trim().replace(/\s+/g, ' ') || errorHeadAndTail(error instanceof Error ? error.message : String(error), 300).replace(/\s+/g, ' ').trim();
+        throw new SessionPreparationError(`could not bundle the commits of ${(named.length ? named : Object.keys(refs)).join(', ')} for this session: ${reason.slice(-300).trim()}`);
+      } finally { await rm(held, { recursive: true, force: true }); await rm(path, { force: true }); }
     };
     const mirror = async (body: string) => {
       const { head, work, bundle, mergeHead, unmerged, mergeMsg } = JSON.parse(body) as {
@@ -254,9 +261,9 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const maxWorkBundleBytes = Number.isFinite(envMaxBundle) && envMaxBundle > 0 ? envMaxBundle : defaultMaxWorkBundleBytes;
     const envMaxStderr = Number(setting('MAX_STDERR_LINE_BYTES'));
     const maxStderrLineBytes = Number.isFinite(envMaxStderr) && envMaxStderr > 0 ? envMaxStderr : undefined;
-    const prior = await priorAttempts();
+    const commits = await commitsBundle({ ...await priorAttempts(), ...await sourceRefs(input.sources ?? []) }, input.sources ?? []);
     const keepsConversation = Boolean(input.loginHome?.conversation && !borrowed?.conversationSkipped);
-    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(maxWorkBundleBytes !== defaultMaxWorkBundleBytes ? { maxWorkBundleBytes } : {}), ...(prior ? { priorAttempts: prior } : {}), ...(input.sources?.length ? { sourceRefs: await sourceRefs(input.sources) } : {}) };
+    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(maxWorkBundleBytes !== defaultMaxWorkBundleBytes ? { maxWorkBundleBytes } : {}), ...(commits ? { commits } : {}) };
     // GY-5114: each tick renews the lease this session holds; without one, it borrows again and the container is sent any token the holder refreshed.
     const homePath = (path: string) => input.loginHome!.home + path.slice(containerHome.length);
     const follow = async () => {

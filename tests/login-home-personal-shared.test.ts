@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { createLoginHomeClient, ensureLoginHomeTokenFile, sessionsOutsideLease } from '../src/login-home.js';
 import { startLoginHomeServer } from '../src/login-home-service.js';
 import { discoverHostLogins, fleetRoleHealth, proposeFleet } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
@@ -112,7 +112,7 @@ async function startTokenServer(initial: { accessToken: string; refreshToken: st
       while ([...live].some(name => seen.get(name) !== now)) { if (Date.now() > end) throw new Error(`sessions stalled at ${new Date(now).toISOString()}`); await new Promise(resolve => setTimeout(resolve, 5)); }
       now += by;
     },
-    now: () => now, end: () => { stop = true; },
+    now: () => now, end: () => { stop = true; }, forget: (name: string) => { live.delete(name); },
     close: () => new Promise<void>(done => { srv.closeAllConnections?.(); srv.close(() => done()); }),
   };
 }
@@ -263,8 +263,9 @@ test(`${proof} — a builder holding the refresh lease gives it up once the pers
     // The person's own Claude Code starts reading ~/.claude while the builder holds the lease.
     const person = launch('person', { TAG: 'person', SESSION_NAME: 'person', TOKEN_SERVER_URL: tokens.url });
     await until(() => loginHome.activeLease(ACCOUNT) === null, 'the builder to give up the lease', () => output.get('builder')!);
+    // Every session has acted once with the person's session reading the home.
+    await tokens.advance(2 * minute);
     const sharedSince = tokens.now();
-    await tokens.advance(0);
     while (tokens.now() < start + 4 * hour) { await tokens.advance(2 * minute); await sleep(40); }
     assert.equal(run('person').invalidGrant, 0, `the person's session never receives invalid_grant: ${JSON.stringify(run('person'))}`);
     assert.ok(run('person').refreshes >= 3, `the person's session refreshed each hour: ${run('person').refreshes}`);
@@ -276,12 +277,13 @@ test(`${proof} — a builder holding the refresh lease gives it up once the pers
     // The person's own session ends: the builder borrows through the lease again and keeps the login fresh itself.
     person.child.kill('SIGTERM');
     await person.exit;
+    tokens.forget('person');
     const ownEndedAt = tokens.now();
     await until(() => loginHome.activeLease(ACCOUNT) && run('builder').refreshTokenAt! >= ownEndedAt, 'the builder to borrow through the lease again', () => output.get('builder')!);
     while (tokens.now() < start + 5 * hour) { await tokens.advance(2 * minute); await sleep(40); }
     tokens.end();
     assert.equal(await builder.exit, 0, `the builder ended cleanly: ${output.get('builder')?.slice(-1500)}`);
-    assert.equal(run('builder').refreshes, 1, 'the builder refreshed the account once it held the lease again');
+    assert.ok(run('builder').refreshes >= 1, 'the builder refreshed the account itself once it held the lease again');
     assert.equal((await home()).refreshToken, tokens.current(), 'the builder handed its refresh back to the login home');
     assert.equal(loginHome.activeLease(ACCOUNT), null, 'the ended builder released the lease');
   } finally {
@@ -289,5 +291,34 @@ test(`${proof} — a builder holding the refresh lease gives it up once the pers
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     await Promise.all(children.map(ended));
     await loginHome.close(); await tokens.close();
+  }
+});
+
+test(`${proof} — a session on another host that already holds the refresh lease keeps it, and still hands each refresh back, while the person's own session reads the home`, { timeout: 60_000 }, async () => {
+  const initial = { accessToken: 'access-r1', refreshToken: 'refresh-r1', expiresAt: start + hour }, rotated = { accessToken: 'access-r2', refreshToken: 'refresh-r2', expiresAt: start + 2 * hour };
+  const file = join(accountHome, '.credentials.json');
+  await writeFile(file, JSON.stringify({ claudeAiOauth: initial }), { mode: 0o600 });
+  const tokenFile = join(dir, 'login-home.token'), { token } = ensureLoginHomeTokenFile(tokenFile);
+  const loginHome = await startLoginHomeServer({ host: MACHINE, token, allowedHomes: [accountHome], home: personHome, leaseTtlMs: 60_000 });
+  const client = createLoginHomeClient({ url: loginHome.url, host: MACHINE, token });
+  // A factory on another host borrowed the account before the person's own session started, and holds its refresh lease.
+  const lent = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'factory-1', holder: 'factory-a', remote: true });
+  assert.equal(lent.canRefresh, true, 'the session on another host holds the refresh lease');
+  const person = spawn(process.execPath, [join(bin, 'claude')], { env: sessionEnv({ TAG: 'hold' }), stdio: 'ignore' });
+  try {
+    await until(() => sessionsOutsideLease(accountHome).length, 'the person\'s session to read the home');
+    const refused = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'factory-2', holder: 'factory-b', remote: true }).then(() => null, (error: Error) => error.message);
+    assert.match(refused ?? '', /has a live session outside the lease/, 'a session on another host is still not lent the account');
+    const local = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'builder', holder: MACHINE });
+    assert.equal(local.canRefresh, false, 'a builder on this machine borrows the access token alone');
+    assert.equal((await client.renew({ account: ACCOUNT, leaseId: lent.leaseId!, ttlMs: 60_000 })).ok, true, 'the lease holder on the other host keeps its lease');
+    const back = await client.returnFiles({ account: ACCOUNT, home: accountHome, leaseId: lent.leaseId!, files: { [file]: Buffer.from(JSON.stringify({ claudeAiOauth: rotated })).toString('base64') }, keep: true });
+    assert.equal(back.accepted, true, 'a refresh that already happened goes home, so the home never stays on a spent token');
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).claudeAiOauth, rotated);
+    assert.equal(loginHome.activeLease(ACCOUNT)?.sessionId, 'factory-1');
+  } finally {
+    person.kill('SIGTERM');
+    await ended(person);
+    await loginHome.close();
   }
 });

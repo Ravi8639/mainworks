@@ -148,8 +148,9 @@ export async function masterSession(cycle: Cycle, open: Work[], registry: { acco
     const liveMaster = state.master, exited = endedRuntimeStates.includes(handle.agent_status ?? ''), pane = handle.pane_id ?? liveMaster.pane ?? null;
     const screen = pane ? await Promise.resolve(effects.sessionScreen?.({ pane, agentName: liveMaster.agentName })).catch(() => null) ?? null : null;
     // GY-5304: the registry already holding the Lead's account as not logged in is the same refusal as the login-expired screen, whatever the pane shows.
+    const screenLogin = screen !== null ? detectPaneLoggedOut(screen) : null;
     const held = registry?.accounts.find(account => account.name === liveMaster.account);
-    const login: ExhaustionSignal | null = (screen !== null ? detectPaneLoggedOut(screen) : null)
+    const login: ExhaustionSignal | null = screenLogin
       ?? (held?.quota.loggedIn === false ? { reason: held.quota.reason || `${held.name} is not logged in`, resetsAt: null } : null);
     let notice: ExhaustionSignal | null = login ?? (screen !== null ? detectRuntimeExhaustion(screen, liveMaster.runtime, clock) : null);
     const bare = handle.agent === null && !exited;
@@ -163,7 +164,7 @@ export async function masterSession(cycle: Cycle, open: Work[], registry: { acco
       let falseAlarm = false;
       const key = masterKey(config, masterFailoverKey);
       try {
-        if (notice && liveMaster.account && sessions.exhaust) {
+        if (notice && (!login || screenLogin) && liveMaster.account && sessions.exhaust) {
           const checked = await sessions.exhaust(liveMaster.account, notice);
           // GY-5304: a login refusal's recheck window running out is no pass — the account is signed out until a live check says otherwise.
           if (checked?.available || checked?.until && !login && Date.parse(checked.until) <= clock) {

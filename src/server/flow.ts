@@ -41,7 +41,7 @@ export const flowLedgerSql = `SELECT ${columns} FROM events WHERE work_id IS NOT
  * changed within it are read; an item with neither had no attempt end inside the window.
  */
 export const flowAttemptsSql = `SELECT id, attempts FROM work_index WHERE attempts IS NOT NULL AND (NOT settled OR merged_at > $1 OR touched_at > $1)`;
-type Attempts = Map<string, { claimedAt: string; endedAt: string | null; end?: string | null; cause?: string }[]>;
+type Attempts = Map<string, { claimedAt: string; endedAt: string | null; end?: string | null; cause?: string; ending?: string }[]>;
 
 const onboardingItemSql = `(COALESCE(w.document->>'title' = 'Add Mainworks onboarding', false)
   OR COALESCE(w.document->'candidate'->>'branch' = '${onboardingBranch}', false)
@@ -133,7 +133,7 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
       mergedAt: item.delivery?.mergedAt ?? item.observation?.mergedAt ?? null,
       ...(deployed.has(item.id) ? { deployedAt: deployed.get(item.id) } : {}),
       ...(awaitingSignoff ? { awaitingSignoff: true } : {}),
-      attempts: (attempts.get(item.id) ?? []).map(attempt => ({ claimedAt: attempt.claimedAt, endedAt: attempt.endedAt, end: attempt.end ?? null, ...(attempt.cause ? { cause: attempt.cause } : {}) })),
+      attempts: (attempts.get(item.id) ?? []).map(attempt => ({ claimedAt: attempt.claimedAt, endedAt: attempt.endedAt, end: attempt.end ?? null, ...(attempt.cause ? { cause: attempt.cause } : {}), ...(attempt.ending ? { ending: attempt.ending } : {}) })),
       events: events.get(item.id) ?? [] };
   });
 }

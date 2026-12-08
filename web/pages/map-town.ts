@@ -145,41 +145,6 @@ export const FLOW_COLOURS: Readonly<Record<RuledEdge['kind'], string>> = {
   import: '#3b82f6', call: '#f59e0b', dependency: '#8b5cf6', data: '#14b8a6', event: '#e11d48', deploy: '#64748b',
 };
 
-/** Where along a flow line its chevrons stand, from where it leaves (0) to where it arrives (1). */
-export const CHEVRON_STEPS: readonly number[] = [0.18, 0.39, 0.6, 0.81];
-/** Seconds a pulse takes to run a flow line from end to end. */
-export const PULSE_SECONDS = 1.6;
-
-/**
- * How lit a chevron at `t` along its line is at `time` seconds (0 dark, 1 brightest): a pulse runs from where the line
- * leaves to where it arrives, so the chevrons light one after another in the flow's direction. `offset` (0..1) keeps
- * lines out of step with each other.
- */
-export function chevronGlow(time: number, t: number, offset = 0): number {
-  const wave = (((time / PULSE_SECONDS - t + offset) % 1) + 1) % 1;
-  return wave < 0.3 ? 1 - wave / 0.3 : 0;
-}
-
-/** A line's own pulse offset, steady for its two ends and kind. */
-export function flowOffset(flow: Pick<TownFlow, 'from' | 'to' | 'kind'>): number {
-  let hash = 0;
-  for (const char of `${flow.from}>${flow.to}:${flow.kind}`) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
-  return (hash % 1000) / 1000;
-}
-
-/** The 2D view's arc of a flow line, bowing to its right, and its chevrons: each point and the heading (degrees, 0 = +x) it points along. */
-export function flowArc(flow: Pick<TownFlow, 'x' | 'z'>): { path: string; chevrons: { t: number; x: number; z: number; angle: number }[] } {
-  const dx = flow.x.to - flow.x.from, dz = flow.z.to - flow.z.from;
-  const cx = (flow.x.from + flow.x.to) / 2 - dz * 0.18, cz = (flow.z.from + flow.z.to) / 2 + dx * 0.18;
-  const chevrons = CHEVRON_STEPS.map(t => {
-    const u = 1 - t;
-    const x = u * u * flow.x.from + 2 * u * t * cx + t * t * flow.x.to, z = u * u * flow.z.from + 2 * u * t * cz + t * t * flow.z.to;
-    const tx = 2 * u * (cx - flow.x.from) + 2 * t * (flow.x.to - cx), tz = 2 * u * (cz - flow.z.from) + 2 * t * (flow.z.to - cz);
-    return { t, x, z, angle: Math.atan2(tz, tx) * 180 / Math.PI };
-  });
-  return { path: `M${flow.x.from},${flow.z.from} Q${cx},${cz} ${flow.x.to},${flow.z.to}`, chevrons };
-}
-
 /** How strongly a flow line is drawn: `out` and `in` for a line leaving or reaching a hovered or selected end, else `faint`. */
 export function flowState(flow: Pick<TownFlow, 'from' | 'to'>, ends: readonly (string | null | undefined)[]): 'out' | 'in' | 'faint' {
   if (ends.some(end => end && flow.from === end)) return 'out';

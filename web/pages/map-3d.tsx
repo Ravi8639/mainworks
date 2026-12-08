@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, CHEVRON_STEPS, FACTORY_ID, FLOW_COLOURS, WEBGL_ATTRIBUTES, chevronGlow, flowOffset, flowState, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion, coversOf, statusCardOf,
+  DOUBLE_CLICK_MS, FACTORY_ID, FLOW_COLOURS, WEBGL_ATTRIBUTES, flowState, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion, coversOf, statusCardOf,
   type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -35,6 +35,8 @@ THREE.ColorManagement.enabled = false;
 const PAD_TOP = 0.24;
 /** The most builder bots the scene draws at once. */
 const BOT_CAPACITY = 64;
+/** The most dots the scene runs along the lit flow lines at once. */
+const DOT_CAPACITY = 240;
 const ROAD_TOP = 0.46;
 const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
 /** The camera's home direction: from the south-west, high enough to read roofs and walls. */
@@ -392,20 +394,14 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     roads.count = town.roads.length;
     scene.add(roads);
 
-    // Flow lines: every link as an arc from roof to roof, coloured by its kind, with chevrons along it pointing the way it flows.
-    // All are drawn faintly; a hovered or selected building's own are drawn solid with larger chevrons. While the base may move, a
-    // pulse runs every line from the building that uses to the one used, lighting its chevrons one after another.
+    // Flow lines: every link as an arc from roof to roof, an arrow where it arrives, coloured by its kind. All are drawn faintly;
+    // a hovered or selected building's own are drawn solid, and dots run along them from the building that uses to the one used.
     const flowSkins = new Map(Object.entries(FLOW_COLOURS).map(([kind, tint]) => [kind, {
       faint: track(new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.22, depthWrite: false })),
       strong: track(new THREE.MeshBasicMaterial({ color: tint, fog: false })),
     }]));
     const white = new THREE.Color('#ffffff');
-    // A chevron pointing along +y, flat in x-y, a little thick so it reads edge-on too.
-    const chevronOutline = new THREE.Shape([[0, 1], [1, 0], [1, -0.65], [0, 0.35], [-1, -0.65], [-1, 0]].map(([x, y]) => new THREE.Vector2(x, y)));
-    const chevronShape = geometry(new THREE.ExtrudeGeometry(chevronOutline, { depth: 0.3, bevelEnabled: false }));
-    chevronShape.translate(0, 0, -0.15);
-    /** Readable at the whole base's distance on a large base, never smaller than a hut's door. */
-    const chevronSize = Math.max(2, span / 55);
+    const arrowShape = geometry(new THREE.ConeGeometry(0.75, 2, 10));
     const kinds = Object.keys(FLOW_COLOURS);
     const flowLines = town.flows.map(flow => {
       const start = reachable.get(flow.from), end = reachable.get(flow.to);
@@ -418,44 +414,24 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       const curve = new THREE.QuadraticBezierCurve3(a, control, b);
       const skin = flowSkins.get(flow.kind)!;
       const tube = new THREE.Mesh(geometry(new THREE.TubeGeometry(curve, 32, 0.17, 5, false)), skin.faint);
-      scene.add(tube);
-      // Each chevron's frame: +y along the line, its flat face turned as far up as the line allows, so it reads from above.
-      const frames = CHEVRON_STEPS.map(t => {
-        const along = curve.getTangent(t).normalize(), face = new THREE.Vector3(0, 1, 0).addScaledVector(along, -along.y);
-        if (face.lengthSq() < 1e-6) face.set(1, 0, 0);
-        face.normalize();
-        return { t, at: curve.getPoint(t), turn: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(along, face), along, face)) };
-      });
-      return { flow, curve, tube, skin, frames, tint: new THREE.Color(FLOW_COLOURS[flow.kind]), offset: flowOffset(flow), strong: false };
+      const arrow = new THREE.Mesh(arrowShape, skin.faint);
+      arrow.position.copy(curve.getPoint(0.9));
+      arrow.quaternion.setFromUnitVectors(up, curve.getTangent(0.9));
+      scene.add(tube, arrow);
+      return { flow, curve, tube, arrow, skin };
     });
-    const chevrons = new THREE.InstancedMesh(chevronShape, track(new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false })), Math.max(1, flowLines.length * CHEVRON_STEPS.length));
-    chevrons.count = flowLines.length * CHEVRON_STEPS.length;
-    scene.add(chevrons);
-    /** Each chevron where it stands, larger on a solid line; their colours are the clock's (`glowChevrons`). */
-    const placeChevrons = () => {
-      flowLines.forEach((line, index) => line.frames.forEach((frame, step) => {
-        scale.setScalar(chevronSize * (line.strong ? 1.35 : 1));
-        matrix.compose(frame.at, frame.turn, scale);
-        chevrons.setMatrixAt(index * CHEVRON_STEPS.length + step, matrix);
-      }));
-      chevrons.instanceMatrix.needsUpdate = true;
-      chevrons.computeBoundingSphere();
-    };
-    /** A faint line's chevrons are pale and light to their kind's colour as the pulse passes; a solid line's are its colour and flash white. */
-    const glowChevrons = (time: number, on: boolean) => {
-      flowLines.forEach((line, index) => line.frames.forEach((frame, step) => {
-        const glow = on ? chevronGlow(time, frame.t, line.offset) : 0;
-        chevrons.setColorAt(index * CHEVRON_STEPS.length + step, colour.copy(line.tint).lerp(white, line.strong ? 0.7 * glow : 0.55 * (1 - glow)));
-      }));
-      if (chevrons.instanceColor) chevrons.instanceColor.needsUpdate = true;
-    };
+    const dots = new THREE.InstancedMesh(geometry(new THREE.SphereGeometry(0.45, 10, 8)), track(new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false })), DOT_CAPACITY);
+    dots.count = 0;
+    scene.add(dots);
+    let lit: typeof flowLines = [];
     const paintFlows = (ends: readonly (string | null)[]) => {
+      lit = [];
       for (const line of flowLines) {
-        line.strong = flowState(line.flow, ends) !== 'faint';
-        line.tube.material = line.strong ? line.skin.strong : line.skin.faint;
-        line.tube.renderOrder = line.strong ? 1 : 0;
+        const state = flowState(line.flow, ends);
+        line.tube.material = line.arrow.material = state === 'faint' ? line.skin.faint : line.skin.strong;
+        line.tube.renderOrder = line.arrow.renderOrder = state === 'faint' ? 0 : 1;
+        if (state !== 'faint') lit.push(line);
       }
-      placeChevrons();
     };
 
     // Trees: cones and rounds, never on a lot, the factory or the yard; as thick as the theme grows them.
@@ -554,8 +530,6 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     // Whatever else comes to move on the base (the train and the storm of the base reacting to the line) is posed here too, so it is stilled the same way.
     // With motion off it stands still wherever it is, so nothing more is drawn; under prefers-reduced-motion it never starts.
     let clockTime = 0, last = performance.now();
-    /** Whether anything may move now; `setMotion` is the one way it changes. */
-    let moving = false;
     const pose = () => {
       for (const { sprite, x, y, z, phase } of smokes) {
         const k = (clockTime * 0.22 + phase) % 1;
@@ -572,8 +546,21 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         place(botBody, bot.x, bot.y + bob, bot.z, 1.25, index, bot.tint, tilt);
         place(botHead, bot.x + (bot.held ? -0.3 : 0), bot.y + 0.9 + bob, bot.z, 1.25, index, undefined, tilt);
       });
-      // The pulse along every flow line; with nothing allowed to move the chevrons stand unlit.
-      glowChevrons(clockTime, moving);
+      // Three dots a lit line, a third of its length apart, running from where it leaves to where it arrives; still while nothing may move.
+      const shown = lit.slice(0, Math.floor(DOT_CAPACITY / 3));
+      shown.forEach((line, index) => {
+        for (let dot = 0; dot < 3; dot++) {
+          position.copy(line.curve.getPoint((clockTime * 0.35 + dot / 3 + index * 0.13) % 1));
+          scale.setScalar(1); quaternion.identity();
+          matrix.compose(position, quaternion, scale);
+          dots.setMatrixAt(index * 3 + dot, matrix);
+          dots.setColorAt(index * 3 + dot, colour.set(FLOW_COLOURS[line.flow.kind]).lerp(white, 0.45));
+        }
+      });
+      dots.count = shown.length * 3;
+      dots.instanceMatrix.needsUpdate = true;
+      if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
+      dots.computeBoundingSphere();
       if (selectedRing.visible) { const pulse = (selectedRing.userData.radius as number) * (1 + 0.06 * Math.sin(clockTime * 4)); selectedRing.scale.set(pulse, pulse, pulse); }
     };
     pose();
@@ -588,6 +575,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     };
     /** Once the camera is at a distance, nothing near it changes until it is told to. */
     let flight: { from: THREE.Vector3; fromTarget: THREE.Vector3; to: THREE.Vector3; toTarget: THREE.Vector3; started: number } | null = null;
+    /** Whether anything may move now; `setMotion` is the one way it changes. */
+    let moving = false;
     const goTo = (to: THREE.Vector3, toTarget: THREE.Vector3, animate: boolean) => {
       // Without motion a flight is a jump: the camera is at its end at once.
       if (!animate || !moving) { flight = null; camera.position.copy(to); controls.target.copy(toTarget); controls.update(); return; }
@@ -836,8 +825,6 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       controls.enableDamping = on;
       surface.dataset.motion = on ? 'on' : 'off';
       if (flight && !on) { camera.position.copy(flight.to); controls.target.copy(flight.toTarget); flight = null; controls.update(); }
-      // Stopped, the chevrons stand unlit where they are.
-      pose();
       requestRender();
     };
     setMotion(latest.current.motion);

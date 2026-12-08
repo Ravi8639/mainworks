@@ -8,7 +8,7 @@ import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
-import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads } from './map-scene';
+import { expectBaseClearOfBrief, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -122,6 +122,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect(expectedRoads(map.knowledge.edges).length, 'the seeded repository links more pairs than the base draws').toBeGreaterThan(PRIMARY_ROADS);
     expect(roads.length, 'the Map draws roads').toBeGreaterThan(0);
     expect(roads.length, 'the Map draws a bounded set of roads').toBeLessThanOrEqual(PRIMARY_ROADS);
+    // GY-5331 AC-2: the status card over the Map's top left covers none of its buildings, stations or labels.
+    await expect(page.locator('[data-map-brief]')).toBeVisible();
+    await page.screenshot({ path: 'test-results/dbg-seeded.png' }); console.log('DBG', await page.locator('[data-map-canvas]').getAttribute('data-view'), JSON.stringify(await page.locator('[data-map-brief]').boundingBox()), JSON.stringify(await page.locator('[data-map-canvas]').boundingBox()));
+    await expectBaseClearOfBrief(page, 'the seeded Map at 1440');
     await noSideScroll(page, 'the seeded Map at 1440');
   });
 }

@@ -58,7 +58,9 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
       ? `Host fault: login-home refused ${refusedHome}`
       : `The ${runtime ?? 'Builder'} session waited for a usable login`;
   }
-  const login = !exit ? null : cleanExit ? detectPaneLoggedOut(screen)?.reason ?? null : detectLoggedOut(screen);
+  // GY-5406: session-watch names a sign-out it read in the attempt's ending, which holds however long the screen is or with none.
+  const login = detectLoggedOut(end?.cause ?? '')?.replace(/^.*while its lease was live: /, '')
+    ?? (!exit ? null : cleanExit ? detectPaneLoggedOut(screen)?.reason ?? null : detectLoggedOut(screen));
   if (login) {
     await effects.holdSignedOutWorker?.(session, login, end?.endedAt ? Date.parse(end.endedAt) : clock);
     if (epoch === item.epoch) recovered();

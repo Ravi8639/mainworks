@@ -15,10 +15,12 @@ const reactive = (work: ReturnType<typeof merged>[]) =>
 test('unit:plan-review-excludes-host-faults — yard repairs and host faults are left out of the 24h reactive-fix ratio', () => {
   const cleanup = merged('GY-1', { type: 'bug', title: 'Trial-host disk-floor cleanup', yardRepair: true });
   assert.equal(reactive([cleanup]), undefined, 'a host-fault yard repair alone is no reactive spike');
-  assert.equal(reactive([cleanup, merged('GY-2', { type: 'chore', yardRepair: true }), merged('GY-3')]), undefined,
-    'yard repairs never count as reactive fixes');
+  const hostFault = merged('GY-9', { type: 'bug', title: 'Host cause: disk-floor', faultKey: 'host-cause:disk-floor' });
+  assert.equal(reactive([hostFault]), undefined, 'a host-fault item alone is no reactive spike');
+  assert.equal(reactive([cleanup, hostFault, merged('GY-2', { type: 'chore', yardRepair: true }), merged('GY-3')]), undefined,
+    'yard repairs and host faults never count as reactive fixes');
 
-  const mixed = [merged('GY-4', { type: 'bug' }), merged('GY-5'), merged('GY-6'), cleanup, merged('GY-7', { type: 'chore', yardRepair: true })];
+  const mixed = [merged('GY-4', { type: 'bug' }), merged('GY-5'), merged('GY-6'), cleanup, hostFault, merged('GY-7', { type: 'chore', yardRepair: true })];
   assert.match(reactive(mixed)?.detail ?? '', /Reactive fixes are 1 of 3 merges in the last 24 hours \(33%, over 30%\)/,
     'yard repairs leave the denominator too');
   assert.equal(reactive([merged('GY-4', { type: 'bug' }), merged('GY-5'), merged('GY-6'), merged('GY-8')]), undefined, 'one bug of four merges is under 30%');

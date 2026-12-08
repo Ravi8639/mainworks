@@ -37,8 +37,8 @@ export function planReviewCauses(work: readonly Work[], master: MasterSessionSta
       causes.push({ key: goalKey('goal-stalled', goal), digest: since.slice(0, 40), detail: `Goal "${goal}" has ${open.length} open item(s) and none could move since ${since}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.` });
   }
   master.planStalls = stalls;
-  // GY-5381: yard repairs fix the host (a trial-host disk-floor cleanup), not the plan; they stay out of the ratio.
-  const merged = live.filter(item => item.stage === 'done' && !item.yardRepair && now - doneAt(item) < dayMs);
+  // GY-5381: yard repairs and host faults (a trial-host disk-floor cleanup) fix the host, not the plan; they stay out of the ratio.
+  const merged = live.filter(item => item.stage === 'done' && !item.yardRepair && !item.faultKey?.startsWith('host-cause:') && now - doneAt(item) < dayMs);
   const reactive = merged.filter(item => item.type === 'bug');
   if (merged.length && reactive.length / merged.length > reactiveShare)
     causes.push({ key: `${planReviewPrefix}reactive`, digest: 'episode', detail: `Reactive fixes are ${reactive.length} of ${merged.length} merges in the last 24 hours (${Math.round(100 * reactive.length / merged.length)}%, over 30%). Review the plan: find what keeps breaking and file its root fix ahead of new features.` });

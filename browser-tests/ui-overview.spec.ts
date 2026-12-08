@@ -123,7 +123,10 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
         expect((await api(plane.url, token, `work/${workload.held[0].id}/ready`, { body: {} })).status).toBe(403);
       }
       await page.getByRole('button', { name: 'Manager guide', exact: true }).click();
-      await expect(page.getByRole('link', { name: /claude.ai\/artifact/ })).toHaveAttribute('target', '_blank');
+      // GY-5276: GY-5190 serves the guide from the dashboard; the checklist's link opens it in a new tab.
+      const guide = page.getByRole('region', { name: 'First time here?', exact: true }).getByRole('link', { name: 'How Mainworks works', exact: true });
+      await expect(guide).toHaveAttribute('href', '/how-mainworks-works.html');
+      await expect(guide).toHaveAttribute('target', '_blank');
       for (const [href, heading] of [['#home', 'Overview'], ['#needs-you', 'Needs you'], ['#work', 'Work'], ['#lead', 'Lead'], ['#product', 'Lead']]) {
         await page.getByRole('region', { name: 'First time here?', exact: true }).locator(`a[href="${href}"]`).first().click();
         await expect(page.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible();

@@ -717,7 +717,9 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const reframe = () => {
       const width = Math.max(1, surface.clientWidth), height = Math.max(1, surface.clientHeight);
       const { insetRight: card, minimap: map } = latest.current;
-      room = freeRegion(bounds, { width, height }, card, coversOf(surface, map?.current));
+      // The camera looks down at a slant, so the base stands shallower on the screen than on the ground: the room is chosen for the base as it is seen, by the same factors the home view fits it with.
+      const seen = direction.y * 1.3 / 1.22;
+      room = freeRegion({ ...bounds, minZ: bounds.minZ * seen, maxZ: bounds.maxZ * seen }, { width, height }, card, coversOf(surface, map?.current));
       // The base's centre (the camera's target at home, and whatever it flew to) stands in the middle of the room.
       camera.setViewOffset(width + card, height, (width + card) / 2 - (room.left + room.width / 2), height / 2 - (room.top + room.height / 2), width, height);
       if (placed && atHome) home(false);

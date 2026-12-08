@@ -29,7 +29,8 @@ import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 // History and Product — with decisions, the latest update and the composer first, and held and
 // not-moving work one collapsed line each (docs/design/factory-ui/index.html, parity-lead.png).
 // GY-5305: this spec asserts relative text ("0 min ago"), so it reads no clock of its own: the
-// wall-clock audit in tests/browser-burst-cause-pinned.test.ts flags a spec that does.
+// wall-clock audit in tests/browser-burst-cause-pinned.test.ts flags a spec that does. A relative
+// instant comes from the plane's own database clock, as the Overview test at the end of this file does.
 
 const settled = { timeout: 15_000 };
 const shots = 'test-results/screenshots/ui-lead';

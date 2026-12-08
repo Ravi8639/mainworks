@@ -30,7 +30,7 @@ async function releaseTree(installDir: string, commitLabel: string) {
   await mkdir(dirname(target), { recursive: true });
   const { cp } = await import('node:fs/promises');
   await cp(staging.root, target, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-  return { root: target, sha: staging.head, mainworks: join(target, 'bin', 'mainworks.mjs'), graphyard: join(target, 'bin', 'graphyard.mjs') };
+  return { root: target, sha: staging.head, mainworks: join(target, 'bin', 'mainworks.mjs'), legacyBin: join(target, 'bin', 'graphyard.mjs') };
 }
 
 /** Read the commit a systemd unit's ExecStart launcher will actually load on restart. */
@@ -269,5 +269,5 @@ test('unit:loop-restart-clears-pinned-cli — unconfined lead restart (restartMa
   const written = await readFile(unitPath, 'utf8');
   assert.ok(written.includes(`ExecStart=/usr/bin/node ${stableLauncher} master run`), `unit rewritten to stable wrapper: ${written}`);
   assert.equal(await unitResolvedCommit(unitPath), newRel.sha, 'unit now resolves to newRel.sha');
-  assert.equal(stableCliPath(newRel.graphyard), stableLauncher, 'stableCliPath resolves versioned release launcher to install stable wrapper');
+  assert.equal(stableCliPath(newRel.legacyBin), stableLauncher, 'stableCliPath resolves versioned release launcher to install stable wrapper');
 });

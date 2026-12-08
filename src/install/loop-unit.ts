@@ -378,7 +378,7 @@ export async function repointLoopUnit(input: { unitPath: string; installDir: str
     const resolvedOld = resolvedLauncher(old);
     const resolvedStable = resolvedLauncher(launcher);
     const pinnedVersion = releaseOfPath(old) !== null;
-    const staleTarget = resolvedOld !== null && resolvedStable !== null && canonical(resolvedOld) !== canonical(resolvedStable);
+    const staleTarget = resolvedStable !== null && (resolvedOld === null || canonical(resolvedOld) !== canonical(resolvedStable));
     if (!fault && !pinnedVersion && !staleTarget) return { changed: false, refused: null };
     const nextWords = words.map((word, at) => unitValue(at === index ? launcher : word, at === index ? 'CLI path' : 'ExecStart argument'));
     const temporary = `${input.unitPath}.${randomUUID()}.tmp`;

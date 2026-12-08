@@ -25,11 +25,11 @@ const FACTORY_GAP = 14;
 
 const clamp = (low: number, high: number, value: number) => Math.min(high, Math.max(low, value));
 
-/** A building's footprint and height from its component's lines: nothing is smaller than a hut's 5 by 3.6, so it reads as a building at the whole base's zoom, nothing larger than 10 wide or 24 tall. */
+/** A building's footprint and height from its component's lines: nothing is smaller than a hut's 4.6 by 3.2, so it reads as a building at the whole base's zoom, nothing larger than 10 wide or 24 tall. */
 export function buildingSize(lines: number): { width: number; depth: number; height: number } {
   const root = Math.sqrt(Math.max(0, lines));
-  const width = clamp(5, 10, 3.4 + root / 12.5);
-  return { width, depth: width * 0.78, height: clamp(3.6, 24, 3.2 + root / 11) };
+  const width = clamp(4.6, 10, 2.6 + root / 12.5);
+  return { width, depth: width * 0.78, height: clamp(3.2, 24, 2.4 + root / 11) };
 }
 
 /** GY-5330: the buildings of a district named on the whole base — its largest — so the base reads at a glance. */

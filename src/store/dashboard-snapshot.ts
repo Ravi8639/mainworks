@@ -3,6 +3,7 @@ import type { Work } from '../model.js';
 import { dashboardCounts } from '../model/dashboard-snapshot.js';
 import { noRelease, type LiveReleaseView, type ReleaseView } from '../model/release.js';
 import { recentSessionsSql } from './closed-sql.js';
+import { goalName } from '../model/project-memory.js';
 
 /** Board fields; the whole observation, launch, trial and histories belong to the item read. */
 export function dashboardWork(work: Work): Work {
@@ -24,7 +25,7 @@ export function dashboardWork(work: Work): Work {
 const closedSql = (sessions: boolean) => `SELECT ${sessions ? `i.closed || jsonb_build_object('sessions', ${recentSessionsSql(`COALESCE(i.sessions, '[]'::jsonb)`)})` : 'i.closed'} AS document FROM work_index i
   WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`;
 
-export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; sessions?: boolean; after?: string | null; dayStart?: number; visible?: readonly string[]; release?: ReleaseView; liveFor?: (done: readonly Work[]) => Promise<LiveReleaseView | null> } = {}) {
+export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; goal?: string | null; sessions?: boolean; after?: string | null; dayStart?: number; visible?: readonly string[]; release?: ReleaseView; liveFor?: (done: readonly Work[]) => Promise<LiveReleaseView | null> } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -39,7 +40,9 @@ export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boole
     const baseRelease = options.release ?? noRelease;
     const release = live ? { ...baseRelease, live } : baseRelease;
     const after = options.after ? Date.parse(options.after) : Number.NaN;
-    return { work: options.closed ? closed.filter(w => !Number.isFinite(after) || Date.parse(w.delivery?.mergedAt ?? w.closure?.at ?? w.updatedAt) >= after) : open.map(dashboardWork),
+    // GY-5348: an opened goal reads only its own done items, never the whole ledger.
+    const goal = options.goal ?? null;
+    return { work: options.closed ? closed.filter(w => (!Number.isFinite(after) || Date.parse(w.delivery?.mergedAt ?? w.closure?.at ?? w.updatedAt) >= after) && (goal === null || !!w.goal && goalName(w.goal) === goal)) : open.map(dashboardWork),
       counts: dashboardCounts([...open, ...closed], now.getTime(), options.dayStart ?? new Date(now).setUTCHours(0, 0, 0, 0), release),
       now: now.toISOString(), jobs, cursor: now.toISOString(), view: options.closed ? 'closed' : 'dashboard' };
     // Each poll is an authoritative open set. An old/unknown since cursor safely resets it,

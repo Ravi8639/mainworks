@@ -236,8 +236,8 @@ export interface MapViewProps {
   reduced?: boolean;
   /** Why the viewer's look is not the one kept for them — a read that failed, or a choice that could not be saved — in one line; empty while all is well. */
   saveError?: string;
-  onPreference(preference: MapPreference): void;
-  onPause(): void;
+  onPreference?(preference: MapPreference): void;
+  onPause?(): void;
 }
 
 /** The side card's width on a wide screen, which the scene keeps the base clear of. */
@@ -251,7 +251,7 @@ export const CARD_WIDTH = 356;
  * GY-5118: the top bar switches the theme and the view and pauses the base; the page carries the
  * theme's colours as CSS variables for the HUD and the 2D view, and the town carries its roofs.
  */
-export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief, theme = DEFAULT_MAP_PREFERENCE.theme, view: chosen = '3d', motion = false, reduced = false, saveError = '', onPreference, onPause }: MapViewProps) {
+export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief, theme = DEFAULT_MAP_PREFERENCE.theme, view: chosen = '3d', motion = false, reduced = false, saveError = '', onPreference = () => {}, onPause = () => {} }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';

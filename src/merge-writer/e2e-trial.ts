@@ -20,6 +20,11 @@ import { previewable, type PreviewableApplication } from '../project-application
 import { isPlaceholderServe, onboardingCaseId, placeholderServeRefusalFor } from '../model/onboarding-work.js';
 import { commandApplication, serveHead, ServeCommandError, type CommandApplication, type ServedApplication } from './serve-head.js';
 
+/** GY-5301: the failing step of a case the run never started: another required case failed first, or the run's budget ran out (`cancelled`). */
+export const neverRanStep = (stoppedBy?: string | null) => stoppedBy ? `the run stopped at required case ${stoppedBy}` : 'the case never ran';
+/** Whether a failing step says the case never started, so the case itself never failed. */
+export const neverRan = (step: string | null | undefined) => !!step && (step === 'the case never ran' || step.startsWith('the run stopped at required case '));
+
 /** How one bound case came out of the trial's run against the served head. */
 export interface TrialE2eCase {
   proof: string; case: string;
@@ -267,7 +272,7 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
         if (outcome?.attemptResults?.at(-1)?.hostFailure)
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, hostFailure: true, failingStep: outcome.failingStep?.reason ?? 'the case could not start' });
         else if (!outcome || outcome.verdict === 'unrun')
-          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, failingStep: outcome?.stoppedBy ? `the run stopped at required case ${outcome.stoppedBy}` : 'the case never ran' });
+          cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 0, failed: 1, failingStep: neverRanStep(outcome?.stoppedBy) });
         else if (outcome.verdict === 'passed')
           cases.push({ proof: entry.proof, case: entry.proof.slice(4), executed: 1, failed: 0, target: served.origin, durationMs: outcome.durationMs, ...(screenshot ? { screenshot } : {}), ...(stepSummaries.length ? { steps: stepSummaries } : {}) });
         else {

@@ -5,6 +5,7 @@ import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW, boardWork, realDeliveredWork } from './ui-board';
+import { ownerBar, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { goalName } from '../src/model/project-memory';
@@ -108,7 +109,7 @@ const seededMap = async () => {
   };
 };
 
-for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800 }, { width: 390, height: 844 }]) {
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }, { width: 1024, height: 800 }, { width: 390, height: 844 }]) {
   test(`e2e:pages-seeded-review — seeded pages show their items, fit and read plainly at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(180_000);
     await page.clock.setFixedTime(new Date(NOW));
@@ -121,13 +122,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
       console.log("pages-seeded-review: the browser refused the 3D Map's first renderer context");
     }
     const map = await seededMap();
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+    const bar = ownerBar();
+    await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
+      onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
     for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
+      if (viewport.width === 1280) await pillWhole(page, id);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
         await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });

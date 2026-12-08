@@ -12,7 +12,7 @@ import { deployUnitOf, installUnitsPath, proposedInstallUnits, readInstallUnits,
 import { knownGoodCli, knownGoodState } from '../master/known-good.js';
 import { installDirectory } from './secrets.js';
 import { installIdFor } from './types.js';
-import { ensureInstallLauncher, installLauncherPath, unitLauncherFault, writeInstallLauncher } from './cli-release.js';
+import { ensureInstallLauncher, installLauncherPath, releaseOfPath, resolvedLauncher, unitLauncherFault, writeInstallLauncher } from './cli-release.js';
 import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
 import { stateDirectory } from './layout.js';
 import { launchdSystemctl, launchdUnit } from './launchd.js';
@@ -344,6 +344,49 @@ StandardError=journal
 [Install]
 WantedBy=default.target
 `;
+}
+
+/** Read the CLI launcher path from a systemd unit file's ExecStart, or null when absent or unreadable. */
+export async function readUnitLauncher(unitPath: string): Promise<string | null> {
+  let text: string;
+  try { text = await readFile(unitPath, 'utf8'); } catch { return null; }
+  const line = /^ExecStart=(.*)$/m.exec(text);
+  return line ? systemdCommandLineWords(line[1]!).find(word => /bin\/(?:graphyard|mainworks)\.mjs$/.test(word)) ?? null : null;
+}
+
+/**
+ * GY-5380: rewrite a loop unit's ExecStart onto the install's stable launcher when it names a
+ * versioned release, another install's launcher, or a path that no longer resolves to the served
+ * release, then reload systemd so the next restart loads the served commit.
+ */
+export async function repointLoopUnit(input: { unitPath: string; installDir: string; run?: (command: string, args: string[]) => unknown }): Promise<{ changed: boolean; refused: string | null }> {
+  if (underTestRunner() && !within(canonical(dirname(input.unitPath)), canonical(tmpdir()))) return { changed: false, refused: null };
+  const unit = basename(input.unitPath);
+  let text: string;
+  try { text = await readFile(input.unitPath, 'utf8'); }
+  catch (error: any) { return { changed: false, refused: error?.code === 'ENOENT' ? null : `${unit} could not be read: ${detail(error)}` }; }
+  const line = /^ExecStart=(.*)$/m.exec(text);
+  const words = line ? systemdCommandLineWords(line[1]!) : [];
+  const index = words.findIndex(word => /bin\/(?:graphyard|mainworks)\.mjs$/.test(word));
+  if (!line || index < 0) return { changed: false, refused: null };
+  const old = words[index]!;
+  const fault = unitLauncherFault({ unit, launcher: old, installDir: input.installDir });
+  try {
+    const launcher = await writeInstallLauncher(input.installDir);
+    if (!launcher) return { changed: false, refused: fault ? `${unit} still starts ${old}: this install has published no release to point it at` : null };
+    if (resolve(old) === resolve(launcher)) return { changed: false, refused: null };
+    const resolvedOld = resolvedLauncher(old);
+    const resolvedStable = resolvedLauncher(launcher);
+    const pinnedVersion = releaseOfPath(old) !== null;
+    const staleTarget = resolvedOld !== null && resolvedStable !== null && canonical(resolvedOld) !== canonical(resolvedStable);
+    if (!fault && !pinnedVersion && !staleTarget) return { changed: false, refused: null };
+    const nextWords = words.map((word, at) => unitValue(at === index ? launcher : word, at === index ? 'CLI path' : 'ExecStart argument'));
+    const temporary = `${input.unitPath}.${randomUUID()}.tmp`;
+    await writeFile(temporary, text.replace(line[0], `ExecStart=${nextWords.join(' ')}`), { mode: 0o644, flag: 'wx' });
+    await rename(temporary, input.unitPath);
+    (input.run ?? supervisorRun({}))('systemctl', ['--user', 'daemon-reload']);
+    return { changed: true, refused: null };
+  } catch (error) { return { changed: false, refused: `${unit} still starts ${old}: ${detail(error)}` }; }
 }
 
 /**
